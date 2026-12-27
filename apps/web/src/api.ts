@@ -10,6 +10,7 @@ import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract"
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
+import { urlSlotReasonOf, type UrlSlotReason } from "./pluginUrlSlot";
 import { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginGrants, type PluginManifest, type PluginPorts, type PluginSecretSlot } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
@@ -321,7 +322,9 @@ export interface NotificationChannel {
 export const PLUGIN_STATES = ["off", "starting", "running", "restarting", "failing", "held", "needsDocker", "unapproved"] as const;
 export type PluginState = (typeof PLUGIN_STATES)[number];
 export const PLUGIN_BADGES = ["verified", "unverified", "unsigned"] as const satisfies readonly PluginBadge[];
-export interface PluginSlot { name: string; label: string; hosts: string[]; set: boolean; setAt?: string }
+/** A secret slot. An owner-set URL slot (#1440 slice 3b) has `url: true` and no `hosts`; `urlHost` is the host the owner approved
+ *  for it, the only part of the URL ever sent back (its path and query can be the credential). */
+export interface PluginSlot { name: string; label: string; hosts: string[]; url?: true; urlHost?: string; set: boolean; setAt?: string }
 /** One installed plugin (§8 `PluginRow`). Plugin-supplied text (name, author, labels, hosts) is shown as plain text only. */
 export interface PluginRow {
   id: string; name: string; version: string; author: string; badge: PluginBadge; state: PluginState;
@@ -341,8 +344,8 @@ export interface PluginsView { docker: boolean; plugins: PluginRow[] }
 export interface PluginPackage {
   pendingId: string; id: string; name: string; version: string; badge: PluginBadge;
   update?: { from: string; moreGrants: boolean; newGrants: PluginGrants };
-  /** The manifest's secret slots, so a new `secret:<NAME>` grant can be shown with its label and hosts. */
-  secrets: { name: string; label: string; hosts: string[] }[];
+  /** The manifest's secret slots, so a new `secret:<NAME>` grant can be shown with its label and hosts (or as a URL slot). */
+  secrets: { name: string; label: string; hosts: string[]; url?: true }[];
 }
 /** #1440 step 3 slice 2 [automapal-orcie-fe-4]: an uploaded package waiting for approval (§8 `POST /api/plugins/packages`).
  * Nothing in it runs yet. `manifest` keeps only well-formed entries; every string in it is plugin-supplied and shown as text. */
@@ -370,7 +373,9 @@ export class ApiError extends Error {
       /** #1364 slice 6: with 400 `bad_spec`, why the spec can't be read; with 400 `bad_ops`, why the picked operations can't be imported. */
       readonly specReason?: OpenApiSpecReason; readonly opsReason?: OpenApiOpsReason;
       /** #1017: with 400 `token_scope`, why the token can't go to an agent with sudo: the entry's GitLab check, or "not_allowed". */
-      readonly tokenScope?: TokenScopeReason }) { super(`request failed (${status})`); }
+      readonly tokenScope?: TokenScopeReason;
+      /** #1440 slice 3b: with 400 `url_refused`, the owner-set URL slot whose URL failed and why (plugin-url-slot.ts reasons). */
+      readonly urlSlot?: { readonly name: string; readonly reason: UrlSlotReason } }) { super(`request failed (${status})`); }
 }
 /** A refused upload (§3 step 2). `manifestField` and `range` are the server's short words, shown inside the sentence, never its free text. */
 export class PluginRefusedError extends ApiError {
@@ -572,7 +577,7 @@ export const OPENAPI_SPEC_MAX_BYTES = 2 * 1024 * 1024;
 export const TOKEN_SCOPE_REASONS = [...GITLAB_SUDO_CHECKS.filter((c) => c !== "ok"), "not_allowed"] as const;
 export type TokenScopeReason = Exclude<GitlabSudoCheck, "ok"> | "not_allowed";
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason } }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason; urlSlot?: { name: string; reason: UrlSlotReason } } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -597,11 +602,17 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
       : code === "bad_spec" ? reasonOf("specReason", OPENAPI_SPEC_REASONS, (body as { reason?: unknown }).reason)
       : code === "bad_ops" ? reasonOf("opsReason", OPENAPI_OPS_REASONS, (body as { reason?: unknown }).reason)
       : code === "token_scope" ? reasonOf("tokenScope", TOKEN_SCOPE_REASONS, (body as { reason?: unknown }).reason)
+      : code === "url_refused" ? urlRefusalOf(body as Record<string, unknown>)
       : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
   } catch { return {}; }
 }
 
+/** #1440 slice 3b [automapal-orcie-frontend]: `{urlSlot}` for a refused owner-set URL: a slot name and a known reason, else nothing. */
+function urlRefusalOf(b: Record<string, unknown>): { urlSlot: { name: string; reason: UrlSlotReason } } | undefined {
+  const reason = urlSlotReasonOf(b.reason);
+  return reason && typeof b.field === "string" && PLUGIN_SECRET_NAME.test(b.field) ? { urlSlot: { name: b.field, reason } } : undefined;
+}
 /** #150: `{[key]: reason}` when the reason is a code the contract lists for this refusal, else nothing. */
 function reasonOf<K extends string, T extends string>(key: K, codes: readonly T[], v: unknown): Record<K, T> | undefined {
   const reason = codeIn(codes, v);
@@ -1672,8 +1683,11 @@ export class Api {
   }
   /** #1440 step 3 slice 3 [automapal-orcie-fe-3]: set one secret slot (PUT /api/plugins/:id/secrets/:name {value}). The value goes
    * in the body only, never the URL, and the answer never carries it back: only whether it is set, and when. */
-  async setPluginSecret(id: string, name: string, value: string): Promise<{ set: boolean; setAt?: string }> {
-    const r = await this.call<{ set?: unknown; setAt?: unknown }>("PUT", `${Api.pluginPath(id)}/secrets/${Api.slotName(name)}`, { value });
+  /** #1440 slice 3b: a URL slot's URL with a new host answers 202 `{held: true}`: nothing is saved, the new host waits for the
+   *  owner's approval and the old URL stays in use. */
+  async setPluginSecret(id: string, name: string, value: string): Promise<{ set: boolean; setAt?: string; held?: true }> {
+    const r = await this.call<{ set?: unknown; setAt?: unknown; held?: unknown }>("PUT", `${Api.pluginPath(id)}/secrets/${Api.slotName(name)}`, { value });
+    if (r?.held === true) return { set: false, held: true };
     return { set: r?.set !== false, ...(typeof r?.setAt === "string" ? { setAt: r.setAt } : {}) };
   }
   /** Clear one secret slot (DELETE /api/plugins/:id/secrets/:name). */
@@ -1699,8 +1713,8 @@ export class Api {
     return p;
   }
   /** Approve an update (POST /api/plugins/:id/approve): the current grants, plus any new ones the owner kept ticked, and the values
-   *  typed for newly granted secrets (#1518). An unsigned upload needs `acceptUnsigned`, the same tick as an unsigned install, or
-   *  the server refuses it (unsigned_not_accepted). */
+   *  typed for newly granted secrets (#1518), including the URLs of new owner-set URL slots (#1440 slice 3b). An unsigned upload
+   *  needs `acceptUnsigned`, the same tick as an unsigned install, or the server refuses it (unsigned_not_accepted). */
   async approvePluginUpdate(id: string, pendingId: string, grants: PluginGrants, secrets: Readonly<Record<string, string>> = {}, acceptUnsigned = false): Promise<PluginRow | undefined> {
     return pluginRowOf(await this.call<unknown>("POST", `${Api.pluginPath(id)}/approve`,
       { pendingId, grants, secrets, ...(acceptUnsigned ? { acceptUnsigned: true } : {}) }));
@@ -3236,7 +3250,7 @@ export function pluginPackageOf(v: unknown): PluginPackage | undefined {
   const secrets = Array.isArray(m.secrets) ? m.secrets.flatMap((x) => {
     const s = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
     return typeof s.name === "string" && PLUGIN_SECRET_NAME.test(s.name) && typeof s.label === "string"
-      ? [{ name: s.name, label: s.label.slice(0, 64), hosts: words(s.hosts) }] : [];
+      ? [{ name: s.name, label: s.label.slice(0, 64), hosts: s.url === true ? [] : words(s.hosts), ...(s.url === true ? { url: true as const } : {}) }] : [];
   }) : [];
   return { pendingId: o.pendingId, id, name, version, badge, secrets, ...(update ? { update } : {}) };
 }
@@ -3255,7 +3269,12 @@ export function pluginRowOf(v: unknown): PluginRow | undefined {
   const slots = Array.isArray(o.slots) ? o.slots.flatMap((x): PluginSlot[] => {
     const s = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
     if (typeof s.name !== "string" || typeof s.label !== "string") return [];
-    return [{ name: s.name, label: s.label, hosts: words(s.hosts), set: s.set === true, ...(typeof s.setAt === "string" ? { setAt: s.setAt } : {}) }];
+    // An owner-set URL slot (#1440 slice 3b) has no hosts; its `urlHost` is kept only when it is a plain host name.
+    const urlHost = s.url === true && typeof s.urlHost === "string" && urlHostOk(s.urlHost) ? s.urlHost : undefined;
+    return [{
+      name: s.name, label: s.label, hosts: s.url === true ? [] : words(s.hosts), ...(s.url === true ? { url: true as const } : {}), ...(urlHost ? { urlHost } : {}),
+      set: s.set === true, ...(typeof s.setAt === "string" ? { setAt: s.setAt } : {}),
+    }];
   }) : [];
   const held = typeof o.held === "object" && o.held !== null && typeof (o.held as { version?: unknown }).version === "string"
     ? { version: (o.held as { version: string }).version.slice(0, 64), newGrants: grantsOf((o.held as { newGrants?: unknown }).newGrants) } : undefined;
@@ -3268,6 +3287,8 @@ export function pluginRowOf(v: unknown): PluginRow | undefined {
   };
 }
 
+/** A host as the server approved it for a URL slot: an exact lowercase DNS name with a dot. */
+const urlHostOk = (h: string) => h.length <= 253 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(h);
 /** #1440 step 3 slice 2 [automapal-orcie-fe-4]: a pending upload's id, as slice 1's `pluginRowOf` reads it. */
 const PENDING_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** A refused upload's `{code, field?, range?}`; `field` and `range` only when they are short, plain words. */
@@ -3302,12 +3323,15 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
   const ports: PluginPorts = { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}) };
   const net = uniq((Array.isArray(m.net) ? (m.net as unknown[]) : []).flatMap((h) => { const x = host(h); return x ? [x] : []; }), (h) => h).slice(0, PLUGIN_LIMITS.netHosts);
   // A slot whose hosts aren't all in `net` is malformed (§2), so it isn't offered. A §2 URL slot [automapal-orcie-be] is exactly
-  // `"url": true` with no `hosts`: the owner's URL gives the host.
+  // `"url": true` with no `hosts`: the owner's URL gives the host. Past `PLUGIN_LIMITS.urlSlots` of them the rest are left out, as the
+  // server refuses such a manifest [automapal-orcie-frontend].
+  let urls = 0;
   const secrets = uniq(list(m.secrets).flatMap((x): PluginSecretSlot[] => {
     const label = str(x.label, PLUGIN_LIMITS.labelChars);
-    if ("url" in x) return x.url === true && !("hosts" in x) && typeof x.name === "string" && PLUGIN_SECRET_NAME.test(x.name) && label ? [{ name: x.name, label, url: true }] : [];
+    if (typeof x.name !== "string" || !PLUGIN_SECRET_NAME.test(x.name) || !label) return [];
+    if ("url" in x) return x.url === true && !("hosts" in x) && urls++ < PLUGIN_LIMITS.urlSlots ? [{ name: x.name, label, url: true }] : [];
     const hosts = Array.isArray(x.hosts) ? (x.hosts as unknown[]).filter((h): h is string => typeof h === "string") : [];
-    return typeof x.name === "string" && PLUGIN_SECRET_NAME.test(x.name) && label && hosts.length > 0 && hosts.every((h) => net.includes(h)) ? [{ name: x.name, label, hosts: uniq(hosts, (h) => h) }] : [];
+    return hosts.length > 0 && hosts.every((h) => net.includes(h)) ? [{ name: x.name, label, hosts: uniq(hosts, (h) => h) }] : [];
   }), (x) => x.name).slice(0, PLUGIN_LIMITS.secrets);
   const people = (Array.isArray(m.people) ? (m.people as unknown[]) : []).flatMap((x) => PLUGIN_PEOPLE_GRANTS.filter((k) => k === x));
   const runtime = m.runtime === "node20" ? m.runtime : "node20";
