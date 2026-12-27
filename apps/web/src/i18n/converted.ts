@@ -43,6 +43,8 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/SkillsSection.tsx": ["SkillsSection"],
   "src/ConnectorsSection.tsx": ["ConnectorsSection"],
   "src/ConnectorsSettingsSection.tsx": ["ConnectorsSettingsSection"],
+  "src/PluginInstall.tsx": ["PluginInstall"],
+  "src/PluginApproveForm.tsx": ["PluginApproveForm"],
   "src/PluginsInstalledSection.tsx": ["PluginsInstalledSection"],
   "src/RunbooksPanel.tsx": ["RunbooksPanel"],
   "src/ProfileHistory.tsx": ["ProfileHistory"],

@@ -3,6 +3,7 @@ import { ApiError, SignedOutError, type Api, type PluginRow, type PluginState, t
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
 import { PluginManage, type PluginNote } from "./PluginManage";
+import { PluginActivity } from "./PluginActivity";
 
 /** How often the list is read again while it is on screen and the tab is visible (plugins-settings-ui.md §2 "Live updates"). */
 export const PLUGINS_POLL_MS = 5000;
@@ -280,6 +281,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
                     <PluginManage api={api} row={p} rowId={rowId} needs2fa={needs2fa} needs2faId={needs2faId} noteFor={noteFor} onNote={setNote}
                       onRow={onRow} onUpdating={onUpdating} onRemoved={onRemoved} signedOut={signedOut} onNeeds2fa={() => setNeeds2fa(true)}
                       markBusy={markBusy} isBusy={(k) => busy.has(k)} />
+                    <PluginActivity api={api} pluginId={p.id} nameId={`${rowId}-name`} />
                   </li>
                 );
               })}

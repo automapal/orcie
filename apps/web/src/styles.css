@@ -1725,6 +1725,20 @@ select:disabled { opacity: .55; cursor: default; }
 .mcp-endpoint-form .field-error { color: var(--bad); font-size: 12px; font-weight: 400; margin: 0; }
 .mcp-endpoint-form .error { margin: 0; }
 .mcp-endpoint-form .row { display: flex; flex-wrap: wrap; gap: 8px; }
+/* #1440 slice 2 [automapal-orcie-fe-4]: install a plugin and its approval form. */
+.plugins-install { margin-top: 20px; display: grid; gap: 8px; justify-items: start; }
+.plugins-install > * { max-width: 100%; }
+.plugins-install-card { width: 100%; max-width: 560px; }
+.plugins-approve code, .plugins-install code { overflow-wrap: anywhere; }
+.plugins-approve h3 { overflow-wrap: anywhere; }
+.plugins-grants { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 6px; }
+.plugins-grants legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
+.plugins-grants ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.plugins-grants li { display: grid; gap: 4px; min-width: 0; }
+.plugins-grants .admin-sub, .plugins-grants .vault-field { margin: 0 0 0 24px; }
+.plugins-approve .plugins-badge { margin-left: 6px; vertical-align: middle; }
+.plugins-approve label.check { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
+.plugins-approve label.check input { margin-top: 3px; flex: none; }
 /* #1364 slice 6 [automapal-orcie-frontend]: the OpenAPI picker. Long paths and server URLs wrap at 390px. */
 .mcp-openapi-form fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0; display: grid; gap: 6px; min-width: 0; }
 .mcp-openapi-form h4 { margin: 0; font-size: 14px; }
@@ -2443,3 +2457,13 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .managed-done:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .managed-controls .error { flex-basis: 100%; margin: 0; }
 @media (max-width: 640px) { .managed-btn { min-height: 44px; } }
+/* #1440 slice 4 [automapal-orcie-frontend]: a plugin's Activity. Lines wrap anywhere (a long URL in a detail never widens the
+   page at 390 px); the detail is monospace plain text. */
+.plugin-activity-panel { margin: 6px 0 0; overflow-wrap: anywhere; min-width: 0; }
+.plugin-activity-panel > p { margin: 4px 0; }
+.plugin-activity-list { margin: 6px 0 0; padding-left: 0; list-style: none; display: grid; gap: 4px; }
+.plugin-activity-list li { overflow-wrap: anywhere; }
+.plugin-activity-list time { color: var(--muted); font-size: 13px; }
+.plugin-activity-kind { font-weight: 600; }
+.plugin-activity-detail { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+@media (max-width: 640px) { .plugin-activity button { min-height: 44px; } }
