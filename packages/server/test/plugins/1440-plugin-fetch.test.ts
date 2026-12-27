@@ -172,6 +172,24 @@ describe("#1440 slice 3: limits", () => {
     expect(await code(other.f({ url: "https://api.example.com/" }))).toBe("ok");
   });
 
+  it("a plugin looping on rate_limited writes at most one rate_limited audit line a minute (lead #6429)", async () => {
+    let t = 1_000_000;
+    const { f, audit } = make({ now: () => t });
+    for (let n = 0; n < PLUGIN_FETCH_LIMITS.perMinute; n++) await f({ url: "https://api.example.com/" });
+    const before = audit.lines.length;
+    for (let n = 0; n < 500; n++) { t += 10; expect(await code(f({ url: "https://api.example.com/" }))).toBe("rate_limited"); }
+    expect(audit.lines.slice(before)).toEqual(["plugin.refused feishu rate_limited"]);
+    // Still refused 30 s on (the window is full again), and a new minute gets one more line.
+    t = 1_000_000 + 59_999;
+    expect(await code(f({ url: "https://api.example.com/" }))).toBe("rate_limited");
+    expect(audit.lines.slice(before)).toEqual(["plugin.refused feishu rate_limited"]);
+    for (let n = 0; n < PLUGIN_FETCH_LIMITS.perMinute; n++) { t = 1_000_000 + 60_001 + n; await f({ url: "https://api.example.com/" }); }
+    t += 1;
+    expect(await code(f({ url: "https://api.example.com/" }))).toBe("rate_limited");
+    expect(await code(f({ url: "https://api.example.com/" }))).toBe("rate_limited");
+    expect(audit.lines.filter((l) => l === "plugin.refused feishu rate_limited")).toHaveLength(2);
+  });
+
   it("a request body over 1 MB (after secrets are filled in) is refused before anything is sent", async () => {
     const { f, sent } = make({ values: { APP_SECRET: "x".repeat(1024) } });
     expect(await code(f({ url: "https://api.example.com/", method: "POST", body: "a".repeat(PLUGIN_FETCH_LIMITS.requestMaxBytes + 1) }))).toBe("too_big");
@@ -190,16 +208,22 @@ describe("#1440 slice 3: limits", () => {
     expect(audit.lines).toEqual(["plugin.refused p response_too_big"]);
   });
 
-  it("a call that takes over 10 s (headers or a stalled body) is a timeout", { timeout: 30_000 }, async () => {
+  it("a call that takes over 10 s (a stalled DNS lookup, headers or a stalled body) is a timeout", { timeout: 30_000 }, async () => {
     const audit = memAudit();
     const stall = createPluginFetch({ pluginId: "p", grants: { net: ["a.example"], secrets: [] }, secretValue: () => undefined, resolve: async () => [PUBLIC], audit, own: none,
       request: (_a, _u, init) => new Promise((_ok, fail) => init.signal!.addEventListener("abort", () => fail(new Error("aborted")))) });
     const slowBody = createPluginFetch({ pluginId: "p", grants: { net: ["a.example"], secrets: [] }, secretValue: () => undefined, resolve: async () => [PUBLIC], audit, own: none,
       request: async () => new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(1)); } })) });
+    // A resolver that never answers: the 10 s starts before the lookup, so it still ends (lead #6429). Nothing is sent.
+    const sent: string[] = [];
+    const stallDns = createPluginFetch({ pluginId: "p", grants: { net: ["a.example"], secrets: [] }, secretValue: () => undefined, resolve: () => new Promise<string[]>(() => {}), audit, own: none,
+      request: async (a) => { sent.push(a.ip); return new Response("ok"); } });
     const t0 = Date.now();
-    expect(await Promise.all([code(stall({ url: "https://a.example/" })), code(slowBody({ url: "https://a.example/" }))])).toEqual(["timeout", "timeout"]);
+    expect(await Promise.all([code(stall({ url: "https://a.example/" })), code(slowBody({ url: "https://a.example/" })), code(stallDns({ url: "https://a.example/" }))])).toEqual(["timeout", "timeout", "timeout"]);
     expect(Date.now() - t0).toBeGreaterThanOrEqual(PLUGIN_FETCH_LIMITS.timeoutMs - 50);
-    expect(audit.lines).toEqual(["plugin.refused p timeout", "plugin.refused p timeout"]);
+    expect(Date.now() - t0).toBeLessThan(PLUGIN_FETCH_LIMITS.timeoutMs + 5_000);
+    expect(audit.lines).toEqual(["plugin.refused p timeout", "plugin.refused p timeout", "plugin.refused p timeout"]);
+    expect(sent).toEqual([]);
   });
 });
 
