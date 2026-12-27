@@ -190,6 +190,12 @@ describe("the binary's server-install part (tools/sea-launcher.cjs serverPlan)",
     expect(serverPlan(["status"], { ...owner, env: { ORCIE_DATA_DIR: "/d" } })).toEqual({ env: {}, mkdir: "/d" });
     for (const c of ["uninstall", "reset"]) expect(serverPlan([c], owner).mkdir).toBeUndefined();
   });
+  // #1538 [automapal-orcie-be-2]: the plugin author tools touch no Orcie data, so they run as whoever typed them, even on a server box.
+  it("plugin: no data folder and no service user, on a server install too", () => {
+    for (const f of [owner, server(), server({ uid: 0, user: "root" }), server({ user: "orcie", home: "/var/lib/orcie" })]) {
+      expect(serverPlan(["plugin", "keygen"], f)).toEqual({ env: {} });
+    }
+  });
   it("refuses upgrade where there is no server install", () => {
     expect(serverPlan(["upgrade"], owner)).toMatchObject({ exit: 1, err: expect.stringContaining("is for a server install") });
     expect(serverPlan(["upgrade"], { ...owner, uid: 0, user: "root" })).toMatchObject({ exit: 1 });

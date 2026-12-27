@@ -46,11 +46,15 @@ Each row shows:
   package asks for."
 - "Version 1.0.0" and the package size.
 
+![Browse: the store list with Acme Chat, Kook (installed, update available) and Git hooks](images/install-plugin-store-browse.png)
+
 ### Install it
 
 Choose **Install** on the row. The row says "Checking the package…" while the server downloads the package and checks it,
 just as it checks a file you upload. Then the page goes back to **Installed** and opens the approval card. Go on with
 [Read the approval card](#2-read-the-approval-card).
+
+![The approval card for Acme Chat 1.0.0, opened from the store](images/install-plugin-store-install.png)
 
 If the server refuses the package, the row says why, for example:
 
@@ -61,6 +65,8 @@ If the server refuses the package, the row says why, for example:
 - "No version of this plugin works with this Orcie version."
 
 ### Update from the store
+
+![Kook on Installed, asking to update from 1.0.0 to 1.1.0](images/install-plugin-store-update.png)
 
 A plugin you installed shows "Installed (version 1.0.0)". When the store has a newer version, the row also says "Update
 available: version 1.1.0" and has an **Update** button. Choose it, and the page goes back to **Installed** and opens the
@@ -91,6 +97,9 @@ An automatic update uses the same path as yours. If the new version fails to sta
 ("… didn't start, so the previous version is running again.") and doesn't try that version by itself again.
 **Update** still offers it, if you want to try it by hand.
 
+The plugin's **Activity** shows an automatic update as "Updated automatically from the store", and one you made as
+"Updated". [automapal-orcie-fe-2]
+
 Automatic updates pause while the list is out of date, that is, while the store can't be reached (see below). They start
 again after the next successful check.
 
@@ -105,12 +114,14 @@ If that fails, you see one of these:
 - "The plugin store can't be reached, and this server has no saved copy of it. Try again later." There is no list, and you
   can't install from the store until it is back.
 
+![Browse with the out-of-date note: the list from the last check](images/install-plugin-store-stale.png)
+
 ## 1. Install it
 
 To install from the store instead, see [Install from the store](#install-from-the-store).
 
 1. Open **Settings → Plugins**. The page starts with the plugins that give agents tools ("Plugins give agents tools…", **Add
-   a plugin by address**). Its "No plugins yet." is about those only. Scroll down to **Installed plugins** and **Install a
+   a plugin by address**). Its "No MCP servers connected yet." is about those only. Scroll down to **Installed plugins** and **Install a
    plugin**, on the **Installed** tab, and choose **Install a plugin**.
 2. Under **Plugin file (.orcieplugin)**, choose the package. If you have a `.sig` file, choose it under **Signature file
    (.sig), if you have one**.

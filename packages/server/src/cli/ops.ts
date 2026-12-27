@@ -43,6 +43,8 @@ export interface Settings {
   /** D107: the loopback port `tailscale serve` proxies to, and the tailnet name; both set by `orcie public tailscale on`. */
   readonly tailscalePort?: number;
   readonly tailscaleName?: string;
+  /** #1470: false after `orcie disk-cleanup off`: the weekly cleanup of the agents' disks is skipped (the 85% notice stays). [automapal-orcie-be-3] */
+  readonly diskCleanup?: boolean;
 }
 
 export interface Deps {
@@ -504,7 +506,7 @@ export async function printStatus(d: Deps): Promise<number> {
  *  passes C3's switch through: it stays off unless the owner sets it to 1 (#2457). [automapal-orcie-be-3]
  *  #194: the disk-limit switch and sizes too, or the `ORCIE_DISK_LIMIT=0` that `setup --server` writes to the unit's env file
  *  (no loop devices, rootless Docker) never reached the server the watchdog starts. [automapal-orcie-be-4] */
-export const SERVER_ENV_PASSTHROUGH: readonly string[] = ["ORCIE_DISK_LIMIT", "ORCIE_DISK_GB", "ORCIE_BROWSER_DISK_GB", "XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME", "ORCIE_SERVER_MODE", "ORCIE_SHARED_AGENTS"];
+export const SERVER_ENV_PASSTHROUGH: readonly string[] = ["ORCIE_DISK_LIMIT", "ORCIE_DISK_GB", "ORCIE_BROWSER_DISK_GB", "XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME", "ORCIE_SERVER_MODE", "ORCIE_SHARED_AGENTS", "ORCIE_DISK_CLEANUP"];
 export const passthroughEnv = (env: Readonly<Record<string, string | undefined>>): Record<string, string> =>
   Object.fromEntries(SERVER_ENV_PASSTHROUGH.flatMap((k) => (env[k] ? [[k, env[k]!]] : [])));
 
@@ -603,6 +605,7 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
       ...(s.dockerNamespace ? { ORCIE_DOCKER_NAMESPACE: s.dockerNamespace } : {}),
     } : {}),
     ...(s.lanPort ? { ORCIE_LAN_PORT: String(s.lanPort) } : {}),
+    ...(s.diskCleanup === false ? { ORCIE_DISK_CLEANUP: "off" } : {}),
     ...(s.tailscalePort && s.tailscaleName ? { ORCIE_TAILSCALE_PORT: String(s.tailscalePort), ORCIE_TAILSCALE_NAME: s.tailscaleName } : {}),
     ...(s.publicHost && s.publicPort ? { ORCIE_PUBLIC_HOST: s.publicHost, ORCIE_PUBLIC_PORT: String(s.publicPort) } : {}),
     // The server reports these in /api/status and refuses to start an agent from an image labelled with another build.
@@ -1464,6 +1467,32 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
     }
     default:
       d.log("Usage: orcie lan on [--port=N] [--wait] | off | status | link [--url]");
+      return 1;
+  }
+}
+
+// ---------------------------------------------------------------- the weekly cleanup of the agents' disks (#1470)
+
+/** `orcie disk-cleanup on | off | status`: the owner's switch for the weekly cleanup of the agents' caches and build output. [automapal-orcie-be-3] */
+export function diskCleanupCommand(d: Deps, args: readonly string[]): number {
+  const s = readSettings(d);
+  if (!s) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
+  const on = s.diskCleanup !== false;
+  switch (args[0] ?? "status") {
+    case "on": case "off": {
+      const want = args[0] === "on";
+      if (want === on) { d.log(`The weekly disk cleanup is already ${want ? "on" : "off"}.`); return 0; }
+      const { diskCleanup: _, ...rest } = s;
+      writeSettings(d, want ? rest : { ...rest, diskCleanup: false });
+      d.log(`The weekly disk cleanup is ${want ? "on" : "off"} after \`${orcieCmd(d, "restart")}\`.${want ? "" : " Orcie still tells you when an agent's disk passes 85%."}`);
+      return 0;
+    }
+    case "status":
+      d.log(on ? "The weekly disk cleanup is on: each week Orcie removes the agents' npm and pip caches and the build and test output git ignores in checkouts with no uncommitted work. It never touches memory."
+        : `The weekly disk cleanup is off. Run \`${orcieCmd(d, "disk-cleanup on")}\` to turn it on.`);
+      return 0;
+    default:
+      d.log("Usage: orcie disk-cleanup on | off | status");
       return 1;
   }
 }

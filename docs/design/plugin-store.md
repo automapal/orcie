@@ -215,6 +215,7 @@ New audit lines, in the plugin-host.md §7 style (no URLs, only hosts):
 | `plugin.refused` | `<id> digest_mismatch` when the package isn't the one the index lists |
 | `plugin.store.auto_update` | `on by <who>` or `off by <who>` (§5.2) |
 | `plugin.installed` / `plugin.updated` | as now, plus `store`; an auto-update also ends in `auto` |
+| `plugin.store.auto_update` | `on by <who>` or `off by <who>` (the Automatic updates switch, §5.2) |
 
 ### 5.1 The update check
 
