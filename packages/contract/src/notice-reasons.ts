@@ -21,7 +21,7 @@ export const NOTICE_REASONS = [
   "guest.tools_refused", "vault.granted_secret_hidden", "vault.ungranted_secret_hidden",
   // The owner's DM with an agent
   "agent.model_reset", "agent.model_retired", "agent.model_other_provider", "agent.switched_provider", "agent.switch_failed", "agent.switch_failed_kept",
-  "agent.web_browser_default_on", "browser.no_capacity", "browser.wrong_profile", "browser.start_failed",
+  "agent.web_browser_default_on", "browser.no_capacity", "agent.disk_nearly_full", "browser.wrong_profile", "browser.start_failed",
   "request.expired", "request.dismissed", "task.held_for_approval", "task.blocked",
   "member.dm_limit", "member.dm_limit_owner",
   // Rooms, shared rooms (mirrors) and guests

@@ -6,14 +6,10 @@
 生成一次作者密钥，之后每个版本都是打包、签名，然后向 [automapal/orcie-plugins](https://github.com/automapal/orcie-plugins)
 提交一个拉取请求。如果还没有写好插件，请先阅读 [编写你的第一个插件](first-plugin.zh-CN.md)。
 
-> **即将推出：** 下面的 `orcie plugin keygen`、`pack` 和 `publish` 命令尚未发布（#1538）。在它们发布之前，商店版本就是一个
-> `releases/<version>.sig` 文件：用 `@orcie/plugin-sdk` 中的 `signPackage` 生成，做法见 [签名](first-plugin.zh-CN.md#签名可选)；
-> 在 orcie-plugins 中用 `node tools/check-all.mjs <name>` 打包并检查文件夹。本指南中的规则现在就已生效。[automapal-orcie-fe-2]
-
 ## 商店如何运作
 
-- 商店中的每个插件，源代码都在 orcie-plugins 的 `plugins/<id>/` 文件夹里。托管在其他地方的插件不会被列出。你仍然可以像以前
-  一样，把 `.orcieplugin` 文件交给所有者上传。
+- 商店中的每个插件，源代码都在 orcie-plugins 的 `plugins/<folder>/` 文件夹里。文件夹名不必是插件 id（`hello-notify` 中的
+  id 是 `hello`），id 总是来自 `orcie-plugin.json`。托管在其他地方的插件不会被列出。你仍然可以像以前一样，把 `.orcieplugin` 文件交给所有者上传。
 - 当插件文件夹中有用你的 **作者密钥** 签名的 `releases/<version>.sig` 时，该版本就进入商店。未签名的版本永远不会被列出。
 - 拉取请求合并后，orcie-plugins 的 CI 会用该提交中的源代码构建包，作为 GitHub release 发布，并加入商店的签名索引。Orcie
   服务器大约每 6 小时获取一次索引。
@@ -23,7 +19,8 @@
 
 - 一个插件文件夹，在 orcie-plugins 的检出目录中能通过 `node tools/check-all.mjs <name>`。文件夹的写法见
   [orcie-plugins 的 README](https://github.com/automapal/orcie-plugins/blob/main/README.zh-CN.md)。
-- **Node 20.11 或更高版本。** 这些命令在 `@orcie/plugin-sdk` 中，所以运行它们不需要 Orcie 服务器。
+- **Node 20.11 或更高版本**，以及 `orcie` 命令。`orcie plugin` 以你的身份运行，不碰任何 Orcie 数据，所以在任何装了 Orcie 的
+  机器上都能用，不需要运行服务器。[automapal-orcie-be-2]
 - 一个 GitHub 账号。如果想让 `publish` 替你创建拉取请求，还需要 `gh`。
 
 ## 1. 生成作者密钥
@@ -60,7 +57,7 @@ orcie plugin keygen
 ## 3. 打包
 
 ```sh
-orcie plugin pack plugins/<id>
+orcie plugin pack plugins/<folder>
 ```
 
 它会写出 `<id>-<version>.orcieplugin`。打包是确定性的：文件顺序固定，所有者和时间固定，并排除仅用于开发的文件（`README*.md`、
@@ -72,19 +69,19 @@ orcie-plugins 的 CI 依赖这一点（见 [第 4 步](#4-发布)）。请使用
 
 ## 4. 发布
 
-在 orcie-plugins 的 fork 或分支中操作，插件文件夹放在 `plugins/<id>/`：
+在 orcie-plugins 的 fork 或分支中操作，插件文件夹放在 `plugins/<folder>/`：
 
 ```sh
-orcie plugin publish plugins/<id>
+orcie plugin publish plugins/<folder>
 ```
 
 如果密钥不在默认路径，加上 `--key <file>`。`publish` 会：
 
 1. 像 Orcie 服务器安装时那样检查包；
-2. 对照商店当前的索引，检查上面的版本规则；
+2. 对照 `plugins/<folder>/releases/` 中已有的版本，检查上面的版本规则；
 3. 打包文件夹，并用你的密钥签名；
-4. 写出 `plugins/<id>/releases/<version>.sig`，第一次发布时还会写出 `plugins/<id>/author.json`；
-5. 打印用于提交和创建拉取请求的 `git` 与 `gh` 命令；如果装了 `gh`，就直接运行它们。
+4. 写出 `plugins/<folder>/releases/<version>.sig`，第一次发布时还会写出 `plugins/<folder>/author.json`；
+5. 打印用于提交和创建拉取请求的 `git` 与 `gh` 命令；如果装了 `gh`，就直接运行它们。加上 `--no-pr` 则只打印。
 
 它从不上传包。你提交的只有拉取请求：你的源代码和 `.sig`。
 
@@ -121,7 +118,7 @@ orcie plugin publish plugins/<id>
 
 ## 6. 撤下版本
 
-要把某个版本撤出商店，请提交一个删除 `plugins/<id>/releases/<version>.sig` 的拉取请求。合并后：
+要把某个版本撤出商店，请提交一个删除 `plugins/<folder>/releases/<version>.sig` 的拉取请求。合并后：
 
 - 该版本从下一份索引中消失，所有者无法再从商店安装它，也没有服务器会更新到它；
 - 已经安装了它的服务器 **会保留它**。撤下版本不会把它从任何人的服务器上移除。如果它有安全问题，请同时发布修复版本，并告诉

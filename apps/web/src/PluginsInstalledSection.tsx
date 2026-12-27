@@ -20,7 +20,7 @@ const ON: ReadonlySet<PluginState> = new Set<PluginState>(["starting", "running"
  * Slice 3 [automapal-orcie-fe-3] adds each row's Settings (secrets), Update and Remove (PluginManage.tsx). Install and approve
  * come in slice 2.
  */
-export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, twoFactor, onReview, reloadKey, storeUpdate }: {
+export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, twoFactor, onReview, reloadKey, storeUpdate, onHeldCount }: {
   api: Api; onSignedOut: () => void;
   /** Opens two-step set-up. Left out where the page already offers it, so there is one Set up button. */
   onSetUpTwoFactor?: (() => void) | undefined;
@@ -32,6 +32,8 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
   reloadKey?: number | undefined;
   /** #1538 step 4 [automapal-orcie-frontend]: Browse → Update's package; its row opens the update card with it. */
   storeUpdate?: { pkg: PluginPackage; seq: number } | undefined;
+  /** #1538 §9 choice 8 [automapal-orcie-frontend]: told how many shown rows have a held update (kept holds included), for the tab. */
+  onHeldCount?: ((n: number) => void) | undefined;
 }) {
   const tr = useT();
   const [view, setView] = useState<PluginsView | undefined>(undefined);
@@ -234,6 +236,9 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
 
   const heading = <><h3 id={headingId} ref={headingRef} tabIndex={-1}>{tr("plugins.heading")}</h3><p className="admin-sub">{tr("plugins.lead")}</p></>;
   const shown = view?.plugins;
+  const heldCount = shown?.filter((p) => p.held).length ?? 0;
+  const onHeldCountRef = useRef(onHeldCount); onHeldCountRef.current = onHeldCount;
+  useEffect(() => { onHeldCountRef.current?.(heldCount); }, [heldCount]);
   return (
     <section className="plugins-installed" aria-labelledby={headingId} data-testid="plugins-installed">
       {heading}

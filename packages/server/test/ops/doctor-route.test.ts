@@ -27,6 +27,13 @@ describe("doctorChecks codes (D140d: the web says each sentence in the person's 
     expect(rows.length).toBeGreaterThan(10);
     for (const r of rows) expect(DOCTOR_CODES).toContain(r.code);
   });
+  it("#1470 agent disks: no row without container disks; ok under the line; past 85% warns and names each agent with its percent", () => {
+    expect(code({}, "agent-disks")).toBeUndefined();
+    expect(code({ agentDisks: { full: [] } }, "agent-disks")).toMatchObject({ code: "agent-disks.ok", level: "ok" });
+    const r = code({ agentDisks: { full: [{ name: "Ann", percent: 90 }, { name: "Bo", percent: 87 }] } }, "agent-disks");
+    expect(r).toMatchObject({ code: "agent-disks.full", level: "warn", params: { agents: ["Ann", "Bo"], percents: ["90", "87"], percent: 90 }, detail: "past 85% full: Ann (90%), Bo (87%)" });
+    expect(r?.fix).toContain("bigger disk");
+  });
   it("#181 home-network HTTPS: no row when the home network is off; one code and level per situation; no address or port in the text", () => {
     expect(code({}, "lan-https")).toBeUndefined();
     const at = (t: NonNullable<DoctorFacts["lanTls"]>) => { const c = code({ lanTls: t }, "lan-https")!; return [c.code, c.level]; };

@@ -153,16 +153,17 @@ installing an Orcie server:
   (fixed order, owner and time, the same dev-only exclusions), moved into `@orcie/plugin-sdk` as `packPlugin(dir)`. The same folder
   always gives the same bytes on any machine, which §4.3 relies on.
 - `orcie plugin publish <dir> [--key <file>]`: runs `checkPackage` on the result exactly as a server would, checks the version rules
-  (§4.2) against the current index, packs, signs with `signPackage`, and writes `plugins/<id>/releases/<version>.sig` into the
-  orcie-plugins checkout. It then prints the commit and PR commands, or runs them with `gh` when it is installed. It never uploads a
-  package itself.
+  (§4.2) against the current index, packs, signs with `signPackage`, and writes `plugins/<folder>/releases/<version>.sig` into the
+  orcie-plugins checkout. `<dir>` must be a folder directly under `plugins/`; its name needn't match the plugin id (`hello-notify`
+  holds id `hello`), which is always read from the manifest. It then prints the commit and PR commands, or runs them with `gh` when it
+  is installed. It never uploads a package itself.
 
 ### 4.2 Version rules
 
 - The manifest `version` is strict semver with no prerelease, and is new for that id: a version that is already in the index is refused.
 - It must be higher than every published version in the same major. A new major must be higher than every published version. So a
   1.4.1 fix after 2.0.0 is allowed, but nothing goes backwards inside a major.
-- The first publish of an id writes `plugins/<id>/author.json` with the public key. Every later version of that id must be signed by
+- The first publish of an id writes `plugins/<folder>/author.json` with the public key. Every later version of that id must be signed by
   that key (the repo-side twin of the server's author pin).
 - `orcieApi` must be a range the current SDK understands (`parseApiRange`).
 
@@ -215,6 +216,7 @@ New audit lines, in the plugin-host.md §7 style (no URLs, only hosts):
 | `plugin.refused` | `<id> digest_mismatch` when the package isn't the one the index lists |
 | `plugin.store.auto_update` | `on by <who>` or `off by <who>` (§5.2) |
 | `plugin.installed` / `plugin.updated` | as now, plus `store`; an auto-update also ends in `auto` |
+| `plugin.store.auto_update` | `on by <who>` or `off by <who>` (the Automatic updates switch, §5.2) |
 
 ### 5.1 The update check
 

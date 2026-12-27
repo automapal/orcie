@@ -141,7 +141,7 @@ describe("#1440 s4 pluginAuditOf", () => {
 describe("#1440 s4 strings", () => {
   const KINDS = ["plugin.installed", "plugin.updated", "plugin.removed", "plugin.approved", "plugin.enabled", "plugin.disabled", "plugin.started",
     "plugin.crashed", "plugin.failing", "plugin.fetch", "plugin.refused", "plugin.secret.set", "plugin.secret.held", "plugin.hook", "plugin.signin", "plugin.link",
-    "plugin.forget", "notify.sent", "notify.failed", "notify.limited"];
+    "plugin.forget", "notify.sent", "notify.failed", "notify.limited", "plugin.store.auto_update"];
   it("every §7 kind has words in en and zh-CN, keyed without the plugin. prefix", () => {
     for (const k of KINDS) {
       const key = `plugins.kind.${k.replace(/^plugin\./, "")}`;
