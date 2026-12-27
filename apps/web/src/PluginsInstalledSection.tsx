@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { ApiError, SignedOutError, type Api, type PluginRow, type PluginState, type PluginsView } from "./api";
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
+import { PluginActivity } from "./PluginActivity";
 
 /** How often the list is read again while it is on screen and the tab is visible (plugins-settings-ui.md §2 "Live updates"). */
 export const PLUGINS_POLL_MS = 5000;
@@ -208,6 +209,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
                         </div>
                       </div>
                     ) : null}
+                    <PluginActivity api={api} pluginId={p.id} nameId={`${rowId}-name`} />
                   </li>
                 );
               })}
