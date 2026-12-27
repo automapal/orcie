@@ -2165,6 +2165,7 @@
  "connectors.labelSource.openapi": "from the API method",
  "connectors.markRead": "Mark as read",
  "connectors.markWrite": "Mark as write",
+ "connectors.labelHeld": "held: the tool changed since it was labelled read",
  "connectors.labelDefault": "Use default",
  "connectors.whoLabel": "Who can have {name} use {tool}",
  "connectors.who.default": "Default for its label (read: everyone, write: owners)",

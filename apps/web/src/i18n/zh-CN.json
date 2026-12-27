@@ -2120,6 +2120,7 @@
  "connectors.labelSource.openapi": "来自 API 方法",
  "connectors.markRead": "标为读",
  "connectors.markWrite": "标为写",
+ "connectors.labelHeld": "按写处理：工具在标为读之后有变化",
  "connectors.labelDefault": "使用默认",
  "connectors.whoLabel": "谁可以让 {name} 使用 {tool}",
  "connectors.who.default": "按标签默认（读：所有人；写：仅所有者）",
