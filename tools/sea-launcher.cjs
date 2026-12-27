@@ -20,7 +20,7 @@
 
 /** The wrapper's commands (the `orcie` script and bin/orcie.cjs; a test checks the three lists agree). */
 const COMMANDS = ["setup", "up", "wait", "down", "update", "upgrade", "restart", "status", "logs", "doctor", "recreate", "autostart", "watch",
-  "signin", "connect", "disconnect", "2fa-reset", "2fa", "provider", "public", "lan", "owner-password", "images", "browser-profile", "uninstall", "reset"];
+  "signin", "connect", "disconnect", "2fa-reset", "2fa", "provider", "public", "lan", "owner-password", "images", "browser-profile", "disk-cleanup", "uninstall", "reset"];
 /** The bundles in the binary: the scripts of packages/server/dist that are run, not imported. */
 const ENTRIES = ["main", "cli/orcie", "cli/update-check", "cli/login-start", "cli/signin", "cli/connect", "cli/twofa-enroll", "cli/twofa-setup-code", "cli/twofa-reset"];
 
