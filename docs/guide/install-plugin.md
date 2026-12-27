@@ -97,6 +97,9 @@ An automatic update uses the same path as yours. If the new version fails to sta
 ("… didn't start, so the previous version is running again.") and doesn't try that version by itself again.
 **Update** still offers it, if you want to try it by hand.
 
+The plugin's **Activity** shows an automatic update as "Updated automatically from the store", and one you made as
+"Updated". [automapal-orcie-fe-2]
+
 Automatic updates pause while the list is out of date, that is, while the store can't be reached (see below). They start
 again after the next successful check.
 
