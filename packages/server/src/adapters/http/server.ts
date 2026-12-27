@@ -26,7 +26,7 @@ import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type Doc
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
-import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
+import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint, ROOM_NOTE_MAX } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
@@ -36,7 +36,11 @@ import { openSqliteSessions } from "../sqlite-sessions.js";
 import { openSqliteTurns } from "../sqlite-turns.js";
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
-import { openServerKey } from "../server-key.js";
+import { derive, openServerKey } from "../server-key.js";
+import { openPluginStore } from "../plugin-store.js";
+import { createPluginHost, type PluginFailure, type PluginResult } from "../../domain/plugins.js";
+import { multipartBoundary, parseMultipart } from "./multipart.js";
+
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
 import type { MemberStatus, ConversationView } from "@orcie/contract";
 import { openSqlitePeople, OWNER_ID, LOCALES, type Locale, type OwnerScope, type Person } from "../sqlite-people.js";
@@ -176,7 +180,7 @@ import { createSelfEdit } from "../../domain/self-edit.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
 import { openSqliteNotificationPrefs } from "../sqlite-notification-prefs.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
-import { createPluginHost, type InstalledPlugin } from "../../domain/plugin-host.js";
+import { createPluginHost as createPluginRuntime, type InstalledPlugin } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
 import { pluginFetcher } from "../plugin-fetch.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
@@ -199,6 +203,9 @@ import { createRoomGuest } from "../../domain/room-guest.js";
 import { guestRestricted } from "../../domain/guest-restricted.js";
 import { createRoomHost } from "../../domain/room-host.js";
 import { connectErrorText, isRoomLabel, parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
+
+/** #1440 slice 5: a plugin upload's whole multipart body: the package, its signature and the part headers. */
+const PLUGIN_UPLOAD_BODY_MAX = PLUGIN_LIMITS.packageBytes + PLUGIN_LIMITS.signatureBytes + 64 * 1024;
 
 /** One provider's web sign-in (P1): save a key (checked with the provider first), delete it, and the stored kind. */
 export interface ProviderKeys {
@@ -224,6 +231,10 @@ export interface ServerOptions {
    * constructor, here on the server; none is passed to an agent or a container. Ids must be unique (domain/notifications.ts).
    */
   readonly notificationChannels?: readonly import("../../ports.js").NotificationChannel[];
+  /** #1440 slice 5: the plugin supervisor's side of install, enable, disable, update and remove; unset runs no containers. */
+  readonly pluginHooks?: import("../../domain/plugins.js").PluginHooks;
+  /** #1440: the Orcie publisher keys a package's "verified" badge is checked against (plugin-host.md §8). */
+  readonly pluginOrcieKeys?: import("@orcie/plugin-sdk").CheckOptions["orcieKeys"];
   /**
    * #1440 slice 2 [automapal-orcie-be]: the installed plugins and how each one runs (adapters/plugin-docker.ts in production, a fake in
    * tests). Install, enable and remove routes come in slice 5; until then this list is the whole set.
@@ -1573,10 +1584,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   notifier.register({ id: "inbox", label: "In Orcie", defaultOn: true,
     send: (to, n) => { store.publishEvent({ type: "notify", personId: to.personId, title: n.title, text: n.text, ...(n.link ? { link: n.link } : {}) }); } });
   for (const ch of opts.notificationChannels ?? []) notifier.register(ch);
+  // #1440 slice 5: the plugin host (domain/plugins.ts). Secrets are sealed with a key derived from the server key, only when one is set.
+  const pluginStore = openPluginStore(opts.dataDir, workspaceId, () => derive(serverKey.load(true)!, "plugin-secrets"));
+  const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(),
+    ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}), ...(opts.pluginHooks ? { hooks: opts.pluginHooks } : {}) });
   // #1440 slice 2 [automapal-orcie-be]: the plugin supervisor (domain/plugin-host.ts). With no plugins it starts nothing, but
   // forgetPerson still runs on every person-delete path, so a later plugin gets the queue.
-  const pluginStore = openSqlitePlugins(opts.dataDir, workspaceId);
-  const pluginHost = createPluginHost({ notifier, prefs: notifyPrefs, store: pluginStore, serverKey, audit, now: () => clock.now(),
+  const pluginRuntimeStore = openSqlitePlugins(opts.dataDir, workspaceId);
+  const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(),
     processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
     // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
     // so a `{{secret:..}}` answers secret_not_set.
@@ -3064,6 +3079,30 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     });
 
   const notFound = (res: ServerResponse) => send(res, 404, { error: "not_found" });
+  /** #1440 slice 5: an upload's multipart body (plugins-settings-ui.md §8); undefined once it passes PLUGIN_UPLOAD_BODY_MAX (the caller refuses it). */
+  const readPackage = (req: IncomingMessage): Promise<Buffer | undefined> =>
+    new Promise((done) => {
+      const chunks: Buffer[] = [];
+      let size = 0, settled = false;
+      const onData = (c: Buffer) => {
+        size += c.length;
+        if (size > PLUGIN_UPLOAD_BODY_MAX) { settled = true; req.off("data", onData); done(undefined); } else chunks.push(c);
+      };
+      req.on("data", onData);
+      req.on("end", () => { if (!settled) { settled = true; done(Buffer.concat(chunks)); } });
+      req.on("error", () => { if (!settled) { settled = true; done(Buffer.alloc(0)); } });
+    });
+  /** §8: every plugin change but Disable needs two-step passed; the refusal is audited like the others. */
+  const pluginNeeds2fa = (res: ServerResponse, id: string | undefined) => {
+    audit.record({ kind: "plugin.refused", detail: `${id ?? "-"} needs_2fa` }, clock.now());
+    return send(res, 403, { error: "needs_2fa", code: "needs_2fa" });
+  };
+  const pluginFail = (res: ServerResponse, r: PluginFailure) =>
+    r.code === "not_found" ? notFound(res)
+      : send(res, r.status, { error: r.code, code: r.code, ...(r.field ? { field: r.field } : {}), ...(r.range ? { range: r.range } : {}) });
+  const pluginBy = (s: { person: { id: string } }) => (s.person.id === OWNER_ID ? "owner" : `co-owner ${s.person.id}`);
+  const pluginSend = <T>(res: ServerResponse, r: PluginResult<T>) =>
+    !r.ok ? pluginFail(res, r) : r.status === 204 ? (res.writeHead(204), res.end()) : send(res, r.status, r.value);
 
   function serveStatic(req: IncomingMessage, res: ServerResponse, path: string) {
     if (!webRoot || (req.method !== "GET" && req.method !== "HEAD")) return notFound(res);
@@ -3800,6 +3839,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (session && isCoOwner(session.person) && hit && FIRST_OWNER_ONLY(method, hit.policy.pattern)) {
         req.resume(); audit.record({ kind: "owner.refused", detail: `${method} ${hit.policy.pattern}` }, clock.now());
         return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+      }
+      // #1440 slice 5 (plugin-host.md §7, lead #6439): the refusal of a plugin route is audited, and the gate below answers it like
+      // every other owner route, exactly like an unknown route. A co-owner passes; a scoped owner gets 403 from scopedGate.
+      if (session && session.person.role !== "owner" && hit && hit.policy.pattern.startsWith("/api/plugins")) {
+        audit.record({ kind: "owner.refused", detail: `${method} ${hit.policy.pattern}` }, clock.now());
       }
       if (session && session.person.role !== "owner") {
         const pat = hit?.policy.pattern;
@@ -8459,6 +8503,64 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const r = imports.delete(id!);
           return r.ok ? send(res, 200, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
         }
+        // #1440 slice 5 (plugin-host.md §7): full owners and co-owners only; the gate above answered a member the unknown-route 404 and a scoped owner 403 full_owner_only.
+        case "GET /api/plugins": return send(res, 200, plugins.list());
+        case "POST /api/plugins/packages": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, undefined); }
+          const tooBig = { error: "the package is too large", code: "too_big" };
+          const declared = Number(req.headers["content-length"]);
+          if (Number.isFinite(declared) && declared > PLUGIN_UPLOAD_BODY_MAX) return refuseUpload(req, res, 413, tooBig);
+          const boundary = multipartBoundary(req.headers["content-type"]);
+          if (!boundary) { req.resume(); return send(res, 400, { error: "bad_body", code: "bad_body" }); }
+          const body = await readPackage(req);
+          if (!body) return refuseUpload(req, res, 413, tooBig);
+          const parts = parseMultipart(body, boundary);
+          const file = parts?.get("file");
+          if (!parts || !file) return send(res, 400, { error: "bad_body", code: "bad_body" });
+          if (file.length > PLUGIN_LIMITS.packageBytes) return send(res, 413, tooBig);
+          const sig = parts.get("sig");
+          if (sig && (sig.length === 0 || sig.length > PLUGIN_LIMITS.signatureBytes)) return send(res, 400, { error: "bad_signature", code: "bad_signature" });
+          return pluginSend(res, await plugins.upload(file, sig));
+        }
+        case "GET /api/plugins/packages/:pendingId": return pluginSend(res, plugins.getPending(hit.params["pendingId"] ?? ""));
+        case "DELETE /api/plugins/packages/:pendingId": {
+          req.resume();
+          if (!secondStepPassed(session!)) return pluginNeeds2fa(res, undefined);
+          return pluginSend(res, await plugins.cancel(hit.params["pendingId"] ?? ""));
+        }
+        case "POST /api/plugins/:id/approve": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
+          const body = await readJson(req, 64 * 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          return pluginSend(res, await plugins.approve(id!, body.value, pluginBy(session!)));
+        }
+        case "POST /api/plugins/:id/enable": {
+          req.resume();
+          if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
+          return pluginSend(res, await plugins.enable(id!, pluginBy(session!)));
+        }
+        // The kill switch: never behind two-step (§8).
+        case "POST /api/plugins/:id/disable": {
+          req.resume();
+          return pluginSend(res, await plugins.disable(id!, pluginBy(session!)));
+        }
+        case "DELETE /api/plugins/:id": {
+          req.resume();
+          if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
+          return pluginSend(res, await plugins.remove(id!));
+        }
+        case "PUT /api/plugins/:id/secrets/:name": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
+          const body = await readJson(req, 16 * 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          return pluginSend(res, plugins.setSecret(id!, hit.params["name"] ?? "", body.value));
+        }
+        case "DELETE /api/plugins/:id/secrets/:name": {
+          req.resume();
+          if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
+          return pluginSend(res, plugins.clearSecret(id!, hit.params["name"] ?? ""));
+        }
+        case "GET /api/plugins/:id/audit": return send(res, 200, plugins.audit(id!));
         case "GET /api/lan": {
           const st = lanManager?.status();
           // D144: how the HTTPS name is coming along (setup and `orcie lan status` show it).
@@ -9319,7 +9421,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         delivery.close();
         audit.close();
         reminders.close(); tasks.close(); selfEditStore.close(); notices.close(); skillStore.close(); mcpStore.close();
-        requests.close(); notifyPrefs.close(); pluginStore.close();
+        requests.close(); notifyPrefs.close(); pluginRuntimeStore.close();
         control.close();
         activity.close();
         turns.close();
