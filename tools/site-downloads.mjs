@@ -10,9 +10,10 @@
 //                                            # of GitHub, for tools/release-site.sh's tests. [automapal-orcie-be-2]
 //
 // Asset names follow scripts/install.sh (#643 part 2): orcie-<version>-<darwin|linux>-<arm64|x64> for the single binaries,
-// orcie-<version>.tar.gz for the package, each with a .sha256 beside it. A machine whose binary isn't in the release yet gets
-// no button, and the section says the installer uses the package there. Owner #1172: the page shows only the Linux server
-// install, so only the linux-* rows are drawn; MACHINES stays install.sh's full set. [automapal-orcie-frontend]
+// each with a .sha256 beside it. A machine whose binary isn't in the release gets no button, and the section points to the
+// npm install instead. Owner #1172: the page shows only the Linux server install, so only the linux-* rows are drawn;
+// MACHINES stays install.sh's full set. [automapal-orcie-frontend]
+// #643 step 5: releases carry no orcie-<version>.tar.gz package any more, so the page has no package row. [automapal-orcie-be-4]
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -49,7 +50,6 @@ export function filesOf(release, sums) {
   };
   return {
     version,
-    package: file(`orcie-${version}.tar.gz`),
     binaries: MACHINES.map((m) => ({ ...m, file: file(`orcie-${version}-${m.id}`) })),
   };
 }
@@ -73,8 +73,7 @@ export function render(files) {
     `      <pre tabindex="0" aria-label="npm install commands"><code>${esc(NPM)}</code></pre>`,
     `      <h3 id="downloads">Or download Orcie ${esc(version)}</h3>`,
     `      <ul class="downloads" aria-labelledby="downloads">`,
-    ...files.binaries.filter((b) => b.id.startsWith("linux-")).map((b) => row(b.label, b.file, `No single binary in ${version} yet: the installer uses the package.`)),
-    row("Package, needs Node.js", files.package, `No package in ${version}.`),
+    ...files.binaries.filter((b) => b.id.startsWith("linux-")).map((b) => row(b.label, b.file, `No single binary in ${version}: install with npm above.`)),
     `      </ul>`,
     `      <p class="soon">Check a file with <code>sha256sum &lt;file&gt;</code>. ` +
       `<a href="https://github.com/${REPO}/releases/tag/v${esc(version)}">All files in ${esc(version)}</a> · <a href="/download">Install details</a></p>`,
@@ -123,6 +122,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.a
   } else {
     writeFileSync(page, after);
     const have = files.binaries.filter((b) => b.file).map((b) => b.id);
-    console.log(`site/index.html: orcie ${files.version}, package ${files.package ? "yes" : "no"}, binaries: ${have.join(" ") || "none"}`);
+    console.log(`site/index.html: orcie ${files.version}, binaries: ${have.join(" ") || "none"}`);
   }
 }

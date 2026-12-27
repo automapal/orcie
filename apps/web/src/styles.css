@@ -1039,6 +1039,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .provider-state.warn { color: var(--warn-text); font-weight: 600; } /* #298 [automapal-orcie-fe-3]: the warn mix failed axe contrast (Safety: "On since …") */
 .provider-state.todo { color: var(--muted); }
 .provider-row .admin-sub code { white-space: nowrap; }
+/* #1440 slice 5 [automapal-orcie-fe-2]: a plugin channel's link line under its switch; a long label or code wraps. */
+.notifications-link-line { margin: 8px 0 0; overflow-wrap: anywhere; }
 @media (prefers-color-scheme: dark) { .provider-state.on { color: #4ac26b; } }
 .provider-signin { display: grid; gap: 8px; max-width: 520px; }
 .provider-signin ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
@@ -1052,6 +1054,14 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 /* #229 [automapal-orcie-fe]: the sign-in links (Google page, auth.openai.com) kept the browser's default link colour instead of the app accent. */
 .provider-signin a { color: var(--accent); }
 .provider-row > :last-child { margin-bottom: 0; }
+/* #1440 step 3 [automapal-orcie-fe-3]: Settings → Plugins, installed plugins. Long ids and versions wrap instead of widening the row. */
+.plugins-installed { margin-top: 24px; }
+.plugins-name, .plugins-state-line { margin: 0 0 6px; overflow-wrap: anywhere; }
+.plugins-name code { overflow-wrap: anywhere; }
+.plugins-badge { display: inline-block; padding: 0 6px; border: 1px solid var(--border, #d0d7de); border-radius: 999px; font-size: 12px; }
+.plugins-badge.verified { color: #1a7f37; border-color: currentColor; }
+.plugins-badge.unsigned { color: var(--warn-text); border-color: currentColor; }
+@media (prefers-color-scheme: dark) { .plugins-badge.verified { color: #4ac26b; } }
 /* Settings → Agents (D71): one card per agent, like AI providers, with a switch on the right (PM, 0.0.86). */
 .sudo-label { display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .sudo-token { margin: 4px 0 0; overflow-wrap: anywhere; }
@@ -1699,6 +1709,20 @@ select:disabled { opacity: .55; cursor: default; }
 .mcp-endpoint-form .field-error { color: var(--bad); font-size: 12px; font-weight: 400; margin: 0; }
 .mcp-endpoint-form .error { margin: 0; }
 .mcp-endpoint-form .row { display: flex; flex-wrap: wrap; gap: 8px; }
+/* #1440 slice 2 [automapal-orcie-fe-4]: install a plugin and its approval form. */
+.plugins-install { margin-top: 20px; display: grid; gap: 8px; justify-items: start; }
+.plugins-install > * { max-width: 100%; }
+.plugins-install-card { width: 100%; max-width: 560px; }
+.plugins-approve code, .plugins-install code { overflow-wrap: anywhere; }
+.plugins-approve h3 { overflow-wrap: anywhere; }
+.plugins-grants { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 6px; }
+.plugins-grants legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
+.plugins-grants ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.plugins-grants li { display: grid; gap: 4px; min-width: 0; }
+.plugins-grants .admin-sub, .plugins-grants .vault-field { margin: 0 0 0 24px; }
+.plugins-approve .plugins-badge { margin-left: 6px; vertical-align: middle; }
+.plugins-approve label.check { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
+.plugins-approve label.check input { margin-top: 3px; flex: none; }
 /* #1364 slice 6 [automapal-orcie-frontend]: the OpenAPI picker. Long paths and server URLs wrap at 390px. */
 .mcp-openapi-form fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0; display: grid; gap: 6px; min-width: 0; }
 .mcp-openapi-form h4 { margin: 0; font-size: 14px; }
@@ -2417,3 +2441,13 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .managed-done:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .managed-controls .error { flex-basis: 100%; margin: 0; }
 @media (max-width: 640px) { .managed-btn { min-height: 44px; } }
+/* #1440 slice 4 [automapal-orcie-frontend]: a plugin's Activity. Lines wrap anywhere (a long URL in a detail never widens the
+   page at 390 px); the detail is monospace plain text. */
+.plugin-activity-panel { margin: 6px 0 0; overflow-wrap: anywhere; min-width: 0; }
+.plugin-activity-panel > p { margin: 4px 0; }
+.plugin-activity-list { margin: 6px 0 0; padding-left: 0; list-style: none; display: grid; gap: 4px; }
+.plugin-activity-list li { overflow-wrap: anywhere; }
+.plugin-activity-list time { color: var(--muted); font-size: 13px; }
+.plugin-activity-kind { font-weight: 600; }
+.plugin-activity-detail { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+@media (max-width: 640px) { .plugin-activity button { min-height: 44px; } }

@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { launcherFrom } from "../../src/cli/autostart.js";
-import { entryName, runningAsBinary, selfArgs } from "../../src/cli/self-spawn.js";
+import { binaryIsTestBuild, entryName, runningAsBinary, selfArgs } from "../../src/cli/self-spawn.js";
 import { imageContextOf, obtainImage, type Deps } from "../../src/cli/ops.js";
 
 const root = join(__dirname, "../../../..");
@@ -33,6 +33,21 @@ const sea = createRequire(__filename)(join(root, "tools/sea-launcher.cjs")) as {
 
 describe("self-spawn: how Orcie starts its own scripts", () => {
   it("is not the binary under vitest", () => expect(runningAsBinary()).toBe(false));
+  // #643 step 5 [automapal-orcie-be-4]: a binary is a test build only if it carries the test-build asset; nothing else says so.
+  it("a binary is a test build only when it carries the test-build asset, and never outside one", () => {
+    expect(binaryIsTestBuild()).toBe(false);
+    process.env["ORCIE_TEST_BUILD"] = "1"; process.env["ORCIE_SEA_TEST_BUILD"] = "1";
+    try { expect(binaryIsTestBuild()).toBe(false); } finally { delete process.env["ORCIE_TEST_BUILD"]; delete process.env["ORCIE_SEA_TEST_BUILD"]; }
+    expect(binaryIsTestBuild((n) => { if (n === "test-build") return new ArrayBuffer(10); throw new Error("no asset"); })).toBe(true);
+    expect(binaryIsTestBuild(() => { throw new Error("no asset"); })).toBe(false);
+  });
+  it("orcie.ts takes a test build from a TEST-BUILD file or the binary's asset, for fake mode and the image registry", () => {
+    const src = readFileSync(join(root, "packages/server/src/cli/orcie.ts"), "utf8");
+    expect(src).toContain('const testBuild = existsSync(join(root, "TEST-BUILD")) || binaryIsTestBuild();');
+    expect(src).toContain('imageRegistryOf(process.env, existsSync(join(root, "RELEASE")), testBuild)');
+    expect(src).toMatch(/prebuilt: existsSync\(join\(root, "RELEASE"\)\), testBuild,/);
+    expect(src).not.toMatch(/ORCIE_(SEA_)?TEST_BUILD/);
+  });
   it("names a dist script by its path under dist, without .js", () => {
     expect(entryName("/r/packages/server/dist/main.js")).toBe("main");
     expect(entryName("/r/packages/server/dist/cli/orcie.js")).toBe("cli/orcie");

@@ -6,7 +6,9 @@ import { connectorsLoadFor } from "./ConnectorsSection";
 import { useFocusAfter } from "./focusAfter";
 import { McpEndpointForm, type PendingOAuth } from "./McpEndpointForm";
 import { McpOpenApiForm } from "./McpOpenApiForm";
+import { PluginsInstalledSection } from "./PluginsInstalledSection";
 import type { PluginFormat } from "./PluginFormatChoice";
+import { PluginInstall } from "./PluginInstall";
 import { useT } from "./i18n";
 import { ago } from "./relativeTime";
 
@@ -20,8 +22,10 @@ export type OAuthReturn = { how: "back" | "error"; pending?: PendingOAuth };
  * "Forget connector" (after a confirm step) asks the server to drop it and every agent's ticks (DELETE /api/local/mcp/:server),
  * then reloads the page. A 404 means it was already gone (the list was stale): the page reloads and says so.
  */
-export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, oauthReturn, onOAuthTaken }: {
+export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, twoFactor, oauthReturn, onOAuthTaken }: {
   api: Api; onSignedOut: () => void; onSetUpTwoFactor?: (() => void) | undefined;
+  /** #1440 step 3: the session's two-step state when known, for the installed plugins block below. */
+  twoFactor?: boolean | undefined;
   /** Back from an MCP server's sign-in: finish it here, once; `onOAuthTaken` says it was taken. */
   oauthReturn?: OAuthReturn | undefined; onOAuthTaken?: (() => void) | undefined;
 }) {
@@ -215,11 +219,18 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, 
   const endpointProps = { api, onSignedOut, onDone: (row: McpConnectorRow) => void endpointDone(row), onCancel: closeEndpoint };
 
   const heading = <><h2>{tr("connectors.settings.heading")}</h2><p className="admin-sub">{tr("connectors.settings.lead")}</p></>;
-  if (state === "unserved") return <>{heading}<p className="admin-sub" data-testid="connectors-settings-unserved">{tr("connectors.settings.unserved")}</p></>;
+  // #1440 step 3 [automapal-orcie-fe-3]: the installed plugins block sits below the list in every state, with its own load and errors.
+  // #1440 slice 2 [automapal-orcie-fe-4]: Install a plugin sits under the installed list.
+  const plugins = (setUp: boolean) => <>
+    <PluginsInstalledSection api={api} onSignedOut={onSignedOut} twoFactor={twoFactor} onSetUpTwoFactor={setUp ? onSetUpTwoFactor : undefined} />
+    <PluginInstall api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={setUp ? onSetUpTwoFactor : undefined} />
+  </>;
+  if (state === "unserved") return <>{heading}<p className="admin-sub" data-testid="connectors-settings-unserved">{tr("connectors.settings.unserved")}</p>{plugins(true)}</>;
   if (state === "needs2fa") {
     return <>{heading}
       <p className="admin-sub" role="note" data-testid="connectors-settings-needs2fa">{tr("connectors.needs2fa")}</p>
       {onSetUpTwoFactor ? <button type="button" data-testid="connectors-settings-setup-2fa" onClick={onSetUpTwoFactor}>{tr("settings.export.setUp2fa")}</button> : null}
+      {plugins(false)}
     </>;
   }
   return (
@@ -281,6 +292,7 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, 
           })}
         </ul>
       )}
+      {plugins(true)}
     </>
   );
 }
