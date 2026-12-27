@@ -139,9 +139,11 @@ describe.each(["en", "zh-CN"] as const)("#1440 manage an installed plugin (%s)",
   it("an update with the same grants asks once, sends the approved grants, and says done when the new version runs", async () => {
     act(() => setLocale(locale));
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The server moves to 1.3.0 as it approves, as the real one does: a poll that lands while the test runs (shouldAdvanceTime on a
+    // slow runner) then sees 1.3.0 starting, never 1.2.0 running, which would read as rolled back.
     const { calls, server } = await setup([ntfy()], (c) => {
       if (c.method === "POST" && c.url === "/api/plugins/packages") return json(pkg({ update: { from: "1.2.0", moreGrants: false, newGrants: noGrants() } }));
-      if (c.method === "POST" && c.url === "/api/plugins/ntfy/approve") return json(ntfy({ version: "1.3.0", state: "starting" }));
+      if (c.method === "POST" && c.url === "/api/plugins/ntfy/approve") { server.plugins = [ntfy({ version: "1.3.0", state: "starting" })]; return json(server.plugins[0]); }
       return undefined;
     });
     fireEvent.click(inRow("ntfy", "plugins-update"));
@@ -162,6 +164,33 @@ describe.each(["en", "zh-CN"] as const)("#1440 manage an installed plugin (%s)",
     server.plugins = [ntfy({ version: "1.3.0", state: "running" })];
     act(() => { vi.advanceTimersByTime(PLUGINS_POLL_MS); });
     await waitFor(() => expect(screen.getByTestId("plugins-live").textContent).toContain(t("plugins.update.done", { name: "ntfy", version: "1.3.0" })));
+  });
+
+  it("an unsigned update needs the unsigned tick: Confirm waits and focuses it, then sends acceptUnsigned; a signed one never sends it", async () => {
+    act(() => setLocale(locale));
+    const { calls } = await setup([ntfy({ badge: "unsigned" })], (c) => {
+      if (c.method === "POST" && c.url === "/api/plugins/packages") return json(pkg({ badge: "unsigned", update: { from: "1.2.0", moreGrants: false, newGrants: noGrants() } }));
+      if (c.method === "POST" && c.url === "/api/plugins/ntfy/approve") return json(ntfy({ version: "1.3.0", state: "starting", badge: "unsigned" }));
+      return undefined;
+    });
+    fireEvent.click(inRow("ntfy", "plugins-update"));
+    pickFile("ntfy");
+    const tick = await within(rowOf("ntfy")).findByTestId("plugins-approve-unsigned") as HTMLInputElement;
+    expect(tick.checked).toBe(false);
+    expect(tick.required).toBe(true);
+    expect(within(rowOf("ntfy")).getByLabelText(t("plugins.approve.unsigned"))).toBe(tick);
+    const confirm = inRow("ntfy", "plugins-update-confirm");
+    expect(confirm.getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(confirm.getAttribute("aria-describedby")!)?.textContent).toBe(t("plugins.approve.unsigned"));
+    fireEvent.click(confirm);
+    expect(said(calls, "POST", "/api/plugins/ntfy/approve")).toHaveLength(0);
+    expect(document.activeElement).toBe(tick);
+    fireEvent.click(tick);
+    expect(confirm.getAttribute("aria-disabled")).toBeNull();
+    expect(confirm.getAttribute("aria-describedby")).toBeNull();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(within(rowOf("ntfy")).queryByTestId("plugins-install-card")).toBeNull());
+    expect(said(calls, "POST", "/api/plugins/ntfy/approve").map((c) => c.body)).toEqual([{ pendingId: "pend_1", grants: ntfy().grants, secrets: {}, acceptUnsigned: true }]);
   });
 
   it("more grants: the new ones are ticked and marked New, unticking one leaves it out; Not now holds it and Review update brings it back", async () => {
@@ -223,13 +252,15 @@ describe.each(["en", "zh-CN"] as const)("#1440 manage an installed plugin (%s)",
     await waitFor(() => expect(document.activeElement).toBe(inRow("ntfy", "plugins-update")));
   });
 
-  it("an older version says so; a file for another plugin is refused and dropped; a refusal names the field or range", async () => {
+  it("an older version says so; a file for another plugin is refused and dropped; a refusal names the field or range, in either shape", async () => {
     act(() => setLocale(locale));
     const answers = [
       json(pkg({ update: { from: "1.2.0", moreGrants: false, newGrants: noGrants() } }, { version: "1.0.0" })),
       json(pkg({ pendingId: "pend_2" }, { id: "okta", name: "Okta sign-in" })),
       json({ code: "api_mismatch", range: "^3.0" }, 400),
       json({ code: "brand_new_code" }, 400),
+      // The server's other refusal shape, `{error}`, as slice 2's install reads it (pluginRefusalOf).
+      json({ error: "bad_tar" }, 400),
     ];
     const { calls } = await setup([ntfy()], (c) => (c.method === "POST" && c.url === "/api/plugins/packages" ? answers.shift() : undefined));
     fireEvent.click(inRow("ntfy", "plugins-update"));
@@ -247,6 +278,8 @@ describe.each(["en", "zh-CN"] as const)("#1440 manage an installed plugin (%s)",
     await waitFor(() => expect(inRow("ntfy", "plugins-install-error").textContent).toBe(t("plugins.install.err.api_mismatch", { range: "^3.0" })));
     pickFile("ntfy");
     await waitFor(() => expect(inRow("ntfy", "plugins-install-error").textContent).toBe(t("plugins.install.err.other")));
+    pickFile("ntfy");
+    await waitFor(() => expect(inRow("ntfy", "plugins-install-error").textContent).toBe(t("plugins.install.err.bad_tar")));
   });
 
   it("says rolled back, as an alert, when the old version is running again after an update", async () => {

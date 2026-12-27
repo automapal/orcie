@@ -96,6 +96,9 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   const [removing, setRemoving] = useState(false);
   const [card, setCard] = useState<{ from: "plugins-update" | "plugins-update-review"; stage: "file" | "loading" | "confirm"; pkg?: PluginPackage; error?: ReactNode } | undefined>(undefined);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  /** An unsigned upload's "I understand" tick (§5): the same as an unsigned install's, and Confirm waits for it. */
+  const [accepted, setAccepted] = useState(false);
+  const unsignedRef = useRef<HTMLInputElement>(null);
   const blocked = needs2fa ? needs2faId : undefined;
   const fail2fa = (e: unknown) => { if (e instanceof ApiError && e.code !== undefined && NEEDS_2FA.has(e.code)) onNeeds2fa(); };
   /** The element to focus as a card or confirm mounts, once. */
@@ -141,6 +144,7 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   };
   const showPackage = (pkg: PluginPackage, from: "plugins-update" | "plugins-update-review") => {
     setTicked(new Set(grantLines(row.id, pkg.update?.newGrants ?? { ports: {}, net: [], secrets: [], people: [] }, pkg.secrets, tr, false).map((l) => l.key)));
+    setAccepted(false);
     wantFirst.current = true;
     setCard({ from, stage: "confirm", pkg });
   };
@@ -193,11 +197,14 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   };
   const confirmUpdate = async () => {
     const pkg = card?.pkg;
-    if (!pkg || !markBusy(updateKey, true)) return;
+    if (!pkg) return;
+    const unsigned = pkg.badge === "unsigned";
+    if (unsigned && !accepted) { if (!isBusy(updateKey)) unsignedRef.current?.focus(); return; }
+    if (!markBusy(updateKey, true)) return;
     const extra = pkg.update?.newGrants;
     const grants = extra ? unionGrants(row.grants, extra, (k) => ticked.has(k)) : row.grants;
     try {
-      const next = await api.approvePluginUpdate(row.id, pkg.pendingId, grants);
+      const next = await api.approvePluginUpdate(row.id, pkg.pendingId, grants, unsigned);
       markBusy(updateKey, false);
       setCard(undefined); toRow("plugins-update");
       onUpdating({ id: row.id, name: row.name, from: row.version, to: pkg.version }, next);
@@ -227,6 +234,7 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   const more = pkg?.update?.moreGrants === true;
   const down = pkg ? compareVersions(pkg.version, row.version) < 0 : false;
   const updating = isBusy(updateKey);
+  const unsignedPkg = pkg?.badge === "unsigned", unsignedId = `${rowId}-update-unsigned`;
 
   return (
     <>
@@ -296,6 +304,13 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
             </> : (
               <p tabIndex={-1} ref={first}>{rich(tr("plugins.update.confirm"), { name: row.name, from: <code>{row.version}</code>, to: <code>{pkg.version}</code> })}</p>
             )}
+            {unsignedPkg ? (
+              <label className="check plugins-unsigned">
+                <input type="checkbox" data-testid="plugins-approve-unsigned" required aria-required="true" ref={unsignedRef}
+                  checked={accepted} onChange={(e) => setAccepted(e.currentTarget.checked)} />
+                <span id={unsignedId}>{tr("plugins.approve.unsigned")}</span>
+              </label>
+            ) : null}
           </> : null}
           {card.error ? <p className="error" role="alert" id={cardError} data-testid="plugins-install-error">{card.error}</p> : null}
           {card.stage !== "loading" ? (
@@ -303,8 +318,8 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
               {card.stage === "file" ? (
                 <button type="button" data-testid="plugins-install-check" aria-disabled={updating || undefined} onClick={() => void check()}>{tr("plugins.install.check")}</button>
               ) : <>
-                <button type="button" data-testid="plugins-update-confirm" aria-disabled={updating || undefined}
-                  aria-describedby={card.error ? cardError : undefined} onClick={() => void confirmUpdate()}>{tr("plugins.update")}</button>
+                <button type="button" data-testid="plugins-update-confirm" aria-disabled={updating || (unsignedPkg && !accepted) || undefined}
+                  aria-describedby={[unsignedPkg && !accepted ? unsignedId : undefined, card.error ? cardError : undefined].filter(Boolean).join(" ") || undefined} onClick={() => void confirmUpdate()}>{tr("plugins.update")}</button>
                 {more ? <button type="button" data-testid="plugins-update-notnow" onClick={notNow}>{tr("plugins.update.notNow")}</button> : null}
               </>}
               <button type="button" data-testid="plugins-update-cancel" onClick={() => closeCard(true)}>{tr("common.cancel")}</button>

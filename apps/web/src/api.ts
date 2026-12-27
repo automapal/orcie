@@ -1684,24 +1684,11 @@ export class Api {
   async removePlugin(id: string): Promise<void> {
     await this.call<unknown>("DELETE", Api.pluginPath(id));
   }
-  /** Upload a package to update an installed plugin (POST /api/plugins/packages, multipart `file` and `sig?`, §8). */
+  /** Upload a package to update an installed plugin (POST /api/plugins/packages, multipart `file` and `sig?`, §8). The same post
+   *  as slice 2's `uploadPlugin`; a refusal throws `PluginUpdateRefusedError` with the same `{code, field?, range?}`. */
   async uploadPluginUpdate(file: Blob, sig?: Blob): Promise<PluginPackage> {
     if (file.size > PLUGIN_LIMITS.packageBytes) throw new ApiError(413, "too_big");
-    if (this.csrf === undefined) throw new Error("session not loaded");
-    const form = new FormData();
-    form.append("file", file);
-    if (sig) form.append("sig", sig);
-    const res = await this.doFetch("/api/plugins/packages", {
-      method: "POST", credentials: "same-origin", body: form, headers: { Accept: "application/json", "X-CSRF-Token": this.csrf },
-    });
-    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
-    if (!res.ok) {
-      const body = (await res.json().catch(() => undefined)) as Record<string, unknown> | undefined;
-      const word = (v: unknown, re: RegExp) => (typeof v === "string" && re.test(v) ? v : undefined);
-      throw new PluginUpdateRefusedError(res.status, word(body?.code, /^[a-z0-9_]{1,40}$/),
-        word(body?.field, /^[A-Za-z0-9_.[\]-]{1,64}$/), word(body?.range, /^[0-9A-Za-z.^~<>=| *-]{1,40}$/));
-    }
-    const p = pluginPackageOf(await res.json());
+    const p = pluginPackageOf(await this.postPluginPackage(file, sig, PluginUpdateRefusedError));
     if (!p) throw new ApiError(500, "bad_answer");
     return p;
   }
@@ -1711,9 +1698,11 @@ export class Api {
     if (!p) throw new ApiError(500, "bad_answer");
     return p;
   }
-  /** Approve an update (POST /api/plugins/:id/approve): the current grants, plus any new ones the owner kept ticked. */
-  async approvePluginUpdate(id: string, pendingId: string, grants: PluginGrants): Promise<PluginRow | undefined> {
-    return pluginRowOf(await this.call<unknown>("POST", `${Api.pluginPath(id)}/approve`, { pendingId, grants, secrets: {} }));
+  /** Approve an update (POST /api/plugins/:id/approve): the current grants, plus any new ones the owner kept ticked. An unsigned
+   *  upload needs `acceptUnsigned`, the same tick as an unsigned install, or the server refuses it (unsigned_not_accepted). */
+  async approvePluginUpdate(id: string, pendingId: string, grants: PluginGrants, acceptUnsigned = false): Promise<PluginRow | undefined> {
+    return pluginRowOf(await this.call<unknown>("POST", `${Api.pluginPath(id)}/approve`,
+      { pendingId, grants, secrets: {}, ...(acceptUnsigned ? { acceptUnsigned: true } : {}) }));
   }
   /** Drop an upload (DELETE /api/plugins/packages/:pendingId). */
   async cancelPluginPackage(pendingId: string): Promise<void> {
@@ -1738,6 +1727,13 @@ export class Api {
    */
   async uploadPlugin(file: Blob, sig?: Blob): Promise<PluginPending> {
     if (file.size > PLUGIN_LIMITS.packageBytes) throw new PluginRefusedError(413, "too_big_file");
+    const p = pluginPendingOf(await this.postPluginPackage(file, sig, PluginRefusedError));
+    if (!p) throw new Error("bad upload answer");
+    return p;
+  }
+  /** POST /api/plugins/packages (multipart `file` and `sig?`) for an install or an update: the answer's JSON, or a refusal of
+   *  the given kind with `pluginRefusalOf`'s parsing. */
+  private async postPluginPackage(file: Blob, sig: Blob | undefined, Refused: typeof PluginRefusedError): Promise<unknown> {
     if (this.csrf === undefined) throw new Error("session not loaded");
     const body = new FormData();
     body.append("file", file);
@@ -1745,10 +1741,8 @@ export class Api {
     // No Content-Type: the browser sets the multipart boundary itself.
     const res = await this.doFetch("/api/plugins/packages", { method: "POST", credentials: "same-origin", body, headers: { Accept: "application/json", "X-CSRF-Token": this.csrf } });
     if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
-    if (!res.ok) throw await pluginRefusalOf(res);
-    const p = pluginPendingOf(await res.json());
-    if (!p) throw new Error("bad upload answer");
-    return p;
+    if (!res.ok) throw await pluginRefusalOf(res, Refused);
+    return res.json();
   }
   /** Approve an upload with what stayed ticked (POST /api/plugins/:id/approve). 410 once the `pendingId` has expired (30 min). */
   async approvePlugin(id: string, approval: PluginApproval): Promise<PluginRow | undefined> {
@@ -3273,12 +3267,12 @@ export function pluginRowOf(v: unknown): PluginRow | undefined {
 /** #1440 step 3 slice 2 [automapal-orcie-fe-4]: a pending upload's id, as slice 1's `pluginRowOf` reads it. */
 const PENDING_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** A refused upload's `{code, field?, range?}`; `field` and `range` only when they are short, plain words. */
-async function pluginRefusalOf(res: Response): Promise<PluginRefusedError> {
+async function pluginRefusalOf(res: Response, Refused: typeof PluginRefusedError = PluginRefusedError): Promise<PluginRefusedError> {
   let body: Record<string, unknown> = {};
   try { const b: unknown = await res.json(); if (typeof b === "object" && b !== null) body = b as Record<string, unknown>; } catch { /* no body */ }
   const word = (v: unknown, re: RegExp) => (typeof v === "string" && re.test(v) ? v : undefined);
   const code = word(body.code, /^[a-z0-9_]{1,40}$/) ?? word(body.error, /^[a-z0-9_]{1,40}$/);
-  return new PluginRefusedError(res.status, code, word(body.field, /^[A-Za-z0-9_.[\]-]{1,64}$/), word(body.range, /^[0-9A-Za-z.^~<>=| *-]{1,40}$/));
+  return new Refused(res.status, code, word(body.field, /^[A-Za-z0-9_.[\]-]{1,64}$/), word(body.range, /^[0-9A-Za-z.^~<>=| *-]{1,40}$/));
 }
 /** The upload answer, or undefined when it isn't one. Malformed ports, hosts and slots are left out, so the form can't offer them. */
 export function pluginPendingOf(v: unknown): PluginPending | undefined {

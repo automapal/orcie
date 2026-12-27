@@ -131,6 +131,7 @@ A row's **Settings** (`plugins-settings`, a disclosure button with `aria-expande
 **Update** (`plugins-update`) opens the same file card as install, aimed at the row. The server compares the grants (§7), and one of three things happens:
 
 - **Same or fewer grants.** The card shows "Update *name* from *old* to *new*?" and **Update** (`plugins-update-confirm`). The server swaps the versions and rolls back by itself if `ready` doesn't arrive. The row then says `plugins.update.done` or `plugins.update.rolledBack` (`role="status"` or `role="alert"`).
+- **Unsigned upload.** An update whose upload is unsigned shows the same required tick as an unsigned install (`plugins-approve-unsigned`, `plugins.approve.unsigned`). **Update** stays `aria-disabled` and is described by the tick's text until it is ticked; pressing it before that sends nothing and moves focus to the tick. The approve then sends `acceptUnsigned: true`, which the server needs (`unsigned_not_accepted` otherwise). [automapal-orcie-fe-3]
 - **More grants.** The card shows the approval form from §3, with only the **new** grants ticked-by-default and marked "New". The grants already given are listed read-only above them.
   - Approving sends the same approve call.
   - **Not now** leaves the row in `held`, and the old version keeps running. A held row has **Review update** (`plugins-update-review`), which reopens this form.
