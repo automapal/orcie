@@ -8,6 +8,7 @@ import { McpEndpointForm, type PendingOAuth } from "./McpEndpointForm";
 import { McpOpenApiForm } from "./McpOpenApiForm";
 import { PluginsInstalledSection } from "./PluginsInstalledSection";
 import type { PluginFormat } from "./PluginFormatChoice";
+import { PluginInstall } from "./PluginInstall";
 import { useT } from "./i18n";
 import { ago } from "./relativeTime";
 
@@ -219,7 +220,11 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, 
 
   const heading = <><h2>{tr("connectors.settings.heading")}</h2><p className="admin-sub">{tr("connectors.settings.lead")}</p></>;
   // #1440 step 3 [automapal-orcie-fe-3]: the installed plugins block sits below the list in every state, with its own load and errors.
-  const plugins = (setUp: boolean) => <PluginsInstalledSection api={api} onSignedOut={onSignedOut} twoFactor={twoFactor} onSetUpTwoFactor={setUp ? onSetUpTwoFactor : undefined} />;
+  // #1440 slice 2 [automapal-orcie-fe-4]: Install a plugin sits under the installed list.
+  const plugins = (setUp: boolean) => <>
+    <PluginsInstalledSection api={api} onSignedOut={onSignedOut} twoFactor={twoFactor} onSetUpTwoFactor={setUp ? onSetUpTwoFactor : undefined} />
+    <PluginInstall api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={setUp ? onSetUpTwoFactor : undefined} />
+  </>;
   if (state === "unserved") return <>{heading}<p className="admin-sub" data-testid="connectors-settings-unserved">{tr("connectors.settings.unserved")}</p>{plugins(true)}</>;
   if (state === "needs2fa") {
     return <>{heading}

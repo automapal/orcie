@@ -10,7 +10,7 @@ import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract"
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
-import { PLUGIN_PEOPLE_GRANTS, type PluginBadge, type PluginGrants } from "./contract";
+import { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginGrants, type PluginManifest, type PluginPorts, type PluginSecretSlot } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
@@ -336,6 +336,11 @@ export interface PluginRow {
   pendingId?: string;
 }
 export interface PluginsView { docker: boolean; plugins: PluginRow[] }
+/** #1440 step 3 slice 2 [automapal-orcie-fe-4]: an uploaded package waiting for approval (§8 `POST /api/plugins/packages`).
+ * Nothing in it runs yet. `manifest` keeps only well-formed entries; every string in it is plugin-supplied and shown as text. */
+export interface PluginPending { pendingId: string; manifest: PluginManifest; badge: PluginBadge }
+/** The approve body (§8): only what stayed ticked, and secret values for ticked slots that were filled in. */
+export interface PluginApproval { pendingId: string; grants: PluginGrants; secrets: Record<string, string>; acceptUnsigned?: true }
 
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
@@ -358,6 +363,10 @@ export class ApiError extends Error {
       readonly specReason?: OpenApiSpecReason; readonly opsReason?: OpenApiOpsReason;
       /** #1017: with 400 `token_scope`, why the token can't go to an agent with sudo: the entry's GitLab check, or "not_allowed". */
       readonly tokenScope?: TokenScopeReason }) { super(`request failed (${status})`); }
+}
+/** A refused upload (§3 step 2). `manifestField` and `range` are the server's short words, shown inside the sentence, never its free text. */
+export class PluginRefusedError extends ApiError {
+  constructor(status: number, code: string | undefined, readonly manifestField?: string, readonly range?: string) { super(status, code); this.name = "PluginRefusedError"; }
 }
 
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
@@ -1648,6 +1657,35 @@ export class Api {
   /** Turn a plugin off (POST /api/plugins/:id/disable): the kill switch, never behind two-step. */
   async disablePlugin(id: string): Promise<PluginRow | undefined> {
     return pluginRowOf(await this.call<unknown>("POST", `/api/plugins/${encodeURIComponent(id)}/disable`, {}));
+  }
+  /**
+   * #1440 step 3 slice 2 [automapal-orcie-fe-4]: upload a package and its optional `.sig` (POST /api/plugins/packages, multipart).
+   * Nothing runs yet; the answer is what the approval form is built from. A file over `PLUGIN_LIMITS.packageBytes` is refused
+   * here first with `too_big_file` (the server checks again). A refusal throws `PluginRefusedError`.
+   */
+  async uploadPlugin(file: Blob, sig?: Blob): Promise<PluginPending> {
+    if (file.size > PLUGIN_LIMITS.packageBytes) throw new PluginRefusedError(413, "too_big_file");
+    if (this.csrf === undefined) throw new Error("session not loaded");
+    const body = new FormData();
+    body.append("file", file);
+    if (sig) body.append("sig", sig);
+    // No Content-Type: the browser sets the multipart boundary itself.
+    const res = await this.doFetch("/api/plugins/packages", { method: "POST", credentials: "same-origin", body, headers: { Accept: "application/json", "X-CSRF-Token": this.csrf } });
+    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (!res.ok) throw await pluginRefusalOf(res);
+    const p = pluginPendingOf(await res.json());
+    if (!p) throw new Error("bad upload answer");
+    return p;
+  }
+  /** Approve an upload with what stayed ticked (POST /api/plugins/:id/approve). 410 once the `pendingId` has expired (30 min). */
+  async approvePlugin(id: string, approval: PluginApproval): Promise<PluginRow | undefined> {
+    if (!PLUGIN_ID.test(id)) throw new Error("invalid plugin id");
+    return pluginRowOf(await this.call<unknown>("POST", `/api/plugins/${id}/approve`, approval));
+  }
+  /** Drop an upload that wasn't approved (DELETE /api/plugins/packages/:pendingId). */
+  async cancelPluginUpload(pendingId: string): Promise<void> {
+    if (!PENDING_ID.test(pendingId)) throw new Error("invalid pending id");
+    await this.call("DELETE", `/api/plugins/packages/${pendingId}`);
   }
   async signInWithPassword(email: string, password: string): Promise<void> {
     await this.publicPost("/api/auth/password", { email, password });
@@ -3128,5 +3166,57 @@ export function pluginRowOf(v: unknown): PluginRow | undefined {
     id, name, version, author: str(o.author, 128) ?? "", badge, state, signInOnly: count(o.signInOnly) ?? 0, grants: grantsOf(o.grants), slots,
     ...(restartTry !== undefined ? { restartTry } : {}), ...(exitCode !== undefined ? { exitCode } : {}),
     ...(held ? { held } : {}), ...(pendingId ? { pendingId } : {}),
+  };
+}
+
+/** #1440 step 3 slice 2 [automapal-orcie-fe-4]: a pending upload's id, as slice 1's `pluginRowOf` reads it. */
+const PENDING_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** A refused upload's `{code, field?, range?}`; `field` and `range` only when they are short, plain words. */
+async function pluginRefusalOf(res: Response): Promise<PluginRefusedError> {
+  let body: Record<string, unknown> = {};
+  try { const b: unknown = await res.json(); if (typeof b === "object" && b !== null) body = b as Record<string, unknown>; } catch { /* no body */ }
+  const word = (v: unknown, re: RegExp) => (typeof v === "string" && re.test(v) ? v : undefined);
+  const code = word(body.code, /^[a-z0-9_]{1,40}$/) ?? word(body.error, /^[a-z0-9_]{1,40}$/);
+  return new PluginRefusedError(res.status, code, word(body.field, /^[A-Za-z0-9_.[\]-]{1,64}$/), word(body.range, /^[0-9A-Za-z.^~<>=| *-]{1,40}$/));
+}
+/** The upload answer, or undefined when it isn't one. Malformed ports, hosts and slots are left out, so the form can't offer them. */
+export function pluginPendingOf(v: unknown): PluginPending | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  const m = (typeof o.manifest === "object" && o.manifest !== null ? o.manifest : undefined) as Record<string, unknown> | undefined;
+  if (typeof o.pendingId !== "string" || !PENDING_ID.test(o.pendingId) || !m) return undefined;
+  const str = (x: unknown, max: number) => (typeof x === "string" && x.length > 0 ? x.slice(0, max) : undefined);
+  const id = typeof m.id === "string" && PLUGIN_ID.test(m.id) && m.id.length <= 32 ? m.id : undefined;
+  const name = str(m.name, PLUGIN_LIMITS.nameChars), version = str(m.version, 64);
+  if (!id || !name || !version) return undefined;
+  const list = (x: unknown) => (Array.isArray(x) ? (x as unknown[]).filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null) : []);
+  const host = (x: unknown) => (typeof x === "string" && x.length <= 253 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(x) ? x : undefined);
+  const uniq = <T,>(xs: T[], key: (x: T) => string) => xs.filter((x, i) => xs.findIndex((y) => key(y) === key(x)) === i);
+  const entries = (x: unknown) => uniq(list(x).flatMap((e) => {
+    const label = str(e.label, PLUGIN_LIMITS.labelChars);
+    return typeof e.id === "string" && PLUGIN_PORT_ID.test(e.id) && e.id.length <= 32 && label ? [{ id: e.id, label, ...(e.link === true ? { link: true } : {}) }] : [];
+  }).slice(0, PLUGIN_LIMITS.portsPerKind), (e) => e.id);
+  const p = (typeof m.ports === "object" && m.ports !== null ? m.ports : {}) as Record<string, unknown>;
+  const signin = entries(p.signin).map(({ id: i, label }) => ({ id: i, label }));
+  const notify = entries(p.notify);
+  const hooks = uniq(list(p.hooks).flatMap((h) => (typeof h.path === "string" && PLUGIN_HOOK_PATH.test(h.path) ? [{ path: h.path }] : [])).slice(0, PLUGIN_LIMITS.portsPerKind), (h) => h.path);
+  const ports: PluginPorts = { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}) };
+  const net = uniq((Array.isArray(m.net) ? (m.net as unknown[]) : []).flatMap((h) => { const x = host(h); return x ? [x] : []; }), (h) => h).slice(0, PLUGIN_LIMITS.netHosts);
+  // A slot whose hosts aren't all in `net` is malformed (§2), so it isn't offered.
+  const secrets = uniq(list(m.secrets).flatMap((x): PluginSecretSlot[] => {
+    const label = str(x.label, PLUGIN_LIMITS.labelChars);
+    const hosts = Array.isArray(x.hosts) ? (x.hosts as unknown[]).filter((h): h is string => typeof h === "string") : [];
+    return typeof x.name === "string" && PLUGIN_SECRET_NAME.test(x.name) && label && hosts.length > 0 && hosts.every((h) => net.includes(h)) ? [{ name: x.name, label, hosts: uniq(hosts, (h) => h) }] : [];
+  }), (x) => x.name).slice(0, PLUGIN_LIMITS.secrets);
+  const people = (Array.isArray(m.people) ? (m.people as unknown[]) : []).flatMap((x) => PLUGIN_PEOPLE_GRANTS.filter((k) => k === x));
+  const runtime = m.runtime === "node20" ? m.runtime : "node20";
+  return {
+    pendingId: o.pendingId,
+    // An unknown badge is shown as the least trusted one, never as Verified.
+    badge: PLUGIN_BADGES.find((b) => b === o.badge) ?? "unsigned",
+    manifest: {
+      id, name, version, author: str(m.author, PLUGIN_LIMITS.authorChars) ?? "", orcieApi: str(m.orcieApi, 40) ?? "", entry: str(m.entry, 255) ?? "", runtime,
+      ports, net, ...(secrets.length ? { secrets } : {}), ...(people.length ? { people: [...new Set(people)] } : {}),
+    },
   };
 }
