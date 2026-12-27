@@ -91,7 +91,7 @@ describe("#1538 createStoreFetch (§3.1)", () => {
 });
 
 /** A real plugin host and the store over it. `starts` records each version started; a version in `failStart` throws on start. */
-function world(k: Keys, o: { failStart?: string[]; key?: boolean; at?: () => Date } = {}) {
+function world(k: Keys, o: { failStart?: string[]; key?: boolean; at?: () => Date; auto?: boolean } = {}) {
   dir ??= mkdtempSync(join(tmpdir(), "orcie-1538-"));
   const audit: AuditEvent[] = [], starts: string[] = [];
   const now = o.at ?? (() => T0);
@@ -112,6 +112,7 @@ function world(k: Keys, o: { failStart?: string[]; key?: boolean; at?: () => Dat
     const ix = createPluginStoreIndex({
       dataDir: dir!, url: INDEX_URL, ...(o.key === false ? {} : { key: k.indexPub }), hosts: [...STORE_HOSTS],
       fetch: mf.fetch, now, audit: (kind, detail) => { audit.push({ kind, detail } as AuditEvent); }, store, settings, orcieKeys: k.orcieKeys,
+      ...(o.auto ? { host } : {}),
     });
     const inst = createStoreInstaller({ host, index: ix.current, download: ix.download, now: () => now().getTime(), audit: { record: (e) => { audit.push(e as AuditEvent); } } });
     return Object.assign(ix, { install: inst.install });
@@ -207,5 +208,62 @@ describe("#1538 install through the index (§5)", () => {
     const ok = await w.host.approve("acme-chat", { pendingId: up.value.pendingId, secrets: { ACME_TOKEN: "x" } }, "owner");
     expect(ok.ok).toBe(true);
     expect(w.store.get("acme-chat")).toMatchObject({ source: "store", current: { version: "1.0.0" }, enabled: true });
+  });
+});
+
+describe("#1538 automatic updates after a refresh (§5.2) [automapal-orcie-be]", () => {
+  it("a newer seq with a newer verified same-major version updates the store plugin; the same seq again changes nothing", async () => {
+    const k = keys();
+    let t = T0.getTime();
+    const w = world(k, { at: () => new Date(t), auto: true });
+    publish(w, k, 1, [release(k, { version: "1.0.0" })]);
+    const s = w.mk();
+    const up = await s.install("acme-chat", undefined);
+    if (!up.ok) throw new Error("install");
+    expect((await w.host.approve("acme-chat", { pendingId: up.value.pendingId, secrets: { ACME_TOKEN: "x" } }, "owner")).ok).toBe(true);
+    expect(w.starts).toEqual(["1.0.0"]);
+
+    t += 61_000;
+    publish(w, k, 2, [release(k, { version: "1.1.0" }), release(k, { version: "1.0.0" })]);
+    expect((await s.view(true)).seq).toBe(2);
+    await s.settled();
+    expect(w.store.get("acme-chat")).toMatchObject({ source: "store", current: { version: "1.1.0" }, enabled: true });
+    expect(w.store.get("acme-chat")?.pending).toBeUndefined();
+    expect(w.starts).toEqual(["1.0.0", "1.1.0"]);
+    expect(w.lines("plugin.store.download")).toContain("acme-chat 1.1.0 github.com 200 5");
+
+    // The same index again: nothing newer, nothing downloaded or started.
+    const asked = w.asked.length;
+    t += 61_000;
+    expect((await s.view(true)).seq).toBe(2);
+    await s.settled();
+    expect(w.asked.slice(asked).every((u) => u.startsWith(INDEX_URL))).toBe(true);
+    expect(w.starts).toEqual(["1.0.0", "1.1.0"]);
+  });
+  it("with the switch off, or a bad download, the refresh still succeeds and the plugin stays", async () => {
+    const k = keys();
+    let t = T0.getTime();
+    const w = world(k, { at: () => new Date(t), auto: true });
+    publish(w, k, 1, [release(k, { version: "1.0.0" })]);
+    const s = w.mk();
+    const up = await s.install("acme-chat", undefined);
+    if (!up.ok) throw new Error("install");
+    await w.host.approve("acme-chat", { pendingId: up.value.pendingId, secrets: { ACME_TOKEN: "x" } }, "owner");
+
+    w.settings.setAutoUpdate(false);
+    t += 61_000;
+    const r2 = release(k, { version: "1.1.0" });
+    publish(w, k, 2, [r2, release(k, { version: "1.0.0" })]);
+    await s.view(true); await s.settled();
+    expect(w.store.get("acme-chat")?.current?.version).toBe("1.0.0");
+
+    w.settings.setAutoUpdate(true);
+    w.files.set(r2.url, new Uint8Array(r2.bytes.length)); // same size, wrong digest
+    t += 61_000;
+    expect(await s.view(true)).toMatchObject({ seq: 2 });
+    await s.settled();
+    expect((await s.view(false)).lastError).toBeUndefined();
+    expect(w.store.get("acme-chat")?.current?.version).toBe("1.0.0");
+    expect(w.store.get("acme-chat")?.pending).toBeUndefined();
   });
 });

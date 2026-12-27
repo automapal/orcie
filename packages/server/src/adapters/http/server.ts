@@ -1655,7 +1655,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     ...(storeConf.key ? { key: storeConf.key } : {}), ...(orcieKeys.length ? { orcieKeys } : {}),
     fetch: opts.pluginStoreIndex?.fetch ?? createStoreFetch({ hosts: storeConf.hosts, resolve: pluginResolve, ...(loopback ? { loopback } : {}) }),
     now: () => clock.now(), audit: (kind, detail) => audit.record({ kind, detail }, clock.now()),
-    store: pluginStore, settings: pluginStoreSettings, log: (line) => console.warn(line),
+    store: pluginStore, settings: pluginStoreSettings, log: (line) => console.warn(line), host: plugins,
   });
   const storeTimer = setInterval(() => { void storeIndex.tick().catch(() => undefined); }, STORE_TIMING.dueMs);
   storeTimer.unref();

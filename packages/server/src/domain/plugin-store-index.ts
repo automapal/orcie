@@ -10,14 +10,14 @@ import { join } from "node:path";
 import type { PluginBadge, PluginSignatureFile } from "@orcie/contract";
 import { PLUGIN_API_VERSION, PLUGIN_ID, PLUGIN_ID_MAX, PLUGIN_ID_MIN, PLUGIN_LIMITS, PLUGIN_UNSAFE_TEXT, pluginIndexMessage } from "@orcie/contract";
 import {
-  apiSatisfies, isSemver, parseApiRange, parseSignatureFile, sha256Hex, verifyPackageSignatures, type OrciePluginKey,
+  apiSatisfies, encodeSignatureFile, isSemver, parseApiRange, parseSignatureFile, sha256Hex, verifyPackageSignatures, type OrciePluginKey,
 } from "@orcie/plugin-sdk";
 import { writeAtomic, type PluginStore } from "../adapters/plugin-store.js";
 import type { StoreSettings } from "../adapters/plugin-store-settings.js";
 import { STORE_FETCH_LIMITS, StoreFetchError, storeUrlHost, type StoreFetch } from "../adapters/plugin-store-fetch.js";
-import { compareVersions } from "./plugins.js";
+import { compareVersions, type PluginHost } from "./plugins.js";
 import { StoreDownloadError, type StoreDownload } from "./plugin-store-install.js";
-import { storeRowUpdate } from "./plugin-store-update.js";
+import { runAutoUpdates, storeRowUpdate } from "./plugin-store-update.js";
 
 export const STORE_DEFAULT_URL = "https://github.com/automapal/orcie-plugins/releases/download/store/index.json";
 export const STORE_TIMING = { dueMs: 6 * 3600_000, throttleMs: 60_000, maxLifeMs: 14 * 86400_000 } as const;
@@ -177,6 +177,8 @@ export function createPluginStoreIndex(o: {
   orcieKeys?: readonly OrciePluginKey[]; log?: (line: string) => void;
   /** e2e only, with test login: package URLs may be https://localhost:<port> (adapters/test-plugin-store.ts). */
   loopback?: boolean;
+  /** #1538 [automapal-orcie-be]: with a host, every successful refresh runs the automatic updates (§5.2) on the new index. */
+  host?: PluginHost;
 }): PluginStoreIndex {
   const url = o.url ?? STORE_DEFAULT_URL;
   const root = join(o.dataDir, "plugin-store");
@@ -215,6 +217,34 @@ export function createPluginStoreIndex(o: {
     } catch (e) {
       lastError = e instanceof StoreFetchError ? e.code : e instanceof Error && /^[a-z_]+$/.test(e.message) ? e.message : "unreachable";
       o.audit("plugin.store.refreshed", `failed ${lastError}`);
+      return;
+    }
+    if (index) await autoUpdate(index);
+  }
+  /**
+   * #1538 [automapal-orcie-be]: §5.2 after a fetched index. The package is the index's bytes (size and sha256, as an install checks
+   * them) with the index's `.sig`; the host's upload and approve write the audit lines. A failure never fails the refresh.
+   */
+  async function autoUpdate(ix: StoreIndex): Promise<void> {
+    if (!o.host) return;
+    const fetchPackage = async (id: string, version: string) => {
+      const v = ix.plugins.find((p) => p.id === id)?.versions.find((x) => x.version === version);
+      if (!v || !Number.isSafeInteger(v.size) || v.size <= 0 || v.size > PLUGIN_LIMITS.packageBytes) return undefined;
+      const t0 = nowMs();
+      const got = await o.fetch(v.url, v.size).catch((e: unknown) => {
+        const f = e instanceof StoreFetchError ? e : undefined;
+        o.audit("plugin.store.download", `${id} ${version} ${f?.host ?? "-"} ${f?.code ?? "unreachable"} ${nowMs() - t0}`);
+        throw e;
+      });
+      o.audit("plugin.store.download", `${id} ${version} ${got.host} ${got.status} ${got.ms}`);
+      if (got.bytes.length !== v.size || sha256Hex(got.bytes) !== v.sha256.toLowerCase()) return undefined;
+      return { bytes: got.bytes, signature: encodeSignatureFile(v.sig) };
+    };
+    try {
+      const out = await runAutoUpdates({ host: o.host, store: o.store, settings: o.settings, index: { stale: stale(), plugins: ix.plugins }, fetchPackage });
+      for (const r of out) if (r.outcome !== "updated" && r.outcome !== "skipped") log(`plugin store: auto-update ${r.id} ${r.version} ${r.outcome}`);
+    } catch (e) {
+      log(`plugin store: auto-update stopped (${e instanceof Error ? e.message : "error"})`);
     }
   }
   /** One refresh at a time, and at most one attempt a minute. */
