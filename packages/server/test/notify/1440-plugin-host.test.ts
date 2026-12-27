@@ -11,6 +11,8 @@ import { createPluginRpc, PluginRpcError } from "../../src/domain/plugin-rpc.js"
 import { dockerPluginProcesses, pluginDockerArgs } from "../../src/adapters/plugin-docker.js";
 import { openSqlitePlugins } from "../../src/adapters/sqlite-plugins.js";
 import { openSqliteNotificationPrefs } from "../../src/adapters/sqlite-notification-prefs.js";
+import { startServer } from "../../src/adapters/http/server.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 import type { AuditEvent, PluginProcess, PluginProcessSpec } from "../../src/ports.js";
 
 type Handler = (params: Record<string, unknown>, fp: FakePlugin) => unknown;
@@ -385,6 +387,7 @@ describe("#1440 Link my account (§4)", () => {
     "link.begin": (p) => ({ url: typeof url === "function" ? (url as (p: unknown) => unknown)(p) : url }),
     "link.complete": () => ({ ok: true }),
     "link.forget": () => ({ ok: true }),
+    "person.forget": () => ({ ok: true }),
   });
   const stateOf = (procs: FakePlugin[]) => String(procs[0]!.calls.filter((c) => c.method === "link.begin").at(-1)!.params.state);
 
@@ -410,10 +413,10 @@ describe("#1440 Link my account (§4)", () => {
     expect(JSON.stringify(begin)).not.toMatch(/s1|p1/);
     const state = stateOf(procs);
     const q = `state=${state}&code=abc`;
-    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: q })).toEqual({ ok: true });
+    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: q })).toEqual({ channelId: "feishu--bot", ok: true });
     expect(procs[0]!.calls.find((c) => c.method === "link.complete")!.params).toEqual({ id: "bot", personRef: host.personRef("feishu", "p1"), query: q });
-    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: q })).toEqual({ ok: false, code: "bad_state" });
-    expect(lines("plugin.link")).toEqual(["feishu ok", "feishu refused bad_state"]);
+    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: q })).toEqual({ channelId: "feishu--bot", ok: false, code: "state_used" });
+    expect(lines("plugin.link")).toEqual(["feishu ok", "feishu refused state_used"]);
   });
 
   it("refuses another session, person or plugin, an expired or missing state, and the plugin never hears of it", async () => {
@@ -426,12 +429,18 @@ describe("#1440 Link my account (§4)", () => {
       if (o.later) clock = new Date(clock.getTime() + o.later);
       return host.linkComplete({ pluginId: o.pluginId ?? "feishu", sessionKey: o.sessionKey ?? "s1", personId: o.personId ?? "p1", query: `state=${state}` });
     };
-    expect(await tryWith({ sessionKey: "s2" })).toEqual({ ok: false, code: "wrong_session" });
-    expect(await tryWith({ personId: "p2" })).toEqual({ ok: false, code: "wrong_session" });
-    expect(await tryWith({ pluginId: "other" })).toEqual({ ok: false, code: "wrong_session" });
-    expect(await tryWith({ later: 10 * 60_000 })).toEqual({ ok: false, code: "expired" });
-    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: "code=1" })).toEqual({ ok: false, code: "missing_state" });
-    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: "state=forged" })).toEqual({ ok: false, code: "bad_state" });
+    const refused = (code: string, channelId = "feishu--bot") => ({ channelId, ok: false, code });
+    expect(await tryWith({ sessionKey: "s2" })).toEqual(refused("other_session"));
+    expect(await tryWith({ personId: "p2" })).toEqual(refused("other_session"));
+    expect(await tryWith({ pluginId: "other" })).toEqual(refused("other_session", "other"));
+    expect(await tryWith({ later: 10 * 60_000 })).toEqual(refused("state_expired"));
+    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: "code=1" })).toEqual(refused("state_expired"));
+    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: "state=forged" })).toEqual(refused("state_expired"));
+    // The callback with no signed-in session (the server passes neither) still spends the state.
+    await host.linkBegin({ channelId: "feishu--bot", sessionKey: "s1", personId: "p1" });
+    const q = `state=${stateOf(procs)}`;
+    expect(await host.linkComplete({ pluginId: "feishu", query: q })).toEqual(refused("other_session"));
+    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: q })).toEqual(refused("state_used"));
     expect(procs[0]!.calls.filter((c) => c.method === "link.complete")).toEqual([]);
   });
 
@@ -442,7 +451,7 @@ describe("#1440 Link my account (§4)", () => {
     await host.linkBegin({ channelId: "feishu--bot", sessionKey: "s1", personId: "p1" });
     const q = `state=${stateOf(procs)}`;
     await host.linkComplete({ pluginId: "feishu", sessionKey: "evil", personId: "p1", query: q });
-    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: q })).toEqual({ ok: false, code: "bad_state" });
+    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: q })).toEqual({ channelId: "feishu--bot", ok: false, code: "state_used" });
   });
 
   it.each([
@@ -454,7 +463,7 @@ describe("#1440 Link my account (§4)", () => {
     await settle();
     await expect(host.linkBegin({ channelId: "feishu--bot", sessionKey: "s1", personId: "p1" })).rejects.toMatchObject({ code: "bad_url" });
     expect(lines("plugin.link")).toEqual(["feishu refused bad_url"]);
-    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: `state=${stateOf(procs)}` })).toEqual({ ok: false, code: "bad_state" });
+    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: `state=${stateOf(procs)}` })).toEqual({ channelId: "feishu--bot", ok: false, code: "state_expired" });
   });
 
   it("remove drops the plugin's pending link states", async () => {
@@ -464,7 +473,101 @@ describe("#1440 Link my account (§4)", () => {
     await host.linkBegin({ channelId: "feishu--bot", sessionKey: "s1", personId: "p1" });
     const q = `state=${stateOf(procs)}`;
     host.remove("feishu");
-    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: q })).toEqual({ ok: false, code: "bad_state" });
+    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: q })).toEqual({ channelId: "feishu", ok: false, code: "state_expired" });
+  });
+
+  it("a plugin_unavailable refusal when the plugin stopped between begin and callback", async () => {
+    const { host, procs } = linker();
+    host.add(plugin());
+    await settle();
+    await host.linkBegin({ channelId: "feishu--bot", sessionKey: "s1", personId: "p1" });
+    const q = `state=${stateOf(procs)}`;
+    host.disable("feishu");
+    expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: q })).toEqual({ channelId: "feishu--bot", ok: false, code: "plugin_unavailable" });
+  });
+
+  it.each([
+    ["denied", "denied"], ["Bad-Code", "error"], // the RPC layer already makes that one "error"
+    ["x".repeat(33), "plugin_error"], ["state_used", "plugin_error"],
+  ])("passes the plugin's own code %s on as %s", async (code, want) => {
+    const { host, procs } = setup({
+      initialize: boot(),
+      "link.begin": () => ({ url: "https://open.example.com/oauth" }),
+      "link.complete": () => { throw new Error(code); },
+    });
+    host.add(plugin());
+    await settle();
+    await host.linkBegin({ channelId: "feishu--bot", sessionKey: "s1", personId: "p1" });
+    const r = await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: `state=${stateOf(procs)}` });
+    expect(r).toEqual({ channelId: "feishu--bot", ok: false, code: want });
+    expect(host.linkInfo("feishu--bot", "p1")).toEqual({ linked: false });
+  });
+
+  it("linkInfo: linked after complete, per person, off again after unlink, forget person and remove", async () => {
+    const { host, procs } = linker();
+    host.add(plugin());
+    expect(host.linkInfo("feishu--bot", "p1")).toEqual({ linked: false }); // a link channel before the plugin is up
+    expect(host.linkInfo("feishu--plain", "p1")).toBeUndefined();
+    expect(host.linkInfo("inbox", "p1")).toBeUndefined();
+    await settle();
+    const link = async (personId: string) => {
+      await host.linkBegin({ channelId: "feishu--bot", sessionKey: "s1", personId });
+      return host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId, query: `state=${stateOf(procs)}` });
+    };
+    await link("p1");
+    expect(host.linkInfo("feishu--bot", "p1")).toEqual({ linked: true });
+    expect(host.linkInfo("feishu--bot", "p2")).toEqual({ linked: false });
+    await host.linkForget({ channelId: "feishu--bot", personId: "p1" });
+    expect(host.linkInfo("feishu--bot", "p1")).toEqual({ linked: false });
+    await link("p1");
+    await host.forgetPerson("p1");
+    expect(host.linkInfo("feishu--bot", "p1")).toEqual({ linked: false });
+    await link("p2");
+    host.remove("feishu");
+    host.add(plugin());
+    expect(host.linkInfo("feishu--bot", "p2")).toEqual({ linked: false });
+  });
+});
+
+describe("#1440 Link my account over HTTP (plugins-settings-ui.md §6, #6455)", () => {
+  beforeEach(() => { vi.useRealTimers(); });
+  it("lists link:{linked}, begins, lands back on Notifications with core codes, and unlinks", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-1440s-"));
+    const procs: FakePlugin[] = [];
+    const handlers: Record<string, Handler> = {
+      initialize: boot(), "link.begin": () => ({ url: "https://open.example.com/oauth" }), "link.complete": () => ({}), "link.forget": () => ({}),
+    };
+    const srv = await startServer({ port: 0, dataDir: dir, testLogin: true,
+      plugins: { installed: [plugin()], processes: (spec) => { const p = new FakePlugin(spec, handlers); procs.push(p); return p; } } });
+    try {
+      const { cookie, csrf } = await ownerSession(srv.url, dir, false);
+      const call = (method: string, path: string, c = cookie) => fetch(`${srv.url}${path}`, { method, redirect: "manual", headers: { cookie: c, "x-csrf-token": csrf } });
+      const channels = async () => ((await (await call("GET", "/api/me/notifications")).json()) as { channels: Array<{ id: string; link?: unknown }> }).channels;
+      for (let i = 0; i < 100 && !(await channels()).some((c) => c.id === "feishu--bot"); i++) await new Promise((r) => setTimeout(r, 20));
+      const linkOf = async (id: string) => (await channels()).find((c) => c.id === id);
+      expect(await linkOf("feishu--bot")).toMatchObject({ link: { linked: false } });
+      expect(await linkOf("feishu--plain")).not.toHaveProperty("link");
+      expect(await linkOf("inbox")).not.toHaveProperty("link");
+      expect((await call("POST", "/api/me/notifications/feishu--plain/link")).status).toBe(404);
+      const begin = async () => {
+        expect(await (await call("POST", "/api/me/notifications/feishu--bot/link")).json()).toEqual({ url: "https://open.example.com/oauth" });
+        return String(procs[0]!.calls.filter((c) => c.method === "link.begin").at(-1)!.params.state);
+      };
+      const back = async (state: string, c = cookie) => {
+        const r = await call("GET", `/plugins/feishu/link/callback?state=${state}&code=1`, c);
+        expect(r.status).toBe(302);
+        return r.headers.get("location");
+      };
+      const state = await begin();
+      expect(await back(state)).toBe("/settings/notifications?link=feishu--bot&result=ok");
+      expect(await back(state)).toBe("/settings/notifications?link=feishu--bot&result=refused&code=state_used");
+      expect(await back("forged")).toBe("/settings/notifications?link=feishu--bot&result=refused&code=state_expired");
+      expect(await linkOf("feishu--bot")).toMatchObject({ link: { linked: true } });
+      expect(await back(await begin(), "")).toBe("/settings/notifications?link=feishu--bot&result=refused&code=other_session");
+      const del = await call("DELETE", "/api/me/notifications/feishu--bot/link");
+      expect(await del.json()).toEqual({ id: "feishu--bot", linked: false });
+      expect(await linkOf("feishu--bot")).toMatchObject({ link: { linked: false } });
+    } finally { await srv.stop(); }
   });
 });
 

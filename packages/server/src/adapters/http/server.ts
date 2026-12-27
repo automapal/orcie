@@ -3696,11 +3696,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         req.resume();
         if (req.method !== "GET") return notFound(res);
         const sess = sessionOf(req);
-        const land = (r: string) => { res.writeHead(302, { Location: `/?plugin_link=${r}`, "Cache-Control": "no-store", "Content-Length": 0 }); return res.end(); };
-        if (!sess || sess.person.state !== "approved") return land("signin");
         const q = target.indexOf("?");
-        const r = await pluginHost.linkComplete({ pluginId: linkBack[1]!, sessionKey: sess.key, personId: sess.person.id, query: q < 0 ? "" : target.slice(q + 1) });
-        return land(r.ok ? "ok" : r.code);
+        // No approved session spends the state too, and lands as other_session ("start again from this browser").
+        const who = sess && sess.person.state === "approved" ? { sessionKey: sess.key, personId: sess.person.id } : {};
+        const r = await pluginHost.linkComplete({ pluginId: linkBack[1]!, ...who, query: q < 0 ? "" : target.slice(q + 1) });
+        // plugins-settings-ui.md §6: always back to Notifications, with the code limited to [a-z0-9_]{1,32} by the host.
+        const back = `/settings/notifications?link=${encodeURIComponent(r.channelId)}&result=${r.ok ? "ok" : `refused&code=${r.code}`}`;
+        res.writeHead(302, { Location: back, "Cache-Control": "no-store", "Content-Length": 0 });
+        return res.end();
       }
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 
@@ -4346,12 +4349,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // #1444: the channels and this person's on/off for each. Ids and labels only, never a channel's address or secret.
           req.resume();
           if (session!.person.state !== "approved") return send(res, 404, { error: "not_found", code: "not_found" });
-          return send(res, 200, { channels: notifier.list(session!.person.id) });
+          // #1440 slice 2: a plugin channel with a link flow adds link:{linked} (plugins-settings-ui.md §6).
+          const pid = session!.person.id;
+          return send(res, 200, { channels: notifier.list(pid).map((c) => { const link = pluginHost.linkInfo(c.id, pid); return link ? { ...c, link } : c; }) });
         }
         case "POST /api/me/notifications/:id/link": {
           // #1440 slice 2 [automapal-orcie-be]: "Link my account" on a plugin channel. The URL is the plugin's, checked against its net grant.
           req.resume();
-          if (session!.person.state !== "approved" || !pluginHost.linkable(id!)) return send(res, 404, { error: "not_found", code: "not_found" });
+          if (session!.person.state !== "approved" || !pluginHost.linkInfo(id!, session!.person.id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          // A link channel whose plugin is not running right now: the page says so (§6 plugin_unavailable).
+          if (!pluginHost.linkable(id!)) return send(res, 409, { error: "plugin_unavailable", code: "plugin_unavailable" });
           try {
             return send(res, 200, await pluginHost.linkBegin({ channelId: id!, sessionKey: session!.key, personId: session!.person.id }));
           } catch (e) {

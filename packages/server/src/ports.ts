@@ -999,6 +999,15 @@ export interface PluginStore {
   queuedForgets(pluginId: string): string[];
   unqueueForget(pluginId: string, personRef: string): void;
   dropQueue(pluginId: string): void;
+  /** §4 "Link my account": the ref linked an account on this notify entry (set on `link.complete` ok). */
+  setLink(pluginId: string, entryId: string, personRef: string): void;
+  hasLink(pluginId: string, entryId: string, personRef: string): boolean;
+  /** Unlink (`link.forget`). */
+  dropLink(pluginId: string, entryId: string, personRef: string): void;
+  /** Forget person: every entry of this plugin. */
+  dropRefLinks(pluginId: string, personRef: string): void;
+  /** Remove: everyone's account links (§7). */
+  dropLinks(pluginId: string): void;
 }
 
 /** D91: what the clear rule reads from the messages table. "Local owner" is senderRole owner with no senderOrg. */

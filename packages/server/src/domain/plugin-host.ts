@@ -63,7 +63,14 @@ export interface PluginHost {
   /** Whether "Link my account" applies to this full channel id (a granted `link: true` notify entry of a running plugin). */
   linkable(channelId: string): boolean;
   linkBegin(o: { channelId: string; sessionKey: string; personId: string }): Promise<{ url: string }>;
-  linkComplete(o: { pluginId: string; sessionKey: string; personId: string; query: string }): Promise<{ ok: true } | { ok: false; code: string }>;
+  /**
+   * The callback. `channelId` is where the page lands (`?link=`): the state's channel, else the plugin's first `link: true` entry.
+   * Core's codes are `state_expired`, `state_used`, `other_session` (no session, or not the one that began) and `plugin_unavailable`.
+   * Any other code is the plugin's, and one outside `[a-z0-9_]{1,32}` becomes `plugin_error`.
+   */
+  linkComplete(o: { pluginId: string; sessionKey?: string; personId?: string; query: string }): Promise<{ channelId: string } & ({ ok: true } | { ok: false; code: string })>;
+  /** `{linked}` for a granted `link: true` notify entry (running or not), else undefined: GET /api/me/notifications' `link`. */
+  linkInfo(channelId: string, personId: string): { linked: boolean } | undefined;
   linkForget(o: { channelId: string; personId: string }): Promise<void>;
   /** The plugin's rolling stderr log (local only, never in the audit). */
   stderrLog(pluginId: string): string;
@@ -91,11 +98,15 @@ interface Slot {
 interface LinkState { readonly pluginId: string; readonly id: string; readonly sessionKey: string; readonly personId: string; readonly expires: number }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+/** plugins-settings-ui.md §6: the page gives these core codes their own text, so a plugin may not borrow them. */
+const CORE_LINK_CODES: ReadonlySet<string> = new Set(["state_expired", "state_used", "other_session", "plugin_unavailable"]);
 const errCode = (e: unknown) => (e instanceof PluginRpcError ? e.code : "error");
 
 export function createPluginHost(deps: PluginHostDeps): PluginHost {
   const slots = new Map<string, Slot>();
   const states = new Map<string, LinkState>();
+  /** Spent state hashes → when they would have expired, so a second use says `state_used` rather than `state_expired`. */
+  const spent = new Map<string, number>();
   const now = () => deps.now().getTime();
   const audit = (kind: string, detail: string) => { try { deps.audit.record({ kind, detail }, deps.now()); } catch { /* the audit never stops the host */ } };
 
@@ -277,6 +288,13 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     const t = now();
     for (const [k, v] of states) if (v.expires <= t) states.delete(k);
     while (states.size >= LINK_STATE.max) states.delete(states.keys().next().value as string);
+    for (const [k, v] of spent) if (v <= t) spent.delete(k);
+    while (spent.size >= LINK_STATE.max) spent.delete(spent.keys().next().value as string);
+  };
+  /** A plugin's first `link: true` notify entry, as a full channel id, for a callback whose state names none. */
+  const firstLinkChannel = (pluginId: string): string => {
+    const e = slots.get(pluginId)?.plugin.grants.ports.notify?.find((n) => n.link === true);
+    try { return e ? pluginChannelId(pluginId, e.id) : pluginId; } catch { return pluginId; }
   };
   /** §4: the plugin's link URL is `https`, port 443, no userinfo, and its host one of the granted `net` hosts. */
   const linkUrlOk = (url: unknown, grants: PluginGrants): url is string => {
@@ -301,6 +319,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         try { deps.prefs.forgetChannel(pluginChannelId(pluginId, e.id)); } catch { /* not a valid id, so never registered */ }
       }
       for (const [k, v] of states) if (v.pluginId === pluginId) states.delete(k);
+      deps.store.dropLinks(pluginId);
       deps.store.dropQueue(pluginId);
       deps.store.dropInstall(pluginId);
       slots.delete(pluginId);
@@ -310,7 +329,11 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     personRef,
     async forgetPerson(personId) {
       await Promise.all([...slots.values()].map(async (s) => {
-        try { await sendForget(s, personRef(s.plugin.pluginId, personId), false); } catch { audit("plugin.forget", `${s.plugin.pluginId} failed error`); }
+        try {
+          const ref = personRef(s.plugin.pluginId, personId);
+          deps.store.dropRefLinks(s.plugin.pluginId, ref);
+          await sendForget(s, ref, false);
+        } catch { audit("plugin.forget", `${s.plugin.pluginId} failed error`); }
       }));
     },
     linkable: (channelId) => linkTarget(channelId) !== undefined,
@@ -332,29 +355,48 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       }
     },
     async linkComplete({ pluginId, sessionKey, personId, query }) {
-      const refuse = (code: string) => { audit("plugin.link", `${slots.has(pluginId) ? pluginId : "unknown"} refused ${code}`); return { ok: false as const, code }; };
+      let channelId = firstLinkChannel(pluginId);
+      const refuse = (code: string) => {
+        audit("plugin.link", `${slots.has(pluginId) ? pluginId : "unknown"} refused ${code}`);
+        return { channelId, ok: false as const, code };
+      };
+      prune();
       const state = new URLSearchParams(query).get("state");
-      if (!state) return refuse("missing_state");
+      if (!state) return refuse("state_expired");
       const key = sha256(state);
       const st = states.get(key);
-      if (!st) return refuse("bad_state");
+      if (!st) return refuse(spent.has(key) ? "state_used" : "state_expired");
       // Any use spends it: a state seen by another session or plugin is never good again.
       states.delete(key);
-      if (st.expires <= now()) return refuse("expired");
-      if (st.pluginId !== pluginId || st.sessionKey !== sessionKey || st.personId !== personId) return refuse("wrong_session");
+      spent.set(key, st.expires);
+      if (st.pluginId === pluginId) channelId = pluginChannelId(pluginId, st.id);
+      if (st.expires <= now()) return refuse("state_expired");
+      if (st.pluginId !== pluginId || st.sessionKey !== sessionKey || st.personId !== personId) return refuse("other_session");
       const s = slots.get(pluginId);
       const rpc = s?.run?.ready ? s.run.rpc : undefined;
-      if (!s || !rpc) return refuse("not_running");
+      if (!s || !rpc) return refuse("plugin_unavailable");
+      const ref = personRef(pluginId, st.personId);
       try {
-        await rpc.call("link.complete", { id: st.id, personRef: personRef(pluginId, personId), query });
-      } catch (e) { return refuse(errCode(e)); }
+        await rpc.call("link.complete", { id: st.id, personRef: ref, query });
+      } catch (e) {
+        const code = errCode(e);
+        return refuse(/^[a-z0-9_]{1,32}$/.test(code) && !CORE_LINK_CODES.has(code) ? code : "plugin_error");
+      }
+      deps.store.setLink(pluginId, st.id, ref);
       audit("plugin.link", `${pluginId} ok`);
-      return { ok: true };
+      return { channelId, ok: true };
+    },
+    linkInfo(channelId, personId) {
+      const c = channelOf(channelId);
+      if (!c || c.entry.link !== true) return undefined;
+      try { return { linked: deps.store.hasLink(c.s.plugin.pluginId, c.entry.id, personRef(c.s.plugin.pluginId, personId)) }; } catch { return { linked: false }; }
     },
     async linkForget({ channelId, personId }) {
       const c = linkTarget(channelId);
       if (!c) throw new PluginRpcError("not_linkable");
-      await c.s.run!.rpc.call("link.forget", { id: c.entry.id, personRef: personRef(c.s.plugin.pluginId, personId) });
+      const ref = personRef(c.s.plugin.pluginId, personId);
+      await c.s.run!.rpc.call("link.forget", { id: c.entry.id, personRef: ref });
+      deps.store.dropLink(c.s.plugin.pluginId, c.entry.id, ref);
     },
     stderrLog: (pluginId) => slots.get(pluginId)?.log ?? "",
   };
