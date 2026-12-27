@@ -200,10 +200,10 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     const gh = rb.indexOf("gh release create");
     expect(call).toBeGreaterThan(rb.indexOf('scripts/package-release.sh "$ver" "$work/pkg"'));
     expect(call).toBeLessThan(gh);
-    // #643 step 5 [automapal-orcie-be-4]: the release's files are LATEST and the binaries; no tarball is made or attached.
-    expect(rb.slice(gh, rb.indexOf("\n", rb.indexOf("assets/LATEST", gh)))).toContain('assets/LATEST "${bin_files[@]}"');
-    expect(rb).not.toContain(".tar.gz\"");
-    expect(rb).not.toContain("git archive HEAD) | tar");
+    // #643 step 5 [automapal-orcie-be-4]: the release's files are LATEST and the binaries. #1207: and the package with its .sha256,
+    // which installers from 0.1.302 or older need to find the release (d139-install-mirror.test.ts runs that installer).
+    expect(rb.slice(gh, rb.indexOf("\n", rb.indexOf("assets/LATEST", gh)))).toContain('assets/LATEST "assets/orcie-$ver.tar.gz" "assets/orcie-$ver.tar.gz.sha256" "${bin_files[@]}"');
+    expect(rb.lastIndexOf("git archive HEAD) | tar", gh)).toBeGreaterThan(rb.lastIndexOf('if [ -n "$have_linux" ]; then', gh));
     expect(rb).toContain('bin_files+=("bin/orcie-$ver-$p" "bin/orcie-$ver-$p.sha256")');
     expect(rb).toContain("for p in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do"); // step 2: the Mac's darwin ones too
     // A failure is a note, never the end of the release run.
@@ -380,6 +380,28 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(r.stdout).not.toContain("The site step failed");
   });
 
+  // #1207 [automapal-orcie-be-4]: release-brew's own package lines, run in bash on a release checkout: orcie-<version>.tar.gz
+  // holds the checkout under orcie-<version>/ (what installers from 0.1.302 or older unpack with --strip-components=1), and its
+  // .sha256 is the one they check it against.
+  it("#1207: release-brew makes the package and its .sha256 from the release checkout", () => {
+    const rb = rbSrc(), gh = rb.indexOf("gh release create");
+    const from = rb.lastIndexOf('mkdir -p "assets/orcie-$ver"', gh), to = rb.indexOf(" \\\n    && echo \"$ver\" > assets/LATEST", from);
+    expect(from).toBeGreaterThan(0); expect(to).toBeGreaterThan(from);
+    const work = tmp("orcie-rb-"), rel = join(work, "rel");
+    mkdirSync(rel); writeFileSync(join(rel, "RELEASE"), "1.2.3\nabc\n"); writeFileSync(join(rel, "orcie"), "#!/bin/sh\n", { mode: 0o755 });
+    const g = (...a: string[]) => expect(run("git", ["-C", rel, "-c", "user.name=t", "-c", "user.email=t@t", ...a]).status).toBe(0);
+    g("init", "-q"); g("add", "."); g("commit", "-qm", "r");
+    const r = run("bash", ["-euc", `cd "${work}" && ver=1.2.3 && ${rb.slice(from, to)}`]);
+    expect(r.status, String(r.stderr)).toBe(0);
+    expect(readdirSync(join(work, "assets")).sort()).toEqual(["orcie-1.2.3.tar.gz", "orcie-1.2.3.tar.gz.sha256"]);
+    const pkg = join(work, "assets", "orcie-1.2.3.tar.gz");
+    expect(readFileSync(`${pkg}.sha256`, "utf8")).toBe(`${createHash("sha256").update(readFileSync(pkg)).digest("hex")}  orcie-1.2.3.tar.gz\n`);
+    const out = tmp("orcie-unpack-");
+    expect(run("tar", ["-xzf", pkg, "-C", out, "--strip-components=1"]).status).toBe(0);
+    expect(readFileSync(join(out, "RELEASE"), "utf8")).toBe("1.2.3\nabc\n");
+    expect(existsSync(join(out, "orcie"))).toBe(true);
+  });
+
   // #1107 follow-up [automapal-orcie-be-2]: the note names the binaries actually attached, so a release built on a Mac lists its
   // darwin ones, and one missing a binary doesn't name it. The old fixed note named the two Linux binaries whatever was attached.
   it("release notes name exactly the single binaries attached", () => {
@@ -395,17 +417,17 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(note(files(["linux-x64", "darwin-arm64"]))).toBe("orcie-1.2.3-linux-x64, orcie-1.2.3-darwin-arm64");
   });
 
-  // #643 step 5 [automapal-orcie-be-4]: the notes say the package is no longer made; a release without both Linux binaries
+  // #643 step 5 [automapal-orcie-be-4]: the notes say why the package is still attached (#1207); a release without both Linux binaries
   // isn't created at all (one note instead). Runs release-brew's own lines in bash.
-  it("release notes say the package is no longer made, and no release is created without both Linux binaries", () => {
+  it("release notes say why the package is attached, and no release is created without both Linux binaries", () => {
     const rb = rbSrc();
     const noteLine = noteBlock(rb);
-    expect(noteLine).toContain("the package (orcie-<version>.tar.gz) is no longer made; older releases keep theirs");
+    expect(noteLine).toContain("orcie-$ver.tar.gz is attached only so that installers from 0.1.302 or older can find this release");
     const notes = /--notes ("Built from \$SRC_REPO \$short\. \$bin_note")/.exec(rb)?.[1];
     expect(notes).toBeDefined();
     const say = run("bash", ["-uc", `ver=1.2.3; SRC_REPO=a/b; short=abc; bin_files=(bin/orcie-1.2.3-linux-x64 bin/orcie-1.2.3-linux-x64.sha256); ${noteLine}; printf '%s' ${notes}`]);
     expect(say.status, String(say.stderr)).toBe(0);
-    expect(String(say.stdout)).toMatch(/^Built from a\/b abc\. The single binaries .* From 1\.2\.3 on, the package \(orcie-<version>\.tar\.gz\) is no longer made/);
+    expect(String(say.stdout)).toMatch(/^Built from a\/b abc\. The single binaries .* orcie-1\.2\.3\.tar\.gz is attached only so that installers from 0\.1\.302 or older can find this release; they then install the single binary too\. See INSTALL\.md\.$/);
     const gate = (plats: string[]) => run("bash", ["-uc", `ver=1.2.3; bin_files=(${plats.map((p) => `bin/orcie-1.2.3-${p}`).join(" ")}); ${haveLinux()}printf '%s' "$have_linux"`]);
     expect(String(gate(["linux-x64", "linux-arm64"]).stdout)).toBe("1");
     for (const p of [[], ["linux-x64"], ["darwin-x64", "darwin-arm64", "linux-arm64"]]) expect(String(gate(p).stdout), p.join()).toBe("");
