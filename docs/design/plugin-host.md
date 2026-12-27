@@ -167,7 +167,8 @@ code. For a `register {port: "signin", id, label}`, the host builds an adapter t
 - `signin.complete {query}` returns `{sub, email?, name?}`. `query` is the callback's query string. The plugin turns it into an
   identity, normally with `fetch` calls to its IdP. Core then does everything else: it checks `state`, the replay set, people linking
   (refused unless the owner granted `people: ["link"]`), 2FA, the session and cookies. A plugin never sets a cookie and never sees one.
-  It gets the `personRef` back in a `signin.linked` notification, so it can fill its address book.
+  It gets `signin.linked {id, sub, personRef}` back, a notification with the `sub` it returned and the person core linked it to, so it
+  can fill its address book. Several sign-ins can be in flight at once, so the `sub` is what tells them apart.
 
 **Hooks.** `POST /plugins/<id>/hook/<path>` is mounted through `route-registry.ts`, with the manifest's `maxBody` (64 KB by default,
 1 MB at most). The host sends `hook.request {path, headers, body}` with the body as base64, and the plugin returns `{status, body?}`.

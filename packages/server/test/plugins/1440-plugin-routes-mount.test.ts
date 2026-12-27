@@ -137,7 +137,7 @@ describe("#1440 plugin routes mounted on the server's live runs", () => {
       expect(calls("signin.complete").at(-1)!.params).toEqual({ id: "main", query: `state=${state}&code=c1` });
       expect(seen).toEqual([{ pluginId: "acme", signinId: "main", identity: { sub: "u-42", email: "ann@acme.example" } }]);
       for (let i = 0; i < 50 && calls("signin.linked").length === 0; i++) await new Promise((res) => setTimeout(res, 10));
-      expect(calls("signin.linked").at(-1)!.params).toEqual({ id: "main", personRef: "ref-1" });
+      expect(calls("signin.linked").at(-1)!.params).toEqual({ id: "main", sub: "u-42", personRef: "ref-1" });
       // The state is spent: a replay is refused.
       expect((await send("GET", `/plugins/acme/signin/callback?state=${state}&code=c1`, { headers: { cookie } })).headers.get("location")).toBe("/?signin=failed");
     } finally { await srv.stop(); }
