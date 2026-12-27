@@ -401,7 +401,10 @@ describe("#1440 slice 5: an upload waits 30 minutes, a held update waits for the
     const first = await j(await upload(o, pkg()));
     await advance(31 * 60_000);
     expect(await j(await call(o, "GET", `/api/plugins/packages/${first.pendingId}`))).toEqual({ error: "expired", code: "expired" });
-    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { pendingId: first.pendingId, acceptUnsigned: true })).status).toBe(404); // the record went with it
+    // #1550 [automapal-orcie-be-3]: the record went with it, but a late approve still answers 410 expired, not 404.
+    const late = await call(o, "POST", "/api/plugins/acme-chat/approve", { pendingId: first.pendingId, acceptUnsigned: true });
+    expect(late.status).toBe(410);
+    expect(await j(late)).toEqual({ error: "expired", code: "expired" });
     expect(await list(o)).toEqual({ docker: true, plugins: [] });
 
     const again = await j(await upload(o, pkg()));
@@ -492,7 +495,7 @@ describe("#1440 slice 5: a co-owner's changes name them (§7)", () => {
 });
 
 // ---- the host on its own ----
-function host(over: { calls?: string[]; hooks?: PluginHooks } = {}) {
+function host(over: { calls?: string[]; hooks?: PluginHooks; now?: () => Date } = {}) {
   dir = mkdtempSync(join(tmpdir(), "orcie-1440s5-dom-"));
   const calls = over.calls ?? [];
   const log: AuditEvent[] = [];
@@ -502,7 +505,7 @@ function host(over: { calls?: string[]; hooks?: PluginHooks } = {}) {
     audit: { record: (e: AuditEvent) => { log.push(e); }, recent: () => [], page: () => [] } as never,
     notifier: { unregister: (ch: string) => { calls.push(`unregister ${ch}`); return true; } } as never,
     prefs: { forgetChannel: (ch: string) => { calls.push(`forget ${ch}`); } } as never,
-    now: () => new Date("2026-12-27T10:00:00Z"),
+    now: over.now ?? (() => new Date("2026-12-27T10:00:00Z")),
     ...(over.hooks ? { hooks: over.hooks } : {}),
   });
   return { h, store, log };
@@ -523,6 +526,29 @@ describe("#1440 slice 5: approve takes the upload the owner reviewed (lead #6496
     expect(Buffer.from(readFileSync(store.packagePath("acme-chat", "1.0.0"))).equals(Buffer.from(swapped))).toBe(true);
     expect(await h.approve("acme-chat", { version: "1.0.0", acceptUnsigned: true }, "owner")).toMatchObject({ ok: false, status: 400, code: "bad_body" });
     expect(await h.approve("acme-chat", { pendingId: b.value.pendingId, acceptUnsigned: true }, "owner")).toMatchObject({ ok: true, status: 200, value: { version: "1.0.0", state: "starting" } });
+  });
+});
+
+describe("#1550 [automapal-orcie-be-3]: approving an expired first install answers 410 expired (plugins-settings-ui.md §8)", () => {
+  it("410 for that plugin's expired pendingId for a day; 404 for another plugin, an unknown or a cancelled id", async () => {
+    let t = Date.parse("2026-12-27T10:00:00Z");
+    const { h, store } = host({ now: () => new Date(t) });
+    const a = await h.upload(pkg());
+    if (!a.ok) throw new Error(a.code);
+    const c = await h.upload(pkg({ id: "acme-chat-two" }));
+    if (!c.ok) throw new Error(c.code);
+    expect((await h.cancel(c.value.pendingId)).ok).toBe(true);
+    t += 31 * 60_000;
+    const late = await h.approve("acme-chat", { pendingId: a.value.pendingId, acceptUnsigned: true }, "owner");
+    expect(late).toMatchObject({ ok: false, status: 410, code: "expired" });
+    expect(store.get("acme-chat")).toBeUndefined(); // the record is still gone; only its pendingId is remembered
+    expect(await h.approve("acme-chat-x", { pendingId: a.value.pendingId, acceptUnsigned: true }, "owner")).toMatchObject({ status: 404 });
+    expect(await h.approve("acme-chat", { pendingId: "A".repeat(22), acceptUnsigned: true }, "owner")).toMatchObject({ status: 404 });
+    expect(await h.approve("acme-chat-two", { pendingId: c.value.pendingId, acceptUnsigned: true }, "owner")).toMatchObject({ status: 404 });
+    t += 23 * 3600_000;
+    expect(await h.approve("acme-chat", { pendingId: a.value.pendingId }, "owner")).toMatchObject({ status: 410 });
+    t += 3600_000;
+    expect(await h.approve("acme-chat", { pendingId: a.value.pendingId }, "owner")).toMatchObject({ status: 404, code: "not_found" });
   });
 });
 

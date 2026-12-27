@@ -249,11 +249,23 @@ export function createPluginHost(o: {
     if (r.pending.version !== r.current.version) store.dropPackage(r.id, r.pending.version);
     store.put({ ...r, pending: undefined });
   };
+  /**
+   * #1550 [automapal-orcie-be-3]: the pendingIds of first installs that expired, kept a day (at most 256) so a late approve still
+   * answers 410 expired, as plugins-settings-ui.md §8 says, and not 404 because the record went with the upload. Memory only.
+   */
+  const expiredFirst = new Map<string, { id: string; at: number }>();
+  const EXPIRED_KEEP_MS = 86400_000, EXPIRED_KEEP_MAX = 256;
+  const wasExpired = (id: string, pendingId: unknown) => typeof pendingId === "string" && expiredFirst.get(pendingId)?.id === id;
   /** Lazily, on each call: drops every upload past its 30 minutes (§8). */
   const expire = () => {
     const t = o.now().getTime();
+    for (const [k, v] of expiredFirst) if (t - v.at >= EXPIRED_KEEP_MS) expiredFirst.delete(k);
     for (const r of store.list()) {
       if (!r.pending || isHeld(r) || busy.has(r.id) || t - Date.parse(r.pending.uploadedAt) < PLUGIN_PENDING_MS) continue;
+      if (!r.current) {
+        expiredFirst.set(r.pending.pendingId, { id: r.id, at: t });
+        if (expiredFirst.size > EXPIRED_KEEP_MAX) expiredFirst.delete(expiredFirst.keys().next().value!);
+      }
       dropPending(r);
       audit("plugin.expired", `${r.id} ${r.pending.version}`);
     }
@@ -411,7 +423,7 @@ export function createPluginHost(o: {
       expire();
       return exclusive(id, async () => {
         const r = store.get(id);
-        if (!r) return fail(404, "not_found");
+        if (!r) return isObj(body) && wasExpired(id, body.pendingId) ? fail(410, "expired") : fail(404, "not_found");
         if (!isObj(body) || Object.keys(body).some((k) => !APPROVE_KEYS.has(k)) || typeof body.pendingId !== "string") return fail(400, "bad_body");
         if (body.acceptUnsigned !== undefined && typeof body.acceptUnsigned !== "boolean") return fail(400, "bad_body");
         const p = r.pending;
