@@ -14,8 +14,8 @@
 // `GET /plugins/<id>/signin/callback` checks and spends the `state` before the plugin is called (a missing, reused, expired, other-plugin
 // or other-browser `state` never reaches it), then `signin.complete {query}` returns `{sub, email?, name?}`, which core checks and
 // hands to `signedIn` (people, 2FA, the session and its cookie). Without the owner's `people: ["link"]` grant the sign-in is refused.
-// The plugin gets `signin.linked {personRef}` and never a cookie. Audit: `plugin.signin <id> ok` or `<id> refused <code>`, never the
-// sub, the email or the name. Every plugin call has a 10 s timeout.
+// The plugin gets `signin.linked {id, sub, personRef}`, with the sub it returned so it can map its user to the person, and never a
+// cookie. Audit: `plugin.signin <id> ok` or `<id> refused <code>`, never the sub, the email or the name. Every plugin call has a 10 s timeout.
 //
 // The server and plugin-host wiring (the live plugin list, `call`) follows be's slice 2 (#1478); this module takes them as inputs.
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -76,7 +76,8 @@ export interface IdentityProviderPort {
   readonly label: string;
   begin(a: { state: string; redirect: string }): Promise<{ url: string }>;
   complete(a: { query: string }): Promise<SigninIdentity>;
-  linked(personRef: string): void;
+  /** Tells the plugin which person `sub` was linked to. */
+  linked(a: { sub: string; personRef: string }): void;
 }
 
 export const PLUGIN_PORT_CODES = ["timeout", "plugin_error", "bad_reply", "bad_url", "not_https", "bad_port", "userinfo", "host_not_granted", "bad_identity"] as const;
@@ -133,8 +134,8 @@ export function pluginSigninProvider(p: MountedPlugin, entry: { id: string; labe
       if (name !== undefined && !text(name, 200)) throw new PluginPortError("bad_identity");
       return { sub: r["sub"] as string, ...(email !== undefined ? { email: email as string } : {}), ...(name !== undefined ? { name: name as string } : {}) };
     },
-    linked(personRef) {
-      const params = { id: entry.id, personRef };
+    linked({ sub, personRef }) {
+      const params = { id: entry.id, sub, personRef };
       try {
         if (p.notify) p.notify("signin.linked", params);
         else void Promise.resolve().then(() => p.call("signin.linked", params)).catch(() => undefined);
@@ -334,7 +335,7 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
       return true;
     }
     audit("plugin.signin", `${p.id} ok`);
-    if (done.personRef) provider.linked(done.personRef);
+    if (done.personRef) provider.linked({ sub: identity.sub, personRef: done.personRef });
     if (!res.headersSent) { appendCookie(res, clear); redirect(res, "/"); }
     return true;
   }
