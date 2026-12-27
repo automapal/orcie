@@ -170,6 +170,7 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/plugins", // #1440: no secret values in these three
   "GET /api/plugins/packages/:pendingId",
   "GET /api/plugins/:id/audit",
+  "GET /api/plugins/store", // #1538 [automapal-orcie-be]: the public store index, plus installed versions
   "POST /api/plugins/:id/disable", // #1440: the kill switch, like pausing
   "PUT /api/cloud/access",
   "POST /api/cloud/link-notice/seen",

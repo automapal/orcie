@@ -79,6 +79,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   gitlabFetch: "test injection (#1017, [automapal-orcie-be-3]): a fake GitLab for the D73 token check; production uses the global fetch",
   pluginHooks: "#1440 slice 5 [automapal-orcie-be-2]: tests only; production derives the hooks from `plugins` (domain/plugin-supervisor-hooks.ts)",
   pluginOrcieKeys: "#1440 [automapal-orcie-be-2]: tests pass their own publisher key; production has no Orcie publisher key yet (plugin-host.md §8), so no package reads \"verified\"",
+  pluginStoreIndex: "#1538 [automapal-orcie-be]: tests pass an in-memory fetch and key; production reads ORCIE_PLUGIN_STORE_URL/ORCIE_PLUGIN_STORE_KEY in pluginStoreConfig, and with no key the store is offline (store_disabled)",
   restricted: "C3/C4: set by the peer DM store once C3 lands; tests set it to exercise the router's restricted turn",
   peerTimers: "default on",
   notificationChannels: "#1444 [automapal-orcie-be]: outside channels plug in here; production has only the built-in inbox channel until one is added",
@@ -103,7 +104,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   browserAvailable: "defaults to BROWSER_AVAILABLE (on)",
   browserReadyMs: "defaults to 20 s",
   clock: "test injection; production uses the system clock (test login adds only the /api/test/clock offset)",
-  pluginStoreInstall: "#1538 step 2 [automapal-orcie-be-4]: unset until the store index fetch (PR 1574) is wired in main.ts; without it there is no index, so store install answers 503 store_offline and downloads nothing",
+  pluginStoreInstall: "#1538 step 2 [automapal-orcie-be-4]: tests only; production leaves it unset and install takes the server's own store index and download (PR 1574 [automapal-orcie-be])",
   credentials: "defaults to the file store in the data folder (openFileCredentials), the same one main.ts gives the providers",
 };
 

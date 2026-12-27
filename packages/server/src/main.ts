@@ -33,6 +33,7 @@ import { openColimaVm } from "./adapters/colima-vm.js";
 import { acquireDataDirLock, DataDirLockedError, type DataDirLock } from "./adapters/data-dir-lock.js";
 import { parseLocalCloud } from "./adapters/local-cloud.js";
 import { parseTestMcpEgress } from "./adapters/test-mcp-egress.js";
+import { parseTestPluginStore } from "./adapters/test-plugin-store.js";
 import { parseCloudProfile } from "./adapters/cloud-profile.js";
 import { currentVersion, installKind, parseCache, startUpdateChecks, updateInfo } from "./cli/update.js";
 import { readCacheText, refreshInBackground } from "./cli/update-npm.js";
@@ -230,6 +231,8 @@ const cloudProfile = parseCloudProfile(env);
 const localCloud = parseLocalCloud(env["ORCIE_TEST_LOCAL_CLOUD"], env["ORCIE_TEST_LOGIN"] === "1");
 // #1364 OAuth e2e: ORCIE_TEST_MCP_EGRESS sends the test's own .test hosts to its fake servers on loopback. Test login only.
 const testMcpEgress = parseTestMcpEgress(env["ORCIE_TEST_MCP_EGRESS"], env["ORCIE_TEST_LOGIN"] === "1");
+// #1538 e2e [automapal-orcie-be]: the plugin store's loopback mirror and Orcie counter-sign key, test login only.
+const testPluginStore = parseTestPluginStore(env, env["ORCIE_TEST_LOGIN"] === "1");
 const testMaxAgents = testCap("ORCIE_TEST_MAX_AGENTS"), testPerHour = testCap("ORCIE_TEST_HIRES_PER_HOUR");
 // D98: ORCIE_TEST_PAIRING_POLL_MS (50-5000) speeds up the invite mailbox poll for the gate e2e. Test login only, like the caps above.
 const testPairingPoll = (() => {
@@ -314,6 +317,7 @@ const server = await startServer({
   testLogin: env["ORCIE_TEST_LOGIN"] === "1",
   ...(localCloud ? { localCloud } : {}),
   ...(testMcpEgress ? { testMcpEgress } : {}),
+  ...(testPluginStore ? { testPluginStore } : {}),
   ...(testFakeClaude ? { testFakeClaude } : {}),
   ...(cloudProfile ? { cloudProfile } : {}),
   ...(testPairingPoll !== undefined ? { pairingPollMs: testPairingPoll } : {}),

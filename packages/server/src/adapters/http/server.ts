@@ -39,7 +39,10 @@ import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
 import { openPluginStore } from "../plugin-store.js";
 import { openStoreSettings } from "../plugin-store-settings.js";
-import { createStoreInstaller, StoreDownloadError } from "../../domain/plugin-store-install.js";
+import { createStoreInstaller } from "../../domain/plugin-store-install.js";
+import { createStoreFetch, STORE_HOSTS, storeUrlHost, type StoreFetch } from "../plugin-store-fetch.js";
+import { createPluginStoreIndex, STORE_DEFAULT_URL, STORE_TIMING } from "../../domain/plugin-store-index.js";
+import { ed25519PublicKey } from "@orcie/plugin-sdk";
 import { supervisorHooks } from "../../domain/plugin-supervisor-hooks.js";
 import { createPluginHost, type PluginFailure, type PluginResult } from "../../domain/plugins.js";
 import { multipartBoundary, parseMultipart } from "./multipart.js";
@@ -172,6 +175,7 @@ import { createConnectorSidecars } from "../../domain/connector-sidecars.js";
 import { buildOpenApiCall, diffOpenApiImport, OpenApiCallError, OpenApiError, OPENAPI_LIMITS, parseOpenApi, pickOperations, readOpenApiResponse, type OpenApiParsed, type OpenApiStoredOp } from "../../domain/mcp-openapi.js";
 import { checkMcpAddress, pinnedMcpFetch, type EgressTls } from "../mcp-egress.js";
 import type { TestMcpEgress } from "../test-mcp-egress.js";
+import type { TestPluginStore } from "../test-plugin-store.js";
 import { CONNECTOR_SERVER, CONNECTOR_TOOL, RESERVED_CONNECTORS } from "../../domain/activity.js";
 import { CONNECTOR_TIMEOUT_MS } from "../../domain/tool-gate.js";
 import { buildSnapshot, claudeConfigDir, diffFiles, discoverSkills, pickFiles, pruneSnapshots, skillsRoot, SkillsRefused, snapshotDir, snapshotFiles, type FoundSkill, type SkillRefusal } from "../../domain/skills.js";
@@ -246,9 +250,17 @@ export interface ServerOptions {
   readonly pluginOrcieKeys?: import("@orcie/plugin-sdk").CheckOptions["orcieKeys"];
   /**
    * #1538 [automapal-orcie-be-4] (plugin-store.md §5): the store index and package download `POST /api/plugins/store/:id/install`
-   * uses (domain/plugin-store-install.ts). The store index module supplies both; when unset the route answers 503 store_offline.
+   * uses (domain/plugin-store-install.ts). When unset the store index module supplies both [automapal-orcie-be].
    */
   readonly pluginStoreInstall?: Pick<import("../../domain/plugin-store-install.js").StoreInstallerOptions, "index" | "download">;
+  /**
+   * #1538 [automapal-orcie-be]: the plugin store (plugin-store.md §3.1). Unset reads ORCIE_PLUGIN_STORE_URL and ORCIE_PLUGIN_STORE_KEY
+   * (both or neither); with no index key the store is offline. Tests inject the fetcher.
+   */
+  readonly pluginStoreIndex?: {
+    readonly url?: string; readonly key?: import("node:crypto").KeyObject | string;
+    readonly fetch?: StoreFetch; readonly hosts?: readonly string[];
+  };
   /**
    * #1440 slice 2 [automapal-orcie-be]: how each plugin runs (adapters/plugin-docker.ts in production, a fake in tests). The plugins
    * installed through the routes (slice 5) are added at start, each running if it was on [automapal-orcie-be-2]; `installed` adds
@@ -304,6 +316,11 @@ export interface ServerOptions {
    * on one of these `.test` hosts is reached at 127.0.0.1 with the test CA; every other host keeps the address check.
    */
   readonly testMcpEgress?: TestMcpEgress;
+  /**
+   * #1538 e2e [automapal-orcie-be]: test login only (ORCIE_TEST_PLUGIN_STORE_LOOPBACK, ORCIE_TEST_PLUGIN_ORCIE_KEY). Store URLs may
+   * be https://localhost:<port>, and the Orcie counter-sign key joins pluginOrcieKeys (adapters/test-plugin-store.ts).
+   */
+  readonly testPluginStore?: TestPluginStore;
   /**
    * #1364 OAuth e2e [automapal-orcie-be]: test login only (ORCIE_TEST_FAKE_CLAUDE=1). The scripted fake provider answers as
    * "claude", so a turn is offered the agent's connector tools (they are offered to Claude, OpenAI and Gemini turns only); a plain
@@ -707,6 +724,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const host = opts.host ?? "127.0.0.1";
   const limitsOn = opts.enforceDailyLimits ?? process.env["ORCIE_DAILY_LIMITS"] === "1"; // #421: off by default for now
   if (opts.testMcpEgress && !opts.testLogin) throw new Error("refusing to start: test MCP hosts need test login");
+  if (opts.testPluginStore && !opts.testLogin) throw new Error("refusing to start: the test plugin store hooks need test login");
   if (opts.testFakeClaude && !opts.testLogin) throw new Error("refusing to start: a fake Claude needs test login");
   if (!LOOPBACK_BIND.has(host)) throw new Error(`refusing to bind ${host}: only a loopback address is allowed until auth lands (M3)`);
   /** The public name: fixed by ORCIE_PUBLIC_HOST (L2.5), or set at run time by C1 when the cloud confirms this instance's name. */
@@ -1627,13 +1645,28 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     }
   }
   // #6728 [automapal-orcie-be]: a URL slot's checks (at approve and in the secrets PUT) use the same lookup as a plugin's fetch.
+  // #1538 e2e [automapal-orcie-be]: the test counter-sign key (test login only, checked above) joins the injected ones.
+  const testStore = opts.testLogin ? opts.testPluginStore : undefined;
+  const orcieKeys = [...(opts.pluginOrcieKeys ?? []), ...(testStore?.orcieKey ? [testStore.orcieKey] : [])];
+  const loopback = testStore?.loopback === true;
   const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(), urlSlot: { resolve: pluginResolve },
-    ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}), ...(pluginHooks ? { hooks: pluginHooks } : {}) });
-  // #1538 [automapal-orcie-be-4]: installing from the store goes through the same upload; with no index wired it is store_offline.
+    ...(orcieKeys.length ? { orcieKeys } : {}), ...(pluginHooks ? { hooks: pluginHooks } : {}) });
+  // #1538 [automapal-orcie-be]: the plugin store's index and its 6-hour refresh (domain/plugin-store-index.ts).
+  const storeConf = pluginStoreConfig(opts.pluginStoreIndex, process.env, loopback);
+  const storeIndex = createPluginStoreIndex({
+    dataDir: opts.dataDir, url: storeConf.url, hosts: storeConf.hosts, ...(loopback ? { loopback } : {}),
+    ...(storeConf.key ? { key: storeConf.key } : {}), ...(orcieKeys.length ? { orcieKeys } : {}),
+    fetch: opts.pluginStoreIndex?.fetch ?? createStoreFetch({ hosts: storeConf.hosts, resolve: pluginResolve, ...(loopback ? { loopback } : {}) }),
+    now: () => clock.now(), audit: (kind, detail) => audit.record({ kind, detail }, clock.now()),
+    store: pluginStore, settings: pluginStoreSettings, log: (line) => console.warn(line), host: plugins,
+  });
+  const storeTimer = setInterval(() => { void storeIndex.tick().catch(() => undefined); }, STORE_TIMING.dueMs);
+  storeTimer.unref();
+  // #1538 [automapal-orcie-be-4]: installing from the store goes through the same upload, with the store index's index and download.
   const storeInstaller = createStoreInstaller({
     host: plugins, audit, now: () => clock.now().getTime(),
-    index: opts.pluginStoreInstall ? () => opts.pluginStoreInstall!.index() : () => undefined,
-    download: opts.pluginStoreInstall?.download ?? (async () => { throw new StoreDownloadError("unreachable"); }),
+    index: opts.pluginStoreInstall ? () => opts.pluginStoreInstall!.index() : () => storeIndex.current(),
+    download: opts.pluginStoreInstall?.download ?? storeIndex.download,
   });
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);
@@ -8627,6 +8660,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return pluginSend(res, plugins.clearSecret(id!, hit.params["name"] ?? ""));
         }
         case "GET /api/plugins/:id/audit": return send(res, 200, plugins.audit(id!));
+        // #1538 [automapal-orcie-be] (plugin-store.md §7): the store's rows; `?refresh=1` refreshes now (at most once a minute).
+        case "GET /api/plugins/store": {
+          req.resume();
+          return send(res, 200, await storeIndex.view(new URL(req.url ?? "/", "http://x").searchParams.get("refresh") === "1"));
+        }
         // #1538 [automapal-orcie-be-4] (plugin-store.md §5.2): the Automatic updates switch. Body exactly {on: boolean}.
         case "PUT /api/plugins/store/auto-update": {
           if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, undefined); }
@@ -9487,6 +9525,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       await stopLan("stopped", true);
       if (publicServer) { const ps = publicServer; ps.closeAllConnections(); await new Promise<void>((ok) => ps.close(() => ok())); }
       await stopTs("stopped");
+      clearInterval(storeTimer);
       pluginHost.stopAll();
       // Turns still running finish (or give up) before their stores close: up to 2 s, then the stores close anyway.
       let waited: NodeJS.Timeout | undefined;
@@ -9537,4 +9576,22 @@ function isSafeStaticPath(path: string): boolean {
     try { d = decodeURIComponent(s); } catch { return true; }
     return d === ".." || d === "." || d.includes("\\") || d.includes("\0") || d.includes("/") || d.startsWith(".");
   });
+}
+
+/**
+ * #1538 [automapal-orcie-be]: the store's index URL, key and hosts (plugin-store.md §3.1). The env pair must come together; a mirror's
+ * host joins the allowlist. No key leaves the store offline (the real index key isn't published yet).
+ */
+export function pluginStoreConfig(o: ServerOptions["pluginStoreIndex"], env: NodeJS.ProcessEnv = process.env, loopback = false) {
+  const eu = env["ORCIE_PLUGIN_STORE_URL"], ek = env["ORCIE_PLUGIN_STORE_KEY"];
+  if (!o && (eu === undefined) !== (ek === undefined)) throw new Error("ORCIE_PLUGIN_STORE_URL and ORCIE_PLUGIN_STORE_KEY must be set together");
+  const url = o?.url ?? eu ?? STORE_DEFAULT_URL;
+  const rawKey = o ? o.key : ek;
+  const key = rawKey === undefined ? undefined : typeof rawKey === "string" ? ed25519PublicKey(rawKey) : rawKey;
+  if (rawKey !== undefined && !key) throw new Error("plugin store key is not an Ed25519 public key");
+  const host = storeUrlHost(url, loopback);
+  if (!host) throw new Error("plugin store URL must be https on 443");
+  // #1538 e2e: with the loopback hook (test login only) the test's mirror on localhost serves the packages too.
+  const hosts = [...new Set([...STORE_HOSTS, ...(o?.hosts ?? []), host, ...(loopback ? ["localhost"] : [])])];
+  return { url, key, hosts };
 }
