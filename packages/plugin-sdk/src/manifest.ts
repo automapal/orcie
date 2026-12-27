@@ -124,15 +124,23 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
 
   // secrets
   const names = new Set<string>();
+  let urlSlots = 0;
   list("secrets", raw["secrets"], PLUGIN_LIMITS.secrets, false).forEach((s, i) => {
     const p = `secrets[${i}]`;
     if (!isObj(s)) { bad(p, "not_object", `${p} must be an object`); return; }
-    fields(p, s, ["name", "label", "hosts"]);
+    fields(p, s, ["name", "label", "hosts", "url"]);
     const n = s["name"];
     if (typeof n !== "string" || !PLUGIN_SECRET_NAME.test(n)) bad(`${p}.name`, "secret_name_invalid", `${p}.name must be upper case: A-Z, 0-9 and _, starting with a letter`);
     else if (names.has(n)) bad(`${p}.name`, "duplicate", `${p}.name "${n}" is listed twice`);
     else names.add(n);
     text(`${p}.label`, s["label"], PLUGIN_LIMITS.labelChars);
+    // #1440 slice 3b: an owner-set URL slot. The owner's URL picks the host, so the manifest names none.
+    if ("url" in s) {
+      if (s["url"] !== true) bad(`${p}.url`, "url_invalid", `${p}.url must be true (or left out)`);
+      else if (++urlSlots > PLUGIN_LIMITS.urlSlots) bad(`${p}.url`, "too_many_url_slots", `at most ${PLUGIN_LIMITS.urlSlots} secrets may be URL slots`);
+      if ("hosts" in s) bad(`${p}.hosts`, "hosts_with_url", `${p} is a URL slot, so it can't list hosts`);
+      return;
+    }
     const hosts = list(`${p}.hosts`, s["hosts"], PLUGIN_LIMITS.netHosts, true);
     if (Array.isArray(s["hosts"]) && hosts.length === 0) bad(`${p}.hosts`, "required", `${p}.hosts must name at least one host`);
     const seen = new Set<unknown>();

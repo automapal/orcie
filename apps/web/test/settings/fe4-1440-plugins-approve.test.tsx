@@ -59,6 +59,11 @@ describe("#1440 pluginPendingOf", () => {
     expect(p?.manifest.net).toEqual(["api.acme.example"]);
     expect(p?.manifest.secrets?.map((x) => x.name)).toEqual(["ACME_TOKEN"]);
   });
+  it("keeps a §2 URL slot (url: true, no hosts) and drops one that also lists hosts or has another url [automapal-orcie-be]", () => {
+    const secrets = [{ name: "HOOK_URL", label: "Webhook URL", url: true }, { name: "BAD_A", label: "a", url: true, hosts: ["api.acme.example"] }, { name: "BAD_B", label: "b", url: "yes" }];
+    const p = pluginPendingOf({ pendingId: "p", manifest: { ...manifest, secrets } });
+    expect(p?.manifest.secrets).toEqual([{ name: "HOOK_URL", label: "Webhook URL", url: true }]);
+  });
 });
 
 function setUp(over: Partial<Record<keyof Api, unknown>> = {}) {
@@ -111,6 +116,17 @@ describe("#1440 PluginInstall", () => {
     expect(screen.getAllByTestId("plugins-secret-input")).toHaveLength(2);
     expect(form.querySelector("input")).toHaveFocus();
     expect(screen.queryByTestId("plugins-approve-unsigned")).toBeNull();
+  });
+
+  it("a §2 URL slot says the owner's URL gives the host, and unticking a host leaves it alone [automapal-orcie-be]", async () => {
+    const m: PluginManifest = { ...manifest, secrets: [...manifest.secrets!, { name: "HOOK_URL", label: "Webhook URL", url: true }] };
+    setUp({ uploadPlugin: vi.fn(async () => pending("verified", m)) });
+    await toForm();
+    expect(screen.getByTestId("plugins-approve")).toHaveTextContent("Keep Webhook URL (HOOK_URL): a web address you enter, sent only to that address's own host");
+    expect(screen.getAllByTestId("plugins-secret-input")).toHaveLength(3);
+    const s = setGrant(m, initialGrants(m), netKey("api.acme.example"), false);
+    expect(s.on.has(secretKey("HOOK_URL"))).toBe(true);
+    expect(toGrants(m, s).secrets).toEqual(["HOOK_URL"]);
   });
 
   it("unticking a host unticks its slot with a note, and sends only what stays ticked, with the typed values, then clears them", async () => {

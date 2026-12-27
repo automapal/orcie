@@ -52,6 +52,8 @@ export const PLUGIN_LIMITS = {
   portsPerKind: 8,
   netHosts: 32,
   secrets: 16,
+  /** #1440 slice 3b: of those, the most that may be `"url": true`. */
+  urlSlots: 4,
   /** §4 hooks: the default and the most a manifest may ask for. */
   hookBodyDefault: 64 * 1024,
   hookBodyMax: 1024 * 1024,
@@ -75,7 +77,12 @@ export interface PluginPorts {
   readonly notify?: readonly PluginNotifyEntry[];
   readonly hooks?: readonly PluginHookEntry[];
 }
-export interface PluginSecretSlot { readonly name: string; readonly label: string; /** Each one also in `net`. */ readonly hosts: readonly string[] }
+/** A secret sent only to fixed hosts. */
+export interface PluginHostSecretSlot { readonly name: string; readonly label: string; /** Each one also in `net`. */ readonly hosts: readonly string[]; readonly url?: undefined }
+/** #1440 slice 3b: an owner-set URL (§2 "Owner-set URL slots"). The owner's URL is the secret; its host is approved for this slot only,
+ *  and `fetch` reaches it only with `url: "{{secret:NAME}}"`. At most `PLUGIN_LIMITS.urlSlots` per plugin. */
+export interface PluginUrlSecretSlot { readonly name: string; readonly label: string; readonly url: true; readonly hosts?: undefined }
+export type PluginSecretSlot = PluginHostSecretSlot | PluginUrlSecretSlot;
 
 /** `orcie-plugin.json` (§2). Unknown fields are refused, so every permission is one of the typed fields. */
 export interface PluginManifest {

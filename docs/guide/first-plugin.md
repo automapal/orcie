@@ -33,7 +33,8 @@ You need:
   ```
 
 - **An Orcie server that has Docker.** Each plugin runs in its own container with no internet access unless you approve it.
-  Without Docker, Settings → Plugins says "Plugins need Docker, and this server doesn't have it."
+  Without Docker, Settings → Plugins says "Plugins need Docker. Install or start Docker on this server, and installed
+  plugins will start."
 - **Owner access** to that server. Only owners can install plugins.
 
 Work in `docs/guide/examples/hello-notify/`, or make your own folder inside the checkout so `@orcie/plugin-sdk` resolves.
@@ -199,9 +200,10 @@ Fix the problem and package it again.
 
 ## 6. Install it in Orcie
 
-> The install screen needs the owner plugin routes from PR #1490. Until that is merged, the screen loads but can't install.
-> Even after that, the server doesn't start installed plugins until the plugin supervisor is wired in (#1440), so Hello
-> stays at **Starting…** until then.
+> The install screen needs the owner plugin routes from PR #1490. Until that is merged, Settings → Plugins says "This server
+> can't install plugins yet. Update Orcie to use them." Even after that, the server doesn't start installed plugins until the
+> plugin supervisor is wired in (#1440). Until then Hello never runs: its Activity has no **Started**, and **Hello notes**
+> doesn't appear in Settings → Notifications. [automapal-orcie-fe-2]
 
 1. As an owner, open **Settings → Plugins** and choose **Install a plugin**.
 2. Under **Plugin file (.orcieplugin)**, pick `hello-1.0.0.orcieplugin`. Leave **Signature file (.sig), if you have one**

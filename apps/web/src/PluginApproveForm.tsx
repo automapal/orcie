@@ -100,8 +100,10 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
               const k = secretKey(s.name);
               const why = grants.autoOff.get(k);
               const whyId = `${id}-why-${s.name}`;
-              const hosts = s.hosts.map((h, i) => <span key={h}>{i ? sep : ""}<code>{h}</code></span>);
-              return grant(k, rich(tr("plugins.grant.secret"), { label: s.label, secret: code(s.name), hosts }), {
+              // §2 URL slot [automapal-orcie-be]: no hosts in the manifest; the owner's URL gives the one host.
+              const hosts = (s.hosts ?? []).map((h, i) => <span key={h}>{i ? sep : ""}<code>{h}</code></span>);
+              const text = s.url ? rich(tr("plugins.grant.secretUrl"), { label: s.label, secret: code(s.name) }) : rich(tr("plugins.grant.secret"), { label: s.label, secret: code(s.name), hosts });
+              return grant(k, text, {
                 described: why ? whyId : undefined,
                 children: <>
                   {why ? <p className="admin-sub" id={whyId} data-testid="plugins-secret-why">{rich(tr("plugins.grant.secretNeedsHost"), { host: code(why) })}</p> : null}

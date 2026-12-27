@@ -17,8 +17,9 @@ export interface InstalledPlugin {
   readonly entry: string;
   readonly grants: PluginGrants;
   /** #1440 slice 3: the hosts each granted secret slot may go to (the manifest's `secrets[].hosts`, as the owner approved them). A slot
-   *  named here but not in `grants.secrets` is never filled. */
-  readonly secretSlots?: readonly { readonly name: string; readonly hosts: readonly string[] }[];
+   *  named here but not in `grants.secrets` is never filled. #1440 slice 3b [automapal-orcie-be]: a `"url": true` slot has no hosts and
+   *  `urlHost`, the host the owner approved for its URL; `fetch` reaches it only as the whole URL `{{secret:NAME}}`. */
+  readonly secretSlots?: readonly { readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string }[];
 }
 
 /** One plugin's `fetch` (adapters/plugin-fetch.ts): the RPC params in, `{status, headers, body}` out, a refusal a PluginRpcError. */
