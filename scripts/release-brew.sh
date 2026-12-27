@@ -202,9 +202,9 @@ fi
 # The cask pins the release commit as well as the tag: Homebrew refuses the download if the tag was moved since.
 rel_sha="$(cd "$work/rel" && git rev-parse HEAD)"
 # #643 step 5: the release is the single binaries and their .sha256 (tools/release-binaries.sh, from the bundled package): Linux
-# x64 and arm64, and on a Mac the darwin ones (step 2). The package tarball is no longer made; older releases keep theirs, so a
-# pinned install of one still works. No Linux binaries (an older commit, or a failure): no GitHub release files and no mirror
-# upload, since install.sh would find nothing to install; a note says to make them by hand. [automapal-orcie-be-4]
+# x64 and arm64, and on a Mac the darwin ones (step 2). The package tarball is attached only for older installers (#1207, below).
+# No Linux binaries (an older commit, or a failure): no GitHub release files and no mirror upload, since install.sh would find
+# nothing to install; a note says to make them by hand. [automapal-orcie-be-4]
 bin_files=()
 if [ -x "$work/src/tools/release-binaries.sh" ]; then
   # Never a test build (ORCIE_TEST_BUILD is for tools/linux-install-e2e.sh only), whatever this shell has set.
@@ -214,19 +214,26 @@ if [ -x "$work/src/tools/release-binaries.sh" ]; then
     if [ -f "$work/bin/orcie-$ver-$p" ] && [ -f "$work/bin/orcie-$ver-$p.sha256" ]; then bin_files+=("bin/orcie-$ver-$p" "bin/orcie-$ver-$p.sha256"); fi
   done
 fi
-# #643 step 5: the release is the single binaries (no package). The notes name the binaries actually attached (bin_files, less
-# the .sha256 files), so a release built on a Mac lists its darwin ones and a partial set is never overstated. [automapal-orcie-be-2]
+# #643 step 5: the release is the single binaries (the package only for old installers, #1207). The notes name the binaries
+# actually attached (bin_files, less the .sha256 files), so a release built on a Mac lists its darwin ones and a partial set is never overstated. [automapal-orcie-be-2]
 # [automapal-orcie-be-4]
 bin_names=""
 for f in ${bin_files[@]+"${bin_files[@]}"}; do case "$f" in *.sha256) ;; *) bin_names="${bin_names:+$bin_names, }${f#bin/}" ;; esac; done
-bin_note="The single binaries ($bin_names), each with its .sha256, are what the installer downloads. From $ver on, the package (orcie-<version>.tar.gz) is no longer made; older releases keep theirs. See INSTALL.md."
+bin_note="The single binaries ($bin_names), each with its .sha256, are what the installer downloads. orcie-$ver.tar.gz is attached only so that installers from 0.1.302 or older can find this release; they then install the single binary too. See INSTALL.md."
 have_linux=1
 for p in linux-x64 linux-arm64; do case " ${bin_files[*]-} " in *" bin/orcie-$ver-$p "*) ;; *) have_linux="" ;; esac; done
 # D86: install.sh downloads this machine's binary and its required sha256, and LATEST for the newest version.
+# #1207 [automapal-orcie-be-4]: the package orcie-$ver.tar.gz (the release checkout, as before 0.1.303) and its .sha256 are made
+# and attached again, for installers from 0.1.302 or older: they need orcie-$ver.tar.gz.sha256 here (and the package's line in the
+# mirror's SHA256SUMS) before they look for the binary, so 0.1.303 without it couldn't be reached by any older Linux install.
+# They install the binary when there is one; the current install.sh never fetches the package. publish-mirror takes it from assets/.
 if [ -n "$have_linux" ]; then
-  ( cd "$work" && mkdir -p assets && echo "$ver" > assets/LATEST \
+  ( cd "$work" && mkdir -p "assets/orcie-$ver" && (cd rel && git archive HEAD) | tar -x -C "assets/orcie-$ver" \
+    && COPYFILE_DISABLE=1 tar --no-xattrs -czf "assets/orcie-$ver.tar.gz" -C assets "orcie-$ver" && rm -rf "assets/orcie-$ver" \
+    && (cd assets && shasum -a 256 "orcie-$ver.tar.gz" > "orcie-$ver.tar.gz.sha256") \
+    && echo "$ver" > assets/LATEST \
     && gh release create "v$ver" --repo "$REL_REPO" --verify-tag --latest --title "orcie $ver" --notes "Built from $SRC_REPO $short. $bin_note" \
-         assets/LATEST "${bin_files[@]}" >/dev/null ) \
+         assets/LATEST "assets/orcie-$ver.tar.gz" "assets/orcie-$ver.tar.gz.sha256" "${bin_files[@]}" >/dev/null ) \
     || echo "note: the GitHub release files for v$ver (Linux install) weren't made; make them by hand."
 else echo "note: no single Linux binaries for $ver, so no GitHub release files and no mirror upload (install.sh would find nothing): run tools/release-binaries.sh $ver by hand, then gh release create and tools/publish-mirror.sh."; fi
 # D139(b): the same files on the Orcie mirror, signed with the release key from this Mac's keychain (tools/publish-mirror.sh:

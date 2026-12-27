@@ -38,8 +38,9 @@ export const AGENT_MODELS = ["sonnet", "opus", "haiku"] as const;
 /**
  * The release each Claude alias in AGENT_MODELS resolves to, so a client can show a clear version (owner: "opus 5.5").
  * The one place to change when the Claude CLI moves an alias. [automapal-orcie-fe-2]
+ * On the pinned CLI 2.1.358 (2026-12-27), measured: opus -> claude-opus-5-6, sonnet -> claude-sonnet-5-6, haiku -> claude-haiku-5-5. [automapal-orcie-be-3]
  */
-export const CLAUDE_MODEL_VERSION: Readonly<Record<string, string>> = { sonnet: "sonnet-5-5", opus: "opus-5-5", haiku: "haiku-5-5" } satisfies Record<(typeof AGENT_MODELS)[number], string>;
+export const CLAUDE_MODEL_VERSION: Readonly<Record<string, string>> = { sonnet: "sonnet-5-6", opus: "opus-5-6", haiku: "haiku-5-5" } satisfies Record<(typeof AGENT_MODELS)[number], string>;
 
 /**
  * PUT /api/agents/:id/resources, owner only, CSRF, 2FA-passed session (R; D33, D36 rule 4). Closed body with at least one of:

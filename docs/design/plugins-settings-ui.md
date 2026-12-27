@@ -305,6 +305,7 @@ The rules for these strings:
 | `notifications.link.firstHint` | Link your account first, or this channel can't reach you. | 请先关联账号，否则此渠道无法通知到你。 |
 | `notifications.link.ok` | Your {label} account is linked. | 你的 {label} 账号已关联。 |
 | `notifications.link.unlinked` | Your {label} account is unlinked. | 你的 {label} 账号已取消关联。 |
+| `notifications.link.unlinkFailed` | Your {label} account couldn't be unlinked. Try again. | 无法取消关联你的 {label} 账号。请重试。 |
 | `notifications.link.refused` | {label} couldn't link your account. Try again. | {label} 无法关联你的账号。请重试。 |
 | `notifications.link.err.state_expired` | The link took too long. Start again. | 关联超时。请重新开始。 |
 | `notifications.link.err.state_used` | This link was already used. Start again. | 此链接已被使用。请重新开始。 |

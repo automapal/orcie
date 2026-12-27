@@ -2,7 +2,7 @@
 // at once, each with the field's path and a fixed code, so the owner sees every reason a package was refused. [automapal-orcie-be]
 import {
   PLUGIN_API_VERSION, PLUGIN_CHANNEL_ID, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_ID_MAX, PLUGIN_ID_MIN, PLUGIN_LIMITS,
-  PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_RUNTIMES, PLUGIN_SECRET_NAME, pluginChannelId,
+  PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_RUNTIMES, PLUGIN_SECRET_NAME, PLUGIN_UNSAFE_TEXT, pluginChannelId,
   type PluginHookEntry, type PluginManifest, type PluginNotifyEntry, type PluginPortEntry, type PluginSecretSlot,
 } from "@orcie/contract";
 import { apiSatisfies, isSemver, parseApiRange } from "./semver.js";
@@ -12,9 +12,8 @@ export interface ManifestProblem { readonly path: string; readonly code: string;
 export type ManifestCheck = { ok: true; manifest: PluginManifest } | { ok: false; problems: readonly ManifestProblem[] };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-// Control characters, and the bidi overrides and isolates that can make a label read as something else on the approval screen.
-// Controls, bidi marks, embeddings and isolates (incl. U+061C, U+200E/F) and the zero-width characters (U+200B-D, U+FEFF).
-const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+// The same check the host makes on a `register` label, so a label can't read as something else on the approval screen.
+const UNSAFE_TEXT = PLUGIN_UNSAFE_TEXT;
 /** One DNS label: a-z, 0-9 and inner `-`. */
 const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 

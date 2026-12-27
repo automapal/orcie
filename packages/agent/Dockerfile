@@ -49,7 +49,7 @@ FROM ${NODE_IMAGE}
 ARG APT_MIRROR=
 ARG NPM_REGISTRY=
 COPY tools/docker-mirrors.sh /tmp/docker-mirrors.sh
-# The Claude CLI at the version in image/claude-code's lockfile (2.1.335; the allowlist in src/claude.ts was written against it).
+# The Claude CLI at the version in image/claude-code's lockfile (2.1.358, for Opus 5.6; the allowlists in src/claude.ts and the server's model proxy were re-measured on it).
 # D139(c): npm ci checks it and its platform package against the integrity hashes committed there, whichever registry serves
 # them; its install script only copies the platform binary (no download). Root-owned, on PATH as /usr/local/bin/claude.
 COPY packages/agent/image/claude-code/package.json packages/agent/image/claude-code/package-lock.json /opt/claude-code/

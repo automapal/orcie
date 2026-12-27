@@ -1731,9 +1731,12 @@ export class Api {
     if (!p) throw new Error("bad upload answer");
     return p;
   }
-  /** POST /api/plugins/packages (multipart `file` and `sig?`) for an install or an update: the answer's JSON, or a refusal of
-   *  the given kind with `pluginRefusalOf`'s parsing. */
-  private async postPluginPackage(file: Blob, sig: Blob | undefined, Refused: typeof PluginRefusedError): Promise<unknown> {
+  /**
+   * The one upload fetch behind install and Update [automapal-orcie-fe-2] (POST /api/plugins/packages, multipart `file` and
+   * `sig?`, §8): signs out on 401, throws `refused` built from the server's `{code, field?, range?}` otherwise, and returns the
+   * raw answer for the caller to read. The size check stays with each caller, since install and Update word it differently.
+   */
+  private async postPluginPackage(file: Blob, sig: Blob | undefined, refused: typeof PluginRefusedError): Promise<unknown> {
     if (this.csrf === undefined) throw new Error("session not loaded");
     const body = new FormData();
     body.append("file", file);
@@ -1741,8 +1744,8 @@ export class Api {
     // No Content-Type: the browser sets the multipart boundary itself.
     const res = await this.doFetch("/api/plugins/packages", { method: "POST", credentials: "same-origin", body, headers: { Accept: "application/json", "X-CSRF-Token": this.csrf } });
     if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
-    if (!res.ok) throw await pluginRefusalOf(res, Refused);
-    return res.json();
+    if (!res.ok) throw await pluginRefusalOf(res, refused);
+    return (await res.json()) as unknown;
   }
   /** Approve an upload with what stayed ticked (POST /api/plugins/:id/approve). 410 once the `pendingId` has expired (30 min). */
   async approvePlugin(id: string, approval: PluginApproval): Promise<PluginRow | undefined> {
@@ -3267,12 +3270,12 @@ export function pluginRowOf(v: unknown): PluginRow | undefined {
 /** #1440 step 3 slice 2 [automapal-orcie-fe-4]: a pending upload's id, as slice 1's `pluginRowOf` reads it. */
 const PENDING_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** A refused upload's `{code, field?, range?}`; `field` and `range` only when they are short, plain words. */
-async function pluginRefusalOf(res: Response, Refused: typeof PluginRefusedError = PluginRefusedError): Promise<PluginRefusedError> {
+async function pluginRefusalOf(res: Response, refused: typeof PluginRefusedError): Promise<PluginRefusedError> {
   let body: Record<string, unknown> = {};
   try { const b: unknown = await res.json(); if (typeof b === "object" && b !== null) body = b as Record<string, unknown>; } catch { /* no body */ }
   const word = (v: unknown, re: RegExp) => (typeof v === "string" && re.test(v) ? v : undefined);
   const code = word(body.code, /^[a-z0-9_]{1,40}$/) ?? word(body.error, /^[a-z0-9_]{1,40}$/);
-  return new Refused(res.status, code, word(body.field, /^[A-Za-z0-9_.[\]-]{1,64}$/), word(body.range, /^[0-9A-Za-z.^~<>=| *-]{1,40}$/));
+  return new refused(res.status, code, word(body.field, /^[A-Za-z0-9_.[\]-]{1,64}$/), word(body.range, /^[0-9A-Za-z.^~<>=| *-]{1,40}$/));
 }
 /** The upload answer, or undefined when it isn't one. Malformed ports, hosts and slots are left out, so the form can't offer them. */
 export function pluginPendingOf(v: unknown): PluginPending | undefined {
