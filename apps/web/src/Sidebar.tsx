@@ -1,5 +1,5 @@
 import { agentReport, reportedWhen } from "./reportStatus";
-import { isArchivedRoom } from "./archived";
+import { inArchivedList, isArchivedRoom, isEndedRoom } from "./archived";
 import { addAccountUrl, heldLabel, type HeldSession, type Slot, type SwitcherProps } from "./sessions";
 import { hostTag } from "./HostAgent";
 import { orgCollapseKey, sidebarTree } from "./sidebarTree";
@@ -211,16 +211,17 @@ export function Sidebar({ noPeople = false, agentsLoaded = false, version, onRel
   const shown = q ? conversations.filter((c) => c.title.toLowerCase().includes(q)) : conversations;
   // Owner: an archived room isn't listed with the others. The owner alone gets one folded "Archived (N)" link under Rooms;
   // it opens by itself while an archived room is the one open, so the open room is always in the list.
-  const archivedRooms = memberView ? [] : shown.filter(isArchivedRoom);
+  // #1537 [automapal-orcie-fe-2]: a room that has ended is listed there too, and a search opens the list so it still finds them.
+  const archivedRooms = memberView ? [] : shown.filter(inArchivedList);
   const [archivedOpen, setArchivedOpen] = useState(false);
-  const archivedShown = archivedOpen || (selectedId !== undefined && archivedRooms.some((c) => c.id === selectedId));
+  const archivedShown = archivedOpen || q !== "" || (selectedId !== undefined && archivedRooms.some((c) => c.id === selectedId));
   const byDm = new Map(agents.map((a) => [a.dmId, a]));
   // "Former agents" starts collapsed, unless one of them has unread messages (so the badges still add up to the title's count);
   // every other section starts open.
   const formerUnread = conversations.some((c) => c.unread > 0 && agentsLoaded && agents.length > 0 && c.kind === "owner-dm" && !byDm.has(c.id));
   const isCollapsed = (c: Record<string, boolean>, id: string) => (id === "section-former" ? (c[id] ?? !formerUnread) : !!c[id]);
   const toggle = (id: string) => setCollapsed((c) => { const next = { ...c, [id]: !isCollapsed(c, id) }; writeCollapsed(next); return next; });
-  const total = conversations.filter((c) => countsTowardOwnerUnread(c.kind)).reduce((n, c) => n + c.unread, 0);
+  const total = conversations.filter((c) => countsTowardOwnerUnread(c.kind) && !isEndedRoom(c)).reduce((n, c) => n + c.unread, 0);
   const row = (c: ConversationView) => (
     <Row key={c.id} c={c} selected={c.id === selectedId} pinned={c.kind === "owner-dm" && c.id === hrDmId} working={workingIn.has(c.id)}
       agent={c.kind === "owner-dm" ? byDm.get(c.id) : undefined} help={c.kind === "owner-dm" && helpAgents.has(byDm.get(c.id)?.id ?? "")} onSelect={onSelect}
@@ -259,7 +260,7 @@ export function Sidebar({ noPeople = false, agentsLoaded = false, version, onRel
   // A DM whose agent isn't known yet (the agent list still loading) stays listed, after the tree.
   for (const c of directAll) if (!byDm.has(c.id)) directShown.push(c);
   const sections: [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined][] = [
-    ["section-rooms", tr("side.rooms"), shown.filter((c) => c.kind === "room" && !isArchivedRoom(c)), onNewRoom ? { label: tr("gs.room.action"), testId: "new-room", onClick: onNewRoom } : undefined],
+    ["section-rooms", tr("side.rooms"), shown.filter((c) => c.kind === "room" && !(memberView ? isArchivedRoom(c) : inArchivedList(c))), onNewRoom ? { label: tr("gs.room.action"), testId: "new-room", onClick: onNewRoom } : undefined],
     // A member's DMs are their own section ("Agents", below); the owner's empty one would be a second "Agents" heading.
     ...(memberView && shown.some((c) => c.kind === "member-dm") ? [] : [["section-direct", tr("side.agents"), directShown, onNewAgent ? { label: tr("side.hireAgent"), testId: "new-agent", onClick: onNewAgent } : undefined] as [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined]]),
     // #194 [automapal-orcie-frontend]: a member has no empty "Agent chats" (a heading and toggle over an empty list, with nothing to say).
@@ -280,7 +281,7 @@ export function Sidebar({ noPeople = false, agentsLoaded = false, version, onRel
         <input ref={search} className="search" data-testid="sidebar-search" type="search" placeholder={searchHint()} aria-label={tr("side.search.aria")} value={query} onChange={(e) => setQuery(e.target.value)}
           onFocus={(e) => { if (onQuickSwitch && touchFirst()) { e.currentTarget.blur(); onQuickSwitch(); } }} />
         {/* #194 [automapal-orcie-frontend]: a search that finds nothing is said, not only shown under each heading. */}
-        <p className="sr-only" role="status" data-testid="sidebar-search-status">{q && sections.every(([, , items]) => items.length === 0) ? tr("side.noMatches") : ""}</p>
+        <p className="sr-only" role="status" data-testid="sidebar-search-status">{q && archivedRooms.length === 0 && sections.every(([, , items]) => items.length === 0) ? tr("side.noMatches") : ""}</p>
       </div>
       <div className="sidebar-sections">
         <ul className="side-nav" aria-label={tr("side.pages")}>

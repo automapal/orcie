@@ -117,6 +117,8 @@ describe("#6728: the PUT route's wire shape (what the web reads, #1529)", () => 
     srv = await startServer({
       port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "automapal-orcie", "server.key"),
       plugins: { installed: [], processes: () => { throw new Error("no processes here"); }, resolve },
+      // #1440 slice 6: with `plugins` set, approve starts the plugin through the supervisor; this test runs none.
+      pluginHooks: {},
     });
     const owner = await ownerSession(srv.url, dir, true);
     const csrf = owner.csrf;

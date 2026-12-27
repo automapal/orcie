@@ -20,7 +20,9 @@ that host, and has one URL slot, **Alerts webhook URL**.
 
 ## 1. Install it
 
-1. Open **Settings → Plugins** and choose **Install a plugin**.
+1. Open **Settings → Plugins**. The page starts with the plugins that give agents tools ("Plugins give agents tools…", **Add
+   a plugin by address**). Its "No plugins yet." is about those only. Scroll down to **Installed plugins** and **Install a
+   plugin**, and choose **Install a plugin**.
 2. Under **Plugin file (.orcieplugin)**, choose the package. If you have a `.sig` file, choose it under **Signature file
    (.sig), if you have one**.
 3. Choose **Check**.
@@ -76,9 +78,11 @@ the secret is allowed to go to.
 A URL must start with `https://`. It can't name a port, a user name or password, or a `#` part. Its host must be a full domain
 name, not an IP address, and not one that points to a private or local address.
 
-The card checks the URL as you type, and shows its host as "Sends notices to hooks.example.com (from the URL you entered)".
-A bad URL shows why, such as "The URL for Alerts webhook URL was refused: The URL must start with https://.", and you can't
-approve until you fix it or untick it ("Fix the URL for Alerts webhook URL, or untick it, to approve.").
+Under the field the card says "Leave it empty to enter it later in Settings." As you type, it checks the URL and shows its
+host as "Sends notices to hooks.example.com (from the URL you entered)". A bad URL shows only the reason, such as "The URL must
+start with https://.", and you can't approve until you fix it or untick it ("Fix the URL for Alerts webhook URL, or untick it,
+to approve."). If the server refuses the URL when you approve, the card says "The URL for Alerts webhook URL was refused: …"
+with the reason.
 
 **If the plugin is unsigned,** tick "I understand this plugin is unverified and unsigned".
 
@@ -124,9 +128,12 @@ confirm "Clear Bot token? Requests that need it will be refused until you set it
 
 You can change a URL slot at any time. A new URL on the **same host** works straight away. A URL on a **new host** is
 **held**: you approved the old host, not this one, so the new one needs your approval too. Until you approve it, the plugin
-keeps sending to the old URL and never to the new one, and the block says:
+keeps sending to the old URL and never to the new one. When you save, a note at the top of **Installed plugins**, above
+the rows, says:
 
 > "The new host hooks.new.example needs your approval. The old URL stays in use until then."
+
+The note is shown only once. After you reload the page it is gone, and the block still shows the old host.
 
 This way, a changed URL can't quietly send your notices to a host you never approved.
 
@@ -134,9 +141,8 @@ A URL slot's block has a **New URL for …** field instead. Above it, the block 
 to …"), or "No URL yet: it sends nowhere until you enter one." Under **What you approved**, a URL slot with no URL reads "no URL
 entered yet, so it sends nowhere".
 
-> **Still being built:** approving a held host, and saving the host of a URL you enter on the approval card
-> ([#1542](https://github.com/automapal/orcie/pull/1542)). Until both land, every URL you save in Settings is held.
-> [automapal-orcie-fe-2]
+> **Still being built:** approving a held host. Until it lands, a URL on a new host stays held, and the plugin keeps sending to
+> the old URL. [automapal-orcie-fe-2]
 
 ## 5. Update a plugin
 

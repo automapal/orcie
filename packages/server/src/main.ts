@@ -38,6 +38,7 @@ import { currentVersion, installKind, parseCache, startUpdateChecks, updateInfo 
 import { readCacheText, refreshInBackground } from "./cli/update-npm.js";
 import { runningAsBinary } from "./cli/self-spawn.js";
 import { imageContextOf } from "./cli/ops.js";
+import { dockerPluginProcesses } from "./adapters/plugin-docker.js";
 
 const env = process.env;
 // A packaged release (RELEASE at the package root, written by scripts/package-release.sh) never runs with a test switch: test
@@ -84,7 +85,7 @@ const openaiIssuer = testOpenAIIssuer(env);
 const issuerOpt = openaiIssuer ? { issuer: openaiIssuer } : {};
 /** A disk size in whole GB from the environment (1 to 2000); anything else keeps the default. */
 const diskGb = (v: string | undefined, dflt: number) => (v !== undefined && /^[0-9]{1,4}$/.test(v) && Number(v) >= 1 && Number(v) <= 2000 ? Number(v) : dflt);
-let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; notSetUp?: string[]; buildProviderImage?: ProviderImageBuilder; localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]>; hostCooldown: ProviderCooldown; hostModelAudit: (agentId: string, detail: string, repeatKey?: string) => void } | undefined;
+let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; notSetUp?: string[]; buildProviderImage?: ProviderImageBuilder; localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]>; hostCooldown: ProviderCooldown; hostModelAudit: (agentId: string, detail: string, repeatKey?: string) => void; plugins: { processes: ReturnType<typeof dockerPluginProcesses> } } | undefined;
 if (image) {
   const credentials = openFileCredentials(dataDir, workspaceId);
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
@@ -190,7 +191,10 @@ if (image) {
   });
   // #558: the local provider needs the store (accounts and endpoints), so the server builds it once that is open.
   const localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]> = (d) => createLocalProvider({ runtime, credentials, accountOf: d.accountOf, endpointOf: d.endpointOf, resolve: d.resolve, allModels: d.allModels, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) });
-  real = { providers, containers, providerKeys, localProvider, hostCooldown: claudeCooldown, hostModelAudit: audited, ...(notSetUp.length ? { notSetUp, buildProviderImage } : {}) };
+  // #1440 slice 6 [automapal-orcie-be-2]: plugins run as containers too, named by the same namespace; the server derives the
+  // routes' hooks from this, so an approved, enabled plugin starts.
+  real = { providers, containers, providerKeys, localProvider, hostCooldown: claudeCooldown, hostModelAudit: audited,
+    plugins: { processes: dockerPluginProcesses({ workspaceId: dockerNamespace }) }, ...(notSetUp.length ? { notSetUp, buildProviderImage } : {}) };
 }
 // Without Docker (the e2e server), the test issuer adds OpenAI next to the fake provider so the Settings sign-in can be run
 // end to end. Its turns never run there (no containers); only sign-in, refresh and sign-out are exercised.

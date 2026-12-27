@@ -41,6 +41,7 @@ import { openPluginStore } from "../plugin-store.js";
 import { createStoreFetch, STORE_HOSTS, storeUrlHost, type StoreFetch } from "../plugin-store-fetch.js";
 import { createPluginStoreIndex, STORE_DEFAULT_URL, STORE_TIMING } from "../../domain/plugin-store-index.js";
 import { ed25519PublicKey } from "@orcie/plugin-sdk";
+import { supervisorHooks } from "../../domain/plugin-supervisor-hooks.js";
 import { createPluginHost, type PluginFailure, type PluginResult } from "../../domain/plugins.js";
 import { multipartBoundary, parseMultipart } from "./multipart.js";
 
@@ -234,7 +235,10 @@ export interface ServerOptions {
    * constructor, here on the server; none is passed to an agent or a container. Ids must be unique (domain/notifications.ts).
    */
   readonly notificationChannels?: readonly import("../../ports.js").NotificationChannel[];
-  /** #1440 slice 5: the plugin supervisor's side of install, enable, disable, update and remove; unset runs no containers. */
+  /**
+   * #1440 slice 5: the plugin supervisor's side of install, enable, disable, update and remove. Tests only: when unset and `plugins`
+   * is set, the routes drive the supervisor below (domain/plugin-supervisor-hooks.ts); when both are unset nothing runs.
+   */
   readonly pluginHooks?: import("../../domain/plugins.js").PluginHooks;
   /** #1440: the Orcie publisher keys a package's "verified" badge is checked against (plugin-host.md §8). */
   readonly pluginOrcieKeys?: import("@orcie/plugin-sdk").CheckOptions["orcieKeys"];
@@ -247,11 +251,12 @@ export interface ServerOptions {
     readonly fetch?: StoreFetch; readonly hosts?: readonly string[];
   };
   /**
-   * #1440 slice 2 [automapal-orcie-be]: the installed plugins and how each one runs (adapters/plugin-docker.ts in production, a fake in
-   * tests). Install, enable and remove routes come in slice 5; until then this list is the whole set.
+   * #1440 slice 2 [automapal-orcie-be]: how each plugin runs (adapters/plugin-docker.ts in production, a fake in tests). The plugins
+   * installed through the routes (slice 5) are added at start, each running if it was on [automapal-orcie-be-2]; `installed` adds
+   * more by hand, for the supervisor's own tests.
    */
   readonly plugins?: {
-    readonly installed: readonly InstalledPlugin[];
+    readonly installed?: readonly InstalledPlugin[];
     readonly processes: import("../../ports.js").PluginProcessFactory;
     /** #1440 [automapal-orcie-be-4]: core's half of a plugin sign-in. Until the IdentityProvider port lands, every one is refused
      *  as `not_available` (the plugin's begin and complete still run; no person is found or signed in). Tests pass their own. */
@@ -1598,9 +1603,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // #1440 slice 5: the plugin host (domain/plugins.ts). Secrets are sealed with a key derived from the server key, only when one is set.
   const pluginStore = openPluginStore(opts.dataDir, workspaceId, () => derive(serverKey.load(true)!, "plugin-secrets"));
   const pluginResolve = opts.plugins?.resolve ?? (async (h: string) => (await dnsLookup(h, { all: true })).map((a) => a.address));
+  // #1440 slice 2 [automapal-orcie-be]: the plugin supervisor (domain/plugin-host.ts). With no plugins it starts nothing, but
+  // forgetPerson still runs on every person-delete path, so a later plugin gets the queue.
+  const pluginRuntimeStore = openSqlitePlugins(opts.dataDir, workspaceId);
+  const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(),
+    processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
+    // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
+    // so a `{{secret:..}}` answers secret_not_set.
+    fetcher: pluginFetcher({ audit, secretValue: () => undefined,
+      resolve: pluginResolve }) });
+  for (const p of opts.plugins?.installed ?? []) pluginHost.add(p);
+  // #1440 slice 6 [automapal-orcie-be-2]: with a runtime, the routes start and stop the plugins through the supervisor, and every
+  // approved plugin is added now, running if it was on. One that can't be unpacked is left out and shows as failing.
+  const pluginHooks = opts.pluginHooks ?? (opts.plugins ? supervisorHooks({ host: pluginHost, unpack: pluginStore.unpack }) : undefined);
+  if (opts.plugins && !opts.pluginHooks) {
+    for (const r of pluginStore.list()) {
+      if (!r.current?.grants) continue;
+      try {
+        const packageDir = pluginStore.unpack(r.id, r.current.version, r.current.digest);
+        pluginHost.add({ pluginId: r.id, packageDir, entry: r.current.manifest.entry, grants: r.current.grants }, r.enabled);
+      } catch { audit.record({ kind: "plugin.failing", detail: `${r.id} unpack_failed` }, clock.now()); }
+    }
+  }
   // #6728 [automapal-orcie-be]: a URL slot's checks (at approve and in the secrets PUT) use the same lookup as a plugin's fetch.
   const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(), urlSlot: { resolve: pluginResolve },
-    ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}), ...(opts.pluginHooks ? { hooks: opts.pluginHooks } : {}) });
+    ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}), ...(pluginHooks ? { hooks: pluginHooks } : {}) });
   // #1538 [automapal-orcie-be]: the plugin store's index, its install path and the auto-update (domain/plugin-store-index.ts).
   const storeConf = pluginStoreConfig(opts.pluginStoreIndex);
   const storeIndex = createPluginStoreIndex({
@@ -1612,16 +1639,6 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   });
   const storeTimer = setInterval(() => { void storeIndex.tick().catch(() => undefined); }, STORE_TIMING.dueMs);
   storeTimer.unref();
-  // #1440 slice 2 [automapal-orcie-be]: the plugin supervisor (domain/plugin-host.ts). With no plugins it starts nothing, but
-  // forgetPerson still runs on every person-delete path, so a later plugin gets the queue.
-  const pluginRuntimeStore = openSqlitePlugins(opts.dataDir, workspaceId);
-  const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(),
-    processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
-    // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
-    // so a `{{secret:..}}` answers secret_not_set.
-    fetcher: pluginFetcher({ audit, secretValue: () => undefined,
-      resolve: pluginResolve }) });
-  for (const p of opts.plugins?.installed ?? []) pluginHost.add(p);
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);
   const passwords = openSqlitePasswords(opts.dataDir, workspaceId);

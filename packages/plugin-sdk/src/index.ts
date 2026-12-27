@@ -18,3 +18,4 @@ export {
   ed25519PublicKey, ed25519Raw, type OrciePluginKey, type SignatureCheck,
 } from "./signature.js";
 export { checkPackage, type CheckOptions, type CheckedPackage, type PackageCheck, type RefusedPackage } from "./package.js";
+export { packPlugin, packTar, pluginFiles, PLUGIN_DEV_ONLY } from "./pack.js";
