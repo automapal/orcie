@@ -367,6 +367,8 @@ export function createPluginHost(o: {
           return fail(400, c.authorKey ? "author_changed" : "bad_signature");
         }
         if (r?.current && compareVersions(m.version, r.current.version) === 0) return refuse(m.id, 409, "same_version");
+        // #1538 lead #6963 [automapal-orcie-be]: §5.2's automatic update never asks for more grants, so it is neither held nor audited.
+        if (via === "store auto" && r?.current?.grants && !grantsWithin(requestedGrants(m), r.current.grants)) return fail(409, "more_grants");
         // A newer upload replaces the one waiting, so only the latest pendingId approves (lead #6496).
         if (r?.pending && r.pending.version !== m.version && r.pending.version !== r.current?.version) store.dropPackage(m.id, r.pending.version);
         store.savePackage(m.id, m.version, bytes, signature);

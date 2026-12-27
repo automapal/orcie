@@ -24,10 +24,12 @@ export type StoreFetch = (url: string, maxBytes: number) => Promise<StoreFetchRe
 
 type PinnedRequest = (a: { ip: string; port: number; https: boolean; host: string }, u: URL, init: LocalFetchInit, tls?: EgressTls) => Promise<Response>;
 
-/** The host of an https URL on 443 with no userinfo, or undefined. An IP literal never passes. */
-export function storeUrlHost(url: string): string | undefined {
+/** The host of an https URL on 443 with no userinfo, or undefined. An IP literal never passes. `loopback` (e2e only, with test
+ *  login: adapters/test-plugin-store.ts) also passes `https://localhost:<port>`, as "localhost". */
+export function storeUrlHost(url: string, loopback = false): string | undefined {
   let u: URL;
   try { u = new URL(url); } catch { return undefined; }
+  if (loopback && u.protocol === "https:" && u.hostname === "localhost" && u.username === "" && u.password === "") return "localhost";
   if (u.protocol !== "https:" || u.port !== "" || u.username !== "" || u.password !== "") return undefined;
   const h = httpsHost(u.href);
   if (!h || isIP(h.replace(/^\[|\]$/g, ""))) return undefined;
@@ -42,6 +44,9 @@ export function createStoreFetch(o: {
   readonly tls?: EgressTls;
   readonly timeoutMs?: number;
   readonly now?: () => number;
+  /** e2e only, with test login (adapters/test-plugin-store.ts): `https://localhost:<port>` goes to 127.0.0.1 on that port, past the
+   *  address check, with the process's CAs (NODE_EXTRA_CA_CERTS). Every other host is unchanged. */
+  readonly loopback?: boolean;
 }): StoreFetch {
   const allowed = new Set(o.hosts.map((h) => h.toLowerCase()));
   const send = o.request ?? pinnedRequest;
@@ -54,51 +59,62 @@ export function createStoreFetch(o: {
     aborted.catch(() => undefined);
     const lost = (): never => { throw new StoreFetchError(ac.signal.aborted ? "timeout" : "unreachable"); };
     let first: string | undefined;
+    /** A redirect's next URL, or the body. */
+    const take = async (res: Response, h: string, hop: number, cur: string): Promise<string | StoreFetchResult> => {
+      if (res.status >= 300 && res.status < 400 && res.status !== 304) {
+        void res.body?.cancel().catch(() => undefined);
+        const loc = res.headers.get("location");
+        if (!loc) throw new StoreFetchError("bad_status", h);
+        if (hop >= STORE_FETCH_LIMITS.redirects) throw new StoreFetchError("too_many_redirects", h);
+        try { return new URL(loc, cur).href; } catch { throw new StoreFetchError("store_host_refused"); }
+      }
+      if (res.status !== 200) { void res.body?.cancel().catch(() => undefined); throw new StoreFetchError("bad_status", h); }
+      const len = Number(res.headers.get("content-length") ?? "0");
+      if (len > maxBytes) { void res.body?.cancel().catch(() => undefined); throw new StoreFetchError("too_big", h); }
+      const chunks: Buffer[] = [];
+      let n = 0;
+      if (res.body) {
+        const reader = res.body.getReader();
+        try {
+          for (;;) {
+            const r = await Promise.race([reader.read(), aborted]);
+            if (r.done) break;
+            n += r.value.byteLength;
+            if (n > maxBytes) { void reader.cancel().catch(() => undefined); throw new StoreFetchError("too_big", h); }
+            chunks.push(Buffer.from(r.value));
+          }
+        } catch (e) {
+          if (e instanceof StoreFetchError) throw e;
+          void reader.cancel().catch(() => undefined);
+          return lost();
+        }
+      }
+      return { bytes: new Uint8Array(Buffer.concat(chunks)), host: first!, status: res.status, ms: now() - t0 };
+    };
     try {
       let next = url;
       for (let hop = 0; ; hop++) {
-        const h = storeUrlHost(next);
+        const h = storeUrlHost(next, o.loopback);
         if (!h || !allowed.has(h)) throw new StoreFetchError("store_host_refused", h);
         first ??= h;
-        let ips: string[];
-        try { ips = await Promise.race([o.resolve(h), aborted]); } catch { return lost(); }
-        if (ips.length === 0) lost();
-        const own = o.own ?? ownAddresses();
-        if (ips.some((ip) => refusedAddress(ip, false, own) !== undefined)) throw new StoreFetchError("private_address", h);
+        const u = new URL(next);
+        const test = o.loopback && h === "localhost";
+        let ip = "127.0.0.1";
+        if (!test) {
+          let ips: string[];
+          try { ips = await Promise.race([o.resolve(h), aborted]); } catch { return lost(); }
+          if (ips.length === 0) lost();
+          const own = o.own ?? ownAddresses();
+          if (ips.some((a) => refusedAddress(a, false, own) !== undefined)) throw new StoreFetchError("private_address", h);
+          ip = ips[0]!;
+        }
         let res: Response;
         try {
-          res = await Promise.race([send({ ip: ips[0]!, port: 443, https: true, host: h }, new URL(next), { method: "GET", headers: { accept: "*/*" }, signal: ac.signal }, o.tls), aborted]);
+          res = await Promise.race([send({ ip, port: test ? Number(u.port || 443) : 443, https: true, host: h }, u, { method: "GET", headers: { accept: "*/*" }, signal: ac.signal }, test ? undefined : o.tls), aborted]);
         } catch { return lost(); }
-        if (res.status >= 300 && res.status < 400 && res.status !== 304) {
-          void res.body?.cancel().catch(() => undefined);
-          const loc = res.headers.get("location");
-          if (!loc) throw new StoreFetchError("bad_status", h);
-          if (hop >= STORE_FETCH_LIMITS.redirects) throw new StoreFetchError("too_many_redirects", h);
-          try { next = new URL(loc, next).href; } catch { throw new StoreFetchError("store_host_refused"); }
-          continue;
-        }
-        if (res.status !== 200) { void res.body?.cancel().catch(() => undefined); throw new StoreFetchError("bad_status", h); }
-        const len = Number(res.headers.get("content-length") ?? "0");
-        if (len > maxBytes) { void res.body?.cancel().catch(() => undefined); throw new StoreFetchError("too_big", h); }
-        const chunks: Buffer[] = [];
-        let n = 0;
-        if (res.body) {
-          const reader = res.body.getReader();
-          try {
-            for (;;) {
-              const r = await Promise.race([reader.read(), aborted]);
-              if (r.done) break;
-              n += r.value.byteLength;
-              if (n > maxBytes) { void reader.cancel().catch(() => undefined); throw new StoreFetchError("too_big", h); }
-              chunks.push(Buffer.from(r.value));
-            }
-          } catch (e) {
-            if (e instanceof StoreFetchError) throw e;
-            void reader.cancel().catch(() => undefined);
-            return lost();
-          }
-        }
-        return { bytes: new Uint8Array(Buffer.concat(chunks)), host: first, status: res.status, ms: now() - t0 };
+        const r = await take(res, h, hop, next);
+        if (typeof r === "string") { next = r; continue; }
+        return r;
       }
     } finally { clearTimeout(timer); }
   };

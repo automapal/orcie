@@ -181,20 +181,54 @@ describe("#1538 §5.2 the auto-update rule", () => {
     expect(storeRowUpdate(w.store.get(ID)!, ix, { autoUpdate: true, failed: [] })).toEqual({ version: "1.1.0", auto: false });
   });
 
-  it("an update that asks for more grants is left held for the owner, not approved", async () => {
+  // Lead #6963 [automapal-orcie-be]: an update that asks for more grants is never automatic: auto:false, nothing installed, not held,
+  // no `store auto` line; the row keeps "Update available" for the owner.
+  it("an update whose index hint asks for more grants isn't downloaded, and the row says auto:false", async () => {
+    const w = world();
+    await install(w, "1.0.0");
+    const hint = { net: ["api.acme.example", "more.acme.example"], secrets: [{ name: "ACME_TOKEN" }], ports: ["notify" as const], people: [] };
+    const ix: StoreIndexView = { stale: false, plugins: [{ id: ID, authorKey: AUTHOR_KEY, versions: [{ version: "1.1.0", orcieApi: "^1", badge: "verified", grants: hint }] }] };
+    const r = w.store.get(ID)!;
+    const s = { autoUpdate: true, failed: [] as string[] };
+    expect(autoUpdateFor(r, ix, s)).toEqual({ ok: false, reason: "more_grants" });
+    expect(storeRowUpdate(r, ix, s)).toEqual({ version: "1.1.0", auto: false });
+    const seen: string[] = [];
+    expect(await runAutoUpdates({ host: w.host, store: w.store, settings: w.settings, index: ix, fetchPackage: fetcher({}, seen) }))
+      .toEqual([{ id: ID, outcome: "skipped", reason: "more_grants" }]);
+    expect(seen).toEqual([]);
+    expect(w.store.get(ID)!.pending).toBeUndefined();
+    expect(lines(w, "plugin.updated")).toEqual([]);
+    // A hint within the grants (a new port kind counts as more) still fires.
+    const within = { ...hint, net: ["api.acme.example"] };
+    const ok: StoreIndexView = { ...ix, plugins: [{ ...ix.plugins[0]!, versions: [{ ...ix.plugins[0]!.versions[0]!, grants: within }] }] };
+    expect(storeRowUpdate(r, ok, s)).toEqual({ version: "1.1.0", auto: true });
+    const port: StoreIndexView = { ...ix, plugins: [{ ...ix.plugins[0]!, versions: [{ ...ix.plugins[0]!.versions[0]!, grants: { ...within, ports: ["notify", "hooks"] } }] }] };
+    expect(storeRowUpdate(r, port, s)).toEqual({ version: "1.1.0", auto: false });
+  });
+
+  it("an update asking for more grants than its hint showed is refused before it's saved: not held, no `store auto` line", async () => {
     const w = world();
     await install(w, "1.0.0");
     const more = { over: { net: ["api.acme.example", "more.acme.example"] } };
-    const out = await runAutoUpdates({ host: w.host, store: w.store, settings: w.settings, index: index([{ version: "1.1.0" }]), fetchPackage: fetcher({ "1.1.0": more }) });
-    expect(out).toEqual([{ id: ID, version: "1.1.0", outcome: "held" }]);
+    const ix = index([{ version: "1.1.0" }]);
+    const out = await runAutoUpdates({ host: w.host, store: w.store, settings: w.settings, index: ix, fetchPackage: fetcher({ "1.1.0": more }) });
+    expect(out).toEqual([{ id: ID, outcome: "skipped", reason: "more_grants" }]);
     const r = w.store.get(ID)!;
     expect(r.current!.version).toBe("1.0.0");
-    expect(r.pending).toMatchObject({ version: "1.1.0" });
-    expect(w.host.list().plugins[0]).toMatchObject({ version: "1.0.0", held: { version: "1.1.0" } });
+    expect(r.pending).toBeUndefined();
+    expect(w.host.list().plugins[0]!.held).toBeUndefined();
+    expect(w.log.filter((e) => e.detail.includes("store auto"))).toEqual([]);
     expect(lines(w, "plugin.approved")).toHaveLength(1);
-    // Waiting for the owner, the next run leaves it alone.
-    expect(await runAutoUpdates({ host: w.host, store: w.store, settings: w.settings, index: index([{ version: "1.1.0" }]), fetchPackage: fetcher({ "1.1.0": more }) }))
-      .toEqual([{ id: ID, outcome: "skipped", reason: "owner_reviewing" }]);
+    // Still offered to the owner, never automatically; the next run doesn't download it again.
+    expect(storeRowUpdate(r, ix, { autoUpdate: true, failed: w.settings.failed(ID) })).toEqual({ version: "1.1.0", auto: false });
+    const seen: string[] = [];
+    expect(await runAutoUpdates({ host: w.host, store: w.store, settings: w.settings, index: ix, fetchPackage: fetcher({ "1.1.0": more }, seen) }))
+      .toEqual([{ id: ID, outcome: "skipped", reason: "failed_before" }]);
+    expect(seen).toEqual([]);
+    // The owner's own store install of it is held for review as before.
+    const p = signed("1.1.0", more);
+    const up = await w.host.upload(p.bytes, p.signature, "store");
+    expect(up.ok && up.value.update?.moreGrants).toBe(true);
   });
 
   it("a downloaded package that isn't Verified after all is cancelled, nothing installed", async () => {

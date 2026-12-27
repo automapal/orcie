@@ -89,7 +89,7 @@ function grantsHint(v: unknown): StoreGrantsHint | undefined {
  */
 export function validateIndex(o: {
   bytes: Uint8Array; sigBytes: Uint8Array; key: KeyObject; cachedSeq?: number; hosts: ReadonlySet<string>;
-  orcieKeys?: readonly OrciePluginKey[];
+  orcieKeys?: readonly OrciePluginKey[]; loopback?: boolean;
 }): IndexCheck {
   const bad = (detail: string): IndexCheck => ({ ok: false, code: "index_malformed", detail });
   if (o.bytes.byteLength > STORE_FETCH_LIMITS.indexBytes) return { ok: false, code: "too_big" };
@@ -139,7 +139,7 @@ export function validateIndex(o: {
       if (!grants) return bad(`${id} grants`);
       const sig = isObj(v.sig) ? parseSignatureFile(Buffer.from(JSON.stringify(v.sig))) : undefined;
       if (!sig || sig.author.key !== p.authorKey) return bad(`${id} sig`);
-      const host = storeUrlHost(v.url);
+      const host = storeUrlHost(v.url, o.loopback);
       if (!host || !o.hosts.has(host)) { dropped.push(`${id} ${v.version} host`); continue; }
       const c = verifyPackageSignatures({ id, version: v.version, digest: v.sha256, signature: Buffer.from(JSON.stringify(sig)), orcieKeys: o.orcieKeys });
       if (!c.ok || c.badge === "unsigned") { dropped.push(`${id} ${v.version} signature`); continue; }
@@ -175,6 +175,8 @@ export function createPluginStoreIndex(o: {
   dataDir: string; url?: string; key?: KeyObject; hosts: readonly string[]; fetch: StoreFetch;
   now: () => Date; audit: (kind: string, detail: string) => void; store: PluginStore; settings: StoreSettings;
   orcieKeys?: readonly OrciePluginKey[]; log?: (line: string) => void;
+  /** e2e only, with test login: package URLs may be https://localhost:<port> (adapters/test-plugin-store.ts). */
+  loopback?: boolean;
 }): PluginStoreIndex {
   const url = o.url ?? STORE_DEFAULT_URL;
   const root = join(o.dataDir, "plugin-store");
@@ -185,7 +187,7 @@ export function createPluginStoreIndex(o: {
   let inflight: Promise<void> | undefined;
 
   if (o.key && existsSync(indexPath) && existsSync(sigPath)) {
-    const c = validateIndex({ bytes: readFileSync(indexPath), sigBytes: readFileSync(sigPath), key: o.key, hosts, orcieKeys: o.orcieKeys });
+    const c = validateIndex({ bytes: readFileSync(indexPath), sigBytes: readFileSync(sigPath), key: o.key, hosts, orcieKeys: o.orcieKeys, loopback: o.loopback });
     if (c.ok) { index = c.index; fetchedAt = statSync(indexPath).mtimeMs; }
     else log(`plugin store: the cached index is refused (${c.code})`);
   }
@@ -200,7 +202,7 @@ export function createPluginStoreIndex(o: {
     lastTry = nowMs();
     try {
       const [a, b] = await Promise.all([o.fetch(url, STORE_FETCH_LIMITS.indexBytes), o.fetch(`${url}.sig`, LIMITS.sigBytes)]);
-      const c = validateIndex({ bytes: a.bytes, sigBytes: b.bytes, key, cachedSeq: index?.seq, hosts, orcieKeys: o.orcieKeys });
+      const c = validateIndex({ bytes: a.bytes, sigBytes: b.bytes, key, cachedSeq: index?.seq, hosts, orcieKeys: o.orcieKeys, loopback: o.loopback });
       if (!c.ok) throw new Error(c.code);
       for (const d of c.dropped) log(`plugin store: dropped ${d}`);
       mkdirSync(root, { recursive: true, mode: 0o700 });

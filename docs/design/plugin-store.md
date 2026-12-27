@@ -235,14 +235,15 @@ A plugin updates by itself only when **all** of these hold:
 3. the new version is **Verified** (plugin-host.md §8);
 4. it is signed by the installed version's author key;
 5. it is a patch or minor update: the same major, and higher;
-6. the upload answers `update.moreGrants: false`;
+6. it asks for no more grants: the index's grants hint is within the current grants, and the upload answers `update.moreGrants: false`
+   (a `"store auto"` upload that would be held is refused before anything is saved or audited, and that version isn't tried again);
 7. the index isn't stale.
 
 The server then does what an owner's click would: `upload`, then `approve` with the plugin's current grants (the same ticks) and no new
 secret values, since no new slot exists. The swap, rollback and `start_failed` handling are the existing update path. The approve is
 done by the server under the owner's standing choice, so it needs no session; the audit line says `plugin.updated <id> <version>
-verified store auto`. If any condition fails, nothing is installed and the row shows "Update available" (or the held update when
-`moreGrants` is true). Downgrades and major versions are never automatic.
+verified store auto`. If any condition fails, nothing is installed and the row shows "Update available" with `auto: false`; an update
+that asks for more grants is never held by the automatic path, the owner installs it from the row (lead #6963 [automapal-orcie-be]). Downgrades and major versions are never automatic.
 
 ## 6. Search, categories and the badge
 
