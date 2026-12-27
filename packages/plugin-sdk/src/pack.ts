@@ -8,9 +8,14 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { gzipSync } from "node:zlib";
 
-/** Files a plugin folder may have that don't go in the package (paths relative to the folder, "/"-separated). */
+/**
+ * Files a plugin folder may have that don't go in the package (paths relative to the folder, "/"-separated). The store's own
+ * files (releases/, author.json) stay out too: publish writes them after it signs, so packing them would change the bytes it
+ * signed. [automapal-orcie-be-4]
+ */
 export const PLUGIN_DEV_ONLY: readonly RegExp[] = [
   /^README(\..+)?\.md$/, /^try\.mjs$/, /^test\//, /^node_modules\//, /^package(-lock)?\.json$/, /\.orcieplugin$/, /\.sig$/,
+  /^releases\//, /^author\.json$/,
 ];
 
 /** Every file under `dir` that goes in the package, sorted, relative and "/"-separated. */
