@@ -107,7 +107,6 @@ async function noTraces(page: Page, what: string, fields = true) {
 for (const [w, h, zh] of [[1280, 800, false], [390, 844, true]] as const) {
   const at = `at ${w}${zh ? " in 简体中文" : " in English"}`;
   const tr = words(dict(zh));
-  const label = { label: SLOT.label, secret: SLOT.name };
   const srv = ownServer(`qa-fe4-1440-url-${zh ? "zh" : "en"}-${w}`);
   test.describe(`#1440 url:true slot ${at}`, () => {
     test.beforeAll(async () => { await srv.setup(); });
@@ -192,18 +191,18 @@ for (const [w, h, zh] of [[1280, 800, false], [390, 844, true]] as const) {
       }
       expect((await rowOf(request))?.slots.find((s) => s.name === SLOT.name)).toMatchObject({ set: true, urlHost: HOST });
 
-      // A new host from Settings is held for approval (202 {held: true}) or saved; either way the URL is not shown back.
+      // A new host from Settings is always held for approval (planSecretsPut: 202 {held: true}); the URL is not shown back.
       await input.fill(URL_NEW);
       const put2 = page.waitForResponse((r) => r.url().endsWith(`/api/plugins/${ID}/secrets/${SLOT.name}`) && r.request().method() === "PUT");
       await box.getByTestId("plugins-secret-save").click();
       const ok = await put2;
-      expect([200, 202]).toContain(ok.status());
-      await expect(page.getByTestId("plugins-note")).toHaveText(ok.status() === 202
-        ? tr("plugins.secret.held", { host: `www.${HOST}` }) : tr("plugins.secret.saved", label));
+      expect(ok.status(), "a new host is saved without approval").toBe(202);
+      expect(await ok.json()).toMatchObject({ held: true });
+      await expect(page.getByTestId("plugins-note")).toHaveText(tr("plugins.secret.held", { host: `www.${HOST}` }));
       await expect(input).toHaveValue("");
       await page.reload();
       await row.getByTestId("plugins-settings").click();
-      await expect(hostLine).toHaveAttribute("data-host", ok.status() === 202 ? HOST : `www.${HOST}`);
+      await expect(hostLine).toHaveAttribute("data-host", HOST);
       await noTraces(page, "after reload");
       await rowOf(request);
     });
