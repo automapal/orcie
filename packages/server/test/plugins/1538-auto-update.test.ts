@@ -241,6 +241,27 @@ describe("#1538 §5.2 the auto-update rule", () => {
     expect(lines(w, "plugin.cancelled")).toEqual([`${ID} 1.1.0`]);
   });
 
+  // #501 [automapal-orcie-be-4]: the hint undercounted, so the run downloaded, uploaded and cancelled it; the next must not do it again.
+  it("a version found to ask for more grants after download isn't downloaded again on later runs", async () => {
+    const w = world();
+    await install(w, "1.0.0");
+    const more = { over: { net: ["api.acme.example", "more.acme.example"] } };
+    const ix = index([{ version: "1.1.0", grants: hint() }]);
+    const seen: string[] = [];
+    const run = () => runAutoUpdates({ host: w.host, store: w.store, settings: w.settings, index: ix, fetchPackage: fetcher({ "1.1.0": more }, seen) });
+    expect(await run()).toEqual([{ id: ID, outcome: "skipped", reason: "more_grants" }]);
+    expect(seen).toEqual([`${ID}@1.1.0`]);
+    expect(await run()).toEqual([{ id: ID, outcome: "skipped", reason: "more_grants" }]);
+    expect(seen).toEqual([`${ID}@1.1.0`]);
+    expect(lines(w, "plugin.cancelled")).toEqual([`${ID} 1.1.0`]);
+    expect(w.settings.moreGrants(ID)).toEqual(["1.1.0"]);
+    // It persists, the row offers it but not as automatic, and a newer version is still tried.
+    expect(openStoreSettings(dir, "w1").moreGrants(ID)).toEqual(["1.1.0"]);
+    const s = { autoUpdate: true, failed: [], moreGrants: w.settings.moreGrants(ID) };
+    expect(storeRowUpdate(w.store.get(ID)!, ix, s)).toEqual({ version: "1.1.0", auto: false });
+    expect(autoUpdateFor(w.store.get(ID)!, index([{ version: "1.2.0" }, { version: "1.1.0" }]), s)).toEqual({ ok: true, version: "1.2.0" });
+  });
+
   it("a downloaded package that isn't Verified after all is cancelled, nothing installed", async () => {
     const w = world();
     await install(w, "1.0.0");
@@ -291,9 +312,12 @@ describe("#1538 the store settings file", () => {
     expect(a.autoUpdate()).toBe(true);
     a.setAutoUpdate(false);
     a.markFailed(ID, "1.1.0"); a.markFailed(ID, "1.1.0");
+    a.markMoreGrants(ID, "1.2.0"); a.markMoreGrants(ID, "1.2.0");
     const b = openStoreSettings(dir, "w1");
     expect(b.autoUpdate()).toBe(false);
     expect(b.failed(ID)).toEqual(["1.1.0"]);
+    expect(b.moreGrants(ID)).toEqual(["1.2.0"]);
+    expect(b.moreGrants("other")).toEqual([]);
     expect(b.failed("other")).toEqual([]);
     expect(openStoreSettings(dir, "w2").autoUpdate()).toBe(true);
   });

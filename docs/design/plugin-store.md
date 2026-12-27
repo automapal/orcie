@@ -227,6 +227,8 @@ On each index refresh, and at least every 6 hours, the server compares each inst
   fail with `author_changed` anyway. The row's **Update** button is `POST /api/plugins/store/:id/install` with that version, which
   opens the card as an update (plugins-settings-ui.md §5).
 - A version that failed to start (`start_failed`) isn't offered again by the automatic path; the button still offers it.
+- A version whose downloaded package answered `update.moreGrants: true` although the index's `grants` hint didn't ask for more is
+  cancelled and remembered the same way (`moreGrants` in `store.json`), so later runs don't download it again; the button still offers it.
 
 ### 5.2 The §9.8 auto-update rule
 
