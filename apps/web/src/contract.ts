@@ -71,7 +71,12 @@ export type { SkillSourceView, SkillView, SkillsDiffView, LocalSkillsView, SetAg
 export type { McpServerView, McpToolView, McpConnectorView, AgentMcpPick, LocalMcpView, SetAgentMcpBody, AgentMcpView, RefreshMcpBody, RefreshMcpView } from "@orcie/contract"; // #642 slice 2
 export type { McpConnectorAuth, AddMcpConnectorBody, PatchMcpConnectorBody } from "@orcie/contract"; // #1364 slice 6a
 export type { McpOpenApiImport, AddMcpOpenApiConnectorBody, OpenApiParseBody, OpenApiOperationView, OpenApiParseView } from "@orcie/contract"; // #1364 slice 6
-export type { McpToolLabel, McpToolWho, AgentMcpTick } from "@orcie/contract"; // #1364 slice 1 who [automapal-orcie-be-2] (re-export by [automapal-orcie-fe-2])
+export type { McpToolLabel, McpToolWho, AgentMcpTick, SetToolLabelBody, McpToolLabelsView } from "@orcie/contract"; // #1364 slice 1 labels and who [automapal-orcie-be-2]
+export { MCP_TOOL_LABELS } from "@orcie/contract";
 export type { StartMcpOAuthBody } from "@orcie/contract"; // #1364 slice 6 [automapal-orcie-fe-3]
 export { SKILL_REFUSED_CODES, MCP_SERVER_REFUSED_CODES, CONNECTOR_FAILED_CODES } from "@orcie/contract"; // #150: refusals shown in the code's own words
 export type { SkillRefusedCode, McpServerRefusedCode, ConnectorFailedCode } from "@orcie/contract";
+// #1440 step 3 slice 1 [automapal-orcie-fe-3]: Settings → Plugins, installed plugins (docs/design/plugins-settings-ui.md §8).
+export { PLUGIN_PEOPLE_GRANTS, type PluginBadge, type PluginGrants } from "@orcie/contract";
+// #1440 step 3 slice 2 [automapal-orcie-fe-4]: install and approve (plugins-settings-ui.md §3).
+export { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginManifest, type PluginPorts, type PluginSecretSlot } from "@orcie/contract";

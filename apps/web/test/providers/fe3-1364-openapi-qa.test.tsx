@@ -34,6 +34,8 @@ function fakeApi(view: { servers: unknown[]; connectors: unknown[] }) {
     if (u === "/api/agents") return json({ agents: [] });
     if (u.startsWith("/api/vault")) return json({ entries: [] });
     if (u.startsWith("/api/local/mcp")) return json({ ...view, picked: [] });
+    // #1440: the installed plugins block below the list reads /api/plugins on its own; these tests look at the connectors calls only.
+    if (u.startsWith("/api/plugins")) return json({ error: "missing" }, 404);
     const c: Call = { method, url: u, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) };
     calls.push(c);
     if (method === "POST" && u === "/api/mcp-connectors/openapi/parse") return json(parsed);
@@ -50,7 +52,8 @@ describe("#1364 Import from OpenAPI by file", () => {
     await api.session();
     render(<ConnectorsSettingsSection api={api} onSignedOut={() => undefined} />);
     await screen.findAllByTestId("connectors-settings-row");
-    fireEvent.click(screen.getByTestId("connectors-settings-import"));
+    fireEvent.click(screen.getByTestId("connectors-settings-add"));
+    fireEvent.click(await screen.findByTestId("plugin-format-openapi"));
     await screen.findByTestId("mcp-openapi-form");
     fireEvent.change(screen.getByTestId("mcp-openapi-name"), { target: { value: "notes" } });
     const file = screen.getByTestId("mcp-openapi-file") as HTMLInputElement;

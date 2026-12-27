@@ -1,0 +1,222 @@
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { ApiError, SignedOutError, type Api, type PluginRow, type PluginState, type PluginsView } from "./api";
+import { useFocusAfter } from "./focusAfter";
+import { useT } from "./i18n";
+import { PluginActivity } from "./PluginActivity";
+
+/** How often the list is read again while it is on screen and the tab is visible (plugins-settings-ui.md §2 "Live updates"). */
+export const PLUGINS_POLL_MS = 5000;
+/** The refusals that mean this session has no two-step sign-in (the server's `needs_2fa`, and the codes other owner routes use). */
+const NEEDS_2FA = new Set(["needs_2fa", "2fa_setup_required", "not_enrolled", "2fa_required"]);
+/** The states in which the plugin is on, so its switch is checked. A `held` row's installed version keeps running. */
+const ON: ReadonlySet<PluginState> = new Set<PluginState>(["starting", "running", "restarting", "held"]);
+
+/**
+ * #1440 step 3 slice 1 [automapal-orcie-fe-3]: Settings → Plugins, the "Installed plugins" block (docs/design/plugins-settings-ui.md
+ * §1, §2, §9). It lists every installed plugin with its badge and state, and a switch that turns it on or off. It has its own load
+ * and error states, so the list of plugins added by address above it works when this one fails, and the other way round.
+ * Without two-step sign-in the list is read-only, except that a running plugin can still be turned off: that is the kill switch.
+ * Install, approve, Review, secrets, update and remove come in later slices.
+ */
+export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, twoFactor }: {
+  api: Api; onSignedOut: () => void;
+  /** Opens two-step set-up. Left out where the page already offers it, so there is one Set up button. */
+  onSetUpTwoFactor?: (() => void) | undefined;
+  /** The session's two-step state when known: false shows the block read-only from the start. */
+  twoFactor?: boolean | undefined;
+}) {
+  const tr = useT();
+  const [view, setView] = useState<PluginsView | undefined>(undefined);
+  const [status, setStatus] = useState<"ok" | "error" | "unserved">("ok");
+  const [needs2fa, setNeeds2fa] = useState(twoFactor === false);
+  useEffect(() => { if (twoFactor === false) setNeeds2fa(true); }, [twoFactor]);
+  /** The switch call that failed, said in `plugins-note` and tied to that row's switch. */
+  const [failed, setFailed] = useState<{ id: string; text: string } | undefined>(undefined);
+  /** The row whose "Turn off" confirm is open. */
+  const [confirm, setConfirm] = useState<string | undefined>(undefined);
+  const [live, setLive] = useState("");
+  /** #858: a switch in flight keeps focus (aria-disabled), and this ref drops a second press before the render shows it. */
+  const busyRef = useRef(new Set<string>());
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const markBusy = (id: string, on: boolean) => {
+    if (on) busyRef.current.add(id); else busyRef.current.delete(id);
+    setBusy(new Set(busyRef.current));
+  };
+  const focusAfter = useFocusAfter();
+  /** The row whose confirm was just opened: its Cancel takes focus once, as it mounts. */
+  const openedFor = useRef<string | undefined>(undefined);
+  const focusCancel = (id: string) => (el: HTMLButtonElement | null) => { if (el && openedFor.current === id) { openedFor.current = undefined; el.focus(); } };
+  const toSwitch = (id: string) => focusAfter({ row: id, rowTestid: "plugins-row", rowAttr: "plugin", testid: "plugins-switch" });
+  const idBase = useId();
+  const headingId = `${idBase}-heading`, noteId = `${idBase}-note`, needs2faId = `${idBase}-needs2fa`, dockerId = `${idBase}-docker`;
+
+  const signedOut = (e: unknown): boolean => {
+    if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) { onSignedOut(); return true; }
+    return false;
+  };
+
+  /** The last view read, for telling what changed since (the live region says only some changes). */
+  const last = useRef<PluginsView | undefined>(undefined);
+  // useT() and a caller's inline onSignedOut are new each render: read through refs, so `load` (and the poll) is made once per Api.
+  const trRef = useRef(tr); trRef.current = tr;
+  const signedOutRef = useRef(onSignedOut); signedOutRef.current = onSignedOut;
+  const load = useCallback(async () => {
+    const tr = trRef.current;
+    let next: PluginsView;
+    try { next = await api.plugins(); } catch (e) {
+      if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) { signedOutRef.current(); return; }
+      if (e instanceof ApiError && e.status === 404) { setStatus("unserved"); return; }
+      // A poll that fails keeps the list it has; only a first read that fails says so.
+      if (last.current === undefined) setStatus("error");
+      return;
+    }
+    const before = last.current;
+    last.current = next;
+    setStatus("ok");
+    // A row whose switch call is in flight keeps the state the switch moved it to until that call answers.
+    setView((shown) => ({ docker: next.docker, plugins: next.plugins.map((p) => busyRef.current.has(p.id) ? shown?.plugins.find((s) => s.id === p.id) ?? p : p) }));
+    if (!before) return;
+    const said: string[] = [];
+    if (before.docker && !next.docker) said.push(tr("plugins.needDocker"));
+    for (const p of next.plugins) {
+      const was = before.plugins.find((b) => b.id === p.id)?.state;
+      if (was === undefined || was === p.state || busyRef.current.has(p.id)) continue;
+      if (p.state === "failing") said.push(tr("plugins.live.failing", { name: p.name }));
+      else if (p.state === "running" && was === "starting") said.push(tr("plugins.live.running", { name: p.name }));
+    }
+    if (said.length) setLive(said.join(" "));
+  }, [api]);
+
+  useEffect(() => {
+    let stopped = false;
+    void load();
+    const timer = setInterval(() => { if (!stopped && document.visibilityState === "visible") void load(); }, PLUGINS_POLL_MS);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [load]);
+
+  const put = (row: PluginRow) => {
+    setView((v) => v && { ...v, plugins: v.plugins.map((p) => (p.id === row.id ? row : p)) });
+    if (last.current) last.current = { ...last.current, plugins: last.current.plugins.map((p) => (p.id === row.id ? row : p)) };
+  };
+
+  /** Turns the plugin on or off: the row moves at once and moves back, with an alert, if the call fails. */
+  const run = async (row: PluginRow, on: boolean) => {
+    if (busyRef.current.has(row.id)) return;
+    markBusy(row.id, true);
+    setFailed(undefined);
+    put({ ...row, state: on ? "starting" : "off" });
+    try {
+      const next = on ? await api.enablePlugin(row.id) : await api.disablePlugin(row.id);
+      put(next ?? { ...row, state: on ? "starting" : "off" });
+    } catch (e) {
+      put(row);
+      if (signedOut(e)) { markBusy(row.id, false); return; }
+      if (on && e instanceof ApiError && e.code !== undefined && NEEDS_2FA.has(e.code)) setNeeds2fa(true);
+      setFailed({ id: row.id, text: tr(on ? "plugins.switch.failedOn" : "plugins.switch.failedOff", { name: row.name }) });
+    }
+    markBusy(row.id, false);
+  };
+
+  const onSwitch = (row: PluginRow, blocked: boolean) => {
+    if (blocked || busyRef.current.has(row.id)) return;
+    if (!ON.has(row.state)) { void run(row, true); return; }
+    if (row.signInOnly > 0) {
+      if (confirm === row.id) return;
+      // The switch stays on the page and enabled, so focusAfter would rightly leave focus on it: Cancel takes focus as it mounts.
+      openedFor.current = row.id;
+      setConfirm(row.id);
+      return;
+    }
+    void run(row, false);
+  };
+  const closeConfirm = (id: string) => { setConfirm(undefined); toSwitch(id); };
+  const turnOff = (row: PluginRow) => {
+    if (busyRef.current.has(row.id)) return;
+    setConfirm(undefined); toSwitch(row.id);
+    void run(row, false);
+  };
+  const restart = (row: PluginRow) => {
+    if (needs2fa || busyRef.current.has(row.id)) return;
+    // Start again goes once the row is starting: focus goes on to the row's switch.
+    toSwitch(row.id);
+    void run(row, true);
+  };
+  // An Escape a control inside already handled isn't acted on twice, and this one closes only the confirm.
+  const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
+
+  const stateText = (p: PluginRow): string => {
+    const own = (s: PluginState): string => {
+      if (s === "restarting") return tr("plugins.state.restarting", { n: p.restartTry ?? 1 });
+      if (s === "failing" && p.exitCode !== undefined) return `${tr("plugins.state.failing")} · ${tr("plugins.state.failingCode", { code: p.exitCode })}`;
+      return tr(`plugins.state.${s}`);
+    };
+    // A held update: the installed version's own state comes after a "·" when the server sends it.
+    if (p.held && p.state !== "held") return `${tr("plugins.state.held")} · ${own(p.state)}`;
+    return own(p.state);
+  };
+  const stateClass = (s: PluginState) => (s === "running" ? "provider-state on" : s === "failing" || s === "needsDocker" ? "provider-state warn" : "provider-state todo");
+
+  const heading = <><h3 id={headingId}>{tr("plugins.heading")}</h3><p className="admin-sub">{tr("plugins.lead")}</p></>;
+  const shown = view?.plugins;
+  return (
+    <section className="plugins-installed" aria-labelledby={headingId} data-testid="plugins-installed">
+      {heading}
+      {status === "unserved" ? <p className="admin-sub" data-testid="plugins-unserved">{tr("plugins.unserved")}</p>
+        : status === "error" ? <p className="error" role="alert" data-testid="plugins-error">{tr("plugins.loadFailed")}</p>
+        : <>
+          {needs2fa ? <>
+            <p className="admin-sub" role="note" id={needs2faId} data-testid="plugins-needs2fa">{tr("plugins.needs2fa")}</p>
+            {onSetUpTwoFactor ? <button type="button" data-testid="plugins-setup-2fa" onClick={onSetUpTwoFactor}>{tr("settings.export.setUp2fa")}</button> : null}
+          </> : null}
+          {view && !view.docker ? <p className="admin-sub" role="note" id={dockerId} data-testid="plugins-needs-docker">{tr("plugins.needDocker")}</p> : null}
+          {failed ? <p className="error" role="alert" id={noteId} data-testid="plugins-note">{failed.text}</p> : null}
+          {shown === undefined ? <p role="status" data-testid="plugins-loading">{tr("common.loading")}</p>
+            : shown.length === 0 ? <p className="admin-sub" data-testid="plugins-none">{tr("plugins.none")}</p>
+            : <ul className="provider-list plugins-list" aria-labelledby={headingId}>
+              {shown.map((p, i) => {
+                const rowId = `${idBase}-plugin-${i}`;
+                const on = ON.has(p.state);
+                const isBusy = busy.has(p.id);
+                // Why the switch can't be used now: no Docker, not yet approved, or (to turn it on) no two-step.
+                const reason = p.state === "needsDocker" || p.state === "unapproved" ? `${rowId}-state` : !on && needs2fa ? needs2faId : undefined;
+                const describedBy = [reason, failed?.id === p.id ? noteId : undefined].filter(Boolean).join(" ") || undefined;
+                const hint = p.badge === "verified" ? undefined : tr(`plugins.badge.${p.badge}.hint`);
+                return (
+                  <li key={p.id} className="provider-row plugins-row" data-testid="plugins-row" data-plugin={p.id}>
+                    <p className="plugins-name">
+                      <strong id={`${rowId}-name`}>{p.name}</strong>{" "}
+                      <span className="admin-sub"><code>{p.id}</code> <code>{p.version}</code></span>{" "}
+                      <span className={`plugins-badge ${p.badge}`} data-testid="plugins-badge" data-badge={p.badge} title={hint} aria-describedby={hint ? `${rowId}-badge` : undefined}>{tr(`plugins.badge.${p.badge}`)}</span>
+                      {hint ? <span className="sr-only" id={`${rowId}-badge`}>{hint}</span> : null}
+                    </p>
+                    <p className="plugins-state-line"><span className={stateClass(p.state)} id={`${rowId}-state`} data-testid="plugins-state" data-state={p.state}>{stateText(p)}</span></p>
+                    <label className="sudo-label">
+                      <span className="sudo-text">{tr("plugins.switch", { name: p.name })}</span>
+                      <input type="checkbox" role="switch" className="switch" data-testid="plugins-switch" checked={on}
+                        aria-disabled={isBusy || reason !== undefined || undefined} aria-describedby={describedBy}
+                        onChange={() => onSwitch(p, reason !== undefined)} />
+                    </label>
+                    {p.state === "failing" ? (
+                      <button type="button" data-testid="plugins-restart" aria-disabled={isBusy || needs2fa || undefined}
+                        aria-describedby={[`${rowId}-name`, needs2fa ? needs2faId : undefined].filter(Boolean).join(" ")} onClick={() => restart(p)}>{tr("plugins.restart")}</button>
+                    ) : null}
+                    {confirm === p.id ? (
+                      <div className="confirm-card" role="note" data-testid="plugins-disable-confirm" onKeyDown={onEscape(() => closeConfirm(p.id))}>
+                        <p>{tr("plugins.disable.warnSignIn", { count: p.signInOnly, name: p.name })}</p>
+                        <div className="row">
+                          <button type="button" data-testid="plugins-disable-no" aria-describedby={`${rowId}-name`} ref={focusCancel(p.id)} onClick={() => closeConfirm(p.id)}>{tr("common.cancel")}</button>
+                          <button type="button" className="danger" data-testid="plugins-disable-yes" aria-describedby={`${rowId}-name`} onClick={() => turnOff(p)}>{tr("plugins.disable.confirm")}</button>
+                        </div>
+                      </div>
+                    ) : null}
+                    <PluginActivity api={api} pluginId={p.id} nameId={`${rowId}-name`} />
+                  </li>
+                );
+              })}
+            </ul>}
+        </>}
+      <span role="status" className="sr-only" data-testid="plugins-busy">{busy.size ? tr("common.confirm.busy") : ""}</span>
+      <span role="status" aria-live="polite" className="sr-only" data-testid="plugins-live">{live}</span>
+    </section>
+  );
+}

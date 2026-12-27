@@ -66,7 +66,10 @@ export function useReturnFocus(options: { active?: boolean; fallback?: () => HTM
       // A tick after React removes the dialog. A strict-mode remount sets mounted back to true and cancels this.
       timer.current = setTimeout(() => {
         timer.current = undefined;
+        // The page can be gone by then (a test environment torn down after the last unmount): nothing to put focus on.
+        // [automapal-orcie-fe-4]
         if (mounted.current) return;
+        if (typeof document === "undefined") { back.current = null; return; }
         const at = document.activeElement;
         if (at && at !== document.body && at !== document.documentElement) { back.current = null; return; }
         const pick = fallbackRef.current?.();

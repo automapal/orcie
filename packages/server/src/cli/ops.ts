@@ -60,7 +60,8 @@ export interface Deps {
    * so the single binary's "can't build" names that folder rather than root.
    */
   readonly imageContextSet?: string;
-  /** A release package built for tests (a TEST-BUILD file beside RELEASE): only such a package may run fake mode (QA, D86). */
+  /** A release built for tests (a TEST-BUILD file beside RELEASE, or a single binary with a `test-build` asset): only such a
+   *  release may run fake mode (QA, D86). */
   readonly testBuild?: boolean;
   readonly dataDir: string;
   readonly workspaceId: string;

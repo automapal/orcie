@@ -3,6 +3,7 @@ import { ApiError, MCP_NAME_RE, SignedOutError, type Api, type McpConnectorRow }
 import type { McpConnectorAuth } from "./contract";
 import type { VaultEntryView } from "./contract";
 import { useT } from "./i18n";
+import { PluginFormatChoice, type PluginFormatProps } from "./PluginFormatChoice";
 
 type Field = "name" | "url" | "header" | "clientId";
 /** #1364 slice 6 [automapal-orcie-fe-3]: where the page keeps the sign-in it started, so it can finish it when the server sends the
@@ -44,7 +45,7 @@ const hostOf = (raw: string): string | undefined => { try { return new URL(raw.t
  * ConnectorsSettingsSection finishes it when the owner comes back. The client ID is typed each time; a client secret, like a
  * token, is picked from the vault.
  */
-export function McpEndpointForm({ api, editing, signIn, onDone, onCancel, onSignedOut, onGone }: {
+export function McpEndpointForm({ api, editing, signIn, onDone, onCancel, onSignedOut, onGone, format }: {
   api: Api;
   /** The endpoint to edit (PATCH); none to add one (POST). */
   editing?: McpConnectorRow | undefined;
@@ -55,6 +56,8 @@ export function McpEndpointForm({ api, editing, signIn, onDone, onCancel, onSign
   onSignedOut: () => void;
   /** Edit only: the endpoint is no longer there (404). */
   onGone?: (() => void) | undefined;
+  /** #1464 [automapal-orcie-fe-3]: add only, the format choice of "Add a plugin by address" (this form is its MCP side). */
+  format?: PluginFormatProps | undefined;
 }) {
   const tr = useT();
   const id = useId();
@@ -80,11 +83,13 @@ export function McpEndpointForm({ api, editing, signIn, onDone, onCancel, onSign
   const busyRef = useRef(false);
   const refs = { name: useRef<HTMLInputElement>(null), url: useRef<HTMLInputElement>(null), header: useRef<HTMLInputElement>(null), clientId: useRef<HTMLInputElement>(null) };
   const errorRef = useRef<HTMLParagraphElement>(null);
+  const formatRef = useRef<HTMLInputElement>(null);
+  const choosing = format !== undefined && !editing && !signIn;
 
   useEffect(() => {
     let live = true;
     api.vaultList().then((v) => { if (live) setVault(v); }, (e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else if (live) setVault([]); });
-    (editing ? refs.url : signIn ? (url === "" ? refs.url : refs.clientId) : refs.name).current?.focus();
+    (editing ? refs.url : signIn ? (url === "" ? refs.url : refs.clientId) : choosing && format.focus ? formatRef : refs.name).current?.focus();
     return () => { live = false; };
     // Once, when the form opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -205,6 +210,7 @@ export function McpEndpointForm({ api, editing, signIn, onDone, onCancel, onSign
     <form className="mcp-endpoint-form" data-testid="mcp-endpoint-form" data-mode={editing ? "edit" : signIn ? "sign-in" : "add"} noValidate
       aria-labelledby={`${id}-title`} onSubmit={(e) => void submit(e)} onKeyDown={onKeyDown}>
       <h3 id={`${id}-title`}>{editing ? tr("connectors.endpoint.editHeading", { name: editing.name }) : signIn ? tr("connectors.endpoint.signInHeading", { name: signIn.name }) : tr("connectors.endpoint.addHeading")}</h3>
+      {choosing ? <PluginFormatChoice {...format} inputRef={formatRef} /> : null}
       {editing || signIn ? null : (
         <label className="vault-field">
           {tr("connectors.endpoint.name")}

@@ -25,6 +25,8 @@ export function SharedNameSection({ api, onSignedOut }: { api: Api; onSignedOut:
   const [stored, setStored] = useState<string | undefined | null>(null); // null: loading; undefined: not served
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  // #459 [automapal-orcie-fe-4]: what the save is doing, said in the status region (Save/Clear only go aria-disabled).
+  const [saying, setSaying] = useState<string | undefined>(undefined);
   // Settings a11y [automapal-orcie-frontend]: while a save runs, Save/Clear stay focusable (aria-disabled, #858) and a ref drops
   // a second press before React re-renders, so one press sends one request.
   const busyRef = useRef(false);
@@ -55,9 +57,9 @@ export function SharedNameSection({ api, onSignedOut }: { api: Api; onSignedOut:
   async function save(name: string) {
     if (busyRef.current) return;
     busyRef.current = true;
-    setBusy(true); setNote(undefined);
+    setBusy(true); setNote(undefined); setSaying(name ? tr("settings.sharedName.saving") : tr("settings.sharedName.clearing"));
     try { const v = await api.setSharedName(name); setStored(v); setDraft(v); setNote({ ok: true, text: v ? SHARED_NAME_TEXT.saved : SHARED_NAME_TEXT.cleared }); }
-    catch (e) { fail(e); } finally { busyRef.current = false; setBusy(false); }
+    catch (e) { fail(e); } finally { busyRef.current = false; setBusy(false); setSaying(undefined); }
   }
   return (
     <>
@@ -76,7 +78,7 @@ export function SharedNameSection({ api, onSignedOut }: { api: Api; onSignedOut:
       </form>
       {/* #403 [automapal-orcie-fe-4]: the status region stays mounted so "Saved" is read out; the test id is on it only while it says so.
           A refusal is an alert, tied to the name field. */}
-      <p className={note?.ok ? "admin-ok" : undefined} role="status" data-testid={note?.ok ? "shared-name-note" : undefined}>{note?.ok ? note.text : ""}</p>
+      <p className={note?.ok ? "admin-ok" : undefined} role="status" data-testid={note?.ok ? "shared-name-note" : undefined}>{note?.ok ? note.text : busy ? saying : ""}</p>
       {failed ? <p className="error" role="alert" id="shared-name-error" data-testid="shared-name-note">{note.text}</p> : null}
     </>
   );

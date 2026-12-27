@@ -36,6 +36,8 @@ function server(answer: (c: Call) => Response | undefined = () => undefined) {
     if (u === "/api/agents") return json({ agents: [] });
     if (u === "/api/local/mcp") return json({ servers: [], connectors: rows });
     if (u.startsWith("/api/vault")) return json({ entries: [] });
+    // #1440: the installed plugins block below the list reads /api/plugins on its own; these tests look at the connectors calls only.
+    if (u.startsWith("/api/plugins")) return json({ error: "missing" }, 404);
     const c: Call = { method, url: u, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) };
     calls.push(c);
     const a = answer(c);
@@ -68,11 +70,13 @@ const tick = (tool: string) => fireEvent.click(within(opRow(tool)).getByRole("ch
 
 async function readSpec(api: Api) {
   await open(api);
-  const btn = screen.getByTestId("connectors-settings-import");
-  expect(btn).toHaveTextContent(t("connectors.openapi.open"));
+  // #1464 [automapal-orcie-fe-3]: one "Add a plugin by address" entry; OpenAPI is its second format.
+  const btn = screen.getByTestId("connectors-settings-add");
+  expect(btn).toHaveTextContent(t("connectors.endpoint.add"));
   press(btn);
+  press(await screen.findByTestId("plugin-format-openapi"));
   await screen.findByTestId("mcp-openapi-form");
-  await waitFor(() => expect(screen.getByTestId("mcp-openapi-name")).toHaveFocus());
+  await waitFor(() => expect(screen.getByTestId("plugin-format-openapi")).toHaveFocus());
   type("mcp-openapi-name", "pets");
   type("mcp-openapi-url", SPEC);
   press(screen.getByTestId("mcp-openapi-read"));
@@ -165,7 +169,8 @@ describe.each([["en", 1280], ["zh-CN", 1280], ["en", 390], ["zh-CN", 390]] as co
     setup();
     const { api } = server();
     await open(api);
-    press(screen.getByTestId("connectors-settings-import"));
+    press(screen.getByTestId("connectors-settings-add"));
+    press(await screen.findByTestId("plugin-format-openapi"));
     await screen.findByTestId("mcp-openapi-form");
     const hint = document.getElementById(screen.getByTestId("mcp-openapi-url").getAttribute("aria-describedby")!.split(" ").find((i) => i.endsWith("-url-hint"))!)!;
     expect(hint).toHaveTextContent(/JSON/);
