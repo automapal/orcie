@@ -38,6 +38,8 @@ export const PLUGIN_ROUTE_LIMITS = {
   replyMaxBytes: 1024 * 1024,
   stateTtlMs: 10 * 60_000,
   stateMax: 1000,
+  /** Open sign-ins per client; a client's oldest is dropped past it. */
+  statePerClient: 5,
 } as const;
 
 export const PLUGIN_ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -155,6 +157,8 @@ export interface PluginRoutesOptions {
   origin(req: IncomingMessage): string;
   readonly signedIn: SignedIn;
   readonly secureCookies?: boolean;
+  /** Who is asking, for the per-client cap on open sign-ins (the server passes its `clientAddress`); the socket address by default. */
+  clientKey?(req: IncomingMessage): string;
   readonly now?: () => number;
   readonly timeoutMs?: number;
 }
@@ -174,7 +178,7 @@ const STRIPPED = new Set(["cookie", "authorization", "proxy-authorization", "con
 const COOKIE = "orcie_plugin_signin";
 const sha = (v: string) => createHash("sha256").update(v).digest();
 
-interface Flow { readonly pluginId: string; readonly signinId: string; readonly preHash: Buffer; readonly created: number }
+interface Flow { readonly pluginId: string; readonly signinId: string; readonly preHash: Buffer; readonly created: number; readonly client: string }
 
 export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
   for (const p of PLUGIN_ROUTES) o.registry.register(p);
@@ -205,6 +209,13 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
       if (k === COOKIE) return v.join("=");
     }
     return undefined;
+  };
+  /** Adds a cookie to any Set-Cookie already on `res` (core's session cookie, set by `signedIn`) instead of replacing it. */
+  const appendCookie = (res: ServerResponse, cookie: string) => {
+    const had = res.getHeader("Set-Cookie");
+    const list = had === undefined ? [] : Array.isArray(had) ? had.map(String) : [String(had)];
+    if (!list.includes(cookie)) list.push(cookie);
+    res.setHeader("Set-Cookie", list);
   };
   const sweep = () => { const t = now(); for (const [k, f] of flows) if (t - f.created > PLUGIN_ROUTE_LIMITS.stateTtlMs) flows.delete(k); };
 
@@ -267,7 +278,6 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     const refuse = (code: string) => { audit("plugin.signin", `${p.id} refused ${code}`); return redirect(res, "/?signin=failed"); };
     if (!linkGranted(p)) return refuse("people_not_granted");
     sweep();
-    if (flows.size >= PLUGIN_ROUTE_LIMITS.stateMax) return refuse("busy");
     const state = randomBytes(32).toString("base64url"), pre = randomBytes(24).toString("base64url");
     const provider = pluginSigninProvider(p, entry, timeoutMs);
     let target: string;
@@ -276,7 +286,13 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     } catch (e) {
       return refuse(e instanceof PluginPortError ? e.code : "plugin_error");
     }
-    flows.set(state, { pluginId: p.id, signinId: entry.id, preHash: sha(pre), created: now() });
+    // Never "busy": like core's Google flow, the oldest open sign-in gives way, the asking client's own first (a flood from one
+    // client only displaces itself), then the oldest overall. Map order is insertion order.
+    const client = (o.clientKey ? o.clientKey(req) : req.socket.remoteAddress) ?? "unknown";
+    const mine = [...flows].filter(([, f]) => f.client === client);
+    for (let i = 0; i <= mine.length - PLUGIN_ROUTE_LIMITS.statePerClient; i++) flows.delete(mine[i]![0]);
+    while (flows.size >= PLUGIN_ROUTE_LIMITS.stateMax) flows.delete(flows.keys().next().value as string);
+    flows.set(state, { pluginId: p.id, signinId: entry.id, preHash: sha(pre), created: now(), client });
     return redirect(res, target, cookieFor(p.id, pre, PLUGIN_ROUTE_LIMITS.stateTtlMs / 1000));
   }
 
@@ -302,7 +318,8 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     } catch (e) {
       return refuse(e instanceof PluginPortError ? e.code : "plugin_error");
     }
-    res.setHeader("Set-Cookie", clear);
+    // Cleared before and after core's step: core sets its session cookie on `res` and the clear is added to it, never in its place.
+    appendCookie(res, clear);
     let done: Awaited<ReturnType<SignedIn>>;
     try {
       done = await o.signedIn({ pluginId: p.id, signinId: entry.id, identity, req, res });
@@ -310,11 +327,12 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     if (!done.ok) {
       const code = /^[a-z_]{1,40}$/.test(done.code) ? done.code : "refused";
       audit("plugin.signin", `${p.id} refused ${code}`);
-      return res.headersSent ? true : redirect(res, "/?signin=failed", clear);
+      if (!res.headersSent) { appendCookie(res, clear); redirect(res, "/?signin=failed"); }
+      return true;
     }
     audit("plugin.signin", `${p.id} ok`);
     if (done.personRef) provider.linked(done.personRef);
-    if (!res.headersSent) redirect(res, "/", clear);
+    if (!res.headersSent) { appendCookie(res, clear); redirect(res, "/"); }
     return true;
   }
 

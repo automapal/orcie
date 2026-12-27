@@ -34,6 +34,7 @@ async function setup(plugins: MountedPlugin[], o: { signedIn?: SignedIn; timeout
     signedIn: o.signedIn ?? (async () => ({ ok: true, personRef: "p-1" })),
     ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
     ...(o.now ? { now: o.now } : {}),
+    clientKey: (req) => String(req.headers["x-client"] ?? "c-1"),
   });
   server = createServer((req, res) => { void routes.handle(req, res).then((done) => { if (!done) { res.writeHead(418); res.end(); } }); });
   await new Promise<void>((r) => server!.listen(0, "127.0.0.1", () => r()));
@@ -274,6 +275,43 @@ describe("#1440 sign-in through the IdentityProvider port", () => {
     expect(r.headers["location"]).toBe("/?signin=failed");
     expect(audit).toEqual(["plugin.signin acme refused second_factor"]);
     expect(p.calls.some((c) => c.method === "signin.linked")).toBe(false);
+  });
+
+  it("keeps core's session cookie next to the clear, on success and on core's refusal", async () => {
+    for (const ok of [true, false]) {
+      const p = plugin({ reply: begin("https://login.acme.example/a") });
+      const { send } = await setup([p], {
+        signedIn: async ({ res }) => { res.setHeader("Set-Cookie", "orcie_sid=abc; Path=/; HttpOnly"); return ok ? { ok: true, personRef: "p-1" } : { ok: false, code: "second_factor" }; },
+      });
+      const s = await send("GET", "/plugins/acme/signin/start");
+      const r = await send("GET", `/plugins/acme/signin/callback?state=${stateOf(p.calls)}`, { cookie: cookieOf(s.headers["set-cookie"]) });
+      expect(r.headers["location"]).toBe(ok ? "/" : "/?signin=failed");
+      const set = r.headers["set-cookie"] as string[];
+      expect(set.map((c) => c.split(";")[0])).toEqual(["orcie_sid=abc", "orcie_plugin_signin="]);
+      expect(set[1]).toMatch(/Max-Age=0/);
+      await new Promise<void>((res) => server!.close(() => res()));
+      server = undefined;
+    }
+  });
+
+  it("a flood of starts from one client only displaces its own oldest, and never makes sign-in busy", async () => {
+    const p = plugin({ reply: begin("https://login.acme.example/a") });
+    const { send, audit } = await setup([p]);
+    const started = async (client: string) => {
+      const s = await send("GET", "/plugins/acme/signin/start", { "x-client": client });
+      return { cookie: cookieOf(s.headers["set-cookie"]), state: stateOf(p.calls.filter((c) => c.method === "signin.begin").slice(-1)) };
+    };
+    const victim = await started("victim");
+    const flood = [];
+    for (let i = 0; i < 12; i++) flood.push(await started("attacker"));
+    const back = (f: { cookie: string; state: string }) => send("GET", `/plugins/acme/signin/callback?state=${f.state}`, { cookie: f.cookie });
+    expect((await back(victim)).headers["location"]).toBe("/");
+    expect((await back(flood[0]!)).headers["location"]).toBe("/?signin=failed");
+    expect((await back(flood[11]!)).headers["location"]).toBe("/");
+    // many clients: past the global cap the oldest overall gives way, a new sign-in still starts and completes
+    for (let i = 0; i < 1001; i++) await send("GET", "/plugins/acme/signin/start", { "x-client": `c${i}` });
+    expect((await back(await started("late"))).headers["location"]).toBe("/");
+    expect(audit.some((a) => a.includes("busy"))).toBe(false);
   });
 
   it("a disabled plugin's sign-in is a 404", async () => {
