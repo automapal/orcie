@@ -211,7 +211,8 @@ Every outbound request is the host's `fetch`, made by the server on the plugin's
   request's host is in that slot's `hosts`. Otherwise the request is refused and audited. This is the same idea as `vault-egress.ts`.
   A placeholder anywhere in the URL is refused, except that an owner-set URL slot (§2) is used as the whole URL,
   `url: "{{secret:WEBHOOK_URL}}"`, and nowhere else: not in a header, not in the body, and not inside a longer URL. Its value is
-  redacted from the response like any other secret.
+  redacted from the response like any other secret, and so are its path and query on their own. A 3xx reply to it comes back without
+  its `Location` header. It counts toward the same 60 calls a minute.
   The host scans the response and replaces any exact copy of a secret with `[secret]` before returning it, so an endpoint that echoes
   the request can't hand the value back. **This catches exact copies only.** A granted host that returns the secret encoded (base64,
   URL- or JSON-escaped, hex, hashed), split across fields, or changed in any way gets through. Redaction stops a careless echo, not a
