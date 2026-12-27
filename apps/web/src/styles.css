@@ -1064,13 +1064,17 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 @media (prefers-color-scheme: dark) { .plugins-badge.verified { color: #4ac26b; } }
 /* #1440 slice 3 [automapal-orcie-fe-3]: a row's Settings, Update and Remove. Hosts, ids and paths wrap at 390. */
 .plugins-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+/* [automapal-orcie-fe-4] Activity sits on the actions line; its panel, when open, takes a line of its own under it. */
+.plugins-actions .plugin-activity { display: contents; }
+.plugins-actions .plugin-activity-panel { flex: 1 0 100%; }
+/* Rows open into settings and update cards, so they get the full width instead of half of it. */
+.plugins-list { grid-template-columns: minmax(0, 1fr); max-width: 760px; }
 .plugins-settings-panel, .plugins-update-card { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 10px; max-width: 760px; box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; }
 .plugins-settings-panel p, .plugins-update-card p, .plugins-update-card h4 { margin: 0; }
 .plugins-update-card h4 { font-size: 15px; }
 .plugins-update-card .row, .plugins-secret .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
 .plugins-grant-lines { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 .plugins-settings-panel code, .plugins-update-card code, .plugins-secret code { overflow-wrap: anywhere; }
-.plugins-grants { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0; display: grid; gap: 6px; min-width: 0; }
 .plugins-grant-line { display: flex; gap: 8px; align-items: baseline; }
 .plugins-badge.new { color: var(--warn-text); border-color: currentColor; }
 .plugins-warn { color: var(--warn-text); }
@@ -1731,6 +1735,8 @@ select:disabled { opacity: .55; cursor: default; }
 .plugins-install-card { width: 100%; max-width: 560px; }
 .plugins-approve code, .plugins-install code { overflow-wrap: anywhere; }
 .plugins-approve h3 { overflow-wrap: anywhere; }
+.plugins-approve-intro { display: grid; gap: 4px; }
+.plugins-approve-intro p { margin: 0; }
 .plugins-grants { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 6px; }
 .plugins-grants legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
 .plugins-grants ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
