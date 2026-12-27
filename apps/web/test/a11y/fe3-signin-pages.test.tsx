@@ -47,7 +47,8 @@ describe.each(["en", "zh-CN"] as const)("signin pages a11y (%s)", (locale) => {
     fireEvent.click(screen.getByTestId("twofa-start"));
     const err = await screen.findByTestId("twofa-error");
     expect(field).toHaveAttribute("aria-invalid", "true");
-    expect(described(field)).toBe(err);
+    // #457 [automapal-orcie-fe-4]: the error comes first; the line saying where the code comes from follows it.
+    expect(document.getElementById(field.getAttribute("aria-describedby")!.split(" ")[0]!)).toBe(err);
   });
   it("each Copy button is described by its command, and a copy (or a failed one) is said in the status line", async () => {
     act(() => setLocale(locale));
