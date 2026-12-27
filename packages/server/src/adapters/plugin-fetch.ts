@@ -6,9 +6,11 @@
 // for a host the slot allows; any exact copy of a secret in the reply comes back as `[secret]`. The plugin never holds a raw value.
 // The 10 s covers the whole call, DNS lookup included. Refusals throw PluginFetchError with a fixed code and audit
 // `plugin.refused <id> <code>` (rate_limited at most once a minute, so a looping plugin can't flood the audit); a reply audits
-// `plugin.fetch <id> <METHOD> <host> <status> <ms>` (no path or query). The JSON-RPC wiring is a follow-up to slice 2.
+// `plugin.fetch <id> <METHOD> <host> <status> <ms>` (no path or query). `pluginFetcher` plugs it into the supervisor's JSON-RPC.
 import { isIP } from "node:net";
 import type { AuditLog } from "../ports.js";
+import type { InstalledPlugin, PluginFetcher } from "../domain/plugin-host.js";
+import { PluginRpcError } from "../domain/plugin-rpc.js";
 import { httpsHost } from "../domain/vault-egress.js";
 import { pinnedRequest, type LocalFetchInit } from "./local-fetch.js";
 import { ownAddresses, refusedAddress, type EgressTls, type Resolve } from "./mcp-egress.js";
@@ -164,6 +166,30 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
       o.audit.record({ kind: "plugin.fetch", detail: `${o.pluginId} ${method} ${h} ${res.status} ${now() - t0}` }, new Date(now()));
       return { status: res.status, headers: out, body: text };
     } finally { clearTimeout(timer); }
+  };
+}
+
+/**
+ * The supervisor's `fetcher` (plugin-host.ts): one createPluginFetch per installed plugin, its grants the owner's `net` and only the
+ * slots both granted by name and given hosts. A refusal answers the plugin with its code; anything else is `unreachable`.
+ */
+export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue"> & {
+  /** The value of a plugin's own slot (the `plugin:<id>` namespace), or undefined when unset. */
+  secretValue(pluginId: string, name: string): string | undefined;
+}): (p: InstalledPlugin) => PluginFetcher {
+  return (p) => {
+    const granted = new Set(p.grants.secrets);
+    const f = createPluginFetch({
+      ...o,
+      pluginId: p.pluginId,
+      grants: { net: p.grants.net, secrets: (p.secretSlots ?? []).filter((s) => granted.has(s.name)) },
+      secretValue: (name) => o.secretValue(p.pluginId, name),
+    });
+    return async (params) => {
+      try { return await f(params as PluginFetchRequest); } catch (e) {
+        throw new PluginRpcError(e instanceof PluginFetchError ? e.code : "unreachable");
+      }
+    };
   };
 }
 

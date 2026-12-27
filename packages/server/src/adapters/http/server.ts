@@ -178,6 +178,7 @@ import { openSqliteNotificationPrefs } from "../sqlite-notification-prefs.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
 import { createPluginHost, type InstalledPlugin } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
+import { pluginFetcher } from "../plugin-fetch.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
 import { createNotifier } from "../../domain/notifications.js";
 import { agentRequestView, answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
@@ -233,6 +234,8 @@ export interface ServerOptions {
     /** #1440 [automapal-orcie-be-4]: core's half of a plugin sign-in. Until the IdentityProvider port lands, every one is refused
      *  as `not_available` (the plugin's begin and complete still run; no person is found or signed in). Tests pass their own. */
     readonly signedIn?: SignedIn;
+    /** #1440 slice 3 [automapal-orcie-be-4]: the DNS lookup a plugin's `fetch` uses (adapters/plugin-fetch.ts); tests set a fake. */
+    readonly resolve?: (host: string) => Promise<string[]>;
   };
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
@@ -1574,7 +1577,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // forgetPerson still runs on every person-delete path, so a later plugin gets the queue.
   const pluginStore = openSqlitePlugins(opts.dataDir, workspaceId);
   const pluginHost = createPluginHost({ notifier, prefs: notifyPrefs, store: pluginStore, serverKey, audit, now: () => clock.now(),
-    processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }) });
+    processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
+    // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
+    // so a `{{secret:..}}` answers secret_not_set.
+    fetcher: pluginFetcher({ audit, secretValue: () => undefined,
+      resolve: opts.plugins?.resolve ?? (async (h: string) => (await dnsLookup(h, { all: true })).map((a) => a.address)) }) });
   for (const p of opts.plugins?.installed ?? []) pluginHost.add(p);
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);

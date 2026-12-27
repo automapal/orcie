@@ -48,8 +48,30 @@ A manifest that fails validation is refused, with the reason shown to the owner.
 | `runtime` | One of the base images the host knows (`node20` in v1). Picking the image means the plugin never supplies its own Dockerfile. |
 | `ports` | Which Orcie ports the plugin implements. Each entry becomes one `register` call that the host accepts (§4). A `register` for anything not listed here is refused. A `notify` id follows the same rule as the plugin `id` (1 character is allowed), and `<pluginId>--<id>` must be 32 characters at most (§4); the manifest is refused otherwise. `"link": true` on a `notify` entry asks for the "Link my account" flow (§4). `hooks` mounts `POST /plugins/<id>/hook/<path>`. |
 | `net` | Outbound hosts, as exact lowercase DNS names. There are no wildcards, IPs, ports or schemes: HTTPS on 443 only. An empty list means no outbound HTTP. |
-| `secrets` | Named slots that the owner fills in at install. Each slot lists the hosts it may be sent to, and every one of them must be in `net`. |
+| `secrets` | Named slots that the owner fills in at install. Each slot lists the hosts it may be sent to, and every one of them must be in `net`. A slot can instead say `"url": true` (with no `hosts`): an **owner-set URL slot**, below. |
 | `people` | `link` lets a sign-in plugin link an identity to a person. Without it, `complete` is refused. |
+
+**Owner-set URL slots.** Some channels post to a URL that only the owner knows, such as a webhook: the host isn't known when the
+manifest is written, and often the URL's path is itself the credential. For these, a slot is written as
+`{ "name": "WEBHOOK_URL", "label": "Webhook URL", "url": true }`. The rules:
+
+- **The host comes from the owner, at approval.** The owner types an `https:` URL into the slot on the approval screen (§7, install
+  step 3). The host takes the URL's host with the same `httpsHost` normalisation as §5. That one host is granted for this slot only.
+- **The same checks as a manifest host.** The URL must be `https:` on port 443, with no userinfo and no fragment. Its host must be an
+  exact DNS name: an IP literal (v4 or v6), a bare name with no dot and `localhost` are refused. At approval, and again on every
+  `fetch` (§5), the name is resolved and every address must pass the private-address guard, and the connection is pinned. A URL that
+  fails is refused at approval with the reason, and nothing is granted.
+- **On the approval card.** The card shows the host in plain words, such as "Sends notices to **hooks.example.com** (from the URL you
+  entered)", next to the manifest's `net` hosts. The path and query are never shown again after saving, and never audited, because
+  they can be the credential.
+- **Changing it.** A new URL with the same host is a plain secret change (`plugin.secret.set`). A new URL with a different host is a new
+  grant: the owner sees the approval card again with the old and the new host, and the old URL stays in use until they approve.
+  The secrets PUT then answers `202` with `{ "held": true }` and saves nothing from that request, not even its other slots, until
+  the owner approves.
+- **Not in `net`.** The owner's host isn't added to `net` or to the plugin's `initialize` grants. The plugin can reach it only by
+  writing the whole slot as the `fetch` URL (§6), so it never learns the URL or the host from Orcie.
+- A slot with `"url": true` and `hosts` is refused, and so is `"url"` with any value other than `true`. A plugin can have at most 4 URL
+  slots.
 
 The `permissions` list in the first design becomes the `ports`, `net`, `secrets` and `people` fields. This makes each permission typed
 and checkable, instead of a string like `net:host` that has to be parsed. The owner's approval screen is generated from these four
@@ -170,13 +192,16 @@ plugins can speak the protocol directly. The schema is the spec.
 Every outbound request is the host's `fetch`, made by the server on the plugin's behalf:
 
 - **URL.** `https:` only, port 443 only, and the host must exactly match one of the granted `net` hosts (compared with the same
-  `httpsHost` normalisation as `vault-egress.ts`). No userinfo is allowed. Redirects are not followed: a 3xx is returned to the plugin,
-  which must call `fetch` again, so the target is checked again.
+  `httpsHost` normalisation as `vault-egress.ts`). No userinfo is allowed. The one exception is a URL that is exactly
+  `{{secret:NAME}}` for an owner-set URL slot (§2): the host fills it in first, then runs every check here on the result, and its
+  host must match the host approved for that slot. Redirects are not followed: a 3xx is returned to the plugin,
+  which must call `fetch` again, so the target is checked again. For a URL-slot request, the host removes the 3xx's `Location`
+  header before returning it, because it can echo the URL.
 - **Address.** The host is resolved for each call, and every address must pass the private-address guard from #229 / #1364 slice 3
   (`mcp-egress.ts` with `isForbiddenIp` and the server's own addresses). The connection then goes to the checked IP with
   `pinnedRequest`, so a name can't move between the check and the connection.
-- **Limits.** 60 requests a minute per plugin, a 10 s timeout, a 1 MB request body and a 5 MB response body. A plugin that goes over
-  gets an error, and the host audits it.
+- **Limits.** 60 requests a minute per plugin, counting `net` hosts and URL-slot hosts together, a 10 s timeout, a 1 MB request
+  body and a 5 MB response body. A plugin that goes over gets an error, and the host audits it.
 - **Refusals** (the host isn't granted, a forbidden address, http, a non-443 port) are an RPC error with a fixed code, and the host
   audits them. They never fall back to anything.
 
@@ -187,6 +212,9 @@ Every outbound request is the host's `fetch`, made by the server on the plugin's
   read them, and a plugin can't name another plugin's slots.
 - **Use.** The plugin writes `{{secret:NAME}}` in a `fetch` header or body. The host replaces it just before sending, and only when the
   request's host is in that slot's `hosts`. Otherwise the request is refused and audited. This is the same idea as `vault-egress.ts`.
+  A placeholder anywhere in the URL is refused, except that an owner-set URL slot (§2) is used as the whole URL,
+  `url: "{{secret:WEBHOOK_URL}}"`, and nowhere else: not in a header, not in the body, and not inside a longer URL. Its value is
+  redacted from the response like any other secret.
   The host scans the response and replaces any exact copy of a secret with `[secret]` before returning it, so an endpoint that echoes
   the request can't hand the value back. **This catches exact copies only.** A granted host that returns the secret encoded (base64,
   URL- or JSON-escaped, hex, hashed), split across fields, or changed in any way gets through. Redaction stops a careless echo, not a
@@ -207,12 +235,12 @@ counts, never bodies, secrets, notice text or identity claims.
 | Kind | Detail |
 |---|---|
 | `plugin.installed` / `plugin.updated` / `plugin.removed` | `<id> <version>` plus `verified` or `unverified` |
-| `plugin.approved` | `<id> <version>`, and the grants as a short list (`net: open.feishu.cn; secrets: 1; ports: signin, notify, hooks`) |
+| `plugin.approved` | `<id> <version>`, and the grants as a short list (`net: open.feishu.cn; secrets: 1; url: WEBHOOK_URL=hooks.example.com; ports: signin, notify, hooks`). The owner-set host is audited, never the URL's path or query. |
 | `plugin.enabled` / `plugin.disabled` | `<id>`, plus who did it |
 | `plugin.started` / `plugin.crashed` / `plugin.failing` | `<id>`, plus the exit code (crashes) |
 | `plugin.fetch` | `<id> <METHOD> <host> <status> <ms>` (no path or query, since they can carry ids) |
 | `plugin.refused` | `<id> <reason code>` (host not granted, secret not allowed on this host, rate limit, port not granted) |
-| `plugin.secret.set` | `<id> <NAME>`, never the value |
+| `plugin.secret.set` | `<id> <NAME>`, never the value. A URL slot whose host changed writes `plugin.approved` instead, once the owner approves. |
 | `plugin.hook` | `<id> <path> <status>` |
 | `plugin.signin` | `<id> ok` or `<id> refused <code>` (not the `sub` or email) |
 | `plugin.link` | `<id> ok` or `<id> refused <code>` (not the `personRef` or the vendor account) |
@@ -227,7 +255,9 @@ Settings → Plugins (step 3) shows the last 100 lines for each plugin.
 2. The host checks the tar: no absolute paths, no `..`, no links, 20 MB at most unpacked. It validates the manifest and `orcieApi`, and
    checks the signatures (§8).
 3. The owner sees the approval screen: the ports, hosts, secret slots and `people` grant in plain words, plus verified or unverified.
-4. The owner approves (any grant can be left unticked) and fills the secrets.
+   An owner-set URL slot (§2) is filled here, and the card shows its host as soon as the URL passes the checks.
+4. The owner approves (any grant can be left unticked) and fills the secrets. A URL slot that fails the checks blocks approval of that
+   slot only.
 5. The plugin is enabled and started. Unpacked packages are kept by version under the data folder, so an update can roll back.
 
 **Update.**
@@ -236,7 +266,8 @@ Settings → Plugins (step 3) shows the last 100 lines for each plugin.
   rolling back to the old one if `ready` doesn't arrive. The old version's channels are unregistered from the notifier before the new
   version's `register` calls, so registering `feishu--bot` again doesn't throw. Members' on/off choices for a channel id that the new
   version registers again are kept, because it is the same install.
-- **More grants needed** (a new host, slot, port or `people`): the new version is held, and the old one keeps running until the owner
+- **More grants needed** (a new host, slot, port or `people`; a new URL slot counts, an existing one keeps its approved host): the new
+  version is held, and the old one keeps running until the owner
   approves again.
 - **Store installs, step 6:** patch and minor versions update automatically only when no new grants are needed and the new version is
   signed by the same author key. Anything else needs a click.
@@ -299,6 +330,9 @@ Lead's ruling on PR 1453: 1–5, 7 and 8 are agreed. 6 waits on the owner.
    process, a `kv` store or secrets. It's a little more memory, but it removes a whole class of cross-workspace leaks.
 8. **Store auto-updates on by default?** **Recommend on for verified plugins only** (patch and minor versions with the same author key
    and no new grants). Unverified plugins update only when the owner clicks.
+9. **A channel that posts to a URL only the owner knows (a webhook).** Lead's ruling: option (a), the owner-set URL slot in §2. The
+   alternatives were (b) a manifest `net` wildcard, refused because §2 has no wildcards, and (c) the owner adding hosts to `net` by
+   hand, refused because the URL's path is often the credential and would then sit in the plugin's hands.
 
 ## 10. Step 2 delivery, in slices
 
@@ -308,6 +342,10 @@ Lead's ruling on PR 1453: 1–5, 7 and 8 are agreed. 6 waits on the owner.
    `<pluginId>--<id>` ids and `defaultOn` forced off, `Notifier.unregister` and `NotificationPrefs.forgetChannel`, the install id in
    `personRef`, `person.forget` on the 3 person-delete paths with its queue, and the "Link my account" flow with its session-bound `state`.
 3. `fetch` with the allowlist, pinning, limits and secrets, plus the canary test from §6.
+   - 3b. Owner-set URL slots (§2): the manifest rule in the SDK and contract, the URL checks at approval, the whole-URL placeholder in
+     `fetch`, and the card and audit wording. The first official plugin, `webhook-notify` in the official plugin repo, uses it.
+     Its tests also cover these: a 3xx from a URL slot reaches the plugin without `Location`; a secrets PUT that changes a URL slot's
+     host answers `202` held and saves none of its slots; and URL-slot requests use up the same 60-a-minute limit as `net` hosts.
 4. Hooks through `route-registry.ts`, and `signin` against the `IdentityProvider` port once the pilot user's PR lands.
 5. Owner-only routes for install, approve, enable, disable, update and remove, and the audit lines. Step 3 builds Settings → Plugins on
    these routes.

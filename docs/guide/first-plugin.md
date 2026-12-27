@@ -1,0 +1,244 @@
+# Write your first plugin
+
+Author: automapal-orcie-be. [简体中文](first-plugin.zh-CN.md)
+
+In this guide you build **Hello**, a plugin that adds a notification channel to Orcie. When an agent needs your approval or
+answer, Orcie sends Hello a notice, and Hello writes it to its log. A real channel would post the notice to a chat app or a
+phone instead. You don't need to change anything else to make that kind of plugin.
+
+The whole walkthrough takes about 25 minutes:
+
+| Step | Time |
+|---|---|
+| 1. Get set up | 5 min |
+| 2. Write the manifest | 3 min |
+| 3. Write the code | 7 min |
+| 4. Try it on your computer | 2 min |
+| 5. Package and check it | 3 min |
+| 6. Install it in Orcie | 3 min |
+| 7. Turn it on and see a notice go out | 2 min |
+
+The finished files are in [`examples/hello-notify/`](examples/hello-notify/). You can copy them instead of typing.
+
+## 1. Get set up
+
+You need:
+
+- **Node 20 or later** on your computer (the container runs Node 20), and a checkout of the Orcie repository. The plugin
+  SDK isn't published to npm yet, so you use it from the checkout. In the repository root, run:
+
+  ```sh
+  npm ci
+  npm run build -w @orcie/contract -w @orcie/plugin-sdk
+  ```
+
+- **An Orcie server that has Docker.** Each plugin runs in its own container with no internet access unless you approve it.
+  Without Docker, Settings → Plugins says "Plugins need Docker, and this server doesn't have it."
+- **Owner access** to that server. Only owners can install plugins.
+
+Work in `docs/guide/examples/hello-notify/`, or make your own folder inside the checkout so `@orcie/plugin-sdk` resolves.
+If you make your own folder, copy `try.mjs` and `check.mjs` from `examples/hello-notify/` into it: steps 4 and 5 run them.
+
+## 2. Write the manifest
+
+Every plugin has an `orcie-plugin.json` file. It tells Orcie what the plugin is and what it may do. Orcie shows this to the
+owner before they approve it, and the plugin gets nothing it didn't ask for here.
+
+```json
+{
+  "id": "hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "author": "You",
+  "orcieApi": "^1",
+  "entry": "main.js",
+  "runtime": "node20",
+  "ports": { "notify": [{ "id": "notes", "label": "Hello notes" }] },
+  "net": [],
+  "secrets": []
+}
+```
+
+- `id` is lowercase letters, digits and dashes. It must stay the same across versions.
+- `orcieApi: "^1"` means "any version 1 of the plugin API".
+- `entry` is the file Orcie runs, and `runtime` is what runs it (Node 20).
+- `ports.notify` lists the notification channels the plugin adds. Members see the `label` in Settings → Notifications.
+- `net` is the list of hosts the plugin may reach. Hello needs none, so the approval screen says "No internet access". A
+  real channel would list its service's host here, such as `"api.example.com"`.
+- `secrets` names the values the owner types in when they install it, such as an API token. Hello needs none.
+
+## 3. Write the code
+
+A plugin is a program that talks to Orcie over stdin and stdout. Each line is one
+[JSON-RPC 2.0](https://www.jsonrpc.org/specification) message, and both sides can call the other. The design is in
+[docs/design/plugin-host.md](../design/plugin-host.md) §4.
+
+Here is what happens:
+
+1. Orcie starts the plugin and calls `initialize` with `{ api, pluginId, grants }`.
+2. The plugin answers, then calls `register` once for each port in its manifest, with `{ port, id, label }`.
+3. The plugin calls `ready`. If it doesn't do this within 20 seconds, Orcie stops it.
+4. From then on, Orcie calls `notify.send` with `{ id, personRef, notice }` for each person who turned the channel on.
+   `notice` has `title`, `text` and `link`.
+5. When someone leaves the workspace, Orcie calls `person.forget` so the plugin can delete what it kept about them.
+
+The plugin can call `log` with `{ level, text }` at any time. Anything it prints to stderr goes to the same log.
+
+Create `main.js`. It is plain Node 20 with no dependencies and no build step. Use `require`, not `import`: Node 20 runs a lone
+`.js` file as CommonJS.
+
+```js
+const { createInterface } = require("node:readline");
+
+// --- The link to Orcie: JSON-RPC 2.0, one JSON message per line on stdin and stdout. ---
+let nextId = 1;
+const waiting = new Map(); // our calls to Orcie that wait for an answer
+const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
+
+/** Calls Orcie and waits for its answer. */
+function call(method, params) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    waiting.set(id, { resolve, reject });
+    send({ id, method, params });
+  });
+}
+
+/** A refusal Orcie can show: a short code of a-z, 0-9 and _ (never your own text). */
+class Refusal extends Error {
+  constructor(code) { super(code); this.code = code; }
+}
+
+// --- What this plugin does: the methods Orcie calls. ---
+const methods = {
+  // 1. Orcie starts us. Answer, then register each port and say we're ready (within 20 s).
+  async initialize({ pluginId }) {
+    setImmediate(async () => {
+      await call("register", { port: "notify", id: "notes", label: "Hello notes" });
+      await call("log", { level: "info", text: `${pluginId} is ready` }); // before ready, so it comes before any notice
+      await call("ready", {});
+    });
+    return {};
+  },
+  // 2. A notice for one person. `personRef` stands for them; Orcie never tells a plugin who they are.
+  async "notify.send"({ id, personRef, notice }) {
+    if (id !== "notes") throw new Refusal("unknown_port");
+    await call("log", { level: "info", text: `hello: ${notice.title} / ${notice.text} (for ${personRef.slice(0, 8)}…)` });
+    return { ok: true };
+  },
+  // 3. Someone left the workspace. Delete anything kept for them (this plugin keeps nothing).
+  async "person.forget"() {
+    return { ok: true };
+  },
+};
+```
+
+The rest of the file reads lines from stdin. It passes answers to the calls that are waiting and sends each call from Orcie to
+`methods`. Copy it from [`examples/hello-notify/main.js`](examples/hello-notify/main.js). Most plugins can use it unchanged.
+
+Some things to know:
+
+- **Errors are short codes.** When a call fails, answer with a code such as `unknown_port`. Orcie keeps only codes made of
+  `a-z`, `0-9` and `_`, up to 40 characters, and shows `error` for anything else. Your own message text never reaches the
+  owner, so it can't leak or mislead anyone.
+- **`personRef` is not a name.** Each plugin gets its own stable reference for each person. It can't be matched across plugins,
+  and the plugin never learns who the person is.
+- **Every call has a time limit.** Answer each call within 10 seconds. A plugin that crashes 5 times in 10 minutes is stopped,
+  and the owner sees "Stopped: crashed 5 times in 10 minutes".
+
+## 4. Try it on your computer
+
+[`try.mjs`](examples/hello-notify/try.mjs) stands in for Orcie. It starts `main.js`, says yes to everything, and sends one
+notice:
+
+```sh
+node try.mjs
+```
+
+You should see this:
+
+```text
+plugin answered call 1: {}
+plugin -> orcie: register {"port":"notify","id":"notes","label":"Hello notes"}
+plugin -> orcie: log {"level":"info","text":"hello is ready"}
+plugin -> orcie: ready {}
+plugin -> orcie: log {"level":"info","text":"hello: Ana needs your answer / Request #7 is waiting in Needs you. (for pr_examp…)"}
+plugin answered call 2: {"ok":true}
+```
+
+`try.mjs` prints only what the plugin sends, so the first line is the plugin's answer to call 1, Orcie's `initialize`.
+Call 2 is the notice. If the plugin never says `ready`, check the error it printed.
+`try.mjs` gives up after 10 seconds.
+
+## 5. Package and check it
+
+A plugin package is a tar file, gzipped or not, with `orcie-plugin.json` at its root. Name it `.orcieplugin` so the install
+screen offers it:
+
+```sh
+tar czf hello-1.0.0.orcieplugin orcie-plugin.json main.js
+```
+
+On macOS, put `COPYFILE_DISABLE=1` before `tar` so it doesn't add `._` files.
+
+Then check it with the SDK. This runs the same checks Orcie runs when you install:
+
+```sh
+node check.mjs hello-1.0.0.orcieplugin
+```
+
+You should see `ok: hello 1.0.0, 2 files, badge unsigned`. If the package is refused, `check.mjs` prints the reason, then each
+problem on its own line. A bad channel id, for example, gives:
+
+```text
+refused: manifest_invalid ports.notify[0].id must be a-z, 0-9 and single inner "-", starting with a letter
+  ports.notify[0].id: ports.notify[0].id must be a-z, 0-9 and single inner "-", starting with a letter
+```
+
+Fix the problem and package it again.
+
+## 6. Install it in Orcie
+
+> The install screen needs the owner plugin routes from PR #1490. Until that is merged, the screen loads but can't install.
+> Even after that, the server doesn't start installed plugins until the plugin supervisor is wired in (#1440), so Hello
+> stays at **Starting…** until then.
+
+1. As an owner, open **Settings → Plugins** and choose **Install a plugin**.
+2. Under **Plugin file (.orcieplugin)**, pick `hello-1.0.0.orcieplugin`. Leave **Signature file (.sig), if you have one**
+   empty, then choose **Check**.
+3. The screen says **Approve Hello 1.0.0**. It lists what the plugin asks for: **Send notifications as Hello notes** and
+   **No internet access**. The badge says **Unsigned**.
+4. Tick **I understand this plugin is unverified and unsigned**, then choose **Approve and turn on**.
+5. You see "Hello is installed and starting." In a few seconds, its state changes from **Starting…** to **Running**.
+
+If it doesn't reach Running, choose **Activity** on Hello's row. It shows **Crashed** each time the plugin exits or misses `ready`.
+Run `node try.mjs` again to see the error.
+
+## 7. Turn it on and see a notice go out
+
+Channels are off for every member until they turn them on.
+
+1. Open **Settings → Notifications** and turn on **Hello notes**.
+2. Get an agent to ask you something, for example by giving it a task that needs your approval. Orcie sends a notice such as
+   "Ana needs your answer" to every channel you turned on, linking to **Needs you**.
+3. In **Settings → Plugins**, choose **Activity** on Hello's row. You see **Started**, then **Notice sent** for each notice. If the plugin
+   refused one, you see **Notice failed** with its code.
+
+That's a working plugin. Settings doesn't show the plugin's own log lines yet.
+
+## Sign it (optional)
+
+A signed package gets the **Unverified** badge, or **Verified** when the owner trusts your key. Without a signature it says
+**Unsigned**. To sign with an ed25519 key, use `signPackage` and `encodeSignatureFile` from `@orcie/plugin-sdk`, and give
+owners the `.sig` file with the package. See [packages/plugin-sdk/README.md](../../packages/plugin-sdk/README.md#signatures).
+
+## What's next
+
+- **Reach a real service.** Add its host to `net` and its token to `secrets`, then send the notice there in `notify.send`.
+  The plugin calls for `fetch` and `kv` (storage) are in the API but answer `not_implemented` for now. They come in a later
+  release.
+- **Read the protocol.** [docs/design/plugin-host.md](../design/plugin-host.md) has every method, limit and error code.
+
+The example can't drift from Orcie without a test failing. `packages/plugin-sdk/test/guide-example.test.ts` checks and signs
+the package, and `packages/server/test/notify/1440-guide-hello.test.ts` runs `main.js` against the real plugin host and
+sends it a notice.

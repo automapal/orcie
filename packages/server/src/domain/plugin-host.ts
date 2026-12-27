@@ -16,7 +16,13 @@ export interface InstalledPlugin {
   readonly packageDir: string;
   readonly entry: string;
   readonly grants: PluginGrants;
+  /** #1440 slice 3: the hosts each granted secret slot may go to (the manifest's `secrets[].hosts`, as the owner approved them). A slot
+   *  named here but not in `grants.secrets` is never filled. */
+  readonly secretSlots?: readonly { readonly name: string; readonly hosts: readonly string[] }[];
 }
+
+/** One plugin's `fetch` (adapters/plugin-fetch.ts): the RPC params in, `{status, headers, body}` out, a refusal a PluginRpcError. */
+export type PluginFetcher = (params: unknown) => Promise<unknown>;
 
 export type PluginStatus = "stopped" | "starting" | "running" | "failing" | "disabled";
 
@@ -44,6 +50,9 @@ export interface PluginHostDeps {
   readonly audit: AuditLog;
   readonly now: () => Date;
   readonly processes: PluginProcessFactory;
+  /** #1440 slice 3: builds a plugin's `fetch`. Called once per added plugin, so its 60-a-minute limit outlives a restart. Unset: `fetch`
+   *  answers `not_implemented`. */
+  readonly fetcher?: (p: InstalledPlugin) => PluginFetcher;
 }
 
 export interface PluginHost {
@@ -116,6 +125,7 @@ interface Slot {
   crashes: number[];
   log: string;
   window: { start: number; bytes: number; capped: boolean };
+  fetch?: PluginFetcher;
 }
 interface LinkState { readonly pluginId: string; readonly id: string; readonly sessionKey: string; readonly personId: string; readonly expires: number }
 
@@ -246,7 +256,14 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         appendRecord(s, `[${level}]`, typeof p.text === "string" ? p.text : "");
         return { ok: true };
       }
-      case "fetch": case "kv.get": case "kv.put": case "kv.delete":
+      case "fetch": {
+        // [automapal-orcie-be-4] Every call is checked again inside the fetcher (§5); only a live run of this plugin can make one.
+        if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
+        const f = s.fetch ?? (s.fetch = deps.fetcher?.(s.plugin));
+        if (!f) throw new PluginRpcError("not_implemented");
+        return f(params);
+      }
+      case "kv.get": case "kv.put": case "kv.delete":
         throw new PluginRpcError("not_implemented"); // slice 3
       default:
         throw new PluginRpcError("unknown_method");
