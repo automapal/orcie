@@ -201,14 +201,17 @@ index key as a CI secret, is an owner step (§9, choice 2).
 5. On approve, the plugin's record in `state.json` gets `source: "store"`. That is all the store adds to the record, and §5.2 reads it.
 
 New refusal codes: `not_in_store` (404), `store_offline` (503), `digest_mismatch` (502), `store_host_refused` (502, a redirect left the
-allowlist), `api_mismatch` (400, no listed version fits this server).
+allowlist), `api_mismatch` (400, no listed version fits this server), `download_failed` (502, the download failed any other way: timeout,
+unreachable, bad status). [automapal-orcie-be-4]
 
 New audit lines, in the plugin-host.md §7 style (no URLs, only hosts):
 
 | Kind | Detail |
 |---|---|
 | `plugin.store.refreshed` | `seq <n>`, or `failed <code>` |
-| `plugin.store.download` | `<id> <version> <host> <status> <ms>` |
+| `plugin.store.download` | `<id> <version> <host> <status> <ms>`; a failed download has its code for `<status>` and `-` for an unknown host |
+| `plugin.refused` | `<id> digest_mismatch` when the package isn't the one the index lists |
+| `plugin.store.auto_update` | `on by <who>` or `off by <who>` (§5.2) |
 | `plugin.installed` / `plugin.updated` | as now, plus `store`; an auto-update also ends in `auto` |
 | `plugin.store.auto_update` | `on by <who>` or `off by <who>` (the Automatic updates switch, §5.2) |
 
