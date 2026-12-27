@@ -20,7 +20,10 @@ describe("#232 Claude model version in the chat header", () => {
 
   it("an alias shows its contract version; a full id drops claude-; other models show as they are", () => {
     for (const m of AGENT_MODELS) expect(modelLine(m)).toBe(CLAUDE_MODEL_VERSION[m]);
-    expect(modelLine("opus")).toBe("opus-5-5");
+    expect(modelLine("opus")).toBe("opus-5-6"); // #375 [automapal-orcie-be-3]: CLI 2.1.358 runs Opus 5.6 and Sonnet 5.6
+    expect(modelLine("sonnet")).toBe("sonnet-5-6");
+    expect(modelLine("haiku")).toBe("haiku-5-5");
+    expect(modelLine("claude-opus-5-5")).toBe("opus-5-5"); // a pinned full id shows what it pins
     expect(modelLine("claude-sonnet-5-5")).toBe("sonnet-5-5");
     expect(modelLine("gpt-5.5")).toBe("gpt-5.5");
   });
