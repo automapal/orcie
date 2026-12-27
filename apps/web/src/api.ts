@@ -350,6 +350,22 @@ export interface PluginPackage {
 /** #1440 step 3 slice 2 [automapal-orcie-fe-4]: an uploaded package waiting for approval (§8 `POST /api/plugins/packages`).
  * Nothing in it runs yet. `manifest` keeps only well-formed entries; every string in it is plugin-supplied and shown as text. */
 export interface PluginPending { pendingId: string; manifest: PluginManifest; badge: PluginBadge }
+/** #1538 step 4 [automapal-orcie-frontend]: the store's categories (plugin-store.md §6), from a package's ports. */
+export const STORE_CATEGORIES = ["notify", "signin", "hooks"] as const;
+export type StoreCategory = (typeof STORE_CATEGORIES)[number];
+/** One store row (§7 `StoreRow`). Every string is the author's and shown as plain text. The grants line is a hint only: the
+ *  approval card is always built from the package's own manifest. Only signed packages are listed, so the badge is never unsigned. */
+export interface StoreRow {
+  id: string; name: string; author: string; summary: { en: string; "zh-CN"?: string }; categories: StoreCategory[];
+  latest: { version: string; badge: "verified" | "unverified"; grants: StoreGrants; size?: number; publishedAt?: string };
+  installed?: { version: string };
+  update?: { version: string; auto: boolean };
+}
+/** The `grants` hint (§2.2): hosts, secret slots (an owner-set URL slot has `url`), the ports it plugs into, and people grants. */
+export interface StoreGrants { net: string[]; secrets: { name: string; url?: true }[]; ports: StoreCategory[]; people: string[] }
+export interface PluginStoreView {
+  stale: boolean; offline: boolean; lastError: boolean; autoUpdate: boolean; fetchedAt?: string; plugins: StoreRow[];
+}
 /** The approve body (§8): only what stayed ticked, and secret values for ticked slots that were filled in. */
 export interface PluginApproval { pendingId: string; grants: PluginGrants; secrets: Record<string, string>; acceptUnsigned?: true }
 
@@ -1776,6 +1792,31 @@ export class Api {
   async cancelPluginUpload(pendingId: string): Promise<void> {
     if (!PENDING_ID.test(pendingId)) throw new Error("invalid pending id");
     await this.call("DELETE", `/api/plugins/packages/${pendingId}`);
+  }
+  /** #1538 step 4 [automapal-orcie-frontend]: the plugin store's list (GET /api/plugins/store, plugin-store.md §7). `refresh` asks
+   *  the server to read the store now (it still checks at most once a minute, §9.7). Owner only: 404 for others and on a server
+   *  without the store. */
+  async pluginStore(refresh = false): Promise<PluginStoreView> {
+    const v = pluginStoreOf(await this.call<unknown>("GET", `/api/plugins/store${refresh ? "?refresh=1" : ""}`));
+    if (!v) throw new ApiError(500, "bad_answer");
+    return v;
+  }
+  /** Install from the store (POST /api/plugins/store/:id/install {version?}): the server fetches and checks the package and
+   *  answers as an upload does, so the approval card opens from its own manifest (§5). Nothing runs yet. */
+  async installFromStore(id: string, version?: string): Promise<PluginPending> {
+    const p = pluginPendingOf(await this.call<unknown>("POST", `${Api.pluginStorePath(id)}/install`, version ? { version } : {}));
+    if (!p) throw new ApiError(500, "bad_answer");
+    return p;
+  }
+  /** A row's Update (§5.1): the same route with that version, read as an update of the installed plugin. */
+  async updateFromStore(id: string, version: string): Promise<PluginPackage> {
+    const p = pluginPackageOf(await this.call<unknown>("POST", `${Api.pluginStorePath(id)}/install`, { version }));
+    if (!p) throw new ApiError(500, "bad_answer");
+    return p;
+  }
+  private static pluginStorePath(id: string): string {
+    if (!PLUGIN_ID.test(id)) throw new Error("invalid plugin id");
+    return `/api/plugins/store/${id}`;
   }
   async signInWithPassword(email: string, password: string): Promise<void> {
     await this.publicPost("/api/auth/password", { email, password });
@@ -3250,6 +3291,45 @@ export function pluginPackageOf(v: unknown): PluginPackage | undefined {
       ? [{ name: s.name, label: s.label.slice(0, 64), hosts: s.url === true ? [] : words(s.hosts), ...(s.url === true ? { url: true as const } : {}) }] : [];
   }) : [];
   return { pendingId: o.pendingId, id, name, version, badge, secrets, ...(update ? { update } : {}) };
+}
+
+/** #1538 step 4 [automapal-orcie-frontend]: the store list (§7), or undefined when it isn't one. A row that isn't well formed is
+ *  left out; a badge other than verified reads as unverified, never as Verified; every string is capped and shown as text. */
+export function pluginStoreOf(v: unknown): PluginStoreView | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  if (!Array.isArray(o.plugins)) return undefined;
+  const obj = (x: unknown) => (typeof x === "object" && x !== null ? x as Record<string, unknown> : undefined);
+  const str = (x: unknown, max: number) => (typeof x === "string" && x.trim().length > 0 ? x.slice(0, max) : undefined);
+  const cats = (x: unknown) => [...new Set(words(x))].flatMap((c) => STORE_CATEGORIES.filter((k) => k === c));
+  const host = (x: string) => x.length <= 253 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(x);
+  const seen = new Set<string>();
+  const plugins = (o.plugins as unknown[]).slice(0, 500).flatMap((x): StoreRow[] => {
+    const r = obj(x); const l = obj(r?.latest); const s = obj(r?.summary);
+    const id = typeof r?.id === "string" && PLUGIN_ID.test(r.id) && r.id.length <= 32 ? r.id : undefined;
+    const name = str(r?.name, PLUGIN_LIMITS.nameChars), version = str(l?.version, 64), en = str(s?.en, 200);
+    if (!r || !l || !id || !name || !version || !en || seen.has(id)) return [];
+    seen.add(id);
+    const zh = str(s?.["zh-CN"], 200);
+    const g = obj(l.grants) ?? {};
+    const secrets = (Array.isArray(g.secrets) ? g.secrets : []).flatMap((e) => {
+      const n = obj(e)?.name;
+      return typeof n === "string" && PLUGIN_SECRET_NAME.test(n) ? [{ name: n, ...(obj(e)?.url === true ? { url: true as const } : {}) }] : [];
+    });
+    const grants: StoreGrants = { net: words(g.net).filter(host).slice(0, PLUGIN_LIMITS.netHosts), secrets, ports: cats(g.ports), people: words(g.people).flatMap((p) => PLUGIN_PEOPLE_GRANTS.filter((k) => k === p)) };
+    const size = typeof l.size === "number" && Number.isInteger(l.size) && l.size > 0 ? l.size : undefined;
+    const publishedAt = typeof l.publishedAt === "string" && !Number.isNaN(Date.parse(l.publishedAt)) ? l.publishedAt : undefined;
+    const iv = str(obj(r.installed)?.version, 64);
+    const u = obj(r.update); const uv = str(u?.version, 64);
+    return [{
+      id, name, author: str(r.author, 128) ?? "", summary: { en, ...(zh ? { "zh-CN": zh } : {}) }, categories: cats(r.categories),
+      latest: { version, badge: l.badge === "verified" ? "verified" : "unverified", grants, ...(size ? { size } : {}), ...(publishedAt ? { publishedAt } : {}) },
+      ...(iv ? { installed: { version: iv } } : {}), ...(iv && uv ? { update: { version: uv, auto: u?.auto === true } } : {}),
+    }];
+  });
+  const fetchedAt = typeof o.fetchedAt === "string" && !Number.isNaN(Date.parse(o.fetchedAt)) ? o.fetchedAt : undefined;
+  return { stale: o.stale === true, offline: o.offline === true, lastError: o.lastError !== undefined && o.lastError !== null && o.lastError !== false,
+    autoUpdate: o.autoUpdate === true, ...(fetchedAt ? { fetchedAt } : {}), plugins };
 }
 
 /** #1440 step 3 slice 1 [automapal-orcie-fe-3]: one `PluginRow` from the server, or undefined when it isn't one. */

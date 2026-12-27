@@ -90,8 +90,10 @@ export function grantLines(id: string, g: PluginGrants, secrets: readonly Secret
 
 const escape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
 
-export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, onNote, onRow, onUpdating, onRemoved, signedOut, onNeeds2fa, markBusy, isBusy, lead, tail }: {
+export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, onNote, onRow, onUpdating, onRemoved, signedOut, onNeeds2fa, markBusy, isBusy, lead, tail, storeUpdate }: {
   api: Api; row: PluginRow;
+  /** #1538 step 4: the package Browse → Update fetched for this row; `seq` grows with each press. */
+  storeUpdate?: { pkg: PluginPackage; seq: number } | undefined;
   /** The row's id base (`${idBase}-plugin-${i}`): the ids in here start with it. */
   rowId: string;
   needs2fa: boolean; needs2faId: string;
@@ -171,6 +173,20 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
     wantFirst.current = true; setUrlChecks(new Map());
     setCard({ from, stage: "confirm", pkg });
   };
+  // #1538 step 4 [automapal-orcie-frontend]: Browse → Update had the server fetch the store's newer version; its card opens here.
+  // A card already open on this row is replaced, and the upload it held is dropped as Cancel would (a held one is kept).
+  const cardRef = useRef(card); cardRef.current = card;
+  const showRef = useRef(showPackage); showRef.current = showPackage;
+  useEffect(() => {
+    if (!storeUpdate || storeUpdate.pkg.id !== row.id) return;
+    const c = cardRef.current;
+    if (c?.pkg && c.pkg.pendingId !== storeUpdate.pkg.pendingId && !(row.held && row.pendingId === c.pkg.pendingId)) {
+      void api.cancelPluginPackage(c.pkg.pendingId).catch(() => undefined);
+    }
+    onNote(undefined); setRemoving(false); setSettings(false);
+    showRef.current(storeUpdate.pkg, "plugins-update");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per Update press (`seq`), not when the row is read again
+  }, [storeUpdate]);
   const review = async () => {
     if (needs2fa || card || !row.pendingId) return;
     onNote(undefined); setRemoving(false);
