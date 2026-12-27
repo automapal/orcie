@@ -14,7 +14,7 @@ const TOKEN = `sk-ant-oat01-${"Zq9".repeat(20)}`;
 describe("claude sign-in where the CLI is missing", () => {
   it("uses the host CLI when there is one, the agent image when not, nothing when neither", () => {
     expect(signInCommand({ claudeBin: "/home/u/.local/bin/claude", image: "orcie-agent:1" })).toEqual({ cmd: "/home/u/.local/bin/claude", args: ["setup-token"] });
-    expect(signInCommand({ dockerBin: "/usr/bin/docker", image: "orcie-agent:0.1.123" })).toEqual({ cmd: "/usr/bin/docker", args: ["run", "--rm", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--log-driver=none", "--entrypoint", "claude", "orcie-agent:0.1.123", "setup-token"] });
+    expect(signInCommand({ dockerBin: "/usr/bin/docker", image: "orcie-agent:0.1.123" })).toEqual({ cmd: "/usr/bin/docker", args: ["run", "--rm", "--name", expect.stringMatching(/^orcie-probe-[a-f0-9]{12}$/), "--label", "orcie.probe=1", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--log-driver=none", "--entrypoint", "claude", "orcie-agent:0.1.123", "setup-token"] });
     expect(signInCommand({})).toBeUndefined();
   });
 
@@ -40,7 +40,7 @@ describe("claude sign-in where the CLI is missing", () => {
     // The stub stands in for the docker binary: same arguments, found by path.
     await createClaudeProvider({ runtime: {} as never, credentials, agentToken: () => undefined, signInCmd: { cmd: stub, args: plan.args } }).signIn();
     expect(credentials.get("provider", "claude")).toBe(TOKEN);
-    expect(readFileSync(argsFile, "utf8").trim().split("\n")).toEqual(["run", "--rm", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--log-driver=none", "--entrypoint", "claude", "orcie-agent:test", "setup-token"]);
+    expect(readFileSync(argsFile, "utf8").trim().split("\n")).toEqual(["run", "--rm", "--name", expect.stringMatching(/^orcie-probe-[a-f0-9]{12}$/), "--label", "orcie.probe=1", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--log-driver=none", "--entrypoint", "claude", "orcie-agent:test", "setup-token"]);
     expect(logged.join("\n")).not.toContain(TOKEN);
   });
 
