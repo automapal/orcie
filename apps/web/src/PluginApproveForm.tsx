@@ -4,11 +4,15 @@
 // plugin string holding `{x}` is never filled in.
 // Secret values live only in the uncontrolled password fields: they are read once at submit and the fields are cleared at once,
 // so a value never reaches React state, an attribute, the URL or storage.
+// #1440 slice 3b [automapal-orcie-frontend] (plugin-host.md §2, §7): an owner-set URL slot (`url: true`) takes a URL instead of
+// naming hosts. Only its check result (the host, or why it fails) is kept in state, never the URL: the path can be the credential.
+// A ticked URL slot whose URL fails blocks Approve until it is fixed, emptied or unticked.
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { PluginApproval, PluginPending } from "./api";
 import { useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 import { initialGrants, netKey, PEOPLE_LINK, peopleOffNote, portKey, secretKey, secretValues, setGrant, toGrants, type GrantKey, type GrantState } from "./pluginGrants";
+import { urlSlotSyntax, type UrlSlotCheck } from "./pluginUrlSlot";
 
 export function PluginApproveForm({ pending, busy, error, errorId, onApprove, onCancel }: {
   pending: PluginPending;
@@ -26,20 +30,34 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
   const [grants, setGrants] = useState<GrantState>(() => initialGrants(m));
   const [accepted, setAccepted] = useState(false);
   const fields = useRef(new Map<string, HTMLInputElement>());
+  const [urlChecks, setUrlChecks] = useState<ReadonlyMap<string, UrlSlotCheck>>(new Map());
   const form = useRef<HTMLFormElement>(null);
   // §9: opening the card moves focus to its first field.
   useEffect(() => { form.current?.querySelector<HTMLInputElement>("input")?.focus(); }, []);
 
   const on = (k: GrantKey) => grants.on.has(k);
   const flip = (k: GrantKey, tick: boolean) => setGrants((s) => setGrant(m, s, k, tick));
-  const blocked = busy || (unsigned && !accepted);
+  /** The first ticked URL slot whose URL fails the checks: it blocks Approve. */
+  const badUrl = (m.secrets ?? []).find((s) => s.url === true && on(secretKey(s.name)) && urlChecks.get(s.name)?.ok === false);
+  const blocked = busy || (unsigned && !accepted) || badUrl !== undefined;
+  const checkUrl = (name: string, value: string) => setUrlChecks((c) => {
+    const n = new Map(c);
+    if (value === "") n.delete(name); else n.set(name, urlSlotSyntax(value));
+    return n;
+  });
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (blocked) { if (!busy && unsigned) form.current?.querySelector<HTMLInputElement>("[data-testid=plugins-approve-unsigned]")?.focus(); return; }
+    if (blocked) {
+      if (busy) return;
+      if (badUrl) fields.current.get(badUrl.name)?.focus();
+      else if (unsigned) form.current?.querySelector<HTMLInputElement>("[data-testid=plugins-approve-unsigned]")?.focus();
+      return;
+    }
     const secrets = secretValues(m, grants, (name) => fields.current.get(name)?.value ?? "");
     // §4: cleared whether the approve works or not.
     for (const f of fields.current.values()) f.value = "";
+    setUrlChecks(new Map());
     onApprove({ pendingId: pending.pendingId, grants: toGrants(m, grants), secrets, ...(unsigned ? { acceptUnsigned: true as const } : {}) });
   };
   const onKeyDown = (e: KeyboardEvent) => {
@@ -72,9 +90,11 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
         {rich(tr("plugins.approve.heading"), { name: m.name, version: m.version })}{" "}
         <span className={`plugins-badge ${pending.badge}`} data-testid="plugins-badge" data-badge={pending.badge}>{tr(`plugins.badge.${pending.badge}` as TKey)}</span>
       </h3>
-      <p className="admin-sub" id={`${id}-badge`}>{tr(`plugins.badge.${pending.badge}.hint` as TKey)}</p>
-      {m.author ? <p className="admin-sub">{rich(tr("plugins.approve.author"), { author: m.author })}</p> : null}
-      <p className="admin-sub">{tr("plugins.approve.lead")}</p>
+      <div className="plugins-approve-intro">
+        <p className="admin-sub" id={`${id}-badge`}>{tr(`plugins.badge.${pending.badge}.hint` as TKey)}</p>
+        {m.author ? <p className="admin-sub">{rich(tr("plugins.approve.author"), { author: m.author })}</p> : null}
+        <p className="admin-sub">{tr("plugins.approve.lead")}</p>
+      </div>
       {unsigned ? (
         <label className="check plugins-unsigned">
           <input type="checkbox" data-testid="plugins-approve-unsigned" required aria-required="true" aria-describedby={`${id}-badge`}
@@ -98,7 +118,25 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
               const k = secretKey(s.name);
               const why = grants.autoOff.get(k);
               const whyId = `${id}-why-${s.name}`;
-              const hosts = s.hosts.map((h, i) => <span key={h}>{i ? sep : ""}<code>{h}</code></span>);
+              if (s.url === true) {
+                const check = on(k) ? urlChecks.get(s.name) : undefined;
+                const noteId = `${id}-url-${s.name}`;
+                return grant(k, rich(tr("plugins.grant.secretUrl"), { label: s.label, secret: code(s.name) }), {
+                  children: on(k) ? <>
+                    <label className="vault-field">
+                      {rich(tr("plugins.secret.url"), { label: s.label })}
+                      <input type="password" inputMode="url" autoComplete="off" spellCheck={false} data-testid="plugins-secret-input" data-secret={s.name}
+                        data-url="true" aria-invalid={check?.ok === false || undefined} aria-describedby={noteId}
+                        onInput={(e) => checkUrl(s.name, e.currentTarget.value)}
+                        ref={(el) => { if (el) fields.current.set(s.name, el); else fields.current.delete(s.name); }} />
+                    </label>
+                    {check === undefined ? <p className="admin-sub" id={noteId}>{tr("plugins.grant.urlEmpty")}</p>
+                      : check.ok ? <p className="admin-sub" id={noteId} data-testid="plugins-url-host" data-host={check.host}>{rich(tr("plugins.grant.urlHost"), { host: <strong><code>{check.host}</code></strong> })}</p>
+                      : <p className="error" id={noteId} data-testid="plugins-url-reason" data-reason={check.reason}>{tr(`plugins.url.reason.${check.reason}` as TKey)}</p>}
+                  </> : null,
+                });
+              }
+              const hosts = (s.hosts ?? []).map((h, i) => <span key={h}>{i ? sep : ""}<code>{h}</code></span>);
               return grant(k, rich(tr("plugins.grant.secret"), { label: s.label, secret: code(s.name), hosts }), {
                 described: why ? whyId : undefined,
                 children: <>
@@ -125,9 +163,10 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
           })}</ul>
         </fieldset>
       ) : null}
+      {badUrl ? <p className="admin-sub" role="status" id={`${id}-url-blocks`} data-testid="plugins-url-blocks">{rich(tr("plugins.grant.urlBlocks"), { label: badUrl.label })}</p> : null}
       <div className="row">
         <button type="submit" data-testid="plugins-approve-submit" aria-disabled={blocked}
-          aria-describedby={[unsigned && !accepted ? `${id}-unsigned` : "", error ? errorId : ""].filter(Boolean).join(" ") || undefined}>
+          aria-describedby={[unsigned && !accepted ? `${id}-unsigned` : "", badUrl ? `${id}-url-blocks` : "", error ? errorId : ""].filter(Boolean).join(" ") || undefined}>
           {tr("plugins.approve.submit")}
         </button>
         <button type="button" data-testid="plugins-approve-cancel" aria-disabled={busy} onClick={() => { if (!busy) onCancel(); }}>{tr("common.cancel")}</button>

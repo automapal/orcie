@@ -225,7 +225,8 @@ describe("#1440 sign-in through the IdentityProvider port", () => {
     const complete = p.calls.find((c) => c.method === "signin.complete")!;
     expect(complete.params["query"]).toBe(`code=abc&state=${state}`);
     await new Promise((res) => setImmediate(res));
-    expect(p.calls.find((c) => c.method === "signin.linked")?.params["personRef"]).toBe("p-7");
+    // #1440 follow-up from 1511: the plugin gets the sub it returned with the person, so it can tell concurrent sign-ins apart.
+    expect(p.calls.find((c) => c.method === "signin.linked")?.params).toEqual({ id: "main", sub: "acme|42", personRef: "p-7" });
     expect(audit).toEqual(["plugin.signin acme ok"]);
     expect(audit.join(" ")).not.toMatch(/acme\|42|ann@|Ann/);
   });

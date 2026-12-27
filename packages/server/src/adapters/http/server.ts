@@ -182,6 +182,8 @@ import { openSqliteRequests } from "../sqlite-requests.js";
 import { openSqliteNotificationPrefs } from "../sqlite-notification-prefs.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
 import { createPluginHost as createPluginRuntime, type InstalledPlugin } from "../../domain/plugin-host.js";
+import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
+import { pluginFetcher } from "../plugin-fetch.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
 import { createNotifier } from "../../domain/notifications.js";
 import { agentRequestView, answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
@@ -242,7 +244,15 @@ export interface ServerOptions {
    * installed through the routes (slice 5) are added at start, each running if it was on [automapal-orcie-be-2]; `installed` adds
    * more by hand, for the supervisor's own tests.
    */
-  readonly plugins?: { readonly installed?: readonly InstalledPlugin[]; readonly processes: import("../../ports.js").PluginProcessFactory };
+  readonly plugins?: {
+    readonly installed?: readonly InstalledPlugin[];
+    readonly processes: import("../../ports.js").PluginProcessFactory;
+    /** #1440 [automapal-orcie-be-4]: core's half of a plugin sign-in. Until the IdentityProvider port lands, every one is refused
+     *  as `not_available` (the plugin's begin and complete still run; no person is found or signed in). Tests pass their own. */
+    readonly signedIn?: SignedIn;
+    /** #1440 slice 3 [automapal-orcie-be-4]: the DNS lookup a plugin's `fetch` uses (adapters/plugin-fetch.ts); tests set a fake. */
+    readonly resolve?: (host: string) => Promise<string[]>;
+  };
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
   /** Windows audit B3: `POST /api/local/stop` (service token, local) calls this after answering; main.ts stops the process. */
@@ -1581,11 +1591,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   for (const ch of opts.notificationChannels ?? []) notifier.register(ch);
   // #1440 slice 5: the plugin host (domain/plugins.ts). Secrets are sealed with a key derived from the server key, only when one is set.
   const pluginStore = openPluginStore(opts.dataDir, workspaceId, () => derive(serverKey.load(true)!, "plugin-secrets"));
+  const pluginResolve = opts.plugins?.resolve ?? (async (h: string) => (await dnsLookup(h, { all: true })).map((a) => a.address));
   // #1440 slice 2 [automapal-orcie-be]: the plugin supervisor (domain/plugin-host.ts). With no plugins it starts nothing, but
   // forgetPerson still runs on every person-delete path, so a later plugin gets the queue.
   const pluginRuntimeStore = openSqlitePlugins(opts.dataDir, workspaceId);
   const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(),
-    processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }) });
+    processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
+    // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
+    // so a `{{secret:..}}` answers secret_not_set.
+    fetcher: pluginFetcher({ audit, secretValue: () => undefined,
+      resolve: pluginResolve }) });
   for (const p of opts.plugins?.installed ?? []) pluginHost.add(p);
   // #1440 slice 6 [automapal-orcie-be-2]: with a runtime, the routes start and stop the plugins through the supervisor, and every
   // approved plugin is added now, running if it was on. One that can't be unpacked is left out and shows as failing.
@@ -1599,7 +1614,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       } catch { audit.record({ kind: "plugin.failing", detail: `${r.id} unpack_failed` }, clock.now()); }
     }
   }
-  const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(),
+  // #6728 [automapal-orcie-be]: a URL slot's checks (at approve and in the secrets PUT) use the same lookup as a plugin's fetch.
+  const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(), urlSlot: { resolve: pluginResolve },
     ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}), ...(pluginHooks ? { hooks: pluginHooks } : {}) });
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);
@@ -3010,6 +3026,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // Only on the public listener, where the relay sets it (and every request there has one); on the local one anyone could send it.
   // D107: on the Tailscale listener, the last X-Forwarded-For entry (tailscaled's); every request there has one (checked in handle).
   const clientAddress = (req: IncomingMessage) => (isTs(req) ? clientFromForwarded(req.headers["x-forwarded-for"]) : isPub(req) ? relayClient(req) : undefined) ?? req.socket.remoteAddress ?? "unknown";
+  // #1440 [automapal-orcie-be-4]: the plugin hook and sign-in routes (adapters/plugin-routes.ts), served from the host's live runs:
+  // only a plugin whose current run said `ready`, with the entries it registered from its grant.
+  const pluginRoutes = createPluginRoutes({
+    registry, audit, clientKey: clientAddress,
+    plugins: () => pluginHost.mounted(),
+    origin: (req) => (isPub(req) ? `https://${publicHost}` : isTs(req) ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${req.headers.host ?? ""}`),
+    secureCookies: (req) => isPub(req) || isTs(req) || isLanTls(req),
+    signedIn: opts.plugins?.signedIn ?? (async () => ({ ok: false, code: "not_available" })),
+    now: () => clock.now().getTime(),
+  });
   // 2FA refusals are the contract's TwoFactorRefusal / TooManyAttempts shapes: the code alone, no text (spec 04 section 2).
   const TWOFA_STATUS: Record<TwoFactorRefusalCode, number> = { bad_code: 400, too_many_attempts: 429, not_enrolled: 409, already_enrolled: 409, "2fa_key_unavailable": 503 };
   // D85: the one-time code that first-time two-step setup on the public address needs. Only `orcie 2fa setup-code` (this machine, service
@@ -3092,7 +3118,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const pluginFail = (res: ServerResponse, r: PluginFailure) =>
     r.code === "not_found" ? notFound(res)
-      : send(res, r.status, { error: r.code, code: r.code, ...(r.field ? { field: r.field } : {}), ...(r.range ? { range: r.range } : {}) });
+      : send(res, r.status, { error: r.code, code: r.code, ...(r.field ? { field: r.field } : {}), ...(r.range ? { range: r.range } : {}), ...(r.reason ? { reason: r.reason } : {}) });
   const pluginBy = (s: { person: { id: string } }) => (s.person.id === OWNER_ID ? "owner" : `co-owner ${s.person.id}`);
   const pluginSend = <T>(res: ServerResponse, r: PluginResult<T>) =>
     !r.ok ? pluginFail(res, r) : r.status === 204 ? (res.writeHead(204), res.end()) : send(res, r.status, r.value);
@@ -3662,6 +3688,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     }
     return out;
   };
+  // #1440 [automapal-orcie-be-4]: a plugin hook is called by another server, which sends no Origin. It needs none: plugin-routes
+  // never forwards a cookie or Authorization to the plugin, so a hook carries no Orcie credentials to forge.
+  const isPluginHook = (t: string) => /^\/plugins\/[a-z][a-z0-9-]*\/hook\/[^/?]+(?:\?|$)/.test(t);
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     baseHeaders(res);
     try {
@@ -3680,14 +3709,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         if (blocked) { req.resume(); return send(res, 503, { error: blocked === "tailscale_funnel_on" ? "Tailscale Funnel is on for Orcie's port, so Orcie isn't answering here. Turn Funnel off." : "Orcie can't read Tailscale's status, so it isn't answering here until it can.", code: blocked }); }
         res.setHeader("Strict-Transport-Security", "max-age=31536000");
         if (!clientFromForwarded(req.headers["x-forwarded-for"])) { req.resume(); return send(res, 400, { error: "no client address from tailscale", code: "no_client_address" }); }
-        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) { req.resume(); return send(res, 403, { error: "bad_origin" }); }
+        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined && !isPluginHook(target)) { req.resume(); return send(res, 403, { error: "bad_origin" }); }
       } else if (lan) {
         // D136: exactly one Host, a bound address or the configured name, on this port; anything else is a rebinding try. The
         // source was checked when the connection was made. X-Forwarded-For and the like are never read here.
         if (!target.startsWith("/") || target.startsWith("//") || !lanManager?.hostOk(req)) { req.resume(); return send(res, 421, { error: "bad_host" }); }
         // D144: the TLS listener's name is https-only for good: browsers that have seen it never go back to http for it.
         if (isLanTls(req)) res.setHeader("Strict-Transport-Security", "max-age=31536000");
-        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) { req.resume(); return send(res, 403, { error: "bad_origin" }); }
+        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined && !isPluginHook(target)) { req.resume(); return send(res, 403, { error: "bad_origin" }); }
       } else if (pub) {
         // The public listener (L2.5): exactly one Host, equal to the public name; never a loopback name.
         if (!target.startsWith("/") || target.startsWith("//") || hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost) return send(res, 421, { error: "bad_host" });
@@ -3698,7 +3727,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         if (!relayClient(req)) { req.resume(); return send(res, 400, { error: "no client address from the relay", code: "no_client_address" }); }
         // Writes here are cookie writes (the listener has no key routes), so each needs an Origin, and below it must be exactly
         // https://<this name>: never a sibling under user.orcie.automapal.com, never the cloud's own origin (0.0.98).
-        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) return send(res, 403, { error: "bad_origin" });
+        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined && !isPluginHook(target)) return send(res, 403, { error: "bad_origin" });
       } else if (!target.startsWith("/") || target.startsWith("//") || !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return send(res, 421, { error: "bad_host", detail: LOCAL_PORT_ONLY });
       // The path used for the policy lookup is the exact path used for dispatch. URL.pathname would
       // normalise dot segments and route a request differently from how its access was decided.
@@ -3761,6 +3790,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         res.writeHead(302, { Location: back, "Cache-Control": "no-store", "Content-Length": 0 });
         return res.end();
       }
+      // #1440 [automapal-orcie-be-4]: every other /plugins/ path is plugin-routes' (hooks and sign-in, else its own 404).
+      if (await pluginRoutes.handle(req, res)) return;
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 
       const origin = req.headers.origin;
@@ -8541,7 +8572,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
           const body = await readJson(req, 16 * 1024);
           if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
-          return pluginSend(res, plugins.setSecret(id!, hit.params["name"] ?? "", body.value));
+          return pluginSend(res, await plugins.setSecret(id!, hit.params["name"] ?? "", body.value));
         }
         case "DELETE /api/plugins/:id/secrets/:name": {
           req.resume();

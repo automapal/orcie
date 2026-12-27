@@ -50,6 +50,8 @@ export const CLIENT_BETAS: readonly string[] = ["advanced-tool-use-2025-11-20", 
 // fetch from Anthropic's side, no new body key. The body checks below still apply unchanged with it on.
 // per-turn-control-2026-07-01: the pinned CLI 2.1.335 started sending it on the owner's 0.0.41 install (2026-12-05), with no
 // CLI change, so the CLI turns it on remotely. Every turn was refused (403) until it was on this list.
+// 2.1.358 (Opus 5.6, 2026-12-27): re-measured against hook-ci's fake API (a plain, a Bash/Read/ToolSearch and a web/image turn):
+// it sends a subset of these lists (no new body key, beta, block or source type), so none changed.
 /**
  * Content blocks, at any depth of `messages` and `system`. Measured in hook-ci (text, tool_use, tool_result, image with a
  * base64 source), plus what the CLI echoes back from a real model or a file it reads: thinking, redacted_thinking, web

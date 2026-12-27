@@ -16,13 +16,22 @@ export interface InstalledPlugin {
   readonly packageDir: string;
   readonly entry: string;
   readonly grants: PluginGrants;
+  /** #1440 slice 3: the hosts each granted secret slot may go to (the manifest's `secrets[].hosts`, as the owner approved them). A slot
+   *  named here but not in `grants.secrets` is never filled. #1440 slice 3b [automapal-orcie-be]: a `"url": true` slot has no hosts and
+   *  `urlHost`, the host the owner approved for its URL; `fetch` reaches it only as the whole URL `{{secret:NAME}}`. */
+  readonly secretSlots?: readonly { readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string }[];
 }
+
+/** One plugin's `fetch` (adapters/plugin-fetch.ts): the RPC params in, `{status, headers, body}` out, a refusal a PluginRpcError. */
+export type PluginFetcher = (params: unknown) => Promise<unknown>;
 
 export type PluginStatus = "stopped" | "starting" | "running" | "failing" | "disabled";
 
 export const PLUGIN_RESTART = { firstMs: 1000, maxMs: 5 * 60_000, failCrashes: 5, failWindowMs: 10 * 60_000 } as const;
 /** §4: stderr and `log` share 64 KB a minute; the rolling log keeps the last 256 KB. */
 export const PLUGIN_STDERR = { bytesPerMinute: 64 * 1024, keepBytes: 256 * 1024 } as const;
+/** §4 `kv.*`: a key is 1–256 UTF-8 bytes. A `kv.put` that would take the plugin's total over `PLUGIN_LIMITS.kvBytes` is `kv_full`. */
+export const PLUGIN_KV = { keyBytes: 256 } as const;
 export const LINK_STATE = { ttlMs: 10 * 60_000, max: 1000 } as const;
 const PERSON_REF_PURPOSE = "orcie-plugin-person-ref/v1";
 /** A stderr line longer than this is written as its own record, so one endless line can't stay buffered. */
@@ -44,6 +53,9 @@ export interface PluginHostDeps {
   readonly audit: AuditLog;
   readonly now: () => Date;
   readonly processes: PluginProcessFactory;
+  /** #1440 slice 3: builds a plugin's `fetch`. Called once per added plugin, so its 60-a-minute limit outlives a restart. Unset: `fetch`
+   *  answers `not_implemented`. */
+  readonly fetcher?: (p: InstalledPlugin) => PluginFetcher;
 }
 
 export interface PluginHost {
@@ -56,7 +68,7 @@ export interface PluginHost {
   ready(pluginId: string): Promise<void>;
   /** Stops it and takes its channels out; members' on/off choices stay. */
   disable(pluginId: string): void;
-  /** Disable, then drop its channels' choices, its forget queue and its install id (§7). */
+  /** Disable, then drop its channels' choices, its forget queue, its kv and its install id (§7). */
   remove(pluginId: string): void;
   stopAll(): void;
   status(pluginId: string): PluginStatus | undefined;
@@ -78,12 +90,34 @@ export interface PluginHost {
   linkForget(o: { channelId: string; personId: string }): Promise<void>;
   /** The plugin's rolling stderr log (local only, never in the audit). */
   stderrLog(pluginId: string): string;
+  /**
+   * #1440 [automapal-orcie-be-4]: the plugins whose current run said `ready`, each with the `signin` and `hooks` entries it
+   * registered (the owner's granted label and maxBody, never the plugin's own) and a `call` into that run. A call after the run
+   * ends or restarts fails with `closed`, so a route never reaches a newer run it didn't look up.
+   */
+  mounted(): MountedRun[];
+}
+
+/** One live run as the `/plugins/` routes see it (structurally the adapter's MountedPlugin). */
+export interface MountedRun {
+  readonly id: string;
+  readonly enabled: true;
+  readonly ports: {
+    readonly signin: ReadonlyArray<{ readonly id: string; readonly label: string }>;
+    readonly hooks: ReadonlyArray<{ readonly path: string; readonly maxBody?: number }>;
+  };
+  readonly net: readonly string[];
+  readonly people: readonly string[];
+  call(method: string, params: unknown): Promise<unknown>;
 }
 
 interface Running {
   readonly proc: PluginProcess;
   readonly rpc: PluginRpcPeer;
   readonly channels: Set<string>;
+  /** Registered `signin` entries by id, and `hooks` entries by path, from the grant. */
+  readonly signin: Map<string, { readonly id: string; readonly label: string }>;
+  readonly hooks: Map<string, { readonly path: string; readonly maxBody?: number }>;
   readyTimer?: ReturnType<typeof setTimeout>;
   crashReason?: string;
   ready: boolean;
@@ -100,6 +134,7 @@ interface Slot {
   crashes: number[];
   log: string;
   window: { start: number; bytes: number; capped: boolean };
+  fetch?: PluginFetcher;
 }
 interface LinkState { readonly pluginId: string; readonly id: string; readonly sessionKey: string; readonly personId: string; readonly expires: number }
 
@@ -187,7 +222,18 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     switch (method) {
       case "register": {
         if (r.ready) throw new PluginRpcError("after_ready");
-        if (p.port === "signin" || p.port === "hooks") throw new PluginRpcError("not_implemented"); // slice 4
+        if (p.port === "signin") {
+          const e = typeof p.id === "string" ? s.plugin.grants.ports.signin?.find((x) => x.id === p.id) : undefined;
+          if (!e) throw new PluginRpcError("not_granted");
+          r.signin.set(e.id, { id: e.id, label: e.label });
+          return { ok: true };
+        }
+        if (p.port === "hooks") {
+          const e = typeof p.path === "string" ? s.plugin.grants.ports.hooks?.find((x) => x.path === p.path) : undefined;
+          if (!e) throw new PluginRpcError("not_granted");
+          r.hooks.set(e.path, e.maxBody === undefined ? { path: e.path } : { path: e.path, maxBody: e.maxBody });
+          return { ok: true };
+        }
         if (p.port !== "notify") throw new PluginRpcError("bad_port");
         if (typeof p.id !== "string" || !notifyEntry(s, p.id)) throw new PluginRpcError("not_granted");
         const id = p.id;
@@ -221,8 +267,25 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         appendRecord(s, `[${level}]`, typeof p.text === "string" ? p.text : "");
         return { ok: true };
       }
-      case "fetch": case "kv.get": case "kv.put": case "kv.delete":
-        throw new PluginRpcError("not_implemented"); // slice 3
+      case "fetch": {
+        // [automapal-orcie-be-4] Every call is checked again inside the fetcher (§5); only a live run of this plugin can make one.
+        if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
+        const f = s.fetch ?? (s.fetch = deps.fetcher?.(s.plugin));
+        if (!f) throw new PluginRpcError("not_implemented");
+        return f(params);
+      }
+      case "kv.get": case "kv.put": case "kv.delete": {
+        // [automapal-orcie-be-4] §4: one store per plugin, 1 MB in total (keys and values, UTF-8), wiped by remove (§7).
+        if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
+        const key = p.key;
+        if (typeof key !== "string" || key === "" || Buffer.byteLength(key, "utf8") > PLUGIN_KV.keyBytes) throw new PluginRpcError("bad_key");
+        const id = s.plugin.pluginId;
+        if (method === "kv.get") return { value: deps.store.kvGet(id, key) ?? null };
+        if (method === "kv.delete") { deps.store.kvDelete(id, key); return { ok: true }; }
+        if (typeof p.value !== "string") throw new PluginRpcError("bad_value");
+        if (!deps.store.kvPut(id, key, p.value, PLUGIN_LIMITS.kvBytes)) throw new PluginRpcError("kv_full");
+        return { ok: true };
+      }
       default:
         throw new PluginRpcError("unknown_method");
     }
@@ -254,7 +317,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       onCall: (m, params) => onCall(s, r)(m, params),
       onProtocolError: (code) => { r.crashReason = code; proc.kill(); },
     });
-    r = { proc, rpc, channels: new Set(), ready: false, waiters: [], stderrTail: "" };
+    r = { proc, rpc, channels: new Set(), signin: new Map(), hooks: new Map(), ready: false, waiters: [], stderrTail: "" };
     s.run = r;
     proc.onStdout((c) => rpc.feed(c));
     proc.onStderr((c) => appendStderr(s, r, c));
@@ -346,6 +409,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       }
       for (const [k, v] of states) if (v.pluginId === pluginId) states.delete(k);
       deps.store.dropLinks(pluginId);
+      deps.store.dropKv(pluginId);
       deps.store.dropQueue(pluginId);
       deps.store.dropInstall(pluginId);
       slots.delete(pluginId);
@@ -425,5 +489,19 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       deps.store.dropLink(c.s.plugin.pluginId, c.entry.id, ref);
     },
     stderrLog: (pluginId) => slots.get(pluginId)?.log ?? "",
+    mounted() {
+      const out: MountedRun[] = [];
+      for (const s of slots.values()) {
+        const r = s.run;
+        if (!r || !r.ready || r.rpc.closed || s.status !== "running") continue;
+        const g = s.plugin.grants;
+        out.push({
+          id: s.plugin.pluginId, enabled: true, net: g.net, people: g.people,
+          ports: { signin: [...r.signin.values()], hooks: [...r.hooks.values()] },
+          call: (method, params) => (s.run !== r || r.rpc.closed ? Promise.reject(new PluginRpcError("closed")) : r.rpc.call(method, params)),
+        });
+      }
+      return out;
+    },
   };
 }

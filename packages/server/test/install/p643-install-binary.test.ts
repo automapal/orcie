@@ -299,11 +299,13 @@ describe("#643: INSTALL.md matches install.sh's binary path", () => {
     expect(doc).not.toContain("doesn't serve the binaries");
   });
   // #643 step 5 [automapal-orcie-be-4]: the installer's error points at "An older release", so the doc must have it, with
-  // the package's own install.sh, and must say the package is no longer made.
-  it("the doc says the package is no longer made and how to install an older release", () => {
+  // the package's own install.sh. #1207: and must say the package is attached only for installers from 0.1.302 or older.
+  it("the doc says the package is only for older installers and how to install an older release", () => {
     expect(script).toContain('(INSTALL.md, \\"An older release\\")');
     expect(script).not.toContain("deprecated");
-    expect(doc).toContain("**The package is no longer made.**");
+    expect(doc).toContain("**The package is only for older installers.**");
+    expect(doc).toMatch(/each release still attaches it with its `\.sha256`[^]*an installer from 0\.1\.302 or older looks for that checksum/);
+    expect(doc).not.toContain("no longer made");
     expect(doc).toContain("### An older release");
     expect(doc).toContain("curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz.sha256\n");
     expect(doc).toContain("sh orcie-$v/install.sh --version $v\n");

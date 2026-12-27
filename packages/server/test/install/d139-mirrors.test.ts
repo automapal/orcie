@@ -60,9 +60,9 @@ describe("D139(c): the Dockerfiles take the mirrors", () => {
       for (const [k, v] of deps) expect(v.integrity, `${dir} ${k}`).toMatch(/^sha512-[A-Za-z0-9+/]{86}==$/);
     }
     const claude = JSON.parse(readFileSync(join(repo, "packages/agent/image/claude-code/package-lock.json"), "utf8")) as { packages: Record<string, { version?: string }> };
-    expect(claude.packages["node_modules/@anthropic-ai/claude-code"]?.version).toBe("2.1.335");
-    expect(claude.packages["node_modules/@anthropic-ai/claude-code-linux-x64"]?.version).toBe("2.1.335");
-    expect(claude.packages["node_modules/@anthropic-ai/claude-code-linux-arm64"]?.version).toBe("2.1.335");
+    expect(claude.packages["node_modules/@anthropic-ai/claude-code"]?.version).toBe("2.1.358");
+    expect(claude.packages["node_modules/@anthropic-ai/claude-code-linux-x64"]?.version).toBe("2.1.358");
+    expect(claude.packages["node_modules/@anthropic-ai/claude-code-linux-arm64"]?.version).toBe("2.1.358");
     const agent = readFileSync(join(repo, "packages/agent/Dockerfile"), "utf8");
     expect(agent).toContain("cd /opt/claude-code && npm ci --omit=dev");
     expect(agent).toContain("ln -s /opt/claude-code/node_modules/.bin/claude /usr/local/bin/claude && claude --version");

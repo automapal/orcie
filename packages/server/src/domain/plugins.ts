@@ -11,6 +11,7 @@ import type { AuditLog, NotificationPrefs } from "../ports.js";
 import type { Notifier } from "./notifications.js";
 import { pluginChannelId } from "./plugin-channel.js";
 import type { PendingVersion, PluginRecord, PluginStore, PluginVersion } from "../adapters/plugin-store.js";
+import { planSecretsPut, type UrlSlotDeps, type UrlSlotReason } from "../adapters/plugin-url-slot.js";
 
 /** What the supervisor reports for a plugin that is on (§3); absent means it is running. */
 export interface PluginRunStatus { readonly state: "starting" | "running" | "restarting" | "failing"; readonly restartTry?: number; readonly exitCode?: number }
@@ -33,11 +34,15 @@ export interface PluginHooks {
   status?(id: string): PluginRunStatus | undefined;
 }
 
-export type PluginFailure = { ok: false; status: number; code: string; field?: string; range?: string };
+export type PluginFailure = { ok: false; status: number; code: string; field?: string; range?: string; reason?: UrlSlotReason };
 export type PluginResult<T> = { ok: true; status: number; value: T } | PluginFailure;
 
 export type PluginState = "off" | "starting" | "running" | "restarting" | "failing" | "needsDocker" | "unapproved";
-export interface PluginSlotView { readonly name: string; readonly label: string; readonly hosts: readonly string[]; readonly set: boolean; readonly setAt?: string }
+/** `url` marks an owner-set URL slot (#6728); `urlHost` is the host the owner approved for it, absent until one is. */
+export interface PluginSlotView {
+  readonly name: string; readonly label: string; readonly hosts: readonly string[]; readonly url?: true; readonly urlHost?: string;
+  readonly set: boolean; readonly setAt?: string;
+}
 /** One row of the Settings list (plugins-settings-ui.md §8). Never a secret value: only which slots are filled, and when. */
 export interface PluginRow {
   readonly id: string; readonly name: string; readonly version: string; readonly author: string; readonly badge: PluginBadge;
@@ -63,7 +68,8 @@ export interface PluginHost {
   enable(id: string, by: string): Promise<PluginResult<PluginRow>>;
   disable(id: string, by: string): Promise<PluginResult<PluginRow>>;
   remove(id: string): Promise<PluginResult<undefined>>;
-  setSecret(id: string, name: string, body: unknown): PluginResult<{ name: string; set: true; setAt: string }>;
+  /** A URL slot's value is checked first (400 `url_refused`); a host other than the approved one is held (202 `{held: true}`), nothing saved. */
+  setSecret(id: string, name: string, body: unknown): Promise<PluginResult<{ name: string; set: true; setAt: string } | { held: true }>>;
   clearSecret(id: string, name: string): PluginResult<{ name: string; set: false }>;
   audit(id: string): { lines: { at: string; kind: string; detail: string }[] };
 }
@@ -201,12 +207,15 @@ export function createPluginHost(o: {
   store: PluginStore; audit: AuditLog; notifier: Notifier; prefs: NotificationPrefs; now: () => Date;
   orcieKeys?: CheckOptions["orcieKeys"];
   hooks?: PluginHooks;
+  /** The lookup (and own addresses) a URL slot's checks use (plugin-url-slot.ts); without it every URL slot value is `unreachable`. */
+  urlSlot?: UrlSlotDeps;
 }): PluginHost {
   const { store, notifier, prefs } = o;
   const hooks = o.hooks ?? {};
   const busy = new Set<string>();
   const audit = (kind: string, detail: string) => { o.audit.record({ kind, detail }, o.now()); };
-  const fail = (status: number, code: string, extra?: { field?: string; range?: string }): PluginFailure => ({ ok: false, status, code, ...extra });
+  const fail = (status: number, code: string, extra?: { field?: string; range?: string; reason?: UrlSlotReason }): PluginFailure => ({ ok: false, status, code, ...extra });
+  const urlDeps: UrlSlotDeps = o.urlSlot ?? { resolve: async () => [] };
   const refuse = (id: string | undefined, status: number, code: string, extra?: { field?: string; range?: string }) => {
     audit("plugin.refused", `${id ?? "-"} ${code}`);
     return fail(status, code, extra);
@@ -244,12 +253,16 @@ export function createPluginHost(o: {
     const v: PluginVersion = r.current ?? r.pending!;
     const m = v.manifest;
     const st = r.current && r.enabled ? hooks.status?.(r.id) : undefined;
-    const state: PluginState = !docker() ? "needsDocker" : !r.current ? "unapproved" : !r.enabled ? "off" : (st?.state ?? "running");
+    const state: PluginState = !docker() ? "needsDocker" : !r.current ? "unapproved" : !r.enabled ? "off" : (st?.state ?? "starting");
     const grants = r.current?.grants ?? requestedGrants(m);
     const filled = new Set(store.secretNames(r.id));
     const slots = (m.secrets ?? []).filter((s) => grants.secrets.includes(s.name)).map((s): PluginSlotView => {
       const at = filled.has(s.name) ? store.secretSetAt(r.id, s.name) : undefined;
-      return { name: s.name, label: s.label, hosts: s.hosts, set: filled.has(s.name), ...(at ? { setAt: at } : {}) };
+      const host = s.url === true ? r.current?.urlHosts?.[s.name] : undefined;
+      return {
+        name: s.name, label: s.label, hosts: s.hosts ?? [], ...(s.url === true ? { url: true as const } : {}), ...(host ? { urlHost: host } : {}),
+        set: filled.has(s.name), ...(at ? { setAt: at } : {}),
+      };
     });
     return {
       id: r.id, name: m.name, version: v.version, author: m.author, badge: v.badge, state,
@@ -276,12 +289,32 @@ export function createPluginHost(o: {
     await hooks.stop?.(r.id);
     for (const ch of notifyChannels(r.id, r.current?.grants)) notifier.unregister(ch);
   };
-  /** Swaps a running plugin to `next`: stop the old, start the new, and on a failed start bring the old one back (§7 Update). */
-  const swap = async (r: PluginRecord, next: PluginVersion): Promise<boolean> => {
+  /**
+   * Swaps a running plugin to `next`: stop the old, start the new, and on a failed start bring the old one back (§7 Update).
+   * `undo` runs before the old version restarts, so it starts with the secrets it had (#6584 item 2).
+   */
+  const swap = async (r: PluginRecord, next: PluginVersion, undo: () => void): Promise<boolean> => {
     await stopRunning(r);
     if (await start(r, next)) return true;
+    undo();
     if (!(await start(r, r.current!))) store.put({ ...r, enabled: false });
     return false;
+  };
+  /**
+   * Stores an approve's secrets and drops the slots `g` no longer grants, before anything starts, so the new version
+   * starts with its secrets. Returns an undo that puts back each changed slot's old value and set time.
+   */
+  const stageSecrets = (id: string, secrets: Record<string, string>, g: PluginGrants): (() => void) => {
+    const names = new Set([...Object.keys(secrets), ...store.secretNames(id).filter((n) => !g.secrets.includes(n))]);
+    const was = [...names].map((n) => ({ n, v: store.secret(id, n), at: store.secretSetAt(id, n) }));
+    for (const [name, v] of Object.entries(secrets)) store.setSecret(id, name, v, o.now());
+    for (const name of store.secretNames(id)) if (!g.secrets.includes(name)) store.dropSecret(id, name);
+    return () => {
+      for (const w of was) {
+        if (w.v === undefined) store.dropSecret(id, w.n);
+        else store.setSecret(id, w.n, w.v, w.at ? new Date(w.at) : o.now());
+      }
+    };
   };
   /** Runs `fn` with the id marked busy, so two owner tabs can't interleave a swap. */
   const exclusive = async <T>(id: string, fn: () => Promise<PluginResult<T>>): Promise<PluginResult<T>> => {
@@ -372,9 +405,10 @@ export function createPluginHost(o: {
           if (!g.secrets.includes(name)) return fail(400, "secret_not_granted");
         }
         const next: PluginVersion = { version: p.version, digest: p.digest, badge: p.badge, manifest: p.manifest, grants: g };
-        if (r.current && r.enabled && !(await swap(r, next))) return refuse(id, 502, "start_failed");
-        for (const [name, v] of Object.entries(secrets)) { store.setSecret(id, name, v as string, o.now()); audit("plugin.secret.set", `${id} ${name}`); }
-        for (const name of store.secretNames(id)) if (!g.secrets.includes(name)) store.dropSecret(id, name);
+        // Secrets go in before the swap so the new version starts with them; a failed start puts the old ones back (#6584 item 2).
+        const undo = stageSecrets(id, secrets as Record<string, string>, g);
+        if (r.current && r.enabled && !(await swap(r, next, undo))) return refuse(id, 502, "start_failed");
+        for (const name of Object.keys(secrets)) audit("plugin.secret.set", `${id} ${name}`);
         const first = !r.current;
         let done: PluginRecord = { ...r, current: next, pending: undefined };
         store.put(done);
@@ -435,12 +469,19 @@ export function createPluginHost(o: {
       return { ok: true, status: 204, value: undefined };
     }),
 
-    setSecret: (id, name, body) => {
+    setSecret: async (id, name, body) => {
       const r = store.get(id);
       if (!r) return fail(404, "not_found");
       if (!r.current?.grants?.secrets.includes(name)) return fail(404, "not_found");
       const value = isObj(body) && Object.keys(body).length === 1 ? body.value : undefined;
       if (typeof value !== "string" || value === "" || value.length > SECRET_VALUE_MAX) return fail(400, "bad_body");
+      const plan = await planSecretsPut({ slots: r.current.manifest.secrets ?? [], approved: r.current.urlHosts ?? {}, values: { [name]: value } }, urlDeps);
+      if (plan.kind === "refused") return fail(400, "url_refused", { field: plan.name, reason: plan.reason });
+      if (plan.kind === "held") {
+        // Nothing from this request is saved: the new host needs the owner's approval first (plugin-url-slot.ts). Host only, never the URL.
+        for (const h of plan.hosts) audit("plugin.secret.held", `${id} ${h.name} ${h.host}`);
+        return { ok: true, status: plan.status, value: { held: true } };
+      }
       const at = o.now();
       store.setSecret(id, name, value, at);
       audit("plugin.secret.set", `${id} ${name}`);
@@ -456,16 +497,24 @@ export function createPluginHost(o: {
     },
 
     audit: (id) => {
-      const lines: { at: string; kind: string; detail: string }[] = [];
-      let before: number | undefined;
-      // Every plugin line starts with its id (§7); scan back a bounded number of pages for this one's.
-      for (let pages = 0; pages < 20 && lines.length < PLUGIN_AUDIT_LINES; pages++) {
-        const page = o.audit.page({ limit: 200, kind: "plugin.", ...(before !== undefined ? { before } : {}) });
-        for (const e of page) if (e.detail.startsWith(`${id} `) && lines.length < PLUGIN_AUDIT_LINES) lines.push({ at: e.at, kind: e.kind, detail: e.detail });
-        if (page.length < 200) break;
-        before = page[page.length - 1]!.id;
-      }
-      return { lines };
+      // §7: a plugin.* line's detail is "<id>" or "<id> …"; a notice line (notify.*) names the namespaced channel "<id>--<port> …".
+      // Scan each kind back a bounded number of pages, then merge newest first.
+      const scan = (kind: string, mine: (detail: string) => boolean) => {
+        const out: Array<{ seq: number; at: string; kind: string; detail: string }> = [];
+        let before: number | undefined;
+        for (let pages = 0; pages < 20 && out.length < PLUGIN_AUDIT_LINES; pages++) {
+          const page = o.audit.page({ limit: 200, kind, ...(before !== undefined ? { before } : {}) });
+          for (const e of page) if (mine(e.detail) && out.length < PLUGIN_AUDIT_LINES) out.push({ seq: e.id, at: e.at, kind: e.kind, detail: e.detail });
+          if (page.length < 200) break;
+          before = page[page.length - 1]!.id;
+        }
+        return out;
+      };
+      const merged = [
+        ...scan("plugin.", (d) => d === id || d.startsWith(`${id} `)),
+        ...scan("notify.", (d) => d.startsWith(`${id}--`)),
+      ].sort((a, b) => b.seq - a.seq).slice(0, PLUGIN_AUDIT_LINES);
+      return { lines: merged.map(({ at, kind, detail }) => ({ at, kind, detail })) };
     },
   };
 }

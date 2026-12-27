@@ -22,6 +22,12 @@ export const PLUGIN_CHANNEL_ID = /^[a-z][a-z0-9-]{1,31}$/;
 export const PLUGIN_CHANNEL_SEPARATOR = "--";
 export const pluginChannelId = (pluginId: string, portId: string): string => `${pluginId}${PLUGIN_CHANNEL_SEPARATOR}${portId}`;
 
+/**
+ * Text a member or the owner reads (labels, names): refused if it holds control characters, bidi marks, embeddings and isolates
+ * (incl. U+061C, U+200E/F) or zero-width characters (U+200B-D, U+FEFF), which could make it read as something else.
+ */
+export const PLUGIN_UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+
 /** The plugin API this host serves (§4 `initialize.api`). One major version; `orcieApi` must name it. */
 export const PLUGIN_API_VERSION = "1.0.0";
 /** The base images the host knows (§2 `runtime`). */
@@ -46,6 +52,8 @@ export const PLUGIN_LIMITS = {
   portsPerKind: 8,
   netHosts: 32,
   secrets: 16,
+  /** #1440 slice 3b: of those, the most that may be `"url": true`. */
+  urlSlots: 4,
   /** §4 hooks: the default and the most a manifest may ask for. */
   hookBodyDefault: 64 * 1024,
   hookBodyMax: 1024 * 1024,
@@ -69,7 +77,12 @@ export interface PluginPorts {
   readonly notify?: readonly PluginNotifyEntry[];
   readonly hooks?: readonly PluginHookEntry[];
 }
-export interface PluginSecretSlot { readonly name: string; readonly label: string; /** Each one also in `net`. */ readonly hosts: readonly string[] }
+/** A secret sent only to fixed hosts. */
+export interface PluginHostSecretSlot { readonly name: string; readonly label: string; /** Each one also in `net`. */ readonly hosts: readonly string[]; readonly url?: undefined }
+/** #1440 slice 3b: an owner-set URL (§2 "Owner-set URL slots"). The owner's URL is the secret; its host is approved for this slot only,
+ *  and `fetch` reaches it only with `url: "{{secret:NAME}}"`. At most `PLUGIN_LIMITS.urlSlots` per plugin. */
+export interface PluginUrlSecretSlot { readonly name: string; readonly label: string; readonly url: true; readonly hosts?: undefined }
+export type PluginSecretSlot = PluginHostSecretSlot | PluginUrlSecretSlot;
 
 /** `orcie-plugin.json` (§2). Unknown fields are refused, so every permission is one of the typed fields. */
 export interface PluginManifest {

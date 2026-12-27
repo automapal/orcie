@@ -4,9 +4,9 @@
 export {
   PLUGIN_MANIFEST_FILE, PLUGIN_SIGNATURE_SUFFIX, PLUGIN_ID, PLUGIN_ID_MIN, PLUGIN_ID_MAX, PLUGIN_PORT_ID, PLUGIN_CHANNEL_ID,
   PLUGIN_CHANNEL_SEPARATOR, pluginChannelId, PLUGIN_API_VERSION, PLUGIN_RUNTIMES, PLUGIN_PEOPLE_GRANTS, PLUGIN_LIMITS,
-  PLUGIN_SECRET_NAME, PLUGIN_HOOK_PATH, PLUGIN_KEY_LIST_TYP, pluginAuthorMessage, pluginOrcieMessage,
+  PLUGIN_SECRET_NAME, PLUGIN_HOOK_PATH, PLUGIN_UNSAFE_TEXT, PLUGIN_KEY_LIST_TYP, pluginAuthorMessage, pluginOrcieMessage,
   type PluginRuntime, type PluginPeopleGrant, type PluginPortEntry, type PluginNotifyEntry, type PluginHookEntry, type PluginPorts,
-  type PluginSecretSlot, type PluginManifest, type PluginSignatureFile, type PluginBadge, type PluginGrants, type PluginNotice,
+  type PluginSecretSlot, type PluginHostSecretSlot, type PluginUrlSecretSlot, type PluginManifest, type PluginSignatureFile, type PluginBadge, type PluginGrants, type PluginNotice,
   type PluginHostCalls, type PluginPluginCalls, type PluginHostMethod, type PluginPluginMethod,
 } from "@orcie/contract";
 export { validateManifest, manifestPorts, isNetHost, type ManifestCheck, type ManifestProblem } from "./manifest.js";

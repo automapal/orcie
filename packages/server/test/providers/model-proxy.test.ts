@@ -92,6 +92,10 @@ describe("D46 model lock (QA and lead on c6bd3de)", () => {
     for (const m of ["claude-sonnet-5-5", "claude-sonnet-4-5-20250929", "claude-haiku-5-5", "claude-3-5-haiku-20241022"]) expect(allowedClaudeModel("sonnet", m), m).toBe(true);
     for (const m of ["claude-opus-5-5", "claude-fable-5-2", "gpt-5.5", "", 5, "claude-sonnet", "claude-opus-5-5-sonnet-"]) expect(allowedClaudeModel("sonnet", m), String(m)).toBe(false);
     expect(allowedClaudeModel("opus", "claude-opus-5-5")).toBe(true);
+    // #375: CLI 2.1.358 resolves the aliases to the 5.6 models; the family lock lets them through.
+    expect(allowedClaudeModel("opus", "claude-opus-5-6")).toBe(true);
+    expect(allowedClaudeModel("sonnet", "claude-sonnet-5-6")).toBe(true);
+    expect(allowedClaudeModel("sonnet", "claude-opus-5-6")).toBe(false);
     expect(allowedClaudeModel("claude-opus-5-5", "claude-opus-5-5")).toBe(true);
     expect(allowedClaudeModel("claude-opus-5-5", "claude-opus-4-1")).toBe(false);
   });
@@ -128,7 +132,7 @@ describe("D46 model lock (QA and lead on c6bd3de)", () => {
   it("lets through only the betas the pinned CLI sends", () => {
     expect(betaRefusal(undefined)).toBeUndefined();
     expect(betaRefusal("claude-code-20250219, interleaved-thinking-2025-05-14")).toBeUndefined();
-    expect(betaRefusal("claude-code-20250219,per-turn-control-2026-07-01")).toBeUndefined(); // sent by 2.1.335 since 2026-12-05
+    expect(betaRefusal("claude-code-20250219,per-turn-control-2026-07-01")).toBeUndefined(); // sent by the pinned CLI since 2026-12-05 (2.1.335, still on 2.1.358)
     for (const h of ["files-api-2025-04-14", "claude-code-20250219,mcp-client-2025-11-20", "code-execution-2025-08-25", 5]) expect(betaRefusal(h), String(h)).toBeDefined();
   });
   it("drops redact-thinking instead of refusing every turn, and never forwards it (commander's walk on eb578929)", () => {
