@@ -516,9 +516,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     if (r.code === 0) {
       if (r.stdout.trim() !== opts.workspaceId) throw new Error("container runtime refused: a volume with this name is not ours (D34)");
       if (!fresh) return vol;
-      await clearHostBlockHelpers(agentId, vol);
+      await clearHostBlockHelpers(agentId, vol, "volume-rm");
       // Still in use (a holder came back between the listing and here): clear once more and retry, then fail this start only.
-      if ((await exec(["volume", "rm", vol])).code !== 0) { await clearHostBlockHelpers(agentId, vol); await must(["volume", "rm", vol]); }
+      if ((await exec(["volume", "rm", vol])).code !== 0) { await clearHostBlockHelpers(agentId, vol, "volume-rm"); await must(["volume", "rm", vol]); }
     }
     await must(["volume", "create", "--label", label, vol]);
     return vol;
@@ -532,8 +532,12 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * Also this agent's own stale containers (lead, 2026-12-26): one made from an older agent image and never started (Created),
    * or one that ended, still mounts the volume at the agent's mount point (HOST_BLOCK_DIR) and fails `volume rm` on every turn.
    * Ours by workspace label, holding exactly this agent's volume there, and not running; a running container is never removed.
+   * #1469 (the owner's Mac: two Created helpers of orcie-agent:0.1.221, random names from before v0.1.236 gave helpers one): an
+   * old helper at /out is removed only when not running, and right before `volume rm` (`before`), so is any container of ours
+   * holding this volume at any mount point that is Created, Exited or Dead. Only this agent's own named helper goes in any state
+   * (a cut-off run can still be running, and its name must be free for the next one).
    */
-  async function clearHostBlockHelpers(agentId: string, vol: string): Promise<void> {
+  async function clearHostBlockHelpers(agentId: string, vol: string, before: "run" | "volume-rm" = "run"): Promise<void> {
     const r = await exec(["ps", "--all", "--filter", `label=${label}`, "--format", "{{.ID}}"]);
     if (r.code !== 0) return;
     for (const id of r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x))) {
@@ -542,9 +546,33 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const [ws, helper, mounts = "", state = ""] = i.stdout.trim().split("|");
       if (ws !== opts.workspaceId) continue;
       const held = mounts.split("\t");
-      const staleAgent = held.includes(`${vol}=${HOST_BLOCK_DIR}`) && ["created", "exited", "dead"].includes(state.trim());
-      if (helper === agentId || held.includes(`${vol}=/out`) || staleAgent) await exec(["rm", "--force", id]);
+      const ended = ["created", "exited", "dead"].includes(state.trim());
+      // #1469: right before `volume rm`, any of ours that holds this volume (at any mount point) and is not running.
+      const orphan = before === "volume-rm" && ended && held.some((m) => m.startsWith(`${vol}=`));
+      const oldHelper = held.includes(`${vol}=/out`) && ended;
+      const staleAgent = held.includes(`${vol}=${HOST_BLOCK_DIR}`) && ended;
+      if (helper === agentId || oldHelper || staleAgent || orphan) await exec(["rm", "--force", id]);
     }
+  }
+  /**
+   * #1469 (doctor): containers of ours that are not running and still mount an agent's host-block marker volume, other than
+   * that agent's own container. Each one keeps the volume in use, so the next start of that agent fails "volume is in use".
+   */
+  async function hostBlockOrphans(): Promise<Array<{ name: string; image: string; volume: string }>> {
+    const r = await exec(["ps", "--all", "--filter", `label=${label}`, "--format", "{{.ID}}"]);
+    if (r.code !== 0) return [];
+    const out: Array<{ name: string; image: string; volume: string }> = [];
+    for (const id of r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x))) {
+      const i = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}|{{.Name}}|{{.Config.Image}}|{{range .Mounts}}{{.Name}}={{.Destination}}\t{{end}}|{{.State.Status}}`, id]);
+      if (i.code !== 0) continue;
+      const [ws, rawName = "", image = "", mounts = "", state = ""] = i.stdout.trim().split("|");
+      if (ws !== opts.workspaceId || !["created", "exited", "dead"].includes(state.trim())) continue;
+      const name = rawName.replace(/^\//, "");
+      const vol = mounts.split("\t").map((m) => m.split("=")[0] ?? "").find((v) => v.endsWith("-hostblock"));
+      if (!vol || name === vol.slice(0, -"-hostblock".length)) continue;
+      out.push({ name, image, volume: vol });
+    }
+    return out;
   }
   /**
    * D152: the read-only volumes of Orcie's own files for this image: one per directory that exists in it, named by the image id,
@@ -996,6 +1024,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       if (r.code !== 0) return [];
       return r.stdout.split("\n").map((l) => l.trim().split("\t")).filter((p) => p.length === 3 && p[0] && p[1] && p[2] === "created").map(([name, image]) => ({ name: name!, image: image! }));
     },
+    hostBlockOrphans,
     async removeLegacy(oldNamespace: string, dataDir: string) {
       const removed: string[] = []; const left: Array<{ name: string; reason: string }> = [];
       if (!isValidId(oldNamespace) || oldNamespace === opts.workspaceId) return { removed, left };

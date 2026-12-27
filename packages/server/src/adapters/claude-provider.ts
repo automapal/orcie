@@ -2,6 +2,7 @@ import { RESTRICTED_UNSUPPORTED } from "../domain/turns.js";
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 import { findOnPath } from "./platform.js";
+import { PROBE_LABEL, probeName } from "./docker-probe.js";
 import { CONNECTOR_PROVIDERS, safeHost } from "../domain/activity.js";
 import { anthropicRules, createModelLimiter, createProviderCooldown, proxyModelCall, type ModelLimiter, type ModelRules, type ProviderCooldown } from "./model-proxy.js";
 import { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
@@ -117,7 +118,9 @@ export interface ClaudeProviderOptions {
  */
 export function signInCommand(o: { claudeBin?: string; dockerBin?: string; image?: string }): { cmd: string; args: string[] } | undefined {
   if (o.claudeBin) return { cmd: o.claudeBin, args: ["setup-token"] };
-  if (o.image) return { cmd: o.dockerBin ?? "docker", args: ["run", "--rm", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--log-driver=none", "--entrypoint", "claude", o.image, "setup-token"] };
+  // #1469: named and labelled like a probe, so a run that fails to start is swept at startup instead of staying behind as a
+  // Created container with a random name (the last `docker run` of Orcie's without a name).
+  if (o.image) return { cmd: o.dockerBin ?? "docker", args: ["run", "--rm", "--name", probeName(), "--label", PROBE_LABEL, "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--log-driver=none", "--entrypoint", "claude", o.image, "setup-token"] };
   return undefined;
 }
 

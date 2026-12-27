@@ -81,6 +81,8 @@ export interface AgentContainers {
   inspect?(agentId: string): Promise<ContainerInfo | undefined>;
   /** #176: containers stuck in Created that use one of this install's images (agent or browser) and aren't the container of a known agent: name and image. */
   strayCreated?(known: (name: string) => boolean): Promise<Array<{ name: string; image: string }>>;
+  /** #1469: stopped containers of ours that keep an agent's host-block volume in use (the doctor's orphan row). */
+  hostBlockOrphans?(): Promise<Array<{ name: string; image: string; volume: string }>>;
   /** The engine's CPUs and memory, if the runtime can tell. */
   engine(): Promise<{ cpus: number; memoryMb: number } | undefined>;
   /** Restart: removes the container and starts a new one on the current image. Storage is kept. */
@@ -285,6 +287,7 @@ export function createAgentContainers(opts: {
         return ((await opts.runtime.listCreated?.()) ?? []).filter((c) => ours.has(c.image) && !known(c.name));
       } catch { return []; }
     },
+    async hostBlockOrphans() { try { return (await opts.runtime.hostBlockOrphans?.()) ?? []; } catch { return []; } },
     async engine() { try { return await opts.runtime.engine?.(); } catch { return undefined; } },
     async setLimits(agentId, l) {
       if ((await opts.runtime.inspect(agentId)).state === "missing") return;

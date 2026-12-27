@@ -169,6 +169,8 @@ export interface ReachFacts {
   probed: number;
   /** Containers left in Created that use Orcie's images but belong to no agent. */
   strays: Array<{ name: string; image: string }>;
+  /** #1469: stopped containers of ours still holding an agent's host-block volume; that agent's every start fails "volume is in use". */
+  orphans?: Array<{ name: string; image: string; volume: string }>;
 }
 
 export function reachChecks(r: ReachFacts): DoctorCheck[] {
@@ -181,10 +183,19 @@ export function reachChecks(r: ReachFacts): DoctorCheck[] {
   } else {
     out.push({ id: "agents-reach", name: "Agents reachable", level: "ok", detail: r.probed === 0 ? "no agent container running to reach" : `${r.probed} running agent${r.probed === 1 ? "" : "s"} answered the server` });
   }
-  if (r.strays.length > 0) {
+  const orphans = r.orphans ?? [];
+  // One row per container: an orphan is reported (and fixed) under its own row, not also as a stray.
+  const strays = r.strays.filter((s) => !orphans.some((o) => o.name === s.name));
+  if (strays.length > 0) {
     out.push({ id: "containers-stray", name: "Stray containers", level: "warn",
-      detail: `${r.strays.length} container${r.strays.length === 1 ? " is" : "s are"} stuck in Created and no agent owns ${r.strays.length === 1 ? "it" : "them"}: ${list(r.strays.map((s) => s.name))}`,
-      fix: `Remove ${r.strays.length === 1 ? "it" : "them"} with \`docker rm ${r.strays.map((s) => s.name).join(" ")}\`.` });
+      detail: `${strays.length} container${strays.length === 1 ? " is" : "s are"} stuck in Created and no agent owns ${strays.length === 1 ? "it" : "them"}: ${list(strays.map((s) => s.name))}`,
+      fix: `Remove ${strays.length === 1 ? "it" : "them"} with \`docker rm ${strays.map((s) => s.name).join(" ")}\`.` });
+  }
+  if (orphans.length > 0) {
+    const vols = [...new Set(orphans.map((o) => o.volume))];
+    out.push({ id: "containers-hostblock-orphan", name: "Orphan containers", level: "warn",
+      detail: `${orphans.length} stopped container${orphans.length === 1 ? " holds" : "s hold"} an agent's host-block volume (${list(vols)}), so that agent's next start fails with "volume is in use": ${list(orphans.map((o) => o.name))}`,
+      fix: `Remove ${orphans.length === 1 ? "it" : "them"} with \`docker rm ${orphans.map((o) => o.name).join(" ")}\`. The next start of the agent also removes ${orphans.length === 1 ? "it" : "them"}.` });
   }
   return out;
 }

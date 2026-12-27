@@ -2091,7 +2091,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       }
     }));
     const ids = store.agents().map((a) => a.id.toLowerCase());
-    out.strays = (await c.strayCreated?.((name) => ids.some((id) => name.toLowerCase().includes(id)))) ?? [];
+    const strays = await c.strayCreated?.((name) => ids.some((id) => name.toLowerCase().includes(id)));
+    const orphans = await c.hostBlockOrphans?.();
+    out.strays = Array.isArray(strays) ? strays : [];
+    out.orphans = Array.isArray(orphans) ? orphans : [];
     return out;
   };
   const NO_CONTAINER = (a: AgentRow) => ({ error: a.providerId === HOST_PROVIDER ? "an agent on this Mac has no container" : a.providerId === CONNECTED_PROVIDER ? "a connected agent has no container" : "an external agent has no container", code: "no_container" });
