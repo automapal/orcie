@@ -93,7 +93,7 @@ function grantsLine(id: string, version: string, g: PluginGrants): string {
   return `${id} ${version} net: ${list(g.net)}; secrets: ${g.secrets.length}; ports: ${list(ports)}${g.people.length ? `; people: ${g.people.join(", ")}` : ""}`;
 }
 
-const APPROVE_KEYS = new Set(["version", "grants", "secrets", "acceptUnsigned"]);
+const APPROVE_KEYS = new Set(["version", "digest", "grants", "secrets", "acceptUnsigned"]);
 const GRANT_KEYS = new Set(["net", "secrets", "people", "ports"]);
 const PORT_KEYS = new Set(["signin", "notify", "hooks"]);
 const SECRET_VALUE_MAX = 8192;
@@ -202,11 +202,13 @@ export function createPluginHost(o: {
       const r = store.get(id);
       if (!r) return fail(404, "not_found");
       if (!isObj(body) || Object.keys(body).some((k) => !APPROVE_KEYS.has(k))) return fail(400, "bad_body");
-      if (typeof body.version !== "string") return fail(400, "bad_body");
+      if (typeof body.version !== "string" || typeof body.digest !== "string") return fail(400, "bad_body");
       if (body.acceptUnsigned !== undefined && typeof body.acceptUnsigned !== "boolean") return fail(400, "bad_body");
       const p = r.pending;
       if (!p) return fail(409, "nothing_pending");
       if (p.version !== body.version) return fail(409, "version_mismatch");
+      // The owner approves the bytes they reviewed, not whatever was uploaded under that version since (lead #6496).
+      if (p.digest !== body.digest) return fail(409, "digest_mismatch");
       if (p.badge === "unsigned" && body.acceptUnsigned !== true) return fail(400, "unsigned_not_accepted");
       const g = pickGrants(p.manifest, body.grants);
       if (typeof g === "string") return fail(400, g);
@@ -263,7 +265,8 @@ export function createPluginHost(o: {
       if (m.id !== id) return refuse(id, 400, "id_mismatch");
       const base = r.current ?? r.pending!;
       const order = compareVersions(m.version, base.version);
-      if (order === 0) return fail(409, "same_version");
+      // Against the pending version too: a second upload of it must not swap the bytes under the owner's review (lead #6496).
+      if (order === 0 || (r.pending && compareVersions(m.version, r.pending.version) === 0)) return fail(409, "same_version");
       if (order < 0 && !opts.downgrade) return fail(409, "downgrade");
       store.savePackage(id, m.version, bytes, signature);
       const v: PluginVersion = { version: m.version, digest: c.digest, badge: c.badge, manifest: m };

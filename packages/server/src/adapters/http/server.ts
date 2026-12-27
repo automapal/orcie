@@ -8403,7 +8403,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const r = imports.delete(id!);
           return r.ok ? send(res, 200, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
         }
-        // #1440 slice 5 (plugin-host.md §7): owner only; the gate above answered anyone else 403 owner_only.
+        // #1440 slice 5 (plugin-host.md §7): full owners and co-owners only; the gate above answered a member the unknown-route 404 and a scoped owner 403 full_owner_only.
         case "GET /api/plugins": return send(res, 200, { plugins: plugins.list() });
         case "POST /api/plugins":
         case "POST /api/plugins/:id/update": {

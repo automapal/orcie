@@ -22,8 +22,11 @@ export function openSqliteAudit(dataDir: string, workspaceId: string): AuditLog 
   setupDone();
   return {
     record(e, at) {
+      // A detail that already ends with the actor's id (#1440 §7 `by co-owner <id>`) [automapal-orcie-be-2] doesn't name them twice.
+      const actor = auditActor.getStore()?.id;
+      const detail = actor && !e.detail.endsWith(` ${actor}`) ? `${e.detail.slice(0, 260)} (by ${actor})` : e.detail;
       return Number(db.prepare("INSERT INTO audit (workspace_id, at, kind, agent_id, conversation_id, detail) VALUES (?,?,?,?,?,?)")
-        .run(workspaceId, at.toISOString(), e.kind.slice(0, 80), e.agentId ?? null, e.conversationId ?? null, (auditActor.getStore() ? `${e.detail.slice(0, 260)} (by ${auditActor.getStore()!.id})` : e.detail).slice(0, 300)).lastInsertRowid);
+        .run(workspaceId, at.toISOString(), e.kind.slice(0, 80), e.agentId ?? null, e.conversationId ?? null, detail.slice(0, 300)).lastInsertRowid);
     },
     bump(id, detail) {
       db.prepare("UPDATE audit SET detail=? WHERE id=? AND workspace_id=?").run(detail.slice(0, 300), id, workspaceId);

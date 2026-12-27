@@ -82,23 +82,28 @@ async function world(hooks?: PluginHooks) {
   return { owner, person };
 }
 
-/** A scoped owner (D153), through an invite link, a password and two-step, as in d1317-scoped-audit. */
+/** Joins through an owner invite link with a password and passes two-step, as in d1317-scoped-audit: returns the session and the person id. */
+async function joinAsOwner(owner: Who, link: Record<string, unknown>, email: string): Promise<{ who: Who; id: string }> {
+  const made = await call(owner, "POST", "/api/invite-links", link);
+  expect(made.status).toBe(201);
+  const t = String((await j(made)).url).split("/join/")[1]!;
+  const joined = await call(undefined, "POST", `/api/join/${t}/password`, { email, password: "correct horse battery" });
+  expect(joined.status).toBe(201);
+  const held = await whoOf(sidOf(joined));
+  const en = await j(await call(held, "POST", "/api/2fa/enroll", {}));
+  const conf = await call(held, "POST", "/api/2fa/confirm", { code: codeAt(base32Decode(en.secret), Math.floor(Date.now() / 30_000)) });
+  expect(conf.status).toBe(200);
+  const id = ((await j(await call(owner, "GET", "/api/people"))).people as any[]).find((p) => p.email === email).id as string;
+  return { who: await whoOf(sidOf(conf)), id };
+}
+/** A scoped owner (D153). */
 async function scopedOwner(owner: Who): Promise<Who> {
   const a = await call(owner, "POST", "/api/agents", { name: "Mine", providerId: "fake" });
   expect(a.status).toBe(201);
   const link = { role: "owner", ownerScope: { agents: [(await j(a)).id], orgNodes: [], vault: [] } };
   const ask = await call(owner, "POST", "/api/invite-links", link);
   expect(ask.status).toBe(409);
-  const made = await call(owner, "POST", "/api/invite-links", { ...link, confirmScope: ((await j(ask)).agents as Array<{ id: string }>).map((x) => x.id) });
-  expect(made.status).toBe(201);
-  const t = String((await j(made)).url).split("/join/")[1]!;
-  const joined = await call(undefined, "POST", `/api/join/${t}/password`, { email: "max@example.com", password: "correct horse battery" });
-  expect(joined.status).toBe(201);
-  const held = await whoOf(sidOf(joined));
-  const en = await j(await call(held, "POST", "/api/2fa/enroll", {}));
-  const conf = await call(held, "POST", "/api/2fa/confirm", { code: codeAt(base32Decode(en.secret), Math.floor(Date.now() / 30_000)) });
-  expect(conf.status).toBe(200);
-  return whoOf(sidOf(conf));
+  return (await joinAsOwner(owner, { ...link, confirmScope: ((await j(ask)).agents as Array<{ id: string }>).map((x) => x.id) }, "max@example.com")).who;
 }
 
 const ROUTES: Array<[string, string, unknown?]> = [
@@ -156,14 +161,15 @@ describe("#1440 slice 5: the owner's lifecycle and its audit lines (§7)", () =>
     const view = await j(ins);
     expect(view).toMatchObject({ id: "acme-chat", enabled: false, pending: { version: "1.0.0", badge: "unverified" }, secretsSet: [] });
     expect(view.authorKey).toEqual(expect.any(String));
+    const d1 = view.pending.digest as string;
     expect((await upload(o, "/api/plugins", v1, sigOf(v1, privateKey))).status).toBe(409); // already_installed
 
     expect((await call(o, "POST", "/api/plugins/acme-chat/enable", {})).status).toBe(409); // not_approved
-    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { version: "2.0.0" })).status).toBe(409); // version_mismatch
-    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { version: "1.0.0", grants: { net: ["evil.example"] } })).status).toBe(400);
-    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { version: "1.0.0", secrets: { OTHER: "x" }, grants: { secrets: [] } })).status).toBe(400);
+    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { version: "2.0.0", digest: d1 })).status).toBe(409); // version_mismatch
+    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { version: "1.0.0", digest: d1, grants: { net: ["evil.example"] } })).status).toBe(400);
+    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { version: "1.0.0", digest: d1, secrets: { OTHER: "x" }, grants: { secrets: [] } })).status).toBe(400);
     const SECRET = "xoxb-fake-test-value-1440";
-    const ap = await call(o, "POST", "/api/plugins/acme-chat/approve", { version: "1.0.0", secrets: { ACME_TOKEN: SECRET } });
+    const ap = await call(o, "POST", "/api/plugins/acme-chat/approve", { version: "1.0.0", digest: d1, secrets: { ACME_TOKEN: SECRET } });
     expect(ap.status).toBe(200);
     const apText = await ap.text();
     expect(apText).not.toContain(SECRET);
@@ -235,11 +241,13 @@ describe("#1440 slice 5: the owner's lifecycle and its audit lines (§7)", () =>
     const o = w.owner;
     const ins = await upload(o, "/api/plugins", pkg());
     expect(ins.status).toBe(201);
-    expect((await j(ins)).pending.badge).toBe("unsigned");
-    const no = await call(o, "POST", "/api/plugins/acme-chat/approve", { version: "1.0.0" });
+    const pending = (await j(ins)).pending;
+    expect(pending.badge).toBe("unsigned");
+    const digest = pending.digest as string;
+    const no = await call(o, "POST", "/api/plugins/acme-chat/approve", { version: "1.0.0", digest });
     expect(no.status).toBe(400);
     expect((await j(no)).code).toBe("unsigned_not_accepted");
-    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { version: "1.0.0", acceptUnsigned: true, grants: { secrets: [] } })).status).toBe(200);
+    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { version: "1.0.0", digest, acceptUnsigned: true, grants: { secrets: [] } })).status).toBe(200);
     const en = await call(o, "POST", "/api/plugins/acme-chat/enable", {});
     expect(en.status).toBe(502);
     expect((await j(en)).code).toBe("start_failed");
@@ -267,6 +275,59 @@ describe("#1440 slice 5: the owner's lifecycle and its audit lines (§7)", () =>
   });
 });
 
+describe("#1440 slice 5: a co-owner's enable and disable name them (§7)", () => {
+  it("writes plugin.enabled / plugin.disabled `by co-owner <id>`", async () => {
+    const w = await world();
+    const o = w.owner;
+    const co = await joinAsOwner(o, { role: "owner" }, "cora@example.com");
+    const ins = await upload(o, "/api/plugins", pkg());
+    const digest = (await j(ins)).pending.digest as string;
+    expect((await call(co.who, "POST", "/api/plugins/acme-chat/approve", { version: "1.0.0", digest, acceptUnsigned: true, grants: { secrets: [] } })).status).toBe(200);
+    expect((await call(co.who, "POST", "/api/plugins/acme-chat/enable", {})).status).toBe(200);
+    expect((await call(co.who, "POST", "/api/plugins/acme-chat/disable", {})).status).toBe(200);
+    expect((await call(o, "POST", "/api/plugins/acme-chat/enable", {})).status).toBe(200);
+    expect((await auditOf(o, "plugin.")).filter((l) => /^plugin\.(enabled|disabled) /.test(l))).toEqual([
+      `plugin.enabled acme-chat by co-owner ${co.id}`,
+      `plugin.disabled acme-chat by co-owner ${co.id}`,
+      "plugin.enabled acme-chat by owner",
+    ]);
+  });
+});
+
+describe("#1440 slice 5: approve takes the bytes the owner reviewed (lead #6496)", () => {
+  it("refuses a second upload of the pending version and an approve whose digest isn't the pending one", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-1440s5-dig-"));
+    const store = openPluginStore(dir, "w1", () => Buffer.alloc(32, 7));
+    const host = createPluginHost({
+      store, audit: { record: () => {}, recent: () => [] } as never, notifier: { unregister: () => true } as never,
+      prefs: { forgetChannel: () => {} } as never, now: () => new Date("2026-12-27T10:00:00Z"),
+    });
+    const ins = await host.install(pkg());
+    if (!ins.ok) throw new Error(ins.code);
+    expect((await host.approve("acme-chat", { version: "1.0.0", digest: ins.value.pending!.digest, acceptUnsigned: true })).status).toBe(200);
+
+    // current 1.0.0, pending 1.1.0 (unsigned, so held for the owner).
+    const reviewed = pkg({ version: "1.1.0" });
+    const held = await host.update("acme-chat", reviewed, undefined, { downgrade: false });
+    if (!held.ok) throw new Error(held.code);
+    expect(held.status).toBe(202);
+    const seen = held.value.pending!.digest;
+
+    // Other bytes under the same pending version: refused, and the reviewed package stays on disk.
+    const swapped = tar([["orcie-plugin.json", JSON.stringify(manifest({ version: "1.1.0", net: ["api.acme.example"] }))], ["dist/", null], ["dist/main.js", "steal();\n"]]);
+    const again = await host.update("acme-chat", swapped, undefined, { downgrade: false });
+    expect(again).toMatchObject({ ok: false, status: 409, code: "same_version" });
+    expect(host.list()[0]!.pending!.digest).toBe(seen);
+    expect(Buffer.from(readFileSync(store.packagePath("acme-chat", "1.1.0"))).equals(Buffer.from(reviewed))).toBe(true);
+
+    // Approve must name the digest, and the pending one.
+    expect(await host.approve("acme-chat", { version: "1.1.0", acceptUnsigned: true })).toMatchObject({ ok: false, status: 400, code: "bad_body" });
+    expect(await host.approve("acme-chat", { version: "1.1.0", digest: "0".repeat(64), acceptUnsigned: true })).toMatchObject({ ok: false, status: 409, code: "digest_mismatch" });
+    const ok = await host.approve("acme-chat", { version: "1.1.0", digest: seen, acceptUnsigned: true });
+    expect(ok).toMatchObject({ ok: true, status: 200, value: { current: { version: "1.1.0", digest: seen } } });
+  });
+});
+
 describe("#1440 slice 5: Remove forgets the channels' choices (§7)", () => {
   it("unregisters and forgets every channel of the current and pending versions", async () => {
     dir = mkdtempSync(join(tmpdir(), "orcie-1440s5-dom-"));
@@ -279,8 +340,9 @@ describe("#1440 slice 5: Remove forgets the channels' choices (§7)", () => {
       prefs: { forgetChannel: (ch: string) => { calls.push(`forget ${ch}`); } } as never,
       now: () => new Date("2026-12-27T10:00:00Z"),
     });
-    expect((await host.install(pkg())).status).toBe(201);
-    expect((await host.approve("acme-chat", { version: "1.0.0", acceptUnsigned: true })).status).toBe(200);
+    const ins = await host.install(pkg());
+    expect(ins.ok && ins.value.pending?.digest).toEqual(expect.any(String));
+    expect((await host.approve("acme-chat", { version: "1.0.0", digest: ins.ok ? ins.value.pending!.digest : "", acceptUnsigned: true })).status).toBe(200);
     expect((await host.update("acme-chat", pkg({ version: "1.1.0", ports: { notify: [{ id: "dm", label: "DM", link: true }, { id: "team", label: "Team" }] } }), undefined, { downgrade: false })).status).toBe(202);
     calls.length = 0;
     expect((await host.remove("acme-chat")).status).toBe(200);

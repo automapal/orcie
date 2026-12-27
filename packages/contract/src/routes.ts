@@ -345,9 +345,10 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/imports/:id/apply", access: "owner" },
   { method: "DELETE", pattern: "/api/imports/:id", access: "owner" },
   { method: "GET", pattern: "/api/files/:id", access: "viewer" },
-  // #1440 slice 5: the plugin host's owner actions (docs/design/plugin-host.md §7); a co-owner may, a member or scoped owner gets 403.
+  // #1440 slice 5: the plugin host's owner actions (docs/design/plugin-host.md §7); a co-owner may; a member gets the unknown-route 404 and a scoped owner 403 full_owner_only, both audited owner.refused (lead #6439).
   { method: "GET", pattern: "/api/plugins", access: "owner" },
   { method: "POST", pattern: "/api/plugins", access: "owner" },
+  /** Body {version, digest, grants?, secrets?, acceptUnsigned?}: version and digest must match the pending upload (409 version_mismatch / digest_mismatch). */
   { method: "POST", pattern: "/api/plugins/:id/approve", access: "owner" },
   { method: "POST", pattern: "/api/plugins/:id/enable", access: "owner" },
   { method: "POST", pattern: "/api/plugins/:id/disable", access: "owner" },

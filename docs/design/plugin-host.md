@@ -206,9 +206,9 @@ counts, never bodies, secrets, notice text or identity claims.
 
 | Kind | Detail |
 |---|---|
-| `plugin.installed` / `plugin.updated` / `plugin.removed` | `<id> <version>` plus `verified` or `unverified` |
+| `plugin.installed` / `plugin.updated` / `plugin.removed` | `<id> <version>` plus `verified`, `unverified` or `unsigned`; a held update ends in `held` |
 | `plugin.approved` | `<id> <version>`, and the grants as a short list (`net: open.feishu.cn; secrets: 1; ports: signin, notify, hooks`) |
-| `plugin.enabled` / `plugin.disabled` | `<id>`, plus who did it |
+| `plugin.enabled` / `plugin.disabled` | `<id> by owner` or `<id> by co-owner <person id>` |
 | `plugin.started` / `plugin.crashed` / `plugin.failing` | `<id>`, plus the exit code (crashes) |
 | `plugin.fetch` | `<id> <METHOD> <host> <status> <ms>` (no path or query, since they can carry ids) |
 | `plugin.refused` | `<id> <reason code>` (host not granted, secret not allowed on this host, rate limit, port not granted) |
@@ -227,7 +227,8 @@ Settings → Plugins (step 3) shows the last 100 lines for each plugin.
 2. The host checks the tar: no absolute paths, no `..`, no links, 20 MB at most unpacked. It validates the manifest and `orcieApi`, and
    checks the signatures (§8).
 3. The owner sees the approval screen: the ports, hosts, secret slots and `people` grant in plain words, plus verified or unverified.
-4. The owner approves (any grant can be left unticked) and fills the secrets.
+4. The owner approves (any grant can be left unticked) and fills the secrets. Approve names the pending version and its digest, so it
+   approves exactly the bytes the owner reviewed; a second upload of a version that is already pending is refused (`same_version`).
 5. The plugin is enabled and started. Unpacked packages are kept by version under the data folder, so an update can roll back.
 
 **Update.**
