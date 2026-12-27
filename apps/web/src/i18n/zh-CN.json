@@ -3602,6 +3602,7 @@
  "plugins.update.moreGrants": "此版本请求的权限比已安装版本多。在你批准前，已安装版本将继续运行。",
  "plugins.update.newGrants": "此版本新增",
  "plugins.update.notNow": "暂不",
+ "plugins.update.secretLater": "留空则可稍后在“设置”中填写。",
  "plugins.update.review": "查看更新",
  "plugins.update.done": "{name} 已更新到 {version}。",
  "plugins.update.rolledBack": "{name} {version} 未能启动，已恢复运行之前的版本。",

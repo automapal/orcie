@@ -1697,9 +1697,10 @@ export class Api {
     if (!p) throw new ApiError(500, "bad_answer");
     return p;
   }
-  /** Approve an update (POST /api/plugins/:id/approve): the current grants, plus any new ones the owner kept ticked. */
-  async approvePluginUpdate(id: string, pendingId: string, grants: PluginGrants): Promise<PluginRow | undefined> {
-    return pluginRowOf(await this.call<unknown>("POST", `${Api.pluginPath(id)}/approve`, { pendingId, grants, secrets: {} }));
+  /** Approve an update (POST /api/plugins/:id/approve): the current grants, plus any new ones the owner kept ticked, and the values
+   *  typed for newly granted secrets (#1518). */
+  async approvePluginUpdate(id: string, pendingId: string, grants: PluginGrants, secrets: Readonly<Record<string, string>> = {}): Promise<PluginRow | undefined> {
+    return pluginRowOf(await this.call<unknown>("POST", `${Api.pluginPath(id)}/approve`, { pendingId, grants, secrets }));
   }
   /** Drop an upload (DELETE /api/plugins/packages/:pendingId). */
   async cancelPluginPackage(pendingId: string): Promise<void> {
