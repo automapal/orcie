@@ -3,10 +3,14 @@
 //   state.json            the records (ids, install ids, author keys, versions, grants, on/off); mode 0600
 //   secrets.json          the secret slots' values, each sealed like a vault item under vault id `plugin:<id>`, with when it was set; mode 0600
 //   <id>/<version>.orcieplugin (+ .sig)   each version's package, kept so an update can roll back
+//   <id>/<version>/        that package unpacked, for the container's read-only /plugin mount; dirs 0755, files 0644 (the
+//                          container runs as 1000:1000)
 // Every file is written to a temporary name and renamed, so a crash leaves the old file or the new one, never half of one.
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import type { PluginBadge, PluginGrants, PluginManifest } from "@orcie/contract";
+import { readTar } from "@orcie/plugin-sdk";
 import { openSecret, sealSecret } from "./sqlite-vault.js";
 
 export interface PluginVersion {
@@ -46,8 +50,13 @@ export interface PluginStore {
   /** Writes one version's package (and its `.sig`); returns the package's path. */
   savePackage(id: string, version: string, bytes: Uint8Array, signature?: Uint8Array): string;
   packagePath(id: string, version: string): string;
-  /** Deletes one version's package and `.sig` (an upload that was dropped or replaced). */
+  /** Deletes one version's package, `.sig` and unpacked folder (an upload that was dropped or replaced). */
   dropPackage(id: string, version: string): void;
+  /**
+   * The version's package unpacked into its own folder, for the supervisor; returns the folder. The package must still hash to
+   * `digest`. A folder already there is reused: it is only ever renamed into place whole. Throws on a bad package.
+   */
+  unpack(id: string, version: string, digest: string): string;
   setSecret(id: string, name: string, value: string, at: Date): void;
   /** The plaintext, for the host's fetch (slice 3). Never sent to a client. */
   secret(id: string, name: string): string | undefined;
@@ -99,6 +108,37 @@ export function openPluginStore(dataDir: string, workspaceId: string, key: () =>
     dropPackage(id, version) {
       const p = join(dirOf(id), `${version}.orcieplugin`);
       rmSync(p, { force: true }); rmSync(`${p}.sig`, { force: true });
+      rmSync(join(dirOf(id), version), { recursive: true, force: true });
+    },
+    unpack(id, version, digest) {
+      const out = join(dirOf(id), version);
+      if (existsSync(out)) return out;
+      const bytes = readFileSync(join(dirOf(id), `${version}.orcieplugin`));
+      if (createHash("sha256").update(bytes).digest("hex") !== digest) throw new Error(`plugin ${id} ${version}: the package doesn't match its digest`);
+      const tar = readTar(bytes);
+      if (!tar.ok) throw new Error(`plugin ${id} ${version}: ${tar.code}`);
+      const tmp = `${out}.${process.pid}.unpacking`;
+      rmSync(tmp, { recursive: true, force: true });
+      const inside = (path: string) => {
+        const to = resolve(tmp, path), rel = relative(tmp, to);
+        if (rel === "" || rel.startsWith("..") || rel.split(sep).includes("..")) throw new Error(`plugin ${id} ${version}: unsafe path`);
+        return to;
+      };
+      try {
+        mkdirSync(tmp, { mode: 0o755 }); chmodSync(tmp, 0o755);
+        const dir = (d: string) => { mkdirSync(d, { recursive: true, mode: 0o755 }); };
+        for (const d of tar.dirs) dir(inside(d));
+        for (const f of tar.files) {
+          const to = inside(f.path);
+          dir(dirname(to));
+          writeFileSync(to, f.data, { mode: 0o644 });
+          chmodSync(to, 0o644);
+        }
+        // mkdir's mode is masked by the umask; set every folder to 0755 explicitly.
+        for (const d of tar.dirs) chmodSync(inside(d), 0o755);
+        renameSync(tmp, out);
+      } catch (e) { rmSync(tmp, { recursive: true, force: true }); throw e; }
+      return out;
     },
     setSecret(id, name, value, at) {
       (sealed[id] ??= {})[name] = { v: sealSecret(key(), VAULT_NS(id), name, value), at: at.toISOString() };

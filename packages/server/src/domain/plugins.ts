@@ -21,8 +21,8 @@ export interface PluginRunStatus { readonly state: "starting" | "running" | "res
  * owner approved for it (#6728), and no `urlHost` until one is. [automapal-orcie-be-4]
  */
 export interface PluginStartArgs {
-  readonly id: string; readonly installId: string; readonly version: string; readonly manifest: PluginManifest; readonly grants: PluginGrants;
-  readonly packagePath: string;
+  readonly id: string; readonly installId: string; readonly version: string; readonly digest: string; readonly manifest: PluginManifest;
+  readonly grants: PluginGrants; readonly packagePath: string;
   readonly secretSlots: readonly { readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string }[];
 }
 
@@ -287,7 +287,8 @@ export function createPluginHost(o: {
     };
   };
   const startArgs = (r: PluginRecord, v: PluginVersion): PluginStartArgs => ({
-    id: r.id, installId: r.installId, version: v.version, manifest: v.manifest, grants: v.grants!, packagePath: store.packagePath(r.id, v.version),
+    id: r.id, installId: r.installId, version: v.version, digest: v.digest, manifest: v.manifest, grants: v.grants!,
+    packagePath: store.packagePath(r.id, v.version),
     secretSlots: (v.manifest.secrets ?? []).filter((s) => v.grants!.secrets.includes(s.name)).map((s) => {
       const host = s.url === true ? v.urlHosts?.[s.name] : undefined;
       return { name: s.name, hosts: s.hosts ?? [], ...(host ? { urlHost: host } : {}) };

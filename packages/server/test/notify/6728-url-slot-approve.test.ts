@@ -10,7 +10,22 @@ import { startServer, type RunningServer } from "../../src/adapters/http/server.
 import { createPluginHost, type PluginStartArgs } from "../../src/domain/plugins.js";
 import { openPluginStore } from "../../src/adapters/plugin-store.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
-import type { AuditEvent } from "../../src/ports.js";
+import type { AuditEvent, PluginProcess } from "../../src/ports.js";
+
+/** A plugin that answers `initialize` and says `ready`: approve now really starts the plugin (#1440 slice 6). [automapal-orcie-be-2] */
+const readyProcess = (): PluginProcess => {
+  let out: ((c: string) => void) | undefined; let exit: ((c: number | null) => void) | undefined; let dead = false;
+  return {
+    write(line: string) {
+      const m = JSON.parse(line) as { id?: number; method?: string };
+      if (m.method !== "initialize") return;
+      out?.(`${JSON.stringify({ jsonrpc: "2.0", id: m.id, result: {} })}\n`);
+      setTimeout(() => out?.(`${JSON.stringify({ jsonrpc: "2.0", id: 1000, method: "ready", params: {} })}\n`), 0);
+    },
+    onStdout(cb) { out = cb; }, onStderr() { /* nothing */ }, onExit(cb) { exit = cb; },
+    kill() { if (dead) return; dead = true; exit?.(null); },
+  };
+};
 
 // ---- a tiny ustar writer (the SDK's test fixture, cut down) ----
 const enc = new TextEncoder();
@@ -164,7 +179,7 @@ describe("#6728: the approve route's wire shape (what the web reads, #1529)", ()
     keyDir = mkdtempSync(join(tmpdir(), "orcie-6728-ap-key-"));
     srv = await startServer({
       port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "automapal-orcie", "server.key"),
-      plugins: { installed: [], processes: () => { throw new Error("no processes here"); }, resolve },
+      plugins: { installed: [], processes: readyProcess, resolve },
     });
     const owner = await ownerSession(srv.url, dir, true);
     const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, {
