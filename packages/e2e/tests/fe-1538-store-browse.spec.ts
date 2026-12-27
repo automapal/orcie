@@ -28,7 +28,7 @@ const store = [
     categories: ["notify"], latest: { version: "1.2.0", badge: "verified", grants: grantsOf(["api.acme.example"], ["ACME_TOKEN"], ["notify"]), size: 20480 } },
   { id: "kook", name: "Kook", author: "Kook Labs", summary: { en: "Notices and sign-in through Kook.", "zh-CN": "通过 Kook 接收通知并登录。" },
     categories: ["notify", "signin"], installed: { version: "1.0.0" }, update: { version: "1.1.0" },
-    latest: { version: "1.1.0", badge: "verified", grants: grantsOf(["www.kookapp.cn"], ["KOOK_TOKEN"], ["notify", "signIn"]), size: 40960 } },
+    latest: { version: "1.1.0", badge: "verified", grants: grantsOf(["www.kookapp.cn"], ["KOOK_TOKEN"], ["notify", "signin"]), size: 40960 } },
   { id: "git-hooks", name: "Git hooks", author: "Someone", summary: { en: "Run a hook when an agent pushes." },
     categories: ["hooks"], latest: { version: "0.3.1", badge: "unverified", grants: grantsOf([], [], ["hooks"]), size: 8192 } },
 ];
@@ -59,9 +59,10 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) for (const zh of [false
   };
 
   test(`#1538 Browse: the list, search and a category ${tag}`, async ({ page }) => {
-    await setUp(page, { fetchedAt: "2026-12-27T09:00:00Z", plugins: store });
+    await setUp(page, { fetchedAt: "2026-12-27T09:00:00Z", autoUpdate: true, plugins: store });
     await expect(page.getByTestId("plugins-store-row")).toHaveCount(3);
     await page.getByTestId("plugins-store").scrollIntoViewIfNeeded();
+    await expect(page.locator('[data-testid="plugins-store-row"][data-plugin="kook"]').getByTestId("plugins-store-grants")).toContainText(zh ? "让用户登录" : "Let people sign in");
     await check(page, `${tag}-browse`);
     await page.getByTestId("plugins-store-search").fill("acme");
     await expect(page.getByTestId("plugins-store-row")).toHaveCount(1);
@@ -99,5 +100,27 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) for (const zh of [false
     await page.locator('[data-testid="plugins-store-row"][data-plugin="kook"]').getByTestId("plugins-store-update").click();
     await expect(page.getByTestId("plugins-update-confirm")).toBeVisible();
     await check(page, `${tag}-update`);
+  });
+
+  test(`#1538 Browse: the Automatic updates switch ${tag}`, async ({ page }) => {
+    await setUp(page, { autoUpdate: true, plugins: store });
+    const bodies: unknown[] = [];
+    let fail = false;
+    await page.route(/\/api\/plugins\/store\/auto-update$/, (r: Route) => {
+      bodies.push(r.request().postDataJSON());
+      return fail ? r.fulfill({ status: 500, json: { code: "internal" } }) : r.fulfill({ json: { autoUpdate: (r.request().postDataJSON() as { on: boolean }).on } });
+    });
+    const sw = page.getByTestId("plugins-store-autoupdate");
+    await expect(sw).toBeChecked();
+    await sw.click();
+    await expect(sw).not.toBeChecked();
+    expect(bodies).toEqual([{ on: false }]);
+    await sw.scrollIntoViewIfNeeded();
+    await check(page, `${tag}-autoupdate-off`);
+    fail = true;
+    await sw.click();
+    await expect(page.getByTestId("plugins-store-autoupdate-error")).toBeVisible();
+    await expect(sw).not.toBeChecked();
+    await check(page, `${tag}-autoupdate-error`);
   });
 }
