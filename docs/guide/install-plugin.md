@@ -46,11 +46,15 @@ Each row shows:
   package asks for."
 - "Version 1.0.0" and the package size.
 
+![Browse: the store list with Acme Chat, Kook (installed, update available) and Git hooks](images/install-plugin-store-browse.png)
+
 ### Install it
 
 Choose **Install** on the row. The row says "Checking the package…" while the server downloads the package and checks it,
 just as it checks a file you upload. Then the page goes back to **Installed** and opens the approval card. Go on with
 [Read the approval card](#2-read-the-approval-card).
+
+![The approval card for Acme Chat 1.0.0, opened from the store](images/install-plugin-store-install.png)
 
 If the server refuses the package, the row says why, for example:
 
@@ -61,6 +65,8 @@ If the server refuses the package, the row says why, for example:
 - "No version of this plugin works with this Orcie version."
 
 ### Update from the store
+
+![Kook on Installed, asking to update from 1.0.0 to 1.1.0](images/install-plugin-store-update.png)
 
 A plugin you installed shows "Installed (version 1.0.0)". When the store has a newer version, the row also says "Update
 available: version 1.1.0" and has an **Update** button. Choose it, and the page goes back to **Installed** and opens the
@@ -104,6 +110,8 @@ If that fails, you see one of these:
   paused."
 - "The plugin store can't be reached, and this server has no saved copy of it. Try again later." There is no list, and you
   can't install from the store until it is back.
+
+![Browse with the out-of-date note: the list from the last check](images/install-plugin-store-stale.png)
 
 ## 1. Install it
 
