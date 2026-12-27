@@ -27,7 +27,7 @@ vault or taint along the way.
   `orcie`.
 - **Profile "skills"** (`profile.ts`, `self_update`) is a free-text line in the agent's profile. It is not Claude Code skills,
   and this design does not touch it.
-- **The pinned CLI (2.1.335) can already do what we need.** `--plugin-dir <path>` loads a plugin, including its `skills/`, for
+- **The pinned CLI (2.1.335 when written; 2.1.358 now) can already do what we need.** `--plugin-dir <path>` loads a plugin, including its `skills/`, for
   one session only, with no install and no settings file. `--disable-slash-commands` turns every skill and command off.
 
 Taken together, nothing the owner set up reaches an agent, and the only way in today would be to have the agent write files

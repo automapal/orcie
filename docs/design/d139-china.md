@@ -41,7 +41,7 @@ sudo -E orcie setup
 global registry. With an npm mirror, the agent's own `npm` inside its container uses it too.
 
 The agent image now installs the Claude CLI from its lockfile into `/opt/claude-code`, linked as `/usr/local/bin/claude`. That is the
-same version as before (2.1.335). This is a change under `packages/agent`, so it needs the Mac hook run.
+same version as before (2.1.335 then; 2.1.358 since 2026-12-27). This is a change under `packages/agent`, so it needs the Mac hook run.
 
 Not covered: the Codex and Gemini images' CLI downloads (`tools/fetch-codex.sh`, `tools/fetch-gemini.sh`). Their providers' APIs are
 blocked in China anyway, and those builds failing doesn't stop setup.
