@@ -1,0 +1,333 @@
+// #1440 slice 2 [automapal-orcie-be]: the plugin supervisor (docs/design/plugin-host.md §3, §4, §7). It starts each enabled plugin
+// through a PluginProcessFactory, speaks JSON-RPC to it, registers its notify channels with the notifier, restarts it with backoff,
+// caps its stderr, computes personRefs, sends `person.forget` (queued when the plugin can't take it), and owns the session-bound
+// "Link my account" state. A plugin never sees a person id, a session or a cookie.
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { PLUGIN_API_VERSION, PLUGIN_LIMITS, type PluginGrants, type PluginNotifyEntry } from "@orcie/contract";
+import type { AuditLog, MemberNotification, NotificationPrefs, PluginProcess, PluginProcessFactory, PluginStore } from "../ports.js";
+import type { Notifier } from "./notifications.js";
+import { buildPluginChannel, pluginChannelId } from "./plugin-channel.js";
+import { createPluginRpc, PluginRpcError, type PluginRpcPeer } from "./plugin-rpc.js";
+import { httpsHost } from "./vault-egress.js";
+
+/** One installed plugin as the supervisor needs it: the owner's grants, never the manifest's wishes alone. */
+export interface InstalledPlugin {
+  readonly pluginId: string;
+  readonly packageDir: string;
+  readonly entry: string;
+  readonly grants: PluginGrants;
+}
+
+export type PluginStatus = "stopped" | "starting" | "running" | "failing" | "disabled";
+
+export const PLUGIN_RESTART = { firstMs: 1000, maxMs: 5 * 60_000, failCrashes: 5, failWindowMs: 10 * 60_000 } as const;
+/** §4: stderr and `log` share 64 KB a minute; the rolling log keeps the last 256 KB. */
+export const PLUGIN_STDERR = { bytesPerMinute: 64 * 1024, keepBytes: 256 * 1024 } as const;
+export const LINK_STATE = { ttlMs: 10 * 60_000, max: 1000 } as const;
+const PERSON_REF_PURPOSE = "orcie-plugin-person-ref/v1";
+
+export interface PluginHostDeps {
+  readonly notifier: Notifier;
+  readonly prefs: NotificationPrefs;
+  readonly store: PluginStore;
+  readonly serverKey: { load(create: boolean): Buffer | undefined };
+  readonly audit: AuditLog;
+  readonly now: () => Date;
+  readonly processes: PluginProcessFactory;
+}
+
+export interface PluginHost {
+  /** Adds an installed plugin and starts it unless `enabled` is false. */
+  add(p: InstalledPlugin, enabled?: boolean): void;
+  start(pluginId: string): void;
+  /** Stops it and takes its channels out; members' on/off choices stay. */
+  disable(pluginId: string): void;
+  /** Disable, then drop its channels' choices, its forget queue and its install id (§7). */
+  remove(pluginId: string): void;
+  stopAll(): void;
+  status(pluginId: string): PluginStatus | undefined;
+  /** HMAC(serverKey-derived key, pluginId, install id, personId), base64url (§4). */
+  personRef(pluginId: string, personId: string): string;
+  /** Sends `person.forget` to every installed plugin, queueing it where the plugin can't take it now. Never throws. */
+  forgetPerson(personId: string): Promise<void>;
+  /** Whether "Link my account" applies to this full channel id (a granted `link: true` notify entry of a running plugin). */
+  linkable(channelId: string): boolean;
+  linkBegin(o: { channelId: string; sessionKey: string; personId: string }): Promise<{ url: string }>;
+  linkComplete(o: { pluginId: string; sessionKey: string; personId: string; query: string }): Promise<{ ok: true } | { ok: false; code: string }>;
+  linkForget(o: { channelId: string; personId: string }): Promise<void>;
+  /** The plugin's rolling stderr log (local only, never in the audit). */
+  stderrLog(pluginId: string): string;
+}
+
+interface Running {
+  readonly proc: PluginProcess;
+  readonly rpc: PluginRpcPeer;
+  readonly channels: Set<string>;
+  readyTimer?: ReturnType<typeof setTimeout>;
+  crashReason?: string;
+  ready: boolean;
+}
+interface Slot {
+  readonly plugin: InstalledPlugin;
+  status: PluginStatus;
+  run?: Running;
+  restartTimer?: ReturnType<typeof setTimeout>;
+  crashes: number[];
+  log: string;
+  window: { start: number; bytes: number; capped: boolean };
+}
+interface LinkState { readonly pluginId: string; readonly id: string; readonly sessionKey: string; readonly personId: string; readonly expires: number }
+
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+const errCode = (e: unknown) => (e instanceof PluginRpcError ? e.code : "error");
+
+export function createPluginHost(deps: PluginHostDeps): PluginHost {
+  const slots = new Map<string, Slot>();
+  const states = new Map<string, LinkState>();
+  const now = () => deps.now().getTime();
+  const audit = (kind: string, detail: string) => { try { deps.audit.record({ kind, detail }, deps.now()); } catch { /* the audit never stops the host */ } };
+
+  const notifyEntry = (s: Slot, id: string): PluginNotifyEntry | undefined => s.plugin.grants.ports.notify?.find((e) => e.id === id);
+  const slotOf = (id: string) => { const s = slots.get(id); if (!s) throw new PluginRpcError("no_plugin"); return s; };
+  /** A full channel id → its running slot and notify entry, or undefined. */
+  const channelOf = (full: string) => {
+    const at = full.indexOf("--");
+    if (at < 0) return undefined;
+    const s = slots.get(full.slice(0, at));
+    const entry = s && notifyEntry(s, full.slice(at + 2));
+    return s && entry ? { s, entry } : undefined;
+  };
+
+  const personRef = (pluginId: string, personId: string): string => {
+    const key = deps.serverKey.load(true);
+    if (!key) throw new Error("no server key");
+    const sub = createHmac("sha256", key).update(PERSON_REF_PURPOSE).digest();
+    return createHmac("sha256", sub).update(`${pluginId}\n${deps.store.installId(pluginId)}\n${personId}`).digest("base64url");
+  };
+
+  const appendLog = (s: Slot, text: string) => {
+    const t = now();
+    if (t - s.window.start >= 60_000) s.window = { start: t, bytes: 0, capped: false };
+    const room = PLUGIN_STDERR.bytesPerMinute - s.window.bytes;
+    if (room <= 0) {
+      if (!s.window.capped) { s.window.capped = true; s.log += "[orcie: stderr over 64 KB this minute, dropped until the next]\n"; }
+      return;
+    }
+    const buf = Buffer.from(text);
+    const kept = buf.length > room ? buf.subarray(0, room).toString() : text;
+    s.window.bytes += Math.min(buf.length, room);
+    s.log += kept;
+    if (s.log.length > PLUGIN_STDERR.keepBytes) s.log = s.log.slice(s.log.length - PLUGIN_STDERR.keepBytes);
+  };
+
+  const dropChannels = (r: Running) => { for (const id of r.channels) deps.notifier.unregister(id); r.channels.clear(); };
+
+  const sendForget = async (s: Slot, ref: string, queued: boolean): Promise<void> => {
+    const id = s.plugin.pluginId;
+    const rpc = s.run?.rpc;
+    if (!rpc || rpc.closed) { deps.store.queueForget(id, ref); if (!queued) audit("plugin.forget", `${id} queued`); return; }
+    try {
+      await rpc.call("person.forget", { personRef: ref });
+      deps.store.unqueueForget(id, ref);
+      audit("plugin.forget", `${id} ok`);
+    } catch (e) {
+      const code = errCode(e);
+      deps.store.queueForget(id, ref);
+      audit("plugin.forget", code === "timeout" || code === "closed" ? `${id} queued` : `${id} failed ${code}`);
+    }
+  };
+
+  const onCall = (s: Slot, r: Running) => async (method: string, params: unknown): Promise<unknown> => {
+    const p = (typeof params === "object" && params !== null && !Array.isArray(params) ? params : {}) as Record<string, unknown>;
+    switch (method) {
+      case "register": {
+        if (r.ready) throw new PluginRpcError("after_ready");
+        if (p.port === "signin" || p.port === "hooks") throw new PluginRpcError("not_implemented"); // slice 4
+        if (p.port !== "notify") throw new PluginRpcError("bad_port");
+        if (typeof p.id !== "string" || !notifyEntry(s, p.id)) throw new PluginRpcError("not_granted");
+        const id = p.id;
+        let ch;
+        try {
+          ch = buildPluginChannel(s.plugin.pluginId, params, async (to, n: MemberNotification) => {
+            const live = s.run;
+            if (!live || !live.ready || live.rpc.closed) throw new Error("plugin not running");
+            const notice = n.link === undefined ? { title: n.title, text: n.text } : { title: n.title, text: n.text, link: n.link };
+            await live.rpc.call("notify.send", { id, personRef: personRef(s.plugin.pluginId, to.personId), notice });
+          });
+          deps.notifier.register(ch);
+        } catch { throw new PluginRpcError("bad_register"); }
+        r.channels.add(ch.id);
+        return { ok: true };
+      }
+      case "ready": {
+        if (r.ready) return { ok: true };
+        if (r.readyTimer) clearTimeout(r.readyTimer);
+        // §4: the queued forgets go after `register` and before the host accepts `ready`.
+        await Promise.all(deps.store.queuedForgets(s.plugin.pluginId).map((ref) => sendForget(s, ref, true)));
+        if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
+        r.ready = true;
+        s.status = "running";
+        audit("plugin.started", s.plugin.pluginId);
+        return { ok: true };
+      }
+      case "log": {
+        const level = ["debug", "info", "warn", "error"].includes(p.level as string) ? (p.level as string) : "info";
+        appendLog(s, `[${level}] ${typeof p.text === "string" ? p.text : ""}\n`);
+        return { ok: true };
+      }
+      case "fetch": case "kv.get": case "kv.put": case "kv.delete":
+        throw new PluginRpcError("not_implemented"); // slice 3
+      default:
+        throw new PluginRpcError("unknown_method");
+    }
+  };
+
+  const scheduleRestart = (s: Slot) => {
+    const t = now();
+    s.crashes = s.crashes.filter((c) => t - c < PLUGIN_RESTART.failWindowMs);
+    if (s.crashes.length >= PLUGIN_RESTART.failCrashes) {
+      s.status = "failing";
+      audit("plugin.failing", s.plugin.pluginId);
+      return;
+    }
+    s.status = "stopped";
+    const delay = Math.min(PLUGIN_RESTART.firstMs * 2 ** (s.crashes.length - 1), PLUGIN_RESTART.maxMs);
+    s.restartTimer = setTimeout(() => { s.restartTimer = undefined; if (s.status === "stopped") start(s.plugin.pluginId); }, delay);
+  };
+
+  const start = (pluginId: string) => {
+    const s = slotOf(pluginId);
+    if (s.run) return;
+    if (s.restartTimer) { clearTimeout(s.restartTimer); s.restartTimer = undefined; }
+    s.status = "starting";
+    const proc = deps.processes({ pluginId, packageDir: s.plugin.packageDir, entry: s.plugin.entry });
+    // eslint-disable-next-line prefer-const
+    let r: Running;
+    const rpc = createPluginRpc({
+      write: (line) => proc.write(line),
+      onCall: (m, params) => onCall(s, r)(m, params),
+      onProtocolError: (code) => { r.crashReason = code; proc.kill(); },
+    });
+    r = { proc, rpc, channels: new Set(), ready: false };
+    s.run = r;
+    proc.onStdout((c) => rpc.feed(c));
+    proc.onStderr((c) => appendLog(s, c));
+    proc.onExit((code) => {
+      if (s.run !== r) return;
+      if (r.readyTimer) clearTimeout(r.readyTimer);
+      rpc.close();
+      dropChannels(r);
+      s.run = undefined;
+      if (s.status === "disabled") return;
+      audit("plugin.crashed", `${pluginId} ${r.crashReason ?? (code === null ? "signal" : String(code))}`);
+      s.crashes.push(now());
+      scheduleRestart(s);
+    });
+    r.readyTimer = setTimeout(() => { if (!r.ready) { r.crashReason = "ready_timeout"; proc.kill(); } }, PLUGIN_LIMITS.readyTimeoutMs);
+    rpc.call("initialize", { api: PLUGIN_API_VERSION, pluginId, grants: s.plugin.grants })
+      .catch((e) => { if (!rpc.closed) { r.crashReason = `initialize_${errCode(e)}`; proc.kill(); } });
+  };
+
+  const stop = (s: Slot, status: PluginStatus) => {
+    s.status = status;
+    if (s.restartTimer) { clearTimeout(s.restartTimer); s.restartTimer = undefined; }
+    const r = s.run;
+    if (!r) return;
+    s.run = undefined;
+    if (r.readyTimer) clearTimeout(r.readyTimer);
+    r.rpc.close();
+    dropChannels(r);
+    r.proc.kill();
+  };
+
+  const linkTarget = (channelId: string) => {
+    const c = channelOf(channelId);
+    if (!c || c.entry.link !== true || !c.s.run?.ready) return undefined;
+    return c;
+  };
+  const prune = () => {
+    const t = now();
+    for (const [k, v] of states) if (v.expires <= t) states.delete(k);
+    while (states.size >= LINK_STATE.max) states.delete(states.keys().next().value as string);
+  };
+  /** §4: the plugin's link URL is `https`, port 443, no userinfo, and its host one of the granted `net` hosts. */
+  const linkUrlOk = (url: unknown, grants: PluginGrants): url is string => {
+    const host = httpsHost(url);
+    if (!host || new URL(url as string).port !== "") return false;
+    return grants.net.some((h) => h.toLowerCase() === host);
+  };
+
+  return {
+    add(p, enabled = true) {
+      if (slots.has(p.pluginId)) throw new Error(`plugin ${p.pluginId} is already added`);
+      pluginChannelId(p.pluginId, "x"); // the id rule (§2)
+      slots.set(p.pluginId, { plugin: p, status: enabled ? "stopped" : "disabled", crashes: [], log: "", window: { start: now(), bytes: 0, capped: false } });
+      if (enabled) start(p.pluginId);
+    },
+    start(pluginId) { const s = slotOf(pluginId); s.crashes = []; start(pluginId); },
+    disable(pluginId) { stop(slotOf(pluginId), "disabled"); },
+    remove(pluginId) {
+      const s = slotOf(pluginId);
+      stop(s, "disabled");
+      for (const e of s.plugin.grants.ports.notify ?? []) {
+        try { deps.prefs.forgetChannel(pluginChannelId(pluginId, e.id)); } catch { /* not a valid id, so never registered */ }
+      }
+      for (const [k, v] of states) if (v.pluginId === pluginId) states.delete(k);
+      deps.store.dropQueue(pluginId);
+      deps.store.dropInstall(pluginId);
+      slots.delete(pluginId);
+    },
+    stopAll() { for (const s of slots.values()) stop(s, "disabled"); },
+    status: (pluginId) => slots.get(pluginId)?.status,
+    personRef,
+    async forgetPerson(personId) {
+      await Promise.all([...slots.values()].map(async (s) => {
+        try { await sendForget(s, personRef(s.plugin.pluginId, personId), false); } catch { audit("plugin.forget", `${s.plugin.pluginId} failed error`); }
+      }));
+    },
+    linkable: (channelId) => linkTarget(channelId) !== undefined,
+    async linkBegin({ channelId, sessionKey, personId }) {
+      const c = linkTarget(channelId);
+      if (!c) throw new PluginRpcError("not_linkable");
+      prune();
+      const state = randomBytes(32).toString("base64url");
+      const key = sha256(state);
+      states.set(key, { pluginId: c.s.plugin.pluginId, id: c.entry.id, sessionKey, personId, expires: now() + LINK_STATE.ttlMs });
+      try {
+        const res = (await c.s.run!.rpc.call("link.begin", { id: c.entry.id, state, redirect: `/plugins/${c.s.plugin.pluginId}/link/callback` })) as { url?: unknown } | null;
+        if (!linkUrlOk(res?.url, c.s.plugin.grants)) throw new PluginRpcError("bad_url");
+        return { url: res!.url as string };
+      } catch (e) {
+        states.delete(key);
+        audit("plugin.link", `${c.s.plugin.pluginId} refused ${errCode(e)}`);
+        throw e instanceof PluginRpcError ? e : new PluginRpcError("error");
+      }
+    },
+    async linkComplete({ pluginId, sessionKey, personId, query }) {
+      const refuse = (code: string) => { audit("plugin.link", `${slots.has(pluginId) ? pluginId : "unknown"} refused ${code}`); return { ok: false as const, code }; };
+      const state = new URLSearchParams(query).get("state");
+      if (!state) return refuse("missing_state");
+      const key = sha256(state);
+      const st = states.get(key);
+      if (!st) return refuse("bad_state");
+      // Any use spends it: a state seen by another session or plugin is never good again.
+      states.delete(key);
+      if (st.expires <= now()) return refuse("expired");
+      if (st.pluginId !== pluginId || st.sessionKey !== sessionKey || st.personId !== personId) return refuse("wrong_session");
+      const s = slots.get(pluginId);
+      const rpc = s?.run?.ready ? s.run.rpc : undefined;
+      if (!s || !rpc) return refuse("not_running");
+      try {
+        await rpc.call("link.complete", { id: st.id, personRef: personRef(pluginId, personId), query });
+      } catch (e) { return refuse(errCode(e)); }
+      audit("plugin.link", `${pluginId} ok`);
+      return { ok: true };
+    },
+    async linkForget({ channelId, personId }) {
+      const c = linkTarget(channelId);
+      if (!c) throw new PluginRpcError("not_linkable");
+      await c.s.run!.rpc.call("link.forget", { id: c.entry.id, personRef: personRef(c.s.plugin.pluginId, personId) });
+    },
+    stderrLog: (pluginId) => slots.get(pluginId)?.log ?? "",
+  };
+}

@@ -175,6 +175,9 @@ import { openSqliteSelfEdit } from "../sqlite-self-edit.js";
 import { createSelfEdit } from "../../domain/self-edit.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
 import { openSqliteNotificationPrefs } from "../sqlite-notification-prefs.js";
+import { openSqlitePlugins } from "../sqlite-plugins.js";
+import { createPluginHost, type InstalledPlugin } from "../../domain/plugin-host.js";
+import { PluginRpcError } from "../../domain/plugin-rpc.js";
 import { createNotifier } from "../../domain/notifications.js";
 import { agentRequestView, answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
 import type { RequestTools } from "../../domain/agent-tools.js";
@@ -219,6 +222,11 @@ export interface ServerOptions {
    * constructor, here on the server; none is passed to an agent or a container. Ids must be unique (domain/notifications.ts).
    */
   readonly notificationChannels?: readonly import("../../ports.js").NotificationChannel[];
+  /**
+   * #1440 slice 2 [automapal-orcie-be]: the installed plugins and how each one runs (adapters/plugin-docker.ts in production, a fake in
+   * tests). Install, enable and remove routes come in slice 5; until then this list is the whole set.
+   */
+  readonly plugins?: { readonly installed: readonly InstalledPlugin[]; readonly processes: import("../../ports.js").PluginProcessFactory };
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
   /** Windows audit B3: `POST /api/local/stop` (service token, local) calls this after answering; main.ts stops the process. */
@@ -1555,6 +1563,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   notifier.register({ id: "inbox", label: "In Orcie", defaultOn: true,
     send: (to, n) => { store.publishEvent({ type: "notify", personId: to.personId, title: n.title, text: n.text, ...(n.link ? { link: n.link } : {}) }); } });
   for (const ch of opts.notificationChannels ?? []) notifier.register(ch);
+  // #1440 slice 2 [automapal-orcie-be]: the plugin supervisor (domain/plugin-host.ts). With no plugins it starts nothing, but
+  // forgetPerson still runs on every person-delete path, so a later plugin gets the queue.
+  const pluginStore = openSqlitePlugins(opts.dataDir, workspaceId);
+  const pluginHost = createPluginHost({ notifier, prefs: notifyPrefs, store: pluginStore, serverKey, audit, now: () => clock.now(),
+    processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }) });
+  for (const p of opts.plugins?.installed ?? []) pluginHost.add(p);
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);
   const passwords = openSqlitePasswords(opts.dataDir, workspaceId);
@@ -1898,6 +1912,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const id = people.removePending(sub);
     if (!id) return;
     notifyPrefs.forget(id);
+    void pluginHost.forgetPerson(id);
     cutStreams(sessions.deletePerson(id));
     audit.record({ kind: "owner.took_over_request", detail: `${id}, by the cloud sign-in` }, clock.now());
     publishAccess();
@@ -1905,7 +1920,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
-    for (const id of gone) { notifyPrefs.forget(id); cutStreams(sessions.deletePerson(id)); }
+    for (const id of gone) { notifyPrefs.forget(id); void pluginHost.forgetPerson(id); cutStreams(sessions.deletePerson(id)); }
     if (gone.length) publishAccess();
   };
   /**
@@ -1916,6 +1931,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const r = people.bindOwner(sub, email);
     if (r.ok && r.tookOver) {
       notifyPrefs.forget(r.tookOver);
+      void pluginHost.forgetPerson(r.tookOver);
       cutStreams(sessions.deletePerson(r.tookOver));
       audit.record({ kind: "owner.took_over_request", detail: `${r.tookOver}, by ${path}` }, clock.now());
       publishAccess();
@@ -3177,7 +3193,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** #1317 decision 6: audit kinds a scoped owner never reads, even about an in-scope agent: people, invites, sign-in, secrets, the vault. */
   const SCOPED_AUDIT_HIDDEN = ["vault.", "codehost.", "secret", "2fa.", "person.", "invite.", "member.", "member_dm.", "access.", "grant.", "password.", "signin.", "session.", "owner.", "external.token_", "external.link_code"];
   const SCOPED_OPEN_ROUTES = new Set([
-    "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
+    "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "POST /api/me/notifications/:id/link", "DELETE /api/me/notifications/:id/link", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
     "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
     "GET /api/usage", "GET /api/agents/activity", "GET /api/audit",
   ]);
@@ -3672,6 +3688,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         if (!body.ok) return send(res, body.status, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "the request could not be read" } });
         const r = await hostMcpHandle(hostHook, auth.startsWith("Bearer ") ? auth.slice(7) : undefined, body.value, connectorEntry);
         return send(res, r.status, r.body);
+      }
+      // #1440 slice 2 [automapal-orcie-be]: "Link my account" lands here from the plugin's site. The state is bound to the session and
+      // person that began it (domain/plugin-host.ts); the plugin gets the query only after that check, never a session or a cookie.
+      const linkBack = /^\/plugins\/([a-z][a-z0-9-]{1,30}[a-z0-9])\/link\/callback$/.exec(path);
+      if (linkBack) {
+        req.resume();
+        if (req.method !== "GET") return notFound(res);
+        const sess = sessionOf(req);
+        const land = (r: string) => { res.writeHead(302, { Location: `/?plugin_link=${r}`, "Cache-Control": "no-store", "Content-Length": 0 }); return res.end(); };
+        if (!sess || sess.person.state !== "approved") return land("signin");
+        const q = target.indexOf("?");
+        const r = await pluginHost.linkComplete({ pluginId: linkBack[1]!, sessionKey: sess.key, personId: sess.person.id, query: q < 0 ? "" : target.slice(q + 1) });
+        return land(r.ok ? "ok" : r.code);
       }
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 
@@ -4318,6 +4347,25 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           req.resume();
           if (session!.person.state !== "approved") return send(res, 404, { error: "not_found", code: "not_found" });
           return send(res, 200, { channels: notifier.list(session!.person.id) });
+        }
+        case "POST /api/me/notifications/:id/link": {
+          // #1440 slice 2 [automapal-orcie-be]: "Link my account" on a plugin channel. The URL is the plugin's, checked against its net grant.
+          req.resume();
+          if (session!.person.state !== "approved" || !pluginHost.linkable(id!)) return send(res, 404, { error: "not_found", code: "not_found" });
+          try {
+            return send(res, 200, await pluginHost.linkBegin({ channelId: id!, sessionKey: session!.key, personId: session!.person.id }));
+          } catch (e) {
+            return send(res, 502, { error: "plugin_failed", code: e instanceof PluginRpcError ? e.code : "error" });
+          }
+        }
+        case "DELETE /api/me/notifications/:id/link": {
+          req.resume();
+          if (session!.person.state !== "approved" || !pluginHost.linkable(id!)) return send(res, 404, { error: "not_found", code: "not_found" });
+          try { await pluginHost.linkForget({ channelId: id!, personId: session!.person.id }); } catch (e) {
+            return send(res, 502, { error: "plugin_failed", code: e instanceof PluginRpcError ? e.code : "error" });
+          }
+          audit.record({ kind: "plugin.link", detail: `${id} forgot` }, clock.now());
+          return send(res, 200, { id, linked: false });
         }
         case "PUT /api/me/notifications/:id": {
           const body = await readJson(req);
@@ -9214,6 +9262,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       await stopLan("stopped", true);
       if (publicServer) { const ps = publicServer; ps.closeAllConnections(); await new Promise<void>((ok) => ps.close(() => ok())); }
       await stopTs("stopped");
+      pluginHost.stopAll();
       // Turns still running finish (or give up) before their stores close: up to 2 s, then the stores close anyway.
       let waited: NodeJS.Timeout | undefined;
       await Promise.race([router.idle(), new Promise<void>((ok) => { waited = setTimeout(ok, 2000); })]);
@@ -9234,7 +9283,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         delivery.close();
         audit.close();
         reminders.close(); tasks.close(); selfEditStore.close(); notices.close(); skillStore.close(); mcpStore.close();
-        requests.close(); notifyPrefs.close();
+        requests.close(); notifyPrefs.close(); pluginStore.close();
         control.close();
         activity.close();
         turns.close();
