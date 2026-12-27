@@ -105,6 +105,7 @@ It never uploads a package. The only thing you send is the pull request, with yo
 
 | Code | What to do |
 | --- | --- |
+| `no_folder` | The folder you named isn't there. Check the path, relative to where you run the command. |
 | `no_key` | There is no key at the default path or at `--key <file>`. Make one with `orcie plugin keygen`, or fix the path. |
 | `key_invalid` | The file isn't an Ed25519 private key. Point `--key` at the file `keygen` wrote. |
 | `not_in_checkout` | Move the folder to `plugins/` of your orcie-plugins checkout and run it on `plugins/<folder>`. |

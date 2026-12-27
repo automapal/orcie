@@ -95,6 +95,7 @@ orcie plugin publish plugins/<folder>
 
 | 代码 | 怎么办 |
 | --- | --- |
+| `no_folder` | 你指定的文件夹不存在。请检查路径（相对于你运行命令的位置）。 |
 | `no_key` | 默认路径或 `--key <file>` 处没有密钥。用 `orcie plugin keygen` 生成一个，或改正路径。 |
 | `key_invalid` | 该文件不是 Ed25519 私钥。让 `--key` 指向 `keygen` 写出的文件。 |
 | `not_in_checkout` | 把文件夹移到 orcie-plugins 检出目录的 `plugins/` 中，并对 `plugins/<folder>` 运行。 |
