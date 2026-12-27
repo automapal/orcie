@@ -2592,16 +2592,16 @@ export class Api {
     const r = await this.call<{ connectors?: unknown } | null>("PUT", `/api/agents/${Api.id(agentId)}/mcp-connectors`, body);
     return mcpPicksOf(r?.connectors);
   }
-  /**
-   * #1364 §10.2 [automapal-orcie-fe-2]: an owner sets a connector tool's label for every agent; it wins over later annotations.
-   * `null` drops the owner's label (back to the default). The answer is the tool as now labelled; if it can't be read, a label
-   * that was set is taken as sent, by an owner, and a dropped one is `undefined` (the caller reloads: the default isn't known here).
-   */
   /** #1364 [automapal-orcie-fe-2]: every tool's label on a connector, with who set an owner's label and when a held one was held. */
   async mcpLabels(server: string): Promise<McpToolLabelsView> {
     if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(server)) throw new ApiError(400, "bad_name");
     return mcpToolLabelsOf(await this.call<unknown>("GET", `/api/mcp-connectors/${encodeURIComponent(server)}/labels`));
   }
+  /**
+   * #1364 §10.2 [automapal-orcie-fe-2]: an owner sets a connector tool's label for every agent; it wins over later annotations.
+   * `null` drops the owner's label (back to the default). The answer is the tool as now labelled; if it can't be read, a label
+   * that was set is taken as sent, by an owner, and a dropped one is `undefined` (the caller reloads: the default isn't known here).
+   */
   async setToolLabel(server: string, tool: string, label: McpToolLabel | null): Promise<McpToolView | undefined> {
     if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(server) || tool === "" || tool.length > 128) throw new ApiError(400, "bad_name");
     if (label !== null && !MCP_TOOL_LABELS.includes(label)) throw new ApiError(400, "bad_body");
