@@ -200,6 +200,8 @@ refused: manifest_invalid ports.notify[0].id must be a-z, 0-9 and single inner "
 如果没有变为运行中，请在 Hello 这一行选择 **活动记录**。插件每次退出或没有及时调用 `ready`，都会显示 **已崩溃**。
 再次运行 `node try.mjs` 查看错误。
 
+批准卡片以及 设置 → 插件 中的所有内容（密钥、更新、移除），请参阅 [安装插件](install-plugin.zh-CN.md)。
+
 ## 7. 开启并看到通知发出
 
 每位成员的渠道默认都是关闭的，需要自己开启。
@@ -288,6 +290,7 @@ res = await call("fetch", { url: WEBHOOK, method: "POST", headers: { "content-ty
 
 - **连接真实的服务。** 把它的主机加到 `net`，在 `secrets` 中加一个槽位（见[请求密钥](#请求密钥可选)），然后在 `notify.send` 中用
   `fetch` 把通知发过去。用 `kv` 在多次运行之间保存少量数据。
+- **交给所有者。** [安装插件](install-plugin.zh-CN.md) 介绍了所有者看到的批准卡片、密钥、更新和移除。
 - **阅读协议。** [docs/design/plugin-host.md](../design/plugin-host.md) 列出了所有方法、限制和错误代码。
 
 示例与 Orcie 不一致时一定会有测试失败：`packages/plugin-sdk/test/guide-example.test.ts` 检查并签名这个包，
