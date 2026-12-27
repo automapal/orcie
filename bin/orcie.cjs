@@ -10,7 +10,7 @@ const { spawnSync } = require("node:child_process");
 
 const ROOT = path.resolve(__dirname, "..");
 const COMMANDS = ["setup", "up", "wait", "down", "update", "upgrade", "restart", "status", "logs", "doctor", "recreate", "autostart", "watch",
-  "signin", "connect", "disconnect", "2fa-reset", "2fa", "provider", "public", "lan", "owner-password", "images", "browser-profile", "uninstall", "reset"];
+  "signin", "connect", "disconnect", "2fa-reset", "2fa", "provider", "public", "lan", "owner-password", "images", "browser-profile", "plugin", "uninstall", "reset"];
 
 const nodeOk = (v) => { const [a, b] = v.split(".").map(Number); return a > 22 || (a === 22 && b >= 13); };
 
@@ -56,8 +56,8 @@ function planWindows(argv, env, root, nodeVersion) {
   }
   if (cmd === "connect") return { script: path.join(dist, "connect.js"), args: argv.slice(1), env: out, mkdir: true };
   if (cmd === "2fa-reset") return { script: path.join(dist, "twofa-reset.js"), args: [], env: out, mkdir: true };
-  // uninstall and reset must not make the folder they may be asked to delete
-  return { script: path.join(dist, "orcie.js"), args: argv, env: out, mkdir: cmd !== "uninstall" && cmd !== "reset" };
+  // uninstall and reset must not make the folder they may be asked to delete; plugin (#1538) has no use for it
+  return { script: path.join(dist, "orcie.js"), args: argv, env: out, mkdir: cmd !== "uninstall" && cmd !== "reset" && cmd !== "plugin" };
 }
 
 function main() {
@@ -70,6 +70,7 @@ function main() {
   const p = planWindows(argv, process.env, ROOT, process.versions.node);
   if ("exit" in p) { if (p.out) process.stdout.write(p.out); if (p.err) process.stderr.write(p.err); process.exit(p.exit); }
   if (p.mkdir) fs.mkdirSync(p.env.ORCIE_DATA_DIR, { recursive: true });
+  p.env.ORCIE_START_DIR = process.cwd(); // #1538: this spawn keeps the cwd, but an inherited value must not stand in for it
   const r = spawnSync(process.execPath, ["--no-warnings", p.script, ...p.args], { stdio: "inherit", env: p.env, windowsHide: false });
   if (r.error) { process.stderr.write(`orcie: ${r.error.message}\n`); process.exit(1); }
   process.exit(r.status ?? 1);

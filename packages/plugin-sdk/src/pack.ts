@@ -11,6 +11,8 @@ import { gzipSync } from "node:zlib";
 /** Files a plugin folder may have that don't go in the package (paths relative to the folder, "/"-separated). */
 export const PLUGIN_DEV_ONLY: readonly RegExp[] = [
   /^README(\..+)?\.md$/, /^try\.mjs$/, /^test\//, /^node_modules\//, /^package(-lock)?\.json$/, /\.orcieplugin$/, /\.sig$/,
+  // what `orcie plugin publish` writes next to the source in an orcie-plugins checkout (§4.1)
+  /^author\.json$/, /^releases\//,
 ];
 
 /** Every file under `dir` that goes in the package, sorted, relative and "/"-separated. */
