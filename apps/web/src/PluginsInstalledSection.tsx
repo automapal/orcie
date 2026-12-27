@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { ApiError, SignedOutError, type Api, type PluginRow, type PluginState, type PluginsView } from "./api";
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
+import { PluginManage, type PluginNote } from "./PluginManage";
 import { PluginActivity } from "./PluginActivity";
 
 /** How often the list is read again while it is on screen and the tab is visible (plugins-settings-ui.md §2 "Live updates"). */
@@ -16,7 +17,8 @@ const ON: ReadonlySet<PluginState> = new Set<PluginState>(["starting", "running"
  * §1, §2, §9). It lists every installed plugin with its badge and state, and a switch that turns it on or off. It has its own load
  * and error states, so the list of plugins added by address above it works when this one fails, and the other way round.
  * Without two-step sign-in the list is read-only, except that a running plugin can still be turned off: that is the kill switch.
- * Install, approve, Review, secrets, update and remove come in later slices.
+ * Slice 3 [automapal-orcie-fe-3] adds each row's Settings (secrets), Update and Remove (PluginManage.tsx). Install and approve
+ * come in slice 2.
  */
 export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, twoFactor, onReview, reloadKey }: {
   api: Api; onSignedOut: () => void;
@@ -34,17 +36,29 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
   const [status, setStatus] = useState<"ok" | "error" | "unserved">("ok");
   const [needs2fa, setNeeds2fa] = useState(twoFactor === false);
   useEffect(() => { if (twoFactor === false) setNeeds2fa(true); }, [twoFactor]);
-  /** The switch call that failed, said in `plugins-note` and tied to that row's switch. */
-  const [failed, setFailed] = useState<{ id: string; text: string } | undefined>(undefined);
+  /** What the last call said, in `plugins-note`: tied (by `id`) to the control it is about, an alert when it failed. */
+  const [note, setNote] = useState<PluginNote | undefined>(undefined);
+  const noteFor = (key: string) => (note?.id === key ? noteId : undefined);
+  /** After a Remove the row is gone: focus goes to the heading. */
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const [toHeading, setToHeading] = useState(0);
+  useEffect(() => { if (toHeading) headingRef.current?.focus(); }, [toHeading]);
+  /** Confirmed updates not yet seen running or rolled back, by plugin id (§5 "Rolled back"). */
+  const updating = useRef(new Map<string, { id: string; name: string; from: string; to: string }>());
+  /** A held update kept on this page (Not now) until the server's list says so itself. */
+  const holds = useRef(new Map<string, { version: string; held: NonNullable<PluginRow["held"]>; pendingId: string }>());
   /** The row whose "Turn off" confirm is open. */
   const [confirm, setConfirm] = useState<string | undefined>(undefined);
   const [live, setLive] = useState("");
   /** #858: a switch in flight keeps focus (aria-disabled), and this ref drops a second press before the render shows it. */
   const busyRef = useRef(new Set<string>());
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
-  const markBusy = (id: string, on: boolean) => {
+  /** Marks `id` (a plugin id, or a key like `${id}/secret/NAME`) busy; false when it already was, so the second press is dropped. */
+  const markBusy = (id: string, on: boolean): boolean => {
+    if (on && busyRef.current.has(id)) return false;
     if (on) busyRef.current.add(id); else busyRef.current.delete(id);
     setBusy(new Set(busyRef.current));
+    return true;
   };
   const focusAfter = useFocusAfter();
   /** The row whose confirm was just opened: its Cancel takes focus once, as it mounts. */
@@ -64,6 +78,24 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
   // useT() and a caller's inline onSignedOut are new each render: read through refs, so `load` (and the poll) is made once per Api.
   const trRef = useRef(tr); trRef.current = tr;
   const signedOutRef = useRef(onSignedOut); signedOutRef.current = onSignedOut;
+  /** A confirmed update the row now settles: done when the new version runs, rolled back when the old one is back (§5). */
+  const settled = (p: PluginRow): PluginNote | undefined => {
+    const u = updating.current.get(p.id);
+    if (!u) return undefined;
+    const tr = trRef.current;
+    if (p.version === u.to && p.state !== "starting" && p.state !== "failing" && p.state !== "restarting") {
+      updating.current.delete(p.id);
+      return { text: tr("plugins.update.done", { name: u.name, version: u.to }), alert: false };
+    }
+    if (p.version === u.from && p.state !== "starting") {
+      updating.current.delete(p.id);
+      const n = { text: tr("plugins.update.rolledBack", { name: u.name, version: u.to }), alert: true };
+      setNote(n);
+      return undefined;
+    }
+    return undefined;
+  };
+  const settledRef = useRef(settled); settledRef.current = settled;
   const load = useCallback(async () => {
     const tr = trRef.current;
     let next: PluginsView;
@@ -74,13 +106,20 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
       if (last.current === undefined) setStatus("error");
       return;
     }
+    // A held update kept on this page stays on its row while the same version is installed and the server says nothing of it.
+    next = { ...next, plugins: next.plugins.map((p) => {
+      const h = holds.current.get(p.id);
+      if (!h) return p;
+      if (p.held || p.version !== h.version) { holds.current.delete(p.id); return p; }
+      return { ...p, held: h.held, pendingId: h.pendingId };
+    }) };
     const before = last.current;
     last.current = next;
     setStatus("ok");
     // A row whose switch call is in flight keeps the state the switch moved it to until that call answers.
     setView((shown) => ({ docker: next.docker, plugins: next.plugins.map((p) => busyRef.current.has(p.id) ? shown?.plugins.find((s) => s.id === p.id) ?? p : p) }));
-    if (!before) return;
     const said: string[] = [];
+    if (!before) { for (const p of next.plugins) settledRef.current(p); return; }
     if (before.docker && !next.docker) said.push(tr("plugins.needDocker"));
     for (const p of next.plugins) {
       const was = before.plugins.find((b) => b.id === p.id)?.state;
@@ -88,6 +127,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
       if (p.state === "failing") said.push(tr("plugins.live.failing", { name: p.name }));
       else if (p.state === "running" && was === "starting") said.push(tr("plugins.live.running", { name: p.name }));
     }
+    for (const p of next.plugins) { const s = settledRef.current(p); if (s) said.push(s.text); }
     if (said.length) setLive(said.join(" "));
   }, [api]);
 
@@ -108,7 +148,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
   const run = async (row: PluginRow, on: boolean) => {
     if (busyRef.current.has(row.id)) return;
     markBusy(row.id, true);
-    setFailed(undefined);
+    setNote(undefined);
     put({ ...row, state: on ? "starting" : "off" });
     try {
       const next = on ? await api.enablePlugin(row.id) : await api.disablePlugin(row.id);
@@ -117,7 +157,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
       put(row);
       if (signedOut(e)) { markBusy(row.id, false); return; }
       if (on && e instanceof ApiError && e.code !== undefined && NEEDS_2FA.has(e.code)) setNeeds2fa(true);
-      setFailed({ id: row.id, text: tr(on ? "plugins.switch.failedOn" : "plugins.switch.failedOff", { name: row.name }) });
+      setNote({ id: row.id, text: tr(on ? "plugins.switch.failedOn" : "plugins.switch.failedOff", { name: row.name }), alert: true });
     }
     markBusy(row.id, false);
   };
@@ -149,6 +189,35 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
   // An Escape a control inside already handled isn't acted on twice, and this one closes only the confirm.
   const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
 
+  const onRow = (row: PluginRow) => {
+    if (row.held && row.pendingId) holds.current.set(row.id, { version: row.version, held: row.held, pendingId: row.pendingId });
+    else holds.current.delete(row.id);
+    put(row);
+  };
+  const onUpdating = (u: { id: string; name: string; from: string; to: string }, answer: PluginRow | undefined) => {
+    holds.current.delete(u.id);
+    updating.current.set(u.id, u);
+    const shownRow = view?.plugins.find((p) => p.id === u.id);
+    const row = answer ?? (shownRow && { ...shownRow, state: "restarting" as const });
+    if (!row) { void load(); return; }
+    const { held: _h, pendingId: _p, ...rest } = row;
+    const clean: PluginRow = answer ? row : rest;
+    put(clean);
+    const s = settled(clean);
+    if (s) setNote(s);
+  };
+  const onRemoved = (row: PluginRow, already: boolean) => {
+    holds.current.delete(row.id); updating.current.delete(row.id);
+    setConfirm((c) => (c === row.id ? undefined : c));
+    if (already) void load();
+    else {
+      setView((v) => v && { ...v, plugins: v.plugins.filter((p) => p.id !== row.id) });
+      if (last.current) last.current = { ...last.current, plugins: last.current.plugins.filter((p) => p.id !== row.id) };
+    }
+    setNote({ text: tr(already ? "plugins.removed.already" : "plugins.removed", { name: row.name }), alert: false });
+    setToHeading((n) => n + 1);
+  };
+
   const stateText = (p: PluginRow): string => {
     const own = (s: PluginState): string => {
       if (s === "restarting") return tr("plugins.state.restarting", { n: p.restartTry ?? 1 });
@@ -161,7 +230,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
   };
   const stateClass = (s: PluginState) => (s === "running" ? "provider-state on" : s === "failing" || s === "needsDocker" ? "provider-state warn" : "provider-state todo");
 
-  const heading = <><h3 id={headingId}>{tr("plugins.heading")}</h3><p className="admin-sub">{tr("plugins.lead")}</p></>;
+  const heading = <><h3 id={headingId} ref={headingRef} tabIndex={-1}>{tr("plugins.heading")}</h3><p className="admin-sub">{tr("plugins.lead")}</p></>;
   const shown = view?.plugins;
   return (
     <section className="plugins-installed" aria-labelledby={headingId} data-testid="plugins-installed">
@@ -174,7 +243,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
             {onSetUpTwoFactor ? <button type="button" data-testid="plugins-setup-2fa" onClick={onSetUpTwoFactor}>{tr("settings.export.setUp2fa")}</button> : null}
           </> : null}
           {view && !view.docker ? <p className="admin-sub" role="note" id={dockerId} data-testid="plugins-needs-docker">{tr("plugins.needDocker")}</p> : null}
-          {failed ? <p className="error" role="alert" id={noteId} data-testid="plugins-note">{failed.text}</p> : null}
+          {note ? <p className={note.alert ? "error" : "admin-sub"} role={note.alert ? "alert" : "status"} id={noteId} data-testid="plugins-note">{note.text}</p> : null}
           {shown === undefined ? <p role="status" data-testid="plugins-loading">{tr("common.loading")}</p>
             : shown.length === 0 ? <p className="admin-sub" data-testid="plugins-none">{tr("plugins.none")}</p>
             : <ul className="provider-list plugins-list" aria-labelledby={headingId}>
@@ -184,7 +253,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
                 const isBusy = busy.has(p.id);
                 // Why the switch can't be used now: no Docker, not yet approved, or (to turn it on) no two-step.
                 const reason = p.state === "needsDocker" || p.state === "unapproved" ? `${rowId}-state` : !on && needs2fa ? needs2faId : undefined;
-                const describedBy = [reason, failed?.id === p.id ? noteId : undefined].filter(Boolean).join(" ") || undefined;
+                const describedBy = [reason, noteFor(p.id)].filter(Boolean).join(" ") || undefined;
                 const hint = p.badge === "verified" ? undefined : tr(`plugins.badge.${p.badge}.hint`);
                 return (
                   <li key={p.id} className="provider-row plugins-row" data-testid="plugins-row" data-plugin={p.id}>
@@ -218,6 +287,9 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
                       <button type="button" data-testid="plugins-review" aria-describedby={`${rowId}-name`}
                         onClick={() => onReview(p.pendingId!)}>{tr("plugins.review")}</button>
                     ) : null}
+                    <PluginManage api={api} row={p} rowId={rowId} needs2fa={needs2fa} needs2faId={needs2faId} noteFor={noteFor} onNote={setNote}
+                      onRow={onRow} onUpdating={onUpdating} onRemoved={onRemoved} signedOut={signedOut} onNeeds2fa={() => setNeeds2fa(true)}
+                      markBusy={markBusy} isBusy={(k) => busy.has(k)} />
                     <PluginActivity api={api} pluginId={p.id} nameId={`${rowId}-name`} />
                   </li>
                 );

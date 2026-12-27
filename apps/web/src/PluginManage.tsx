@@ -1,0 +1,419 @@
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ApiError, PluginUpdateRefusedError, type Api, type PluginPackage, type PluginRow } from "./api";
+import type { PluginGrants } from "./contract";
+import { useFocusAfter } from "./focusAfter";
+import { useT, type TKey } from "./i18n";
+import { rich } from "./i18n/rich";
+import { ago } from "./relativeTime";
+
+/**
+ * #1440 step 3 slice 3 [automapal-orcie-fe-3]: one installed plugin's Settings (approved grants and secret slots), Update and
+ * Remove (docs/design/plugins-settings-ui.md §4, §5, §9). It sits at the end of the row in "Installed plugins"; what it says goes
+ * through `onNote` into the block's one `plugins-note`, so a row never carries a second live region of its own.
+ */
+
+/** A message for `plugins-note`: `id` is the control it belongs to (tied with `aria-describedby`), `alert` makes it `role="alert"`. */
+export type PluginNote = { id?: string; text: string; alert: boolean };
+type Tr = (key: TKey, vars?: Readonly<Record<string, string | number>>) => string;
+type SecretInfo = { name: string; label: string; hosts: string[] };
+
+/** The upload refusals that have their own words (§7); anything else says `plugins.install.err.other`. */
+const REFUSALS = new Set(["bad_tar", "too_big", "bad_manifest", "api_mismatch", "bad_signature", "author_changed", "needs_docker"]);
+const NEEDS_2FA = new Set(["needs_2fa", "2fa_setup_required", "not_enrolled", "2fa_required"]);
+
+/** Dotted numeric versions, compared part by part; anything after a "-" (a pre-release) is left out. -1 when `a` is older. */
+export function compareVersions(a: string, b: string): number {
+  const parts = (v: string) => v.split("-")[0]!.split(".").map((n) => (/^\d+$/.test(n) ? Number(n) : 0));
+  const x = parts(a), y = parts(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d !== 0) return d < 0 ? -1 : 1;
+  }
+  return 0;
+}
+
+/** The grants a confirmed update sends: the ones approved before, plus the new ones still ticked (ports by id or path). */
+export function unionGrants(a: PluginGrants, b: PluginGrants, keep: (key: string) => boolean): PluginGrants {
+  const by = <T,>(old: readonly T[] | undefined, add: readonly T[] | undefined, key: (x: T) => string, kind: string): T[] | undefined => {
+    const out = [...(old ?? [])];
+    for (const x of add ?? []) if (keep(`${kind}${key(x)}`) && !out.some((o) => key(o) === key(x))) out.push(x);
+    return out.length ? out : undefined;
+  };
+  const words = (old: readonly string[], add: readonly string[], kind: string) => [...old, ...add.filter((w) => keep(`${kind}${w}`) && !old.includes(w))];
+  const signin = by(a.ports.signin, b.ports.signin, (p) => p.id, "port:signin:");
+  const notify = by(a.ports.notify, b.ports.notify, (p) => p.id, "port:notify:");
+  const hooks = by(a.ports.hooks, b.ports.hooks, (p) => p.path, "port:hooks:");
+  return {
+    ports: { ...(signin ? { signin } : {}), ...(notify ? { notify } : {}), ...(hooks ? { hooks } : {}) },
+    net: words(a.net, b.net, "net:"), secrets: words(a.secrets, b.secrets, "secret:"),
+    people: words(a.people, b.people, "people:") as PluginGrants["people"],
+  };
+}
+
+const list = (hosts: string[]): ReactNode => hosts.map((h, i) => <span key={h}>{i ? ", " : ""}<code>{h}</code></span>);
+
+/** Each grant as one line in the §3 words, with its `data-grant` key. `noNet` adds "No internet access" when there is no host. */
+export function grantLines(id: string, g: PluginGrants, secrets: readonly SecretInfo[], tr: Tr, noNet: boolean): { key: string; text: ReactNode }[] {
+  const out: { key: string; text: ReactNode }[] = [];
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  for (const p of g.ports.signin ?? []) out.push({ key: `port:signin:${str(p.id)}`, text: tr("plugins.grant.signin", { label: str(p.label) }) });
+  for (const p of g.ports.notify ?? []) out.push({ key: `port:notify:${str(p.id)}`, text: tr(p.link ? "plugins.grant.notifyLink" : "plugins.grant.notify", { label: str(p.label) }) });
+  for (const h of g.ports.hooks ?? []) out.push({ key: `port:hooks:${str(h.path)}`, text: rich(tr("plugins.grant.hook"), { path: <code>{`/plugins/${id}/hook/${str(h.path)}`}</code> }) });
+  for (const host of g.net) out.push({ key: `net:${host}`, text: rich(tr("plugins.grant.net"), { host: <code>{host}</code> }) });
+  if (noNet && g.net.length === 0) out.push({ key: "net:", text: tr("plugins.grant.noNet") });
+  for (const name of g.secrets) {
+    const s = secrets.find((x) => x.name === name);
+    out.push({ key: `secret:${name}`, text: rich(tr("plugins.grant.secret"), { label: s?.label ?? name, secret: <code>{name}</code>, hosts: list(s?.hosts ?? []) }) });
+  }
+  for (const p of g.people) out.push({ key: `people:${p}`, text: tr("plugins.grant.people") });
+  return out;
+}
+
+const escape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
+
+export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, onNote, onRow, onUpdating, onRemoved, signedOut, onNeeds2fa, markBusy, isBusy }: {
+  api: Api; row: PluginRow;
+  /** The row's id base (`${idBase}-plugin-${i}`): the ids in here start with it. */
+  rowId: string;
+  needs2fa: boolean; needs2faId: string;
+  /** The note's element id when the note is about `key`, for `aria-describedby`. */
+  noteFor: (key: string) => string | undefined;
+  onNote: (note: PluginNote | undefined) => void;
+  onRow: (row: PluginRow) => void;
+  /** A confirmed update: the block says done or rolled back once the row shows which version runs. */
+  onUpdating: (u: { id: string; name: string; from: string; to: string }, answer: PluginRow | undefined) => void;
+  onRemoved: (row: PluginRow, already: boolean) => void;
+  signedOut: (e: unknown) => boolean;
+  onNeeds2fa: () => void;
+  markBusy: (key: string, on: boolean) => boolean;
+  isBusy: (key: string) => boolean;
+}) {
+  const tr = useT();
+  const focusAfter = useFocusAfter();
+  const toRow = (testid: string) => focusAfter({ row: row.id, rowTestid: "plugins-row", rowAttr: "plugin", testid });
+  const approved = row.state !== "unapproved";
+  const [settings, setSettings] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [card, setCard] = useState<{ from: "plugins-update" | "plugins-update-review"; stage: "file" | "loading" | "confirm"; pkg?: PluginPackage; error?: ReactNode } | undefined>(undefined);
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  const blocked = needs2fa ? needs2faId : undefined;
+  const fail2fa = (e: unknown) => { if (e instanceof ApiError && e.code !== undefined && NEEDS_2FA.has(e.code)) onNeeds2fa(); };
+  /** The element to focus as a card or confirm mounts, once. */
+  const firstRef = useRef<HTMLElement | null>(null);
+  const wantFirst = useRef(false);
+  useEffect(() => { if (wantFirst.current && firstRef.current) { wantFirst.current = false; firstRef.current.focus(); } });
+  const first = (el: HTMLElement | null) => { firstRef.current = el; };
+  const fileRef = useRef<HTMLInputElement>(null), sigRef = useRef<HTMLInputElement>(null);
+
+  // ---- Remove (§5) ----
+  const removeKey = `${row.id}/remove`;
+  const openRemove = () => {
+    if (needs2fa || removing) return;
+    // One thing open at a time in a row: an update card being filled in is dropped, as Cancel would.
+    if (card?.pkg && !(row.held && row.pendingId === card.pkg.pendingId)) void api.cancelPluginPackage(card.pkg.pendingId).catch(() => undefined);
+    setCard(undefined);
+    wantFirst.current = true; setRemoving(true);
+  };
+  const closeRemove = () => { setRemoving(false); toRow("plugins-remove"); };
+  const remove = async () => {
+    if (!markBusy(removeKey, true)) return;
+    onNote(undefined);
+    try {
+      await api.removePlugin(row.id);
+      markBusy(removeKey, false);
+      onRemoved(row, false);
+    } catch (e) {
+      markBusy(removeKey, false);
+      if (signedOut(e)) return;
+      if (e instanceof ApiError && e.status === 404) { onRemoved(row, true); return; }
+      fail2fa(e);
+      setRemoving(false); toRow("plugins-remove");
+      onNote({ id: removeKey, text: tr("plugins.remove.failed", { name: row.name }), alert: true });
+    }
+  };
+
+  // ---- Update (§5) ----
+  const updateKey = `${row.id}/update`;
+  const openUpdate = () => {
+    if (needs2fa || card) return;
+    onNote(undefined); setTicked(new Set()); wantFirst.current = true; setRemoving(false);
+    setCard({ from: "plugins-update", stage: "file" });
+  };
+  const showPackage = (pkg: PluginPackage, from: "plugins-update" | "plugins-update-review") => {
+    setTicked(new Set(grantLines(row.id, pkg.update?.newGrants ?? { ports: {}, net: [], secrets: [], people: [] }, pkg.secrets, tr, false).map((l) => l.key)));
+    wantFirst.current = true;
+    setCard({ from, stage: "confirm", pkg });
+  };
+  const review = async () => {
+    if (needs2fa || card || !row.pendingId) return;
+    onNote(undefined); setRemoving(false);
+    setCard({ from: "plugins-update-review", stage: "loading" });
+    try { showPackage(await api.pluginPackage(row.pendingId), "plugins-update-review"); } catch (e) {
+      if (signedOut(e)) return;
+      fail2fa(e);
+      wantFirst.current = true;
+      setCard({ from: "plugins-update-review", stage: "file", error: tr(e instanceof ApiError && e.status === 410 ? "plugins.approve.expired" : "plugins.install.err.other") });
+    }
+  };
+  const closeCard = (drop: boolean) => {
+    const c = card;
+    if (!c) return;
+    setCard(undefined);
+    const keepsHeld = row.held && row.pendingId && !(drop && c.pkg?.pendingId === row.pendingId);
+    toRow(c.from === "plugins-update-review" && keepsHeld ? "plugins-update-review" : "plugins-update");
+    // Cancel drops the upload (a held one too: the row stops offering Review); Not now keeps it so Review update can come back to it.
+    if (drop && c.pkg && row.held && row.pendingId === c.pkg.pendingId) { const { held: _h, pendingId: _p, ...rest } = row; onRow(rest); }
+    if (drop && c.pkg) void api.cancelPluginPackage(c.pkg.pendingId).catch(() => undefined);
+  };
+  const check = async () => {
+    const file = fileRef.current?.files?.[0];
+    if (!file || isBusy(updateKey) || !markBusy(updateKey, true)) return;
+    const sig = sigRef.current?.files?.[0];
+    try {
+      const pkg = await api.uploadPluginUpdate(file, sig);
+      markBusy(updateKey, false);
+      if (pkg.id !== row.id) {
+        void api.cancelPluginPackage(pkg.pendingId).catch(() => undefined);
+        setCard((c) => c && { ...c, error: rich(tr("plugins.update.otherPlugin"), { id: <code>{pkg.id}</code>, name: row.name }) });
+        return;
+      }
+      showPackage(pkg, card?.from ?? "plugins-update");
+    } catch (e) {
+      markBusy(updateKey, false);
+      if (signedOut(e)) return;
+      fail2fa(e);
+      const code = e instanceof ApiError ? e.code : undefined;
+      const text = e instanceof ApiError && e.status === 413 ? tr("plugins.install.tooBig")
+        : code && REFUSALS.has(code) ? rich(tr(`plugins.install.err.${code}` as TKey), {
+          field: <code>{e instanceof PluginUpdateRefusedError ? e.manifestField ?? "?" : "?"}</code>,
+          range: <code>{e instanceof PluginUpdateRefusedError ? e.range ?? "?" : "?"}</code> })
+        : tr("plugins.install.err.other");
+      setCard((c) => c && { ...c, error: text });
+    }
+  };
+  const confirmUpdate = async () => {
+    const pkg = card?.pkg;
+    if (!pkg || !markBusy(updateKey, true)) return;
+    const extra = pkg.update?.newGrants;
+    const grants = extra ? unionGrants(row.grants, extra, (k) => ticked.has(k)) : row.grants;
+    try {
+      const next = await api.approvePluginUpdate(row.id, pkg.pendingId, grants);
+      markBusy(updateKey, false);
+      setCard(undefined); toRow("plugins-update");
+      onUpdating({ id: row.id, name: row.name, from: row.version, to: pkg.version }, next);
+    } catch (e) {
+      markBusy(updateKey, false);
+      if (signedOut(e)) return;
+      fail2fa(e);
+      if (e instanceof ApiError && e.status === 410) {
+        wantFirst.current = true;
+        setCard((c) => c && { from: c.from, stage: "file", error: tr("plugins.approve.expired") });
+        return;
+      }
+      setCard((c) => c && { ...c, error: tr("plugins.update.failed", { name: row.name }) });
+    }
+  };
+  const notNow = () => {
+    const pkg = card?.pkg;
+    if (!pkg) return;
+    setCard(undefined);
+    onRow({ ...row, held: { version: pkg.version, newGrants: pkg.update?.newGrants ?? { ports: {}, net: [], secrets: [], people: [] } }, pendingId: pkg.pendingId });
+    toRow("plugins-update-review");
+  };
+
+  const slotsInfo: SecretInfo[] = [...row.slots, ...(card?.pkg?.secrets ?? [])];
+  const settingsId = `${rowId}-settings`, cardTitle = `${rowId}-update-title`, cardError = `${rowId}-update-error`;
+  const pkg = card?.pkg;
+  const more = pkg?.update?.moreGrants === true;
+  const down = pkg ? compareVersions(pkg.version, row.version) < 0 : false;
+  const updating = isBusy(updateKey);
+
+  return (
+    <>
+      <div className="row plugins-actions">
+        {approved ? (
+          <button type="button" data-testid="plugins-settings" aria-expanded={settings} aria-controls={settings ? settingsId : undefined}
+            aria-describedby={`${rowId}-name`} onClick={() => setSettings((s) => !s)}>{tr("plugins.settings")}</button>
+        ) : null}
+        {approved ? (
+          <button type="button" data-testid="plugins-update" aria-expanded={card !== undefined && card.from === "plugins-update"}
+            aria-disabled={needs2fa || undefined} aria-describedby={[`${rowId}-name`, blocked].filter(Boolean).join(" ")} onClick={openUpdate}>{tr("plugins.update")}</button>
+        ) : null}
+        {approved && row.held && row.pendingId ? (
+          <button type="button" data-testid="plugins-update-review" aria-expanded={card !== undefined && card.from === "plugins-update-review"}
+            aria-disabled={needs2fa || undefined} aria-describedby={[`${rowId}-name`, blocked].filter(Boolean).join(" ")} onClick={() => void review()}>{tr("plugins.update.review")}</button>
+        ) : null}
+        <button type="button" data-testid="plugins-remove" aria-disabled={needs2fa || undefined}
+          aria-describedby={[`${rowId}-name`, blocked, noteFor(removeKey)].filter(Boolean).join(" ")} onClick={openRemove}>{tr("plugins.remove")}</button>
+      </div>
+
+      {settings ? (
+        <div className="plugins-settings-panel" id={settingsId}>
+          <p className="plugins-sub"><strong>{tr("plugins.grants.approved")}</strong></p>
+          <ul className="plugins-grant-lines">
+            {grantLines(row.id, row.grants, row.slots, tr, true).map((l) => <li key={l.key} data-grant={l.key}>{l.text}</li>)}
+          </ul>
+          {row.slots.map((s) => (
+            <SecretSlot key={s.name} api={api} row={row} slot={s} rowId={rowId} blocked={blocked} noteFor={noteFor} onNote={onNote} onRow={onRow}
+              signedOut={signedOut} fail2fa={fail2fa} markBusy={markBusy} />
+          ))}
+        </div>
+      ) : null}
+
+      {card ? (
+        <div className="plugins-update-card" role="group" aria-labelledby={cardTitle} data-testid="plugins-install-card" onKeyDown={escape(() => closeCard(true))}>
+          <h4 id={cardTitle}>{tr("plugins.update.title", { name: row.name })}</h4>
+          {card.stage === "loading" ? <p role="status">{tr("common.loading")}</p> : null}
+          {card.stage === "file" ? <>
+            <label className="vault-field">
+              <span>{tr("plugins.install.file")}</span>
+              <input type="file" accept=".orcieplugin" data-testid="plugins-install-file" ref={(el) => { fileRef.current = el; first(el); }}
+                aria-describedby={card.error ? cardError : undefined} onChange={() => setCard((c) => c && { ...c, error: undefined })} />
+            </label>
+            <label className="vault-field">
+              <span>{tr("plugins.install.sig")}</span>
+              <input type="file" accept=".sig" data-testid="plugins-install-sig" ref={sigRef} />
+            </label>
+          </> : null}
+          {card.stage === "confirm" && pkg ? <>
+            {down ? <p className="plugins-warn" data-testid="plugins-update-downgrade">{tr("plugins.update.downgrade")}</p> : null}
+            {more ? <>
+              <p tabIndex={-1} ref={first}>{tr("plugins.update.moreGrants")}</p>
+              <p className="plugins-sub"><strong>{tr("plugins.grants.approved")}</strong></p>
+              <ul className="plugins-grant-lines">
+                {grantLines(row.id, row.grants, slotsInfo, tr, true).map((l) => <li key={l.key}>{l.text}</li>)}
+              </ul>
+              <fieldset className="plugins-grants">
+                <legend>{tr("plugins.update.newGrants")}</legend>
+                {grantLines(row.id, pkg.update!.newGrants, slotsInfo, tr, false).map((l) => (
+                  <label key={l.key} className="plugins-grant-line">
+                    <input type="checkbox" data-testid="plugins-grant" data-grant={l.key} checked={ticked.has(l.key)}
+                      onChange={(e) => { const on = e.currentTarget.checked; setTicked((s) => { const n = new Set(s); if (on) n.add(l.key); else n.delete(l.key); return n; }); }} />
+                    <span>{l.text} <span className="plugins-badge new">{tr("plugins.grant.new")}</span></span>
+                  </label>
+                ))}
+              </fieldset>
+            </> : (
+              <p tabIndex={-1} ref={first}>{rich(tr("plugins.update.confirm"), { name: row.name, from: <code>{row.version}</code>, to: <code>{pkg.version}</code> })}</p>
+            )}
+          </> : null}
+          {card.error ? <p className="error" role="alert" id={cardError} data-testid="plugins-install-error">{card.error}</p> : null}
+          {card.stage !== "loading" ? (
+            <div className="row">
+              {card.stage === "file" ? (
+                <button type="button" data-testid="plugins-install-check" aria-disabled={updating || undefined} onClick={() => void check()}>{tr("plugins.install.check")}</button>
+              ) : <>
+                <button type="button" data-testid="plugins-update-confirm" aria-disabled={updating || undefined}
+                  aria-describedby={card.error ? cardError : undefined} onClick={() => void confirmUpdate()}>{tr("plugins.update")}</button>
+                {more ? <button type="button" data-testid="plugins-update-notnow" onClick={notNow}>{tr("plugins.update.notNow")}</button> : null}
+              </>}
+              <button type="button" data-testid="plugins-update-cancel" onClick={() => closeCard(true)}>{tr("common.cancel")}</button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {removing ? (
+        <div className="confirm-card" role="note" data-testid="plugins-remove-confirm" onKeyDown={escape(closeRemove)}>
+          <p>{tr("plugins.remove.lead", { name: row.name })}</p>
+          {row.signInOnly > 0 ? <p>{tr("plugins.remove.warnSignIn", { count: row.signInOnly, name: row.name })}</p> : null}
+          <div className="row">
+            <button type="button" data-testid="plugins-remove-no" ref={first} onClick={closeRemove}>{tr("common.cancel")}</button>
+            <button type="button" className="danger" data-testid="plugins-remove-yes" aria-disabled={isBusy(removeKey) || undefined}
+              onClick={() => void remove()}>{tr("plugins.remove.yes", { name: row.name })}</button>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** One secret slot (§4): its label, NAME and hosts, whether it is set, and a value field that never shows a value back. */
+function SecretSlot({ api, row, slot, rowId, blocked, noteFor, onNote, onRow, signedOut, fail2fa, markBusy }: {
+  api: Api; row: PluginRow; slot: PluginRow["slots"][number]; rowId: string; blocked: string | undefined;
+  noteFor: (key: string) => string | undefined; onNote: (n: PluginNote | undefined) => void; onRow: (row: PluginRow) => void;
+  signedOut: (e: unknown) => boolean; fail2fa: (e: unknown) => void; markBusy: (key: string, on: boolean) => boolean;
+}) {
+  const tr = useT();
+  const input = useRef<HTMLInputElement>(null);
+  const [clearing, setClearing] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const wantCancel = useRef(false);
+  useEffect(() => { if (clearing && wantCancel.current && cancelRef.current) { wantCancel.current = false; cancelRef.current.focus(); } }, [clearing]);
+  const key = `${row.id}/secret/${slot.name}`;
+  const base = `${rowId}-secret-${slot.name}`;
+  const putSlot = (next: PluginRow["slots"][number]) => onRow({ ...row, slots: row.slots.map((s) => (s.name === slot.name ? next : s)) });
+
+  const save = async () => {
+    const el = input.current;
+    if (!el || blocked) return;
+    const value = el.value;
+    // The value leaves the page with the request: the field is emptied now, whatever the answer.
+    el.value = "";
+    if (value === "" || !markBusy(key, true)) return;
+    onNote(undefined);
+    try {
+      const r = await api.setPluginSecret(row.id, slot.name, value);
+      markBusy(key, false);
+      const { setAt: _old, ...rest } = slot;
+      putSlot({ ...rest, set: r.set, ...(r.setAt ? { setAt: r.setAt } : {}) });
+      onNote({ id: key, text: tr("plugins.secret.saved", { label: slot.label }), alert: false });
+    } catch (e) {
+      markBusy(key, false);
+      if (signedOut(e)) return;
+      fail2fa(e);
+      onNote({ id: key, text: tr("plugins.secret.saveFailed", { label: slot.label }), alert: true });
+    }
+  };
+  const close = () => { setClearing(false); input.current?.closest("[data-secret]")?.querySelector<HTMLButtonElement>("[data-testid=plugins-secret-clear]")?.focus(); };
+  const clear = async () => {
+    if (!markBusy(key, true)) return;
+    onNote(undefined);
+    setClearing(false);
+    try {
+      await api.clearPluginSecret(row.id, slot.name);
+      markBusy(key, false);
+      const { setAt: _old, ...rest } = slot;
+      putSlot({ ...rest, set: false });
+      onNote({ id: key, text: tr("plugins.secret.cleared", { label: slot.label }), alert: false });
+      input.current?.focus();
+    } catch (e) {
+      markBusy(key, false);
+      if (signedOut(e)) return;
+      fail2fa(e);
+      onNote({ id: key, text: tr("plugins.secret.clearFailed", { label: slot.label }), alert: true });
+    }
+  };
+  const running = row.state === "running" || row.state === "starting" || row.state === "restarting" || row.state === "held";
+  const stateText = slot.set ? (slot.setAt ? tr("plugins.secret.setAgo", { ago: ago(slot.setAt) }) : tr("plugins.secret.set"))
+    : running ? `${tr("plugins.secret.notSet")} · ${tr("plugins.secret.notSetRunning")}` : tr("plugins.secret.notSet");
+  const describedBy = [`${base}-state`, blocked, noteFor(key)].filter(Boolean).join(" ");
+  return (
+    <div className="plugins-secret" data-testid="plugins-secret" data-secret={slot.name} role="group" aria-labelledby={`${base}-label`}>
+      <p className="plugins-sub" id={`${base}-label`}><strong>{slot.label}</strong> <code>{slot.name}</code></p>
+      <p className="admin-sub">{list(slot.hosts)}</p>
+      <p><span className={slot.set ? "provider-state on" : "provider-state todo"} id={`${base}-state`} data-testid="plugins-secret-state" data-set={slot.set ? "true" : "false"}>{stateText}</span></p>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <label className="vault-field">
+          <span>{tr("plugins.secret.value", { label: slot.label })}</span>
+          <input type="password" autoComplete="off" spellCheck={false} data-testid="plugins-secret-input" ref={input}
+            aria-disabled={blocked ? true : undefined} readOnly={blocked !== undefined} aria-describedby={describedBy} />
+        </label>
+        <button type="submit" data-testid="plugins-secret-save" aria-disabled={blocked ? true : undefined} aria-describedby={describedBy}>{tr("plugins.secret.save")}</button>
+        {slot.set ? (
+          <button type="button" data-testid="plugins-secret-clear" aria-disabled={blocked ? true : undefined} aria-describedby={describedBy}
+            onClick={() => { if (blocked) return; wantCancel.current = true; setClearing(true); }}>{tr("plugins.secret.clear")}</button>
+        ) : null}
+      </form>
+      {clearing ? (
+        <div className="confirm-card" role="note" onKeyDown={escape(close)}>
+          <p>{tr("plugins.secret.clearConfirm", { label: slot.label })}</p>
+          <div className="row">
+            <button type="button" ref={cancelRef} onClick={close}>{tr("common.cancel")}</button>
+            <button type="button" className="danger" data-testid="plugins-secret-clear-yes" onClick={() => void clear()}>{tr("plugins.secret.clear")}</button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
