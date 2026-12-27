@@ -401,7 +401,9 @@ describe("#1440 slice 5: an upload waits 30 minutes, a held update waits for the
     const first = await j(await upload(o, pkg()));
     await advance(31 * 60_000);
     expect(await j(await call(o, "GET", `/api/plugins/packages/${first.pendingId}`))).toEqual({ error: "expired", code: "expired" });
-    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { pendingId: first.pendingId, acceptUnsigned: true })).status).toBe(404); // the record went with it
+    const late = await call(o, "POST", "/api/plugins/acme-chat/approve", { pendingId: first.pendingId, acceptUnsigned: true });
+    expect(late.status).toBe(410); // #1592: the record went with it, but the page must show the expired copy
+    expect(await j(late)).toEqual({ error: "expired", code: "expired" });
     expect(await list(o)).toEqual({ docker: true, plugins: [] });
 
     const again = await j(await upload(o, pkg()));
@@ -423,6 +425,25 @@ describe("#1440 slice 5: an upload waits 30 minutes, a held update waits for the
     expect(r.pendingId).toBeUndefined();
 
     expect((await auditOf(o, "plugin.")).filter((l) => l.startsWith("plugin.expired"))).toEqual(["plugin.expired acme-chat 1.0.0", "plugin.expired acme-chat 1.3.0"]);
+  });
+
+  it("#1592: approving a first install after its 30 minutes is 410 expired, an unknown id or pendingId stays 404", async () => {
+    const w = await world();
+    const o = w.owner;
+    const first = await j(await upload(o, pkg()));
+    await advance(31 * 60_000);
+    for (let i = 0; i < 2; i++) {
+      const r = await call(o, "POST", "/api/plugins/acme-chat/approve", { pendingId: first.pendingId, acceptUnsigned: true });
+      expect(r.status).toBe(410);
+      expect(await j(r)).toEqual({ error: "expired", code: "expired" });
+    }
+    expect((await call(o, "POST", "/api/plugins/other-chat/approve", { pendingId: first.pendingId, acceptUnsigned: true })).status).toBe(404);
+    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { pendingId: "0".repeat(first.pendingId.length), acceptUnsigned: true })).status).toBe(404);
+    expect((await list(o)).plugins).toEqual([]);
+    expect((await auditOf(o, "plugin.")).filter((l) => l.startsWith("plugin.expired"))).toEqual(["plugin.expired acme-chat 1.0.0"]);
+
+    const again = await j(await upload(o, pkg())); // a fresh upload of the same id still installs
+    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { pendingId: again.pendingId, acceptUnsigned: true })).status).toBe(200);
   });
 
   it("cancels an upload: 204 every time, one line, and an update's cancel keeps the running version", async () => {
