@@ -122,3 +122,12 @@ describe("#1440 the host's plugin channel (plugin-host.md lines 96-104)", () => 
     expect(pluginChannelId("a".repeat(20), "b".repeat(10))).toHaveLength(32);
   });
 });
+
+describe("#1440 buildPluginChannel label (§2, lead's nit on #1463)", () => {
+  it("refuses control, bidi and zero-width characters in the label", () => {
+    for (const bad of ["Fei\u202eshu", "a\u200bb", "line\nbreak", "\u0007bell", "\ufeffbom", "x\u2066y"]) {
+      expect(() => buildPluginChannel("feishu", { port: "notify", id: "bot", label: bad }, () => {})).toThrow(/control, direction or zero-width/);
+    }
+    expect(buildPluginChannel("feishu", { port: "notify", id: "bot", label: "Feishu 机器人" }, () => {}).label).toBe("Feishu 机器人");
+  });
+});
