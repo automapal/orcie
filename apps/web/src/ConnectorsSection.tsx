@@ -42,10 +42,8 @@ export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string> | Ticks>):
 /** Picks as read (#1364: `who` holds the tools whose trigger setting was chosen) to the ticks per server. */
 const pickMap = (p: readonly AgentMcpPick[] | undefined): Map<string, Ticks> =>
   new Map((p ?? []).map((c) => [c.server, new Map(c.tools.map((t): [string, McpToolWho | undefined] => [t, c.who?.[t]]))] as const));
-/** §10.2: who may use a tool unless the owner says otherwise: everyone for a read tool, owners for a write tool. */
 /** #1364: an owner's label ends a hold, so a relabelled tool keeps `labelHeld` only if the answer says so. */
 const withoutHeld = ({ labelHeld: _, ...t }: McpToolView): McpToolView => t;
-export const defaultWho = (label: McpToolLabel): McpToolWho => (label === "read" ? "owners_and_members" : "owners");
 const sameKey = (p: SetAgentMcpBody["connectors"]) => JSON.stringify(p);
 /**
  * #642 slice 3: a local connector's command line as shown (an arg with a space or quote is shown quoted). Never an env value.

@@ -6,7 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "../../src/i18n";
 import { Api, mcpTicksBody } from "../../src/api";
-import { ConnectorsSection, defaultWho, picksOf } from "../../src/ConnectorsSection";
+import { ConnectorsSection, picksOf } from "../../src/ConnectorsSection";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const server = { name: "linear", transport: "http", host: "linear.example.com", envNames: [], headerNames: ["Authorization"], source: { kind: "user" } };
@@ -100,7 +100,7 @@ describe("#1364 connectors: label column", () => {
     expect(screen.queryByTestId("connectors-save")).toBeNull();
   });
 
-  it("reads saved picks as tools plus who; a chosen who stays chosen, even the default; picksOf and defaultWho follow §10.2", async () => {
+  it("reads saved picks as tools plus who; a chosen who stays chosen, even the default; picksOf follows §10.2", async () => {
     const { api, calls } = fakeApi(labelled, [{ server: "linear", tools: ["list_issues", "create_issue", "get_team"], who: { create_issue: "owners_and_members", get_team: "owners", gone: "owners", list_issues: "nobody" } }]);
     await mount(api);
     expect(within(row("list_issues")).getByTestId<HTMLSelectElement>("connector-tool-who").value).toBe("default"); // "nobody" is no who
@@ -112,8 +112,6 @@ describe("#1364 connectors: label column", () => {
     await screen.findByTestId("connectors-saved");
     expect(JSON.parse(calls.find((c) => c.url === "/api/agents/a1/mcp-connectors")!.body!)).toEqual({ connectors: [{ server: "linear",
       tools: [{ name: "create_issue", who: "owners_and_members" }, { name: "get_team", who: "owners_and_members" }, "list_issues"] }] });
-    expect(defaultWho("read")).toBe("owners_and_members");
-    expect(defaultWho("write")).toBe("owners");
     expect(picksOf(new Map([["s", new Map([["b", "owners" as const], ["a", undefined]])]]))).toEqual([{ server: "s", tools: ["a", { name: "b", who: "owners" }] }]);
   });
 
