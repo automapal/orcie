@@ -270,10 +270,6 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
                         aria-disabled={isBusy || reason !== undefined || undefined} aria-describedby={describedBy}
                         onChange={() => onSwitch(p, reason !== undefined)} />
                     </label>
-                    {p.state === "failing" ? (
-                      <button type="button" data-testid="plugins-restart" aria-disabled={isBusy || needs2fa || undefined}
-                        aria-describedby={[`${rowId}-name`, needs2fa ? needs2faId : undefined].filter(Boolean).join(" ")} onClick={() => restart(p)}>{tr("plugins.restart")}</button>
-                    ) : null}
                     {confirm === p.id ? (
                       <div className="confirm-card" role="note" data-testid="plugins-disable-confirm" onKeyDown={onEscape(() => closeConfirm(p.id))}>
                         <p>{tr("plugins.disable.warnSignIn", { count: p.signInOnly, name: p.name })}</p>
@@ -283,14 +279,20 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
                         </div>
                       </div>
                     ) : null}
-                    {p.state === "unapproved" && p.pendingId && onReview ? (
-                      <button type="button" data-testid="plugins-review" aria-describedby={`${rowId}-name`}
-                        onClick={() => onReview(p.pendingId!)}>{tr("plugins.review")}</button>
-                    ) : null}
                     <PluginManage api={api} row={p} rowId={rowId} needs2fa={needs2fa} needs2faId={needs2faId} noteFor={noteFor} onNote={setNote}
                       onRow={onRow} onUpdating={onUpdating} onRemoved={onRemoved} signedOut={signedOut} onNeeds2fa={() => setNeeds2fa(true)}
-                      markBusy={markBusy} isBusy={(k) => busy.has(k)} />
-                    <PluginActivity api={api} pluginId={p.id} nameId={`${rowId}-name`} />
+                      markBusy={markBusy} isBusy={(k) => busy.has(k)}
+                      lead={<>
+                        {p.state === "failing" ? (
+                          <button type="button" data-testid="plugins-restart" aria-disabled={isBusy || needs2fa || undefined}
+                            aria-describedby={[`${rowId}-name`, needs2fa ? needs2faId : undefined].filter(Boolean).join(" ")} onClick={() => restart(p)}>{tr("plugins.restart")}</button>
+                        ) : null}
+                        {p.state === "unapproved" && p.pendingId && onReview ? (
+                          <button type="button" data-testid="plugins-review" aria-describedby={`${rowId}-name`}
+                            onClick={() => onReview(p.pendingId!)}>{tr("plugins.review")}</button>
+                        ) : null}
+                      </>}
+                      tail={<PluginActivity api={api} pluginId={p.id} nameId={`${rowId}-name`} />} />
                   </li>
                 );
               })}
