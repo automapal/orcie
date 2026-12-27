@@ -17,6 +17,8 @@ export interface PluginVersion {
   readonly manifest: PluginManifest;
   /** What the owner approved; absent until then. */
   readonly grants?: PluginGrants;
+  /** #6728 [automapal-orcie-be]: the host the owner approved for each URL slot (plugin-url-slot.ts), by slot name. Host only, never the URL. */
+  readonly urlHosts?: Readonly<Record<string, string>>;
 }
 /** An upload waiting for approve: `pendingId` is random per upload, so a newer upload of the same id makes the old one stale. */
 export interface PendingVersion extends PluginVersion {

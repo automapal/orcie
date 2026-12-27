@@ -617,6 +617,6 @@ describe("#1440 slice 5: a URL slot (no hosts, #1521) lists with an empty hosts 
     if (!v.ok) throw new Error(v.code);
     const r = await t.h.approve("acme-chat", { pendingId: v.value.pendingId, acceptUnsigned: true }, "owner");
     if (!r.ok) throw new Error(r.code);
-    expect(t.h.list().plugins[0]!.slots).toEqual([{ name: "WEBHOOK_URL", label: "Webhook URL", hosts: [], set: false }]);
+    expect(t.h.list().plugins[0]!.slots).toEqual([{ name: "WEBHOOK_URL", label: "Webhook URL", hosts: [], url: true, set: false }]); // #6728: a URL slot says so [automapal-orcie-be]
   });
 });

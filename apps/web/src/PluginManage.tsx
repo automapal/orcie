@@ -4,6 +4,7 @@ import type { PluginGrants } from "./contract";
 import { useFocusAfter } from "./focusAfter";
 import { useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
+import { urlSlotSyntax, type UrlSlotCheck } from "./pluginUrlSlot";
 import { ago } from "./relativeTime";
 
 /**
@@ -15,7 +16,8 @@ import { ago } from "./relativeTime";
 /** A message for `plugins-note`: `id` is the control it belongs to (tied with `aria-describedby`), `alert` makes it `role="alert"`. */
 export type PluginNote = { id?: string; text: string; alert: boolean };
 type Tr = (key: TKey, vars?: Readonly<Record<string, string | number>>) => string;
-type SecretInfo = { name: string; label: string; hosts: string[] };
+/** #1440 slice 3b: `url` marks an owner-set URL slot; `urlHost` is the host its approved URL sends to (never the URL itself). */
+type SecretInfo = { name: string; label: string; hosts: string[]; url?: true; urlHost?: string };
 
 /** The upload refusals that have their own words (§7); anything else says `plugins.install.err.other`. */
 const REFUSALS = new Set(["bad_tar", "too_big", "bad_manifest", "api_mismatch", "bad_signature", "author_changed", "needs_docker"]);
@@ -74,6 +76,12 @@ export function grantLines(id: string, g: PluginGrants, secrets: readonly Secret
   if (noNet && g.net.length === 0) out.push({ key: "net:", text: tr("plugins.grant.noNet") });
   for (const name of g.secrets) {
     const s = secrets.find((x) => x.name === name);
+    // #1440 slice 3b [automapal-orcie-frontend]: an approved URL slot names the host it sends to; a new one asks for a URL.
+    if (s?.url === true) {
+      const key = noNet ? (s.urlHost ? "plugins.grant.secretUrlHost" : "plugins.grant.secretUrlNotSet") : "plugins.grant.secretUrl";
+      out.push({ key: `secret:${name}`, text: rich(tr(key), { label: s.label, secret: <code>{name}</code>, host: <code>{s.urlHost ?? ""}</code> }) });
+      continue;
+    }
     out.push({ key: `secret:${name}`, text: rich(tr("plugins.grant.secret"), { label: s?.label ?? name, secret: <code>{name}</code>, hosts: list(s?.hosts ?? []) }) });
   }
   for (const p of g.people) out.push({ key: `people:${p}`, text: tr("plugins.grant.people") });
@@ -109,6 +117,9 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   const [removing, setRemoving] = useState(false);
   const [card, setCard] = useState<{ from: "plugins-update" | "plugins-update-review"; stage: "file" | "loading" | "confirm"; pkg?: PluginPackage; error?: ReactNode } | undefined>(undefined);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  // #1440 slice 3b: a new URL slot's field on the update card, and its check result (the host or why it fails, never the URL).
+  const urlFields = useRef(new Map<string, HTMLInputElement>());
+  const [urlChecks, setUrlChecks] = useState<ReadonlyMap<string, UrlSlotCheck>>(new Map());
   const blocked = needs2fa ? needs2faId : undefined;
   const fail2fa = (e: unknown) => { if (e instanceof ApiError && e.code !== undefined && NEEDS_2FA.has(e.code)) onNeeds2fa(); };
   /** The element to focus as a card or confirm mounts, once. */
@@ -157,7 +168,7 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   };
   const showPackage = (pkg: PluginPackage, from: "plugins-update" | "plugins-update-review") => {
     setTicked(new Set(grantLines(row.id, pkg.update?.newGrants ?? { ports: {}, net: [], secrets: [], people: [] }, pkg.secrets, tr, false).map((l) => l.key)));
-    wantFirst.current = true;
+    wantFirst.current = true; setUrlChecks(new Map());
     setCard({ from, stage: "confirm", pkg });
   };
   const review = async () => {
@@ -212,8 +223,15 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
     if (!pkg || !markBusy(updateKey, true)) return;
     const extra = pkg.update?.newGrants;
     const grants = extra ? unionGrants(row.grants, extra, (k) => ticked.has(k)) : row.grants;
-    const secrets = newSecretValues(extra?.secrets ?? [], row.slots, ticked, (name) => secretFields.current.get(name)?.value ?? "");
+    // #1518: the values typed for new plain secrets; new URL slots take theirs from the URL field instead.
+    const secrets = newSecretValues((extra?.secrets ?? []).filter((n) => !isUrlSlot(`secret:${n}`)), row.slots, ticked, (name) => secretFields.current.get(name)?.value ?? "");
     for (const f of secretFields.current.values()) f.value = "";
+    // The URLs typed into new URL slots that stay ticked; the fields are emptied now, whatever the answer.
+    for (const [name, el] of urlFields.current) {
+      if (ticked.has(`secret:${name}`) && el.value !== "") secrets[name] = el.value;
+      el.value = "";
+    }
+    setUrlChecks(new Map());
     try {
       const next = await api.approvePluginUpdate(row.id, pkg.pendingId, grants, secrets);
       markBusy(updateKey, false);
@@ -228,7 +246,10 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
         setCard((c) => c && { from: c.from, stage: "file", error: tr("plugins.approve.expired") });
         return;
       }
-      setCard((c) => c && { ...c, error: tr("plugins.update.failed", { name: row.name }) });
+      const urlSlot = e instanceof ApiError ? e.extra?.urlSlot : undefined;
+      const label = urlSlot ? slotsInfo.find((x) => x.name === urlSlot.name)?.label ?? urlSlot.name : "";
+      setCard((c) => c && { ...c, error: urlSlot ? rich(tr("plugins.url.refused"), { label, reason: tr(`plugins.url.reason.${urlSlot.reason}` as TKey) })
+        : tr("plugins.update.failed", { name: row.name }) });
     }
   };
   const notNow = () => {
@@ -245,6 +266,30 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   const more = pkg?.update?.moreGrants === true;
   const down = pkg ? compareVersions(pkg.version, row.version) < 0 : false;
   const updating = isBusy(updateKey);
+  const isUrlSlot = (key: string) => key.startsWith("secret:") && slotsInfo.find((x) => x.name === key.slice(7))?.url === true;
+  /** A new URL slot, still ticked, whose URL fails the checks: it blocks Update. */
+  const badUrl = card?.stage === "confirm" ? slotsInfo.find((x) => x.url === true && ticked.has(`secret:${x.name}`) && urlChecks.get(x.name)?.ok === false) : undefined;
+  const urlBlocksId = `${rowId}-update-url-blocks`;
+  /** A new URL slot's field on the update card, under its checkbox while it stays ticked. */
+  const urlField = (l: { key: string }): ReactNode => {
+    if (!isUrlSlot(l.key) || !ticked.has(l.key)) return null;
+    const slot = slotsInfo.find((x) => `secret:${x.name}` === l.key)!;
+    const check = urlChecks.get(slot.name), noteId = `${rowId}-update-url-${slot.name}`;
+    return (
+      <div key={`${l.key}/url`} className="plugins-url-field" data-secret={slot.name}>
+        <label className="vault-field">
+          <span>{rich(tr("plugins.secret.url"), { label: slot.label })}</span>
+          <input type="password" inputMode="url" autoComplete="off" spellCheck={false} data-testid="plugins-secret-input" data-secret={slot.name}
+            data-url="true" aria-invalid={check?.ok === false || undefined} aria-describedby={noteId}
+            ref={(el) => { if (el) urlFields.current.set(slot.name, el); else urlFields.current.delete(slot.name); }}
+            onInput={(e) => { const v = e.currentTarget.value; setUrlChecks((c) => { const n = new Map(c); if (v === "") n.delete(slot.name); else n.set(slot.name, urlSlotSyntax(v)); return n; }); }} />
+        </label>
+        {check === undefined ? <p className="admin-sub" id={noteId}>{tr("plugins.grant.urlEmpty")}</p>
+          : check.ok ? <p className="admin-sub" id={noteId} data-testid="plugins-url-host" data-host={check.host}>{rich(tr("plugins.grant.urlHost"), { host: <strong><code>{check.host}</code></strong> })}</p>
+          : <p className="error" id={noteId} data-testid="plugins-url-reason" data-reason={check.reason}>{tr(`plugins.url.reason.${check.reason}` as TKey)}</p>}
+      </div>
+    );
+  };
 
   return (
     <>
@@ -307,7 +352,7 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
                 <legend>{tr("plugins.update.newGrants")}</legend>
                 {grantLines(row.id, pkg.update!.newGrants, slotsInfo, tr, false).map((l) => {
                   const name = l.key.startsWith("secret:") ? l.key.slice("secret:".length) : undefined;
-                  const field = name !== undefined && ticked.has(l.key) && !row.slots.some((s) => s.name === name);
+                  const field = name !== undefined && ticked.has(l.key) && !isUrlSlot(l.key) && !row.slots.some((s) => s.name === name);
                   const hintId = `${rowId}-update-secret-${name}`;
                   return (
                     <div key={l.key} className="plugins-grant-item">
@@ -325,6 +370,7 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
                           <span className="field-hint" id={hintId}>{tr("plugins.update.secretLater")}</span>
                         </label>
                       ) : null}
+                      {urlField(l)}
                     </div>
                   );
                 })}
@@ -333,14 +379,16 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
               <p tabIndex={-1} ref={first}>{rich(tr("plugins.update.confirm"), { name: row.name, from: <code>{row.version}</code>, to: <code>{pkg.version}</code> })}</p>
             )}
           </> : null}
+          {badUrl ? <p className="admin-sub" role="status" id={urlBlocksId} data-testid="plugins-url-blocks">{rich(tr("plugins.grant.urlBlocks"), { label: badUrl.label })}</p> : null}
           {card.error ? <p className="error" role="alert" id={cardError} data-testid="plugins-install-error">{card.error}</p> : null}
           {card.stage !== "loading" ? (
             <div className="row">
               {card.stage === "file" ? (
                 <button type="button" data-testid="plugins-install-check" aria-disabled={updating || undefined} onClick={() => void check()}>{tr("plugins.install.check")}</button>
               ) : <>
-                <button type="button" data-testid="plugins-update-confirm" aria-disabled={updating || undefined}
-                  aria-describedby={card.error ? cardError : undefined} onClick={() => void confirmUpdate()}>{tr("plugins.update")}</button>
+                <button type="button" data-testid="plugins-update-confirm" aria-disabled={updating || badUrl !== undefined || undefined}
+                  aria-describedby={[badUrl ? urlBlocksId : "", card.error ? cardError : ""].filter(Boolean).join(" ") || undefined}
+                  onClick={() => { if (badUrl) { urlFields.current.get(badUrl.name)?.focus(); return; } void confirmUpdate(); }}>{tr("plugins.update")}</button>
                 {more ? <button type="button" data-testid="plugins-update-notnow" onClick={notNow}>{tr("plugins.update.notNow")}</button> : null}
               </>}
               <button type="button" data-testid="plugins-update-cancel" onClick={() => closeCard(true)}>{tr("common.cancel")}</button>
@@ -384,6 +432,12 @@ function SecretSlot({ api, row, slot, rowId, blocked, noteFor, onNote, onRow, si
     const el = input.current;
     if (!el || blocked) return;
     const value = el.value;
+    // #1440 slice 3b [automapal-orcie-frontend]: a URL that fails the checks stays in the field (it was never sent) and says why.
+    const check = slot.url === true && value !== "" ? urlSlotSyntax(value) : undefined;
+    if (check && !check.ok) {
+      onNote({ id: key, text: tr("plugins.url.refused", { label: slot.label, reason: tr(`plugins.url.reason.${check.reason}` as TKey) }), alert: true });
+      return;
+    }
     // The value leaves the page with the request: the field is emptied now, whatever the answer.
     el.value = "";
     if (value === "" || !markBusy(key, true)) return;
@@ -391,14 +445,18 @@ function SecretSlot({ api, row, slot, rowId, blocked, noteFor, onNote, onRow, si
     try {
       const r = await api.setPluginSecret(row.id, slot.name, value);
       markBusy(key, false);
+      // A new host waits for approval: nothing was saved, the old URL (and its host) stays in use.
+      if (r.held) { onNote({ id: key, text: tr("plugins.secret.held", { host: check?.ok ? check.host : "?" }), alert: false }); return; }
       const { setAt: _old, ...rest } = slot;
-      putSlot({ ...rest, set: r.set, ...(r.setAt ? { setAt: r.setAt } : {}) });
+      putSlot({ ...rest, set: r.set, ...(r.setAt ? { setAt: r.setAt } : {}), ...(check?.ok ? { urlHost: check.host } : {}) });
       onNote({ id: key, text: tr("plugins.secret.saved", { label: slot.label }), alert: false });
     } catch (e) {
       markBusy(key, false);
       if (signedOut(e)) return;
       fail2fa(e);
-      onNote({ id: key, text: tr("plugins.secret.saveFailed", { label: slot.label }), alert: true });
+      const urlSlot = e instanceof ApiError ? e.extra?.urlSlot : undefined;
+      onNote({ id: key, text: urlSlot ? tr("plugins.url.refused", { label: slot.label, reason: tr(`plugins.url.reason.${urlSlot.reason}` as TKey) })
+        : tr("plugins.secret.saveFailed", { label: slot.label }), alert: true });
     }
   };
   const close = () => { setClearing(false); input.current?.closest("[data-secret]")?.querySelector<HTMLButtonElement>("[data-testid=plugins-secret-clear]")?.focus(); };
@@ -427,12 +485,15 @@ function SecretSlot({ api, row, slot, rowId, blocked, noteFor, onNote, onRow, si
   return (
     <div className="plugins-secret" data-testid="plugins-secret" data-secret={slot.name} role="group" aria-labelledby={`${base}-label`}>
       <p className="plugins-sub" id={`${base}-label`}><strong>{slot.label}</strong> <code>{slot.name}</code></p>
-      <p className="admin-sub">{list(slot.hosts)}</p>
+      <p className="admin-sub" data-testid={slot.url === true ? "plugins-secret-url-host" : undefined} data-host={slot.urlHost}>
+        {slot.url !== true ? list(slot.hosts)
+          : slot.urlHost ? rich(tr("plugins.secret.urlHost"), { host: <code>{slot.urlHost}</code> }) : tr("plugins.secret.urlNone")}
+      </p>
       <p><span className={slot.set ? "provider-state on" : "provider-state todo"} id={`${base}-state`} data-testid="plugins-secret-state" data-set={slot.set ? "true" : "false"}>{stateText}</span></p>
       <form className="row" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <label className="vault-field">
-          <span>{tr("plugins.secret.value", { label: slot.label })}</span>
-          <input type="password" autoComplete="off" spellCheck={false} data-testid="plugins-secret-input" ref={input}
+          <span>{tr(slot.url === true ? "plugins.secret.url" : "plugins.secret.value", { label: slot.label })}</span>
+          <input type="password" inputMode={slot.url === true ? "url" : undefined} autoComplete="off" spellCheck={false} data-testid="plugins-secret-input" ref={input}
             aria-disabled={blocked ? true : undefined} readOnly={blocked !== undefined} aria-describedby={describedBy} />
         </label>
         <button type="submit" data-testid="plugins-secret-save" aria-disabled={blocked ? true : undefined} aria-describedby={describedBy}>{tr("plugins.secret.save")}</button>
