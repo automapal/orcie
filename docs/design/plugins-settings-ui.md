@@ -56,7 +56,8 @@ The member side, "Link my account", is in Settings → Notifications (§6).
   - It follows the Notifications pattern: the switch moves at once and moves back with an alert if the call fails. While a call is in flight, the switch keeps focus with `aria-disabled`, and a second press is dropped (#858).
   - A `failing` plugin's switch is off, and the row also has **Start again** (`plugins-restart`). That button calls enable, which clears the failing count.
   - With `needsDocker` or `unapproved`, the switch is `aria-disabled`, and its description says why.
-- **Turning off** shows a confirm when the server's row has `signInOnly > 0`, the number of people whose only sign-in is this plugin (§7: "warned about people who have no other sign-in method"). The confirm reads `plugins.disable.warnSignIn`, and the switch moves only after **Turn off**. With `signInOnly: 0`, turning off happens at once.
+- **An `unapproved` row** has **Review** (`plugins-review`) next to **Remove**. Review loads the pending upload (`GET /api/plugins/packages/:pendingId`, §8) and reopens the approval card (§3) with the same manifest and badge. Once the `pendingId` has expired (30 minutes), that call answers 410. The row then shows `plugins.approve.expired`, Review becomes **Choose file** (it opens the install card, §3 step 1), and Remove still deletes the row.
+- **Turning off** shows a confirm when the server's row has `signInOnly > 0`, the number of people whose only sign-in is this plugin (§7: "warned about people who have no other sign-in method"). The confirm (`plugins-disable-confirm`) reads `plugins.disable.warnSignIn`, and the switch moves only after **Turn off** (`plugins-disable-yes`). **Cancel** (`plugins-disable-no`) gets focus first, so Enter doesn't turn it off, and Cancel leaves the switch on. With `signInOnly: 0`, turning off happens at once.
 - **Buttons, under the name:** **Settings** (expands secrets and grants, §4), **Activity** (the audit, §6), **Update** (§5) and **Remove** (§5).
 
 **Block-level states:**
@@ -138,7 +139,7 @@ A row's **Settings** (`plugins-settings`, a disclosure button with `aria-expande
 **Remove** (`plugins-remove`) is a confirm step in place (`plugins-remove-confirm`), like "Forget connector":
 
 - **What goes**, in plain words: the package, its secrets, its stored data, everyone's account links, and every member's on/off choice for its notification channels (§7). Audit lines stay.
-- **The sign-in warning.** When `signInOnly > 0`, the confirm also shows `plugins.disable.warnSignIn`.
+- **The sign-in warning.** When `signInOnly > 0`, the confirm also shows `plugins.remove.warnSignIn`. It has its own text, because a removed plugin never comes back on.
 - **Remove *name*** (`plugins-remove-yes`) is a danger button. **Cancel** (`plugins-remove-no`) gets focus first, so Enter doesn't remove.
 - **Afterwards**, focus moves to the block heading and `plugins-note` says "*name* was removed."
 - **Already gone.** A 404 means it was already gone. The list reloads and says so (as for connectors).
@@ -193,7 +194,7 @@ The rules for these strings:
 | `plugins.none` | No plugins are installed. | 尚未安装插件。 |
 | `plugins.loadFailed` | Installed plugins couldn't be loaded. Reload the page to try again. | 无法加载已安装的插件。请刷新页面重试。 |
 | `plugins.unserved` | This server can't install plugins yet. Update Orcie to use them. | 此服务器暂不支持安装插件。请更新 Orcie 后使用。 |
-| `plugins.needs2fa` | Installing and changing plugins needs two-step sign-in. Set it up, then come back here. | 安装和更改插件需要两步登录。请先设置，然后回到这里。 |
+| `plugins.needs2fa` | Installing and changing plugins needs two-step sign-in. Set it up, then come back here. | 安装和更改插件需要双重验证。请先设置，然后回到这里。 |
 | `plugins.needDocker` | Plugins need Docker. Install or start Docker on this server, and installed plugins will start. | 插件需要 Docker。请在此服务器上安装或启动 Docker，已安装的插件随后会启动。 |
 | `plugins.badge.verified` | Verified | 已验证 |
 | `plugins.badge.unverified` | Unverified | 未验证 |
@@ -273,6 +274,8 @@ The rules for these strings:
 | `plugins.update.rolledBack` | {name} {version} didn't start, so the previous version is running again. | {name} {version} 未能启动，已恢复运行之前的版本。 |
 | `plugins.remove` | Remove | 移除 |
 | `plugins.remove.lead` | Removing {name} deletes its package, secrets and stored data, everyone's account links, and every member's choice for its notifications. Its activity lines stay. | 移除 {name} 会删除其安装包、密钥和存储的数据、所有人的账号关联，以及每位成员对其通知的设置。活动记录会保留。 |
+| `plugins.remove.warnSignIn` | {count} people sign in only with {name}. They will be signed out now and can't sign in with it again. | 有 {count} 人只能通过 {name} 登录。他们会立即被登出，并且之后无法再用它登录。 |
+| `plugins.review` | Review | 查看 |
 | `plugins.remove.yes` | Remove {name} | 移除 {name} |
 | `plugins.removed` | {name} was removed. | {name} 已移除。 |
 | `plugins.removed.already` | {name} was already removed. The list is up to date now. | {name} 已被移除。列表已更新。 |
@@ -307,6 +310,7 @@ The `/api/plugins` routes are owner only, and the server refuses anyone else wit
 | `GET /api/plugins` | | `{docker: boolean, plugins: PluginRow[]}` |
 | `POST /api/plugins/packages` | multipart `file`, `sig?` | `{pendingId, manifest: PluginManifest, badge: PluginBadge, update?: {from, moreGrants: boolean, newGrants: PluginGrants}}` or 400 `{code}` (`too_big`, `bad_tar`, `bad_manifest`, `bad_signature`, and the other §3 codes) |
 | `POST /api/plugins/:id/approve` | `{pendingId, grants: PluginGrants, secrets: {[NAME]: string}, acceptUnsigned?: true}` | `PluginRow`, or 410 once the `pendingId` has expired (30 min) |
+| `GET /api/plugins/packages/:pendingId` | | `{pendingId, manifest, badge, update?}` as the upload answers, or 410 once it has expired (30 min); used by **Review** on an `unapproved` row |
 | `DELETE /api/plugins/packages/:pendingId` | | 204 (cancel) |
 | `POST /api/plugins/:id/enable` · `POST /api/plugins/:id/disable` | | `PluginRow` |
 | `PUT /api/plugins/:id/secrets/:name` | `{value}` | `{name, set: true, setAt}` |
@@ -342,7 +346,8 @@ Update reuses the `packages` upload. When `:id` is already installed, the answer
   - `plugins-installed`, `plugins-loading`, `plugins-error`, `plugins-none`, `plugins-unserved`, `plugins-needs2fa`, `plugins-needs-docker`
   - `plugins-live`, `plugins-note`, `plugins-busy`
   - `plugins-row`, `plugins-badge`, `plugins-state`, `plugins-switch`, `plugins-restart`
-  - `plugins-disable-confirm`, `plugins-disable-yes`
+  - `plugins-disable-confirm`, `plugins-disable-yes`, `plugins-disable-no`
+  - `plugins-review`
   - `plugins-install`, `plugins-install-card`, `plugins-install-file`, `plugins-install-sig`, `plugins-install-check`, `plugins-install-error`
   - `plugins-approve`, `plugins-approve-unsigned`, `plugins-grant` (`data-grant=port:signin:<id>|port:notify:<id>|port:hooks:<path>|net:<host>|secret:<NAME>|people:link`), `plugins-approve-submit`, `plugins-approve-cancel`
   - `plugins-settings`, `plugins-secret`, `plugins-secret-state`, `plugins-secret-input`, `plugins-secret-save`, `plugins-secret-clear`, `plugins-secret-clear-yes`
@@ -366,14 +371,15 @@ Each slice is one PR with unit tests and a mocked-route e2e spec. They can start
 
 ## 11. Backend answers
 
-be-2 answered for slice 5 on PR 1473 (comment 8106849555). Each recommendation below is accepted.
+be-2 answered for slice 5 on PR 1473 (comment 8106849555). Items 1–7 are accepted. Item 8 is still open.
 
-1. **Route paths and shapes (§8).** The recommendation is the table above. The backend's slice 5 decides.
+1. **Route paths and shapes (§8).** Confirmed by be-2: the table above is slice 5's routes. The one later addition, `GET /api/plugins/packages/:pendingId` for **Review** (§2), is item 8.
 2. **`signInOnly` on the row.** The recommendation is for the server to count it, so the disable and remove warnings don't need a people list on the client.
 3. **Does enable clear `failing`?** The recommendation is yes, so **Start again** is enable. The 5-crash count then starts again from zero.
 4. **The link callback redirect.** The recommendation is that core always redirects to `/settings/notifications?link=…&result=…[&code=…]`, with the code limited to `[a-z0-9_]{1,32}`, so the page never has to show plugin text.
 5. **State push.** The recommendation is to poll every 5 s for v1, and to send `plugin.state` on the existing SSE stream later.
 6. **Does disable end sessions?** Yes. Disable revokes the sessions that came from this plugin's sign-in (plugin-host.md §7, disable step 5), and slice 5 tests it. So `plugins.disable.warnSignIn` says those people are signed out now.
 7. **Codes outside `[a-z0-9_]{1,32}`** in the link callback become `plugin_error`, so the page shows the generic `notifications.link.refused` with `[plugin_error]` (§6).
+8. **Open: reviewing an `unapproved` row (§2).** The `unapproved` row carries its `pendingId`, and `GET /api/plugins/packages/:pendingId` returns what the upload returned, or 410 after 30 minutes. The other choice is for the server to drop `unapproved` rows when they expire, so the row disappears and Review isn't needed. Either works for the UI; be-2 to choose.
 
 [automapal-orcie-fe-4]
