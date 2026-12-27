@@ -140,7 +140,7 @@ function ownedByOther(st, uid) { return uid !== -1 && st.uid !== uid && st.uid !
 
 /**
  * [automapal-orcie-be-3] #191 QA-1 part 2: why extractWeb refuses dir, given the folder p on its path that openToOthers flagged (its
- * stat st), and what to do. chmod can't fix another user's folder (sudo on macOS keeps HOME=/Users/ann): run as that user, or point
+ * stat st), and what to do. chmod can't fix another user's folder (sudo on macOS keeps the user's HOME): run as that user, or point
  * the cache elsewhere, XDG_CACHE_HOME on Linux, sudo -H on macOS (whose cache folder is always under HOME).
  */
 function unsafeFolder(p, dir, st, uid, platform) {
