@@ -87,14 +87,28 @@ function PostTable({ children }: { children?: ReactNode }) {
   );
 }
 
+// #250 [automapal-orcie-fe]: code, commands and bare links are English text whatever the page language is, so a zh-CN screen
+// reader reads `npm run ci` in an English voice instead of spelling it in Chinese. Text with a letter outside Latin (a comment
+// in Chinese, say) is left in the page language.
+const LATIN_ONLY = /^[\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]*$/u;
+const enIf = (text: string) => (text.trim() && LATIN_ONLY.test(text) ? { lang: "en" } : {});
+/** The words of a link that are its own address (an autolink, or `[https://x](https://x)`), less a mailto: prefix. */
+const isOwnUrl = (text: string, href: string) => text.trim() !== "" && [href, href.replace(/^mailto:/i, "")].includes(text.trim());
+
 // Module-level so the element types stay the same across renders: a map rebuilt on each render remounts every code block
 // and table whenever the list re-renders, which drops keyboard focus from a scroll region or Copy. [automapal-orcie-fe-4]
 const COMPONENTS: Components = {
-  a: ({ href, children }) => (
-    <a href={href || undefined} target="_blank" rel="noopener noreferrer">
-      {children}
-    </a>
-  ),
+  // A link with no words (`[](https://x)`) shows its address, so it has a name. [automapal-orcie-fe]
+  a: ({ href, children }) => {
+    const words = textOf(children);
+    const shown = href && !words.trim() ? href : undefined;
+    return (
+      <a href={href || undefined} target="_blank" rel="noopener noreferrer" {...(href && (shown || isOwnUrl(words, href)) ? { lang: "en" } : {})}>
+        {shown ?? children}
+      </a>
+    );
+  },
+  code: ({ className, children }) => <code className={className} {...enIf(textOf(children))}>{children}</code>,
   // Images would load third-party resources (blocked by img-src 'self', and a tracking route),
   // so an image is shown as its alt text only.
   img: ({ alt }) => <span>{alt}</span>,

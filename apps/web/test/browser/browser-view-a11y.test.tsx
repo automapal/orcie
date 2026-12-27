@@ -8,7 +8,7 @@ import { DownloadsSection } from "../../src/browser/DownloadsSection";
 import { BrowserHelpNotice } from "../../src/browser/HelpNotice";
 import type { LiveDeps } from "../../src/browser/live";
 import type { BrowserView } from "../../src/contract";
-import { setLocale } from "../../src/i18n";
+import { setLocale, t } from "../../src/i18n";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 
@@ -21,6 +21,8 @@ const FILES = [{ name: "report.pdf", size: 2048, savedAt: T0 }];
 function gate<T>() { let open!: (v: T) => void; const p = new Promise<T>((ok) => { open = ok; }); return { p, open }; }
 const focused = () => (document.activeElement as HTMLElement | null)?.dataset.testid ?? document.activeElement?.tagName.toLowerCase();
 const press = (tid: string) => { const el = screen.getByTestId(tid); el.focus(); fireEvent.click(el); };
+/** Expand is a plain button whose name swaps (lead #5630: no aria-pressed with a swapped label). */
+const expandIs = (open: boolean) => { const b = screen.getByTestId("browser-expand"); expect(b).not.toHaveAttribute("aria-pressed"); expect(b).toHaveAccessibleName(t(open ? "browser.shrink" : "browser.expand")); };
 const esc = (tid: string) => fireEvent.keyDown(screen.getByTestId(tid), { key: "Escape" });
 
 function panel(first = view(), o: { files?: typeof FILES; quietMs?: number } = {}) {
@@ -78,14 +80,14 @@ describe.each(["en", "zh-CN"] as const)("browser view a11y (%s)", (locale) => {
     panel(view(), { files: FILES });
     await waitFor(() => screen.getByTestId("browser-expand"));
     press("browser-expand");
-    await waitFor(() => expect(screen.getByTestId("browser-expand")).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expandIs(true));
     press("downloads-clear");
     await waitFor(() => expect(focused()).toBe("downloads-clear-now"));
     esc("downloads-clear-now");
     await waitFor(() => expect(focused()).toBe("downloads-clear"));
-    expect(screen.getByTestId("browser-expand")).toHaveAttribute("aria-pressed", "true");
+    expandIs(true);
     esc("downloads-clear");
-    await waitFor(() => expect(screen.getByTestId("browser-expand")).toHaveAttribute("aria-pressed", "false"));
+    await waitFor(() => expandIs(false));
     expect(focused()).toBe("browser-expand");
   });
 

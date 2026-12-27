@@ -18,7 +18,11 @@ export interface Person {
   approvedAt: string | null;
   /** D140: the language the person chose ("en" or "zh-CN"); absent until they pick one. */
   locale?: Locale;
+  /** D153: a scoped owner's scope; absent for a full owner and for everyone who is not an owner. */
+  ownerScope?: OwnerScope;
 }
+/** D153: the agents a scoped owner runs: explicit agent ids, org nodes (each with everyone under it), and the vault entries they may grant. */
+export interface OwnerScope { agents: string[]; orgNodes: string[]; vault: string[] }
 export type Locale = "en" | "zh-CN";
 export const LOCALES: readonly Locale[] = ["en", "zh-CN"];
 /** L2.3: what a member may see. Rooms give access; an agent grant only lets them address that agent in a room they can see. */
@@ -43,7 +47,9 @@ export interface PeopleStore {
   grants(id: string): Grants;
   /** Replaces the member's grants, can-send and role (member or viewer) in one transaction. Never touches the owner record. */
   /** D115: makes an approved-or-new person a co-owner (role owner, approved). Never the first owner's row. */
-  makeOwner(id: string): boolean;
+  makeOwner(id: string, scope?: OwnerScope): boolean;
+  /** D153: sets (or with null, clears) a co-owner's scope. Never the first owner, never a non-owner. */
+  setOwnerScope(id: string, scope: OwnerScope | null): boolean;
   /** D115: a co-owner back to a member with no grants. Never the first owner. */
   demoteOwner(id: string): boolean;
   setAccess(id: string, a: { role: "member" | "viewer"; canSend: boolean; rooms: readonly string[]; agents: readonly string[] }): boolean;
@@ -88,6 +94,15 @@ export interface PeopleStore {
 
 export const OWNER_ID = "owner";
 
+/** D153: a stored scope; a row that does not parse fails closed as a scope with nothing in it, never as a full owner. */
+function parseScope(s: string): OwnerScope {
+  try {
+    const v = JSON.parse(s) as Record<string, unknown>;
+    const ids = (x: unknown) => (Array.isArray(x) ? x.filter((y): y is string => typeof y === "string") : []);
+    return { agents: ids(v["agents"]), orgNodes: ids(v["orgNodes"]), vault: ids(v["vault"]) };
+  } catch { return { agents: [], orgNodes: [], vault: [] }; }
+}
+
 export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date): PeopleStore {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
@@ -116,10 +131,11 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
   db.prepare("UPDATE people SET approved_at=? WHERE workspace_id=? AND state='approved' AND role<>'owner' AND approved_at IS NULL").run(now.toISOString(), workspaceId);
   try { db.exec("ALTER TABLE people ADD COLUMN locale TEXT"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE people ADD COLUMN can_send INTEGER NOT NULL DEFAULT 0"); } catch { /* already there */ }
+  try { db.exec("ALTER TABLE people ADD COLUMN owner_scope TEXT"); } catch { /* already there */ }
   const q = (sql: string) => db.prepare(sql);
   // The owner always exists, approved; its record is never changed through the API.
   q("INSERT OR IGNORE INTO people (workspace_id, id, display_name, email, state, role, created_at) VALUES (?, ?, 'Owner', '', 'approved', 'owner', ?)").run(workspaceId, OWNER_ID, now.toISOString());
-  const row = (r: any): Person => ({ id: r.id, displayName: r.display_name, email: r.email, state: r.state, role: r.role, googleSub: r.google_sub ?? null, createdAt: r.created_at, lastSeenAt: r.last_seen_at ?? null, canSend: r.can_send === 1, approvedAt: r.approved_at ?? null, ...(r.locale === "en" || r.locale === "zh-CN" ? { locale: r.locale as Locale } : {}) });
+  const row = (r: any): Person => ({ id: r.id, displayName: r.display_name, email: r.email, state: r.state, role: r.role, googleSub: r.google_sub ?? null, createdAt: r.created_at, lastSeenAt: r.last_seen_at ?? null, canSend: r.can_send === 1, approvedAt: r.approved_at ?? null, ...(r.locale === "en" || r.locale === "zh-CN" ? { locale: r.locale as Locale } : {}), ...(r.role === "owner" && r.id !== OWNER_ID && typeof r.owner_scope === "string" ? { ownerScope: parseScope(r.owner_scope) } : {}) });
   setupDone();
   return {
     get(id) { const r = q("SELECT * FROM people WHERE workspace_id=? AND id=?").get(workspaceId, id); return r ? row(r) : undefined; },
@@ -171,15 +187,19 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       const rows = q("SELECT kind, target_id FROM people_grants WHERE workspace_id=? AND person_id=? ORDER BY target_id").all(workspaceId, id) as { kind: string; target_id: string }[];
       return { rooms: rows.filter((r) => r.kind === "room").map((r) => r.target_id), agents: rows.filter((r) => r.kind === "agent").map((r) => r.target_id) };
     },
-    makeOwner(id) {
+    makeOwner(id, scope) {
       if (id === OWNER_ID) return false;
-      return Number(q("UPDATE people SET role='owner', state='approved', can_send=0 WHERE workspace_id=? AND id=? AND role<>'owner'").run(workspaceId, id).changes) === 1;
+      return Number(q("UPDATE people SET role='owner', state='approved', can_send=0, owner_scope=? WHERE workspace_id=? AND id=? AND role<>'owner'").run(scope ? JSON.stringify(scope) : null, workspaceId, id).changes) === 1;
+    },
+    setOwnerScope(id, scope) {
+      if (id === OWNER_ID) return false;
+      return Number(q("UPDATE people SET owner_scope=? WHERE workspace_id=? AND id=? AND role='owner'").run(scope ? JSON.stringify(scope) : null, workspaceId, id).changes) === 1;
     },
     demoteOwner(id) {
       if (id === OWNER_ID) return false;
       db.exec("BEGIN IMMEDIATE");
       try {
-        const n = q("UPDATE people SET role='member', can_send=0 WHERE workspace_id=? AND id=? AND role='owner'").run(workspaceId, id).changes;
+        const n = q("UPDATE people SET role='member', can_send=0, owner_scope=NULL WHERE workspace_id=? AND id=? AND role='owner'").run(workspaceId, id).changes;
         if (Number(n) !== 1) { db.exec("ROLLBACK"); return false; }
         q("DELETE FROM people_grants WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
         db.exec("COMMIT"); return true;

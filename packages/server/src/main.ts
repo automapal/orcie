@@ -27,14 +27,18 @@ import { createAgentContainers } from "./domain/agent-containers.js";
 import { createProviderRegistry } from "./domain/provider-registry.js";
 import { startServer, type ProviderKeys } from "./adapters/http/server.js";
 import { HIRE_CAPS } from "./domain/hiring.js";
+import { parseGitlabPaths } from "./domain/gitlab-token-check.js";
+import { isCodeHost } from "@orcie/contract";
 import { openColimaVm } from "./adapters/colima-vm.js";
 import { acquireDataDirLock, DataDirLockedError, type DataDirLock } from "./adapters/data-dir-lock.js";
 import { parseLocalCloud } from "./adapters/local-cloud.js";
+import { parseTestMcpEgress } from "./adapters/test-mcp-egress.js";
 import { parseCloudProfile } from "./adapters/cloud-profile.js";
 import { currentVersion, installKind, parseCache, startUpdateChecks, updateInfo } from "./cli/update.js";
 import { readCacheText, refreshInBackground } from "./cli/update-npm.js";
 import { runningAsBinary } from "./cli/self-spawn.js";
 import { imageContextOf } from "./cli/ops.js";
+import { dockerPluginProcesses } from "./adapters/plugin-docker.js";
 
 const env = process.env;
 // A packaged release (RELEASE at the package root, written by scripts/package-release.sh) never runs with a test switch: test
@@ -81,7 +85,7 @@ const openaiIssuer = testOpenAIIssuer(env);
 const issuerOpt = openaiIssuer ? { issuer: openaiIssuer } : {};
 /** A disk size in whole GB from the environment (1 to 2000); anything else keeps the default. */
 const diskGb = (v: string | undefined, dflt: number) => (v !== undefined && /^[0-9]{1,4}$/.test(v) && Number(v) >= 1 && Number(v) <= 2000 ? Number(v) : dflt);
-let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; notSetUp?: string[]; buildProviderImage?: ProviderImageBuilder; localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]>; hostCooldown: ProviderCooldown; hostModelAudit: (agentId: string, detail: string, repeatKey?: string) => void } | undefined;
+let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; notSetUp?: string[]; buildProviderImage?: ProviderImageBuilder; localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]>; hostCooldown: ProviderCooldown; hostModelAudit: (agentId: string, detail: string, repeatKey?: string) => void; plugins: { processes: ReturnType<typeof dockerPluginProcesses> } } | undefined;
 if (image) {
   const credentials = openFileCredentials(dataDir, workspaceId);
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
@@ -187,7 +191,10 @@ if (image) {
   });
   // #558: the local provider needs the store (accounts and endpoints), so the server builds it once that is open.
   const localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]> = (d) => createLocalProvider({ runtime, credentials, accountOf: d.accountOf, endpointOf: d.endpointOf, resolve: d.resolve, allModels: d.allModels, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) });
-  real = { providers, containers, providerKeys, localProvider, hostCooldown: claudeCooldown, hostModelAudit: audited, ...(notSetUp.length ? { notSetUp, buildProviderImage } : {}) };
+  // #1440 slice 6 [automapal-orcie-be-2]: plugins run as containers too, named by the same namespace; the server derives the
+  // routes' hooks from this, so an approved, enabled plugin starts.
+  real = { providers, containers, providerKeys, localProvider, hostCooldown: claudeCooldown, hostModelAudit: audited,
+    plugins: { processes: dockerPluginProcesses({ workspaceId: dockerNamespace }) }, ...(notSetUp.length ? { notSetUp, buildProviderImage } : {}) };
 }
 // Without Docker (the e2e server), the test issuer adds OpenAI next to the fake provider so the Settings sign-in can be run
 // end to end. Its turns never run there (no containers); only sign-in, refresh and sign-out are exercised.
@@ -198,7 +205,13 @@ const testOpenAI = !real && openaiIssuer ? (() => {
 // D59 on the e2e server (test login, no Docker): Claude is registered so the page's pasted-token sign-in and sign-out run end to
 // end, with the token stored in this data folder's credentials like a real setup. No turn can run: the runtime is a fake with
 // no containers and no agent ever has a token here, so a Claude turn fails closed with a notice instead of reaching anything.
-const testClaude = !real && env["ORCIE_TEST_LOGIN"] === "1" ? (() => {
+// #1364 OAuth e2e: ORCIE_TEST_FAKE_CLAUDE=1 makes the scripted fake answer as Claude instead, so a turn can call connector tools.
+const testFakeClaude = env["ORCIE_TEST_FAKE_CLAUDE"] === undefined ? false : (() => {
+  if (env["ORCIE_TEST_LOGIN"] !== "1") throw new Error("ORCIE_TEST_FAKE_CLAUDE is a test-only setting and needs ORCIE_TEST_LOGIN=1");
+  if (env["ORCIE_TEST_FAKE_CLAUDE"] !== "1") throw new Error("ORCIE_TEST_FAKE_CLAUDE must be 1");
+  return true;
+})();
+const testClaude = !real && !testFakeClaude && env["ORCIE_TEST_LOGIN"] === "1" ? (() => {
   const credentials = openFileCredentials(dataDir, workspaceId);
   return { provider: createClaudeProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined }), keys: claudeProviderKeys(credentials) };
 })() : undefined;
@@ -215,6 +228,8 @@ const testCap = (k: string) => {
 // set without it, start-up stops (parseLocalCloud), as with the caps below.
 const cloudProfile = parseCloudProfile(env);
 const localCloud = parseLocalCloud(env["ORCIE_TEST_LOCAL_CLOUD"], env["ORCIE_TEST_LOGIN"] === "1");
+// #1364 OAuth e2e: ORCIE_TEST_MCP_EGRESS sends the test's own .test hosts to its fake servers on loopback. Test login only.
+const testMcpEgress = parseTestMcpEgress(env["ORCIE_TEST_MCP_EGRESS"], env["ORCIE_TEST_LOGIN"] === "1");
 const testMaxAgents = testCap("ORCIE_TEST_MAX_AGENTS"), testPerHour = testCap("ORCIE_TEST_HIRES_PER_HOUR");
 // D98: ORCIE_TEST_PAIRING_POLL_MS (50-5000) speeds up the invite mailbox poll for the gate e2e. Test login only, like the caps above.
 const testPairingPoll = (() => {
@@ -268,7 +283,10 @@ const stopUpdateChecks = startUpdateChecks({
 // D138c: HR is first created on the first signed-in provider (Claude, then DeepSeek); an HR that already exists keeps its own.
 // #1001: only registered providers count (a stored OpenAI sign-in without the Codex image would stop the server starting).
 const hrStart = real ? hrProviderFor(registeredSignIn(real.providers.ids(), (id) => openFileCredentials(dataDir, workspaceId).get("provider", id) !== undefined), env["ORCIE_MODEL"] ?? "sonnet") : { providerId: "fake", model: "fake" };
+// Owner #1674: a self-hosted GitLab under a sub-path (https://host/gitlab), as host=/path pairs. A bad value stops the start.
+const gitlabPaths = parseGitlabPaths(env["ORCIE_GITLAB_PATHS"], isCodeHost);
 const server = await startServer({
+  ...(gitlabPaths.size ? { gitlabPaths } : {}),
   ...(real ? { localProvider: real.localProvider } : {}),
   onStopRequest: () => stop(),
   // D121 head 4: the same condition that turns the runtime's host block on, so doctor reports it.
@@ -295,6 +313,8 @@ const server = await startServer({
   ...(env["ORCIE_WEB_DIR"] ? { webDir: resolve(env["ORCIE_WEB_DIR"]) } : {}),
   testLogin: env["ORCIE_TEST_LOGIN"] === "1",
   ...(localCloud ? { localCloud } : {}),
+  ...(testMcpEgress ? { testMcpEgress } : {}),
+  ...(testFakeClaude ? { testFakeClaude } : {}),
   ...(cloudProfile ? { cloudProfile } : {}),
   ...(testPairingPoll !== undefined ? { pairingPollMs: testPairingPoll } : {}),
   ...(testRoomPostWindow !== undefined ? { roomPostTimeoutMs: () => testRoomPostWindow } : {}),
@@ -302,6 +322,8 @@ const server = await startServer({
   ...(env["ORCIE_TEST_BLOCK_FIRST_TURN"] === "1" ? { fakeBlockFirstTurn: true } : {}),
   ...(testMaxAgents !== undefined || testPerHour !== undefined ? { hireCaps: { ...HIRE_CAPS, ...(testMaxAgents !== undefined ? { maxAgents: testMaxAgents } : {}), ...(testPerHour !== undefined ? { perHour: testPerHour } : {}) } } : {}),
   publicMode: env["ORCIE_PUBLIC_MODE"] === "1",
+  // #1470: `orcie disk-cleanup off` (or ORCIE_DISK_CLEANUP=off in a server install's env file) skips the agents' weekly disk cleanup.
+  ...(env["ORCIE_DISK_CLEANUP"] === "off" ? { diskCleanup: false } : {}),
   // L2.5: the public name and the loopback port a tunnel points at; both or neither (the server refuses one without the other).
   ...(env["ORCIE_PUBLIC_HOST"] ? { publicHost: env["ORCIE_PUBLIC_HOST"] } : {}),
   ...(env["ORCIE_PUBLIC_PORT"] ? { publicPort: Number(env["ORCIE_PUBLIC_PORT"]) } : {}),

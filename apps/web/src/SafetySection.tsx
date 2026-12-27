@@ -39,6 +39,9 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
   // control that was pressed (the switch, or Turn on in the confirm).
   const uid = useId();
   const labelId = `${uid}-label`, stateId = `${uid}-state`, defaultId = `${uid}-default`, ownerId = `${uid}-owner`, noteId = `${uid}-note`;
+  // #459 [automapal-orcie-fe-4]: the shared-rooms line (what relaxed mode does to agents in rooms shared with other Orcies)
+  // describes the switch too, after the default line.
+  const sharedId = `${uid}-shared`;
   const [saving, setSaving] = useState<string | undefined>(undefined);
   useEffect(() => { if (confirming) noRef.current?.focus(); }, [confirming]);
   const cancel = () => { if (!busyRef.current) closeConfirm(); };
@@ -80,7 +83,7 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
               <span className={relaxed ? "provider-state warn" : "provider-state todo"} data-testid="safety-state" id={stateId}>{relaxed ? (since ? tr("settings.safety.state.since", { date: formatDate(since, { dateStyle: "medium", timeStyle: "short" }) }) : tr("settings.safety.state.on")) : tr("settings.safety.state.off")}</span>
             </span>
             <input type="checkbox" role="switch" className="switch" data-testid="safety-relaxed" ref={switchRef} checked={relaxed}
-              aria-labelledby={labelId} aria-describedby={[stateId, readOnly ? ownerId : "", defaultId, failed && !confirming ? noteId : ""].filter(Boolean).join(" ")}
+              aria-labelledby={labelId} aria-describedby={[stateId, readOnly ? ownerId : "", defaultId, sharedId, failed && !confirming ? noteId : ""].filter(Boolean).join(" ")}
               // #858: aria-disabled while saving, so the switch keeps keyboard focus; disabled only for an owner who can't change it.
               disabled={readOnly} aria-disabled={busy}
               onChange={(e) => { if (busyRef.current) return; setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />
@@ -88,7 +91,7 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
           {readOnly ? <p className="admin-sub" data-testid="safety-first-owner" id={ownerId}>{tr("settings.safety.firstOwner")}</p> : null}
           <p className="admin-sub" id={defaultId}>{tr("settings.safety.default")}</p>
           {/* D104 (owner): a guest agent's turns in a shared room follow its own Orcie's relaxed mode. */}
-          <p className="admin-sub" data-testid="safety-shared">{SAFETY_TEXT.shared}</p>
+          <p className="admin-sub" data-testid="safety-shared" id={sharedId}>{SAFETY_TEXT.shared}</p>
           {confirming ? (
             <div className="confirm-card" data-testid="safety-confirm" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); cancel(); } }}>
               {/* #298 [automapal-orcie-fe-3]: the alert is the words only; a live region around the buttons reads them out too. */}

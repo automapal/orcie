@@ -1,0 +1,220 @@
+// #1440 step 3 slice 2 [automapal-orcie-fe-4] (docs/design/plugins-settings-ui.md §3, §7, §9): Settings → Plugins → Install a
+// plugin. Pick the package (and its .sig), Check uploads it (nothing runs yet), and the approval form is built from what the
+// server read. A refusal says why in core's words. Cancel, or Escape, drops the upload. Approve installs it and turns it on.
+// It sits under slice 1's installed list (fe-3), which says the needs-Docker line; here that text only describes the off button.
+// Review (§2, §11 item 8): an unapproved row's Review reads its pending upload again and reopens this approval card; once that
+// upload has expired (410), `plugins-note` says so with Choose file, and the list is read again so the row goes.
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ApiError, PluginRefusedError, SignedOutError, type Api, type PluginApproval, type PluginPending } from "./api";
+import { useT, type TKey } from "./i18n";
+import { rich } from "./i18n/rich";
+import { PluginApproveForm } from "./PluginApproveForm";
+
+/** The refusals §7 names; any other code reads as `err.other`. */
+const REFUSALS = ["bad_tar", "too_big", "bad_manifest", "api_mismatch", "bad_signature", "author_changed", "id_taken", "needs_docker"] as const;
+const TWO_FACTOR = ["needs_2fa", "2fa_setup_required", "not_enrolled", "2fa_required"];
+
+type Step = { at: "closed" } | { at: "file" } | { at: "approve"; pending: PluginPending };
+type Focus = "install" | "file" | "note" | "error" | undefined;
+
+export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onChanged, opened }: {
+  api: Api; onSignedOut: () => void; onSetUpTwoFactor?: (() => void) | undefined;
+  /** The unapproved row whose Review was pressed; `seq` grows with each press, so pressing it again reads it again. */
+  review?: { pendingId: string; seq: number } | undefined;
+  /** The list above may have changed (an upload expired, was dropped or approved): it is read again. */
+  onChanged?: (() => void) | undefined;
+  /** #1538 step 4 [automapal-orcie-frontend]: a package Browse → Install had the server fetch; `seq` grows with each, so its card opens. */
+  opened?: { pending: PluginPending; seq: number } | undefined;
+}) {
+  const tr = useT();
+  const trRef = useRef(tr); trRef.current = tr;
+  const id = useId();
+  /** undefined until probed; null means this server has no plugin host (404), and nothing shows. */
+  const [docker, setDocker] = useState<boolean | null | undefined>(undefined);
+  const [step, setStep] = useState<Step>({ at: "closed" });
+  const stepRef = useRef(step); stepRef.current = step;
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [error, setError] = useState<ReactNode | undefined>(undefined);
+  const [needs2fa, setNeeds2fa] = useState(false);
+  const [note, setNote] = useState<ReactNode | undefined>(undefined);
+  /** A reviewed upload had expired: `plugins-note` is then an alert with Choose file. */
+  const [expired, setExpired] = useState(false);
+  const [focus, setFocus] = useState<Focus>(undefined);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const sigRef = useRef<HTMLInputElement>(null);
+  const installRef = useRef<HTMLButtonElement>(null);
+  const noteRef = useRef<HTMLParagraphElement>(null);
+  const changedRef = useRef(onChanged); changedRef.current = onChanged;
+  const signedOutRef = useRef(onSignedOut); signedOutRef.current = onSignedOut;
+  const errorRef = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    let live = true;
+    api.plugins().then((v) => { if (live) setDocker(v.docker); }, (e: unknown) => {
+      if (!live) return;
+      if (e instanceof SignedOutError) { onSignedOut(); return; }
+      setDocker(e instanceof ApiError && e.status === 404 ? null : true);
+    });
+    return () => { live = false; };
+  }, [api, onSignedOut]);
+
+  useEffect(() => {
+    if (!focus) return;
+    const el = focus === "install" ? installRef.current : focus === "file" ? fileRef.current : focus === "note" ? noteRef.current : errorRef.current;
+    el?.focus();
+    setFocus(undefined);
+  }, [focus, step, note, error, expired]);
+
+  useEffect(() => {
+    if (!review || busyRef.current) return;
+    let live = true;
+    busyRef.current = true; setBusy(true);
+    setNote(undefined); setExpired(false); setError(undefined); setNeeds2fa(false);
+    api.pluginUpload(review.pendingId).then((pending) => {
+      if (!live) return;
+      // The form takes focus on its first field as it mounts (it is keyed by the pendingId).
+      setStep({ at: "approve", pending });
+    }, (e: unknown) => {
+      if (!live) return;
+      if (e instanceof SignedOutError) { signedOutRef.current(); return; }
+      setStep({ at: "closed" });
+      if (e instanceof ApiError && (e.status === 410 || e.code === "expired")) {
+        setExpired(true); setFocus("note"); changedRef.current?.();
+        return;
+      }
+      setError(trRef.current("plugins.install.err.other")); setFocus("error");
+    }).finally(() => { busyRef.current = false; if (live) setBusy(false); });
+    return () => { live = false; busyRef.current = false; };
+  }, [api, review]);
+
+  useEffect(() => {
+    if (!opened) return;
+    // A card already open for another upload drops that upload; the form takes focus on its first field as it mounts.
+    const s = stepRef.current;
+    if (s.at === "approve" && s.pending.pendingId !== opened.pending.pendingId) {
+      void api.cancelPluginUpload(s.pending.pendingId).catch(() => { /* it expires on its own */ });
+    }
+    setStep({ at: "approve", pending: opened.pending });
+    setNote(undefined); setExpired(false); setError(undefined); setNeeds2fa(false);
+  }, [api, opened]);
+
+  if (docker === undefined || docker === null) return null;
+
+  const fail = (e: unknown) => {
+    if (e instanceof SignedOutError) { onSignedOut(); return; }
+    const code = e instanceof ApiError ? e.code : undefined;
+    if (code && TWO_FACTOR.includes(code)) { setNeeds2fa(true); setError(undefined); return; }
+    if (code === "too_big_file") { setError(tr("plugins.install.tooBig")); return; }
+    // #1440 slice 3b [automapal-orcie-frontend]: the server's own URL check (it also resolves the host) refused an owner-set URL.
+    const urlSlot = e instanceof ApiError ? e.extra?.urlSlot : undefined;
+    if (urlSlot) {
+      const label = (step.at === "approve" ? step.pending.manifest.secrets?.find((s) => s.name === urlSlot.name)?.label : undefined) ?? urlSlot.name;
+      setError(rich(tr("plugins.url.refused"), { label, reason: tr(`plugins.url.reason.${urlSlot.reason}` as TKey) }));
+      return;
+    }
+    if (code && (REFUSALS as readonly string[]).includes(code)) {
+      const r = e instanceof PluginRefusedError ? e : undefined;
+      setError(rich(tr(`plugins.install.err.${code}` as TKey), { field: r?.manifestField ?? "?", range: r?.range ?? "?" }));
+      return;
+    }
+    setError(tr("plugins.install.err.other"));
+  };
+  const run = async (work: () => Promise<void>) => {
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true);
+    try { await work(); } finally { busyRef.current = false; setBusy(false); }
+  };
+
+  const open = () => { if (docker === false) return; setNote(undefined); setExpired(false); setError(undefined); setNeeds2fa(false); setStep({ at: "file" }); setFocus("file"); };
+  const close = () => {
+    if (busyRef.current) return;
+    if (step.at === "approve") void api.cancelPluginUpload(step.pending.pendingId).then(() => changedRef.current?.(), () => { /* it expires on its own */ });
+    setStep({ at: "closed" }); setError(undefined); setNeeds2fa(false); setFocus("install");
+  };
+  const check = () => run(async () => {
+    const file = fileRef.current?.files?.[0];
+    if (!file) { setFocus("file"); return; }
+    setError(undefined); setNeeds2fa(false);
+    try {
+      const pending = await api.uploadPlugin(file, sigRef.current?.files?.[0]);
+      setStep({ at: "approve", pending });
+    } catch (e) { fail(e); setFocus("error"); }
+  });
+  const approve = (a: PluginApproval) => run(async () => {
+    if (step.at !== "approve") return;
+    setError(undefined); setNeeds2fa(false);
+    try {
+      await api.approvePlugin(step.pending.manifest.id, a);
+      setStep({ at: "closed" });
+      setNote(rich(tr("plugins.installed.note"), { name: step.pending.manifest.name }));
+      setFocus("note");
+      onChanged?.();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 410) {
+        setStep({ at: "file" }); setError(tr("plugins.approve.expired")); setFocus("file"); onChanged?.();
+        return;
+      }
+      fail(e); setFocus("error");
+    }
+  });
+  const onEscape = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); }
+  };
+
+  const errorId = `${id}-error`;
+  const errorLine = error ? <p className="error" role="alert" tabIndex={-1} id={errorId} ref={errorRef} data-testid="plugins-install-error">{error}</p> : null;
+  const twoFactor = needs2fa ? (
+    <p className="admin-sub" role="note" data-testid="plugins-needs2fa">
+      {tr("plugins.needs2fa")}{" "}
+      {onSetUpTwoFactor ? <button type="button" onClick={onSetUpTwoFactor}>{tr("settings.export.setUp2fa")}</button> : null}
+    </p>
+  ) : null;
+
+  return (
+    <section className="plugins-install" aria-labelledby={`${id}-h`}>
+      <h3 id={`${id}-h`}>{tr("plugins.install")}</h3>
+      {docker === false ? <span className="sr-only" id={`${id}-docker`}>{tr("plugins.needDocker")}</span> : null}
+      {note ? <p className="admin-ok" role="status" tabIndex={-1} ref={noteRef} data-testid="plugins-note">{note}</p> : null}
+      {expired ? <>
+        <p className="error" role="alert" tabIndex={-1} ref={noteRef} data-testid="plugins-note">{tr("plugins.approve.expired")}</p>
+        <button type="button" data-testid="plugins-choose-file" aria-disabled={docker === false}
+          aria-describedby={docker === false ? `${id}-docker` : undefined} onClick={open}>{tr("plugins.approve.chooseFile")}</button>
+      </> : null}
+      {step.at === "closed" ? errorLine : null}
+      {step.at === "closed" ? (
+        <button type="button" ref={installRef} data-testid="plugins-install" aria-disabled={docker === false}
+          aria-describedby={docker === false ? `${id}-docker` : undefined} onClick={open}>{tr("plugins.install")}</button>
+      ) : null}
+      {step.at === "file" ? (
+        <div className="mcp-endpoint-form plugins-install-card" role="group" aria-labelledby={`${id}-h`} data-testid="plugins-install-card" onKeyDown={onEscape}>
+          <label className="vault-field">
+            {tr("plugins.install.file")}
+            <input type="file" accept=".orcieplugin" ref={fileRef} data-testid="plugins-install-file"
+              aria-describedby={error ? errorId : undefined} onChange={() => setError(undefined)} />
+          </label>
+          <label className="vault-field">
+            {tr("plugins.install.sig")}
+            <input type="file" accept=".sig" ref={sigRef} data-testid="plugins-install-sig" />
+          </label>
+          {errorLine}
+          {twoFactor}
+          <div className="row">
+            <button type="button" data-testid="plugins-install-check" aria-disabled={busy} aria-describedby={error ? errorId : undefined}
+              onClick={() => void check()}>{busy ? tr("common.confirm.busy") : tr("plugins.install.check")}</button>
+            <button type="button" data-testid="plugins-install-cancel" aria-disabled={busy} onClick={close}>{tr("common.cancel")}</button>
+          </div>
+        </div>
+      ) : null}
+      {step.at === "approve" ? (
+        <div className="plugins-install-card" data-testid="plugins-install-card" onKeyDown={onEscape}>
+          <PluginApproveForm key={step.pending.pendingId} pending={step.pending} busy={busy} error={!!error} errorId={errorId}
+            onApprove={(a) => void approve(a)} onCancel={close} />
+          {errorLine}
+          {twoFactor}
+        </div>
+      ) : null}
+      <span role="status" className="sr-only" data-testid="plugins-busy">{busy ? tr("common.confirm.busy") : ""}</span>
+    </section>
+  );
+}

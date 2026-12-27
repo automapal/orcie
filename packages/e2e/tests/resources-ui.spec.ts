@@ -123,7 +123,7 @@ for (const [width, height] of [[1280, 800], [390, 844], [844, 390]] as const) {
     await save.scrollIntoViewIfNeeded();
     await expect(save).toBeInViewport();
     await expect(save).toBeEnabled();
-    const title = page.locator("#res-title");
+    const title = dlg.getByRole("heading", { level: 2 });
     await title.scrollIntoViewIfNeeded();
     await expect(title).toBeInViewport();
     await page.screenshot({ path: test.info().outputPath(`resources-move-${width}x${height}.png`) });

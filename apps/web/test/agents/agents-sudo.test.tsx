@@ -40,7 +40,7 @@ describe("Settings: Agents (sudo)", () => {
       setAgentSudo: vi.fn(),
       vaultList: vi.fn(async () => [tok({ grantedTo: ["a1"] }), tok({ id: "v_tok0000002", service: "reader", access: "read", grantPrefixes: ["auto-"] }), { service: "Gmail", grantedTo: ["a1"], kind: "login", grantPrefixes: [], excludePrefixes: [] }]) } as unknown as Api;
     render(<AgentsSudoSection api={api} onSignedOut={() => undefined} vault />);
-    expect((await screen.findByTestId("sudo-token-lead")).textContent).toBe("orcie push (github.com, read and write) · with sudo it could read this token, so keep it limited to one repository (on GitHub, choose \"Only select repositories\")");
+    expect((await screen.findByTestId("sudo-token-lead")).textContent).toBe("orcie push (github.com, read and write) · with sudo it can read this token, so limit it to the repositories it needs, one or several but never all (on GitHub, choose “Only select repositories”; on GitLab, use a project or group access token)");
     expect(screen.getByTestId("sudo-token-auto-dev").textContent).toBe("reader (github.com, read only)");
     expect(screen.queryByTestId("sudo-token-auto-hr")).toBeNull(); // HR never gets a token
     expect(screen.queryByTestId("sudo-token-other")).toBeNull();

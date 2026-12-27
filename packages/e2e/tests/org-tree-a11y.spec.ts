@@ -64,7 +64,7 @@ for (const locale of ["en", "zh-CN"] as const) for (const width of [390, 1280] a
     await expect(page.getByTestId("room-title")).toBeFocused();
 
     const form = page.locator("form.create-form");
-    const mine = async () => (await form.locator(".org-tree-list > li").evaluateAll((lis) =>
+    const mine = async () => (await form.locator(".org-tree-list li").evaluateAll((lis) =>
       lis.map((li) => `${(li as HTMLElement).dataset["depth"]}:${li.querySelector(".tree-item .grow")!.textContent!.trim()}`)))
       .filter((s) => s.includes(tag));
     await expect.poll(mine).toEqual([`0:Lead${tag}`, `1:Ann${tag}`, `2:Kit${tag}`, `1:Bo${tag}`]);

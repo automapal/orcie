@@ -64,6 +64,7 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
   const [copyFailed, setCopyFailed] = useState(false);
   const kind = signedOutKind();
   const tr = useT();
+  const outcomeId = useId();
   useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => { setGoogle(m.google); setLan(m.lan === true); setAutomapal(m.automapal === true); }).catch(() => undefined); }, [api]);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(copyTimer.current), []);
@@ -101,12 +102,13 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
     <main className="signed-out" data-testid="signed-out">
       <div className="so-top"><p className="so-brand"><Logo />Orcie</p><LanguagePicker /></div>
       <h1>{tr(kind === "first" ? "signin.title.first" : kind === "by-hand" ? "signin.title.byHand" : "signin.title.ended")}</h1>
-      {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{tr(OUTCOME_KEY[outcome])}</p>
+      {/* #450 [automapal-orcie-fe-4]: the failed sign-in is the description of the button that tries it again. */}
+      {outcome ? <p className="error" role="alert" data-testid="signin-outcome" id={outcomeId}>{tr(OUTCOME_KEY[outcome])}</p>
         : <p className="so-lead">{tr(kind === "first" ? "signin.lead.first" : kind === "by-hand" ? "signin.lead.byHand" : "signin.lead.ended")}</p>}
       {/* D149 PR 2: on the https home-network address through the cloud, one Automapal button (the cloud's page has Google and
           email), and the password form only for members, behind a toggle. */}
-      {automapal ? <p><a className="google-signin" data-testid="automapal-signin" href="/api/auth/google/start">{tr("signin.automapal")}</a></p>
-        : google ? <p><a className="google-signin" data-testid="google-signin" href="/api/auth/google/start">{tr("signin.google")}</a></p> : null}
+      {automapal ? <p><a className="google-signin" data-testid="automapal-signin" aria-describedby={outcome ? outcomeId : undefined} href="/api/auth/google/start">{tr("signin.automapal")}</a></p>
+        : google ? <p><a className="google-signin" data-testid="google-signin" aria-describedby={outcome ? outcomeId : undefined} href="/api/auth/google/start">{tr("signin.google")}</a></p> : null}
       {onSignedIn ? <PasswordSignIn api={api} onSignedIn={onSignedIn} member={automapal} /> : null}
       {/* #184 + the server-commands rule: over the https home address the owner signs in with the cloud account above, as setup
           linked it, so neither `lan link` nor `orcie signin` (whose link opens on that computer only) is offered here. */}
@@ -144,6 +146,7 @@ export function WaitingScreen({ onSignOut, onRecheck, recheckMs = 15_000, state,
   }, [onRecheck, recheckMs]);
   const denied = state?.status === "denied";
   const tr = useT();
+  const once = useOneAction();
   return (
     <main className="signed-out" data-testid="waiting-approval" data-status={denied ? "denied" : "pending"}>
       {/* #186 [automapal-orcie-frontend]: the same top as the sign-in page, so a member can pick their language while they wait. */}
@@ -155,7 +158,8 @@ export function WaitingScreen({ onSignOut, onRecheck, recheckMs = 15_000, state,
           ? <p data-testid="waiting-denied">{deniedText(host, state?.retryAfter)}</p>
           : <p data-testid="waiting-lead">{tr("signin.waiting.lead", { host })}</p>}
       </div>
-      <button type="button" className="link" data-testid="waiting-signout" onClick={onSignOut}>{tr("signin.signOut")}</button>
+      <button type="button" className="link" data-testid="waiting-signout" {...once.button("signOut", onSignOut)}>{tr(once.busy === "signOut" ? "signin.signingOut" : "signin.signOut")}</button>
+      {once.status}
     </main>
   );
 }
@@ -166,11 +170,13 @@ export function WaitingScreen({ onSignOut, onRecheck, recheckMs = 15_000, state,
  */
 export function NoAccessScreen({ onSignOut, code, host = window.location.host }: { onSignOut: () => void; code?: string | undefined; host?: string }) {
   const tr = useT();
+  const once = useOneAction();
   return (
     <main className="signed-out" data-testid="no-access" data-code={code ?? ""}>
       <h1>{tr("signin.noAccess.title")}</h1>
       <p data-testid="no-access-lead">{tr(code === "denied" ? "signin.noAccess.denied" : code === "pending" ? "signin.noAccess.pending" : "signin.noAccess.other", { host })}</p>
-      <button type="button" className="primary" data-testid="no-access-signout" onClick={onSignOut}>{tr("signin.signOut")}</button>
+      <button type="button" className="primary" data-testid="no-access-signout" {...once.button("signOut", onSignOut)}>{tr(once.busy === "signOut" ? "signin.signingOut" : "signin.signOut")}</button>
+      {once.status}
     </main>
   );
 }
@@ -193,6 +199,7 @@ const SUDO_SIGNIN_CMD = "sudo orcie signin";
 const SSH_CMD = "ssh -L PORT:127.0.0.1:PORT you@server";
 export function SetupTwoStepFirstScreen({ onRetry, onSignOut, lan = false }: { onRetry: () => void; onSignOut: () => void; lan?: boolean }) {
   const tr = useT();
+  const once = useOneAction();
   return (
     <main className="signed-out" data-testid="setup-two-step-first">
       <h1>{SETUP_TWO_STEP_TEXT.heading}</h1>
@@ -202,9 +209,10 @@ export function SetupTwoStepFirstScreen({ onRetry, onSignOut, lan = false }: { o
       <p className="admin-sub">{rich(tr("twostep.first.ssh"), { ssh: <code>{SSH_CMD}</code> })}</p>
       <p>{SETUP_TWO_STEP_TEXT.after}</p>
       <div className="row">
-        <button type="button" className="primary" data-testid="setup-two-step-retry" onClick={onRetry}>{tr("twostep.first.retry")}</button>
-        <button type="button" className="link" data-testid="setup-two-step-signout" onClick={onSignOut}>{tr("twostep.first.signOut")}</button>
+        <button type="button" className="primary" data-testid="setup-two-step-retry" {...once.button("retry", onRetry)}>{tr(once.busy === "retry" ? "signin.retrying" : "twostep.first.retry")}</button>
+        <button type="button" className="link" data-testid="setup-two-step-signout" {...once.button("signOut", onSignOut)}>{tr(once.busy === "signOut" ? "signin.signingOut" : "twostep.first.signOut")}</button>
       </div>
+      {once.status}
     </main>
   );
 }
@@ -212,16 +220,33 @@ export function SetupTwoStepFirstScreen({ onRetry, onSignOut, lan = false }: { o
 /** The first load failed for another reason (server error, network): say so and offer to try again, instead of "Loading…" for ever. */
 export function LoadFailedScreen({ onRetry, onSignOut }: { onRetry: () => void; onSignOut: () => void }) {
   const tr = useT();
+  const once = useOneAction();
   return (
     <main className="signed-out" data-testid="load-failed">
       <h1>{tr("signin.loadFailed.title")}</h1>
       <p>{tr("signin.loadFailed.lead")}</p>
       <div className="row">
-        <button type="button" className="primary" data-testid="load-retry" onClick={onRetry}>{tr("signin.loadFailed.retry")}</button>
-        <button type="button" className="link" data-testid="load-failed-signout" onClick={onSignOut}>{tr("signin.signOut")}</button>
+        <button type="button" className="primary" data-testid="load-retry" {...once.button("retry", onRetry)}>{tr(once.busy === "retry" ? "signin.retrying" : "signin.loadFailed.retry")}</button>
+        <button type="button" className="link" data-testid="load-failed-signout" {...once.button("signOut", onSignOut)}>{tr(once.busy === "signOut" ? "signin.signingOut" : "signin.signOut")}</button>
       </div>
+      {once.status}
     </main>
   );
+}
+
+/** #450 [automapal-orcie-fe-4]: Sign out and Try again on these screens leave the page (a reload or the sign-in page), so the
+ *  first press is the only one: after it every button here is aria-disabled (focus stays where it was) and does nothing, the
+ *  pressed one says what is happening, and a status line says it too. The screen is new each time it is shown again. */
+function useOneAction() {
+  const pressed = useRef<"signOut" | "retry" | undefined>(undefined);
+  const [busy, setBusy] = useState<"signOut" | "retry" | undefined>(undefined);
+  const tr = useT();
+  const button = (which: "signOut" | "retry", act: () => void) => ({
+    "aria-disabled": busy !== undefined,
+    onClick: () => { if (pressed.current) return; pressed.current = which; setBusy(which); act(); },
+  });
+  const status = <p className="sr-only" role="status" data-testid="signin-action-status">{busy ? tr(busy === "signOut" ? "signin.signingOut" : "signin.retrying") : ""}</p>;
+  return { busy, button, status };
 }
 
 /** The refusal, with when they can ask again if the server said (#189: one whole sentence per wait, so each language orders it). */
@@ -250,6 +275,7 @@ export function JoinPage({ api, token, outcome, onSignedIn }: { api: Pick<Api, "
   }, [api, token]);
   const name = info?.orcieName;
   const tr = useT();
+  const outcomeId = useId();
   return (
     <main className="signed-out join-page" data-testid="join-page">
       <p className="so-brand"><Logo />Orcie</p>
@@ -262,9 +288,9 @@ export function JoinPage({ api, token, outcome, onSignedIn }: { api: Pick<Api, "
       </div>
       {info ? <>
           <h1 data-testid="join-title">{name ? rich(tr("join.title.named"), { name: <span className="join-name">{name}</span> }) : tr("join.title")}</h1>
-          {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{tr(OUTCOME_KEY[outcome])}</p> : null}
+          {outcome ? <p className="error" role="alert" data-testid="signin-outcome" id={outcomeId}>{tr(OUTCOME_KEY[outcome])}</p> : null}
           <p className="so-lead">{tr("join.lead")}</p>
-          <p><a className="google-signin" data-testid="join-google" rel="noreferrer" href={`/api/auth/google/start?join=${encodeURIComponent(token)}`}>{tr("signin.google")}</a></p>
+          <p><a className="google-signin" data-testid="join-google" aria-describedby={outcome ? outcomeId : undefined} rel="noreferrer" href={`/api/auth/google/start?join=${encodeURIComponent(token)}`}>{tr("signin.google")}</a></p>
           <p className="admin-sub" data-testid="join-note">{tr("join.note")}</p>
           {onSignedIn ? <PasswordJoinForm api={api} token={token} kind={info.kind} onSignedIn={onSignedIn} /> : null}
         </> : null}

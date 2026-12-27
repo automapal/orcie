@@ -15,11 +15,15 @@ export function canMaskText(): boolean {
 
 export function clearSecret(ref: RefObject<HTMLInputElement | null>): void { if (ref.current) ref.current.value = ""; }
 
-export function SecretInput({ inputRef, onFilled, onEscape, label, testId, disabled = false, invalid = false, errorId, autoFocus = false }: {
+export function SecretInput({ inputRef, onFilled, onEscape, label, testId, disabled = false, invalid = false, errorId, describedFirst, describedBy: more, autoFocus = false }: {
   inputRef: RefObject<HTMLInputElement | null>; onFilled: (filled: boolean) => void; onEscape?: (() => void) | undefined; label: string; testId: string;
   disabled?: boolean; invalid?: boolean;
   /** Next-1 [automapal-orcie-frontend]: the id of the caller's error line; while `invalid`, the field is described by it first, then by the hidden-text hint. */
-  errorId?: string | undefined; autoFocus?: boolean;
+  errorId?: string | undefined;
+  /** #437 [automapal-orcie-fe-4]: the id of a caller's error that is not about the value (so not `invalid`); still read first, before the hint. */
+  describedFirst?: string | undefined;
+  /** #437 [automapal-orcie-fe-4]: ids of the caller's own lines about the field (its steps, an error not about the value), read after the hint. */
+  describedBy?: string | undefined; autoFocus?: boolean;
 }) {
   const masked = useMemo(canMaskText, []);
   // Leaving the page (or closing the card) empties the field. The element is taken here because React has already cleared
@@ -35,7 +39,7 @@ export function SecretInput({ inputRef, onFilled, onEscape, label, testId, disab
   const tr = useT();
   // Next-1 [automapal-orcie-frontend]: useId, not `${testId}-hidden-hint`: two cards with one testId can't share an id.
   const hintId = useId();
-  const describedBy = invalid && errorId ? `${errorId} ${hintId}` : hintId;
+  const describedBy = [invalid && errorId ? errorId : describedFirst, hintId, more].filter(Boolean).join(" ");
   return (
     <>
     <span id={hintId} className="sr-only">{tr("secret.hiddenHint")}</span>

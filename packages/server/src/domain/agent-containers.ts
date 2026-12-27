@@ -1,6 +1,7 @@
 /** The image label naming the build an image came from (setup and `up` set it; see cli/ops.ts). */
 export const IMAGE_BUILD_LABEL = "com.automapal.orcie.version";
 import { accountCredentials } from "./provider-accounts.js";
+import { cleanAgentDisk } from "./disk-cleanup.js";
 import { BROWSER_PROVIDERS, RELAXED_BROWSER_PROVIDERS } from "./relaxed.js";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -26,6 +27,8 @@ export interface AgentContainers {
   token(agentId: string): string | undefined;
   /** Where an agent's CPU and memory come from, asked at every start so a recreated container keeps its limits (D33). */
   useLimits(limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined): void;
+  /** #190 [automapal-orcie-be-4]: stops every agent container of this install when the server stops; storage stays. */
+  stopAll?(): Promise<number>;
   /** Whether an agent of this provider can be started here at all: Claude always, any other only with its image (P1). */
   canRun?(providerId: string): boolean;
   /** The agent's provider (fixed at the hire), asked at every start: it picks the image (P1). */
@@ -79,6 +82,8 @@ export interface AgentContainers {
   inspect?(agentId: string): Promise<ContainerInfo | undefined>;
   /** #176: containers stuck in Created that use one of this install's images (agent or browser) and aren't the container of a known agent: name and image. */
   strayCreated?(known: (name: string) => boolean): Promise<Array<{ name: string; image: string }>>;
+  /** #1469: stopped containers of ours that keep an agent's host-block volume in use (the doctor's orphan row). */
+  hostBlockOrphans?(): Promise<Array<{ name: string; image: string; volume: string }>>;
   /** The engine's CPUs and memory, if the runtime can tell. */
   engine(): Promise<{ cpus: number; memoryMb: number } | undefined>;
   /** Restart: removes the container and starts a new one on the current image. Storage is kept. */
@@ -93,6 +98,8 @@ export interface AgentContainers {
   diskInfo?(agentId: string): { diskGb: number; browserDiskGb?: number } | undefined;
   /** /data's space in use in GB (one decimal), read from the running container; undefined if it can't be read. */
   diskUsedGb?(agentId: string): Promise<number | undefined>;
+  /** #1470: the weekly cleanup (disk-cleanup.ts) in the running container; undefined when it isn't running or its disk is being resized. */
+  cleanDisk?(agentId: string): Promise<readonly string[] | undefined>;
   /**
    * Resizes /data to `gb`. Growing is live. Shrinking takes the container out, shrinks the disk offline, calls `saved` (the
    * caller stores the size) and starts the container again; on a failure `saved` is not called and the container is started
@@ -174,6 +181,7 @@ export function createAgentContainers(opts: {
     return img;
   };
   const api: AgentContainers = {
+    stopAll: () => opts.runtime.stopAll(),
     token,
     useLimits(fn) { limitsFor = fn; },
     useSudo(fn) { sudoFor = fn; },
@@ -195,6 +203,10 @@ export function createAgentContainers(opts: {
         const used = Number(r.stdout.trim().split("\n").pop()?.split(/\s+/)[2]);
         return r.code === 0 && Number.isFinite(used) ? Math.round((used / 1024 / 1024) * 10) / 10 : undefined;
       } catch { return undefined; }
+    },
+    async cleanDisk(agentId) {
+      if (shrinking.has(agentId) || (await opts.runtime.inspect(agentId)).state !== "running") return undefined;
+      return cleanAgentDisk((argv) => opts.runtime.exec(agentId, argv));
     },
     resizeDisk(agentId, gb, saved) {
       // QA (1314592): one resize per agent at a time, and the lock is taken before the first await, so a turn whose start
@@ -282,6 +294,7 @@ export function createAgentContainers(opts: {
         return ((await opts.runtime.listCreated?.()) ?? []).filter((c) => ours.has(c.image) && !known(c.name));
       } catch { return []; }
     },
+    async hostBlockOrphans() { try { return (await opts.runtime.hostBlockOrphans?.()) ?? []; } catch { return []; } },
     async engine() { try { return await opts.runtime.engine?.(); } catch { return undefined; } },
     async setLimits(agentId, l) {
       if ((await opts.runtime.inspect(agentId)).state === "missing") return;

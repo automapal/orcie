@@ -35,13 +35,14 @@ export function initialsOf(name: string): string {
 
 /**
  * The dot is an image named by its status, in the page's language (a plain span may not carry aria-label). `decorative`
- * hides it from screen readers where the text beside it already says the status.
+ * hides it from screen readers where the text beside it already says the status. #463 [automapal-orcie-fe-4]: the colour
+ * alone told sighted people nothing, so the dot also has the status as a tooltip.
  */
 export function StatusDot({ status, decorative = false }: { status: UiStatus; decorative?: boolean }) {
   const tr = useT();
   return decorative
     ? <span className={`dot dot-${status}`} data-testid="status-dot" data-status={status} aria-hidden="true" />
-    : <span className={`dot dot-${status}`} data-testid="status-dot" data-status={status} role="img" aria-label={tr(`dot.${status}`)} />;
+    : <span className={`dot dot-${status}`} data-testid="status-dot" data-status={status} role="img" aria-label={tr(`dot.${status}`)} title={tr(`dot.${status}`)} />;
 }
 
 /**

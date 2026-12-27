@@ -28,8 +28,8 @@ function held() {
   return { take: (r: Route) => { waiting.push(r); }, count: () => waiting.length, release: async (f: (r: Route) => Promise<void>) => { for (const r of waiting.splice(0)) await f(r); } };
 }
 const TEXT = {
-  en: { hint: "Hidden while you type", busy: "Taking it out…" },
-  "zh-CN": { hint: "输入时会隐藏", busy: "正在退出…" },
+  en: { hint: "Hidden while you type", busy: "Taking echo out…" },
+  "zh-CN": { hint: "输入时会隐藏", busy: "正在让 echo 退出…" },
 } as const;
 const PHONE = "phonesession0000000001";
 const AT = "2026-12-22T10:00:00.000Z";

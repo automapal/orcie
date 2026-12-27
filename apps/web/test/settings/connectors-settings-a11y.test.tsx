@@ -114,7 +114,8 @@ describe.each(["en", "zh-CN"] as const)("Settings → Connectors a11y (%s)", (lo
     });
     await api.session();
     render(<ConnectorsSettingsSection api={api} onSignedOut={() => undefined} />);
-    expect(screen.getByRole("status").textContent).toBeTruthy();
+    // #1440: the installed plugins block below has its own loading status; this one is the connectors list's.
+    expect(screen.getAllByRole("status").find((el) => !el.closest("[data-testid=\"plugins-installed\"]"))?.textContent).toBeTruthy();
     await act(async () => { releaseList(); });
     const row = await screen.findByTestId("connectors-settings-row");
     // The rows show before the agents' picks are read; until then Used by is a loading status and there are no buttons.

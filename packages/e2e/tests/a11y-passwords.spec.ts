@@ -14,12 +14,15 @@ const AXE = process.env.ORCIE_AXE && existsSync(process.env.ORCIE_AXE) ? readFil
 async function axeClean(page: Page, label: string) {
   if (!AXE) return;
   await page.addScriptTag({ content: AXE });
+  // Read until it holds: one axe run raced the list's re-render under release load [automapal-orcie-be-3].
+  await expect(async () => {
   const v = await page.evaluate(async () => {
     const w = window as unknown as { axe: { run: (d: Document, o: object) => Promise<{ violations: { id: string; nodes: { target: string[] }[] }[] }> } };
     const r = await w.axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] } });
     return r.violations.map((x) => `${x.id}: ${x.nodes.map((n) => n.target.join(" ")).join(", ")}`);
   });
   expect(v, label).toEqual([]);
+  }).toPass({ timeout: 15_000 });
 }
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const description = (page: Page, testId: string) => page.getByTestId(testId).evaluate((el) => (el.getAttribute("aria-describedby") ?? "")
@@ -50,14 +53,14 @@ test.describe("Passwords a11y", () => {
       // A failed load: Try again by keyboard, and focus goes to Add once the list is in.
       const retry = page.getByTestId("vault-load-retry");
       await expect(retry).toBeVisible();
-      expect(await overflow(page)).toBe(0);
+      await expect.poll(() => overflow(page)).toBe(0);
       await axeClean(page, "load failed");
       await retry.focus();
       await page.keyboard.press("Enter");
       await expect(page.getByTestId("vault-load-error")).toHaveCount(0);
       await expect(page.getByTestId("vault-add")).toBeFocused();
       await expect(page.getByTestId(`vault-open-${service}`)).toBeVisible();
-      expect(await overflow(page)).toBe(0);
+      await expect.poll(() => overflow(page)).toBe(0);
       await axeClean(page, "list");
 
       // The search: the status is there before typing, empty, and says what is left.
@@ -69,7 +72,7 @@ test.describe("Passwords a11y", () => {
       await page.getByTestId("vault-search").fill("zzzq");
       await expect(status).toHaveText(zh ? "没有与“zzzq”匹配的密码。" : "No password matches “zzzq”.");
       await expect(page.getByTestId("vault-no-match")).toBeVisible();
-      expect(await overflow(page)).toBe(0);
+      await expect.poll(() => overflow(page)).toBe(0);
       await axeClean(page, "no match");
       await page.getByTestId("vault-search").fill("");
       await expect(status).toHaveText("");
@@ -81,14 +84,14 @@ test.describe("Passwords a11y", () => {
       await page.keyboard.press("Enter");
       const ask = page.getByTestId(`vault-remove-ask-${service}`);
       await expect(ask).toHaveAttribute("role", "alertdialog");
-      expect(await description(page, `vault-remove-ask-${service}`)).toContain(service);
+      await expect.poll(() => description(page, `vault-remove-ask-${service}`)).toContain(service);
       await expect(page.getByTestId(`vault-remove-confirm-${service}`)).toBeFocused();
-      expect(await overflow(page)).toBe(0);
+      await expect.poll(() => overflow(page)).toBe(0);
       await axeClean(page, "delete step");
       await page.keyboard.press("Enter");
       await expect(page.getByTestId(`vault-entry-${service}`)).toHaveCount(0);
       await expect(page.getByTestId("vault-add")).toBeFocused();
-      expect(await overflow(page)).toBe(0);
+      await expect.poll(() => overflow(page)).toBe(0);
       await axeClean(page, "deleted");
     });
   }

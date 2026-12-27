@@ -255,6 +255,10 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   // #2779 [automapal-orcie-fe-2]: the home network's own link flow. The server holds it; this page shows the code, follows it while
   // the owner types it at the cloud, then asks the owner to confirm the account (with a fresh two-step code over plain http).
   const lanFlow = lan && api.lanLinkStart && api.lanLink ? api : undefined;
+  // #239 [automapal-orcie-fe]: without the LAN link calls, Sign in to link is blocked here. It stays focusable (aria-disabled)
+  // so the LanPowerNote it is described by is read; this ref makes a press while blocked do nothing.
+  const lanBlocked = Boolean(lan) && !lanFlow;
+  const lanBlockedRef = useRef(lanBlocked); lanBlockedRef.current = lanBlocked;
   const [link, setLink] = useState<LanLink | undefined>(undefined);
   const [twoStepCode, setTwoStepCode] = useState("");
   const [needsTwoStep, setNeedsTwoStep] = useState(false);
@@ -289,7 +293,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
 
   // #286 [automapal-orcie-fe-2]: a control that can get focus back stays focusable while busy (aria-disabled), so every action is checked here.
   async function connect() {
-    if (busy) return;
+    if (busy || lanBlockedRef.current) return;
     setBusy(true); setError(undefined); setNeedsTwoStep(false);
     try {
       if (lanFlow) {
@@ -540,9 +544,9 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
               <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-lan-name" availability={availability} domain={s.nameDomain ?? NAME_DOMAIN} errorId={errorFor("cloud-lan-name")} />
             </>
           ) : null}
-          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={(lan && !lanFlow) || (lanFlow !== undefined && !nameOk)} aria-disabled={busy} aria-describedby={[lan && !lanFlow ? "cloud-connect-lan" : "", errorFor("cloud-connect") ?? ""].filter(Boolean).join(" ") || undefined} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
+          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={lanFlow !== undefined && !nameOk} aria-disabled={busy || lanBlocked} aria-describedby={[lanBlocked ? "cloud-connect-lan" : "", errorFor("cloud-connect") ?? ""].filter(Boolean).join(" ") || undefined} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
           {/* #671: without the LAN link calls, right under the greyed-out button, why and what to do instead. */}
-          {lan && !lanFlow ? <LanPowerNote id="cloud-connect-lan" testId="cloud-connect-lan" /> : null}
+          {lanBlocked ? <LanPowerNote id="cloud-connect-lan" testId="cloud-connect-lan" /> : null}
         </>
       )}
       {error?.lanPower ? <LanPowerNote id={errId} testId="cloud-error" role="alert" /> : error ? <p className="error" role="alert" id={errId} data-testid="cloud-error">{error.text}</p> : null}

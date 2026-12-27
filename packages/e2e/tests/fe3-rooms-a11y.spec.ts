@@ -130,12 +130,13 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) for (const loc
     const error = page.getByTestId("form-error");
     await expect(error).toBeVisible();
     await expect(name).toHaveAttribute("aria-describedby", (await error.getAttribute("id"))!);
-    await expect.poll(() => focused(page)).toBe("room-create");
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+    await expect.poll(() => focused(page)).toBe("room-title");
     await axeClean(page, "create failed");
     expect(await overflow(page)).toBeLessThanOrEqual(0);
 
-    await page.keyboard.press("Tab");
-    expect(await focused(page)).toBe("form-cancel");
+    // Focus is on the name field now; Tab from it reaches the agent checkboxes, so go to Cancel directly.
+    await page.getByTestId("form-cancel").focus();
     await page.keyboard.press("Enter");
     await expect(name).toBeHidden();
     await expect.poll(() => focused(page)).toBe("new-room");

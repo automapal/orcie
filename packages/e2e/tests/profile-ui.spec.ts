@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { CSRF, raw, serviceToken, signInAsOwner } from "./helpers";
+import { CSRF, raw, serviceToken, signInAsOwner, unreadRows } from "./helpers";
 
 // Agent profile editor in the browser (spec 02.3; web 3f49f68), and Hire through HR: counters in characters, limits block
 // Save, text stays text, the editor sends only what changed, and a server refusal points at the named field.
@@ -63,6 +63,7 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) test(`HR's pro
   const hr = (await agents(page)).find((x) => x.role === "hr")!;
   await page.goto(`/c/${hr.dmId}`);
   await expect(page.getByTestId("composer-input")).toBeVisible();
+  await unreadRows(page, 160); // a full run's long, unread sidebar list must not scroll the page (#5429: plan-back out of view)
   await expect(page.getByTestId("hire-plan")).toHaveCount(0);
   const name = `Plan${letters()}`;
   // [automapal-orcie-be-2] Load-tolerant (commander's flake, 890/892): the script is HR's own, so a turn another worker's spec
@@ -86,6 +87,8 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) test(`HR's pro
   // The way back to HR's chat is at the top of the plan, and the plan comes back with its draft.
   const back = page.getByTestId("plan-back");
   await expect(back).toBeInViewport();
+  // The page itself never scrolls: focus moving into the plan would scroll the window and take plan-back out of view (#5429).
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight), { message: "the page doesn't scroll" }).toBe(true);
   expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await page.getByTestId("hire-team").fill("Docs");
   await back.click();

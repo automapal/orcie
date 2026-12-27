@@ -8,7 +8,7 @@ import { uptime } from "node:os";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, isAbsolute, resolve } from "node:path";
-import type { ContainerRuntime, CredentialStore } from "../ports.js";
+import { ContainersLeftRunning, type ContainerRuntime, type CredentialStore } from "../ports.js";
 import { ensureEngine, findCommand, offer, type EngineEnv, type EngineIo } from "./engine.js";
 import { consentQuestion, currentVm, hardenVm, readConsent, readVmHardening, unloadShared, writeConsent } from "./vm-harden.js";
 import { findTailscale } from "../adapters/tailscale-cli.js";
@@ -43,6 +43,8 @@ export interface Settings {
   /** D107: the loopback port `tailscale serve` proxies to, and the tailnet name; both set by `orcie public tailscale on`. */
   readonly tailscalePort?: number;
   readonly tailscaleName?: string;
+  /** #1470: false after `orcie disk-cleanup off`: the weekly cleanup of the agents' disks is skipped (the 85% notice stays). [automapal-orcie-be-3] */
+  readonly diskCleanup?: boolean;
 }
 
 export interface Deps {
@@ -60,7 +62,8 @@ export interface Deps {
    * so the single binary's "can't build" names that folder rather than root.
    */
   readonly imageContextSet?: string;
-  /** A release package built for tests (a TEST-BUILD file beside RELEASE): only such a package may run fake mode (QA, D86). */
+  /** A release built for tests (a TEST-BUILD file beside RELEASE, or a single binary with a `test-build` asset): only such a
+   *  release may run fake mode (QA, D86). */
   readonly testBuild?: boolean;
   readonly dataDir: string;
   readonly workspaceId: string;
@@ -503,7 +506,7 @@ export async function printStatus(d: Deps): Promise<number> {
  *  passes C3's switch through: it stays off unless the owner sets it to 1 (#2457). [automapal-orcie-be-3]
  *  #194: the disk-limit switch and sizes too, or the `ORCIE_DISK_LIMIT=0` that `setup --server` writes to the unit's env file
  *  (no loop devices, rootless Docker) never reached the server the watchdog starts. [automapal-orcie-be-4] */
-export const SERVER_ENV_PASSTHROUGH: readonly string[] = ["ORCIE_DISK_LIMIT", "ORCIE_DISK_GB", "ORCIE_BROWSER_DISK_GB", "XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME", "ORCIE_SERVER_MODE", "ORCIE_SHARED_AGENTS"];
+export const SERVER_ENV_PASSTHROUGH: readonly string[] = ["ORCIE_DISK_LIMIT", "ORCIE_DISK_GB", "ORCIE_BROWSER_DISK_GB", "XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME", "ORCIE_SERVER_MODE", "ORCIE_SHARED_AGENTS", "ORCIE_DISK_CLEANUP"];
 export const passthroughEnv = (env: Readonly<Record<string, string | undefined>>): Record<string, string> =>
   Object.fromEntries(SERVER_ENV_PASSTHROUGH.flatMap((k) => (env[k] ? [[k, env[k]!]] : [])));
 
@@ -529,13 +532,13 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
       if (m.added.length === 0) { d.log(`Already running at ${url(s0.port)}`); return 0; }
       d.log(`Restarting Orcie so it offers ${m.added.join(" and ")} agents. Running turns finish first; the agents and their storage are kept.`);
       await drainServer(d, o.drainTimeoutMs);
-      const stopped0 = await down(d).catch(async (e) => { await endDrain(d); throw e; });
+      const stopped0 = await down(d, undefined, { restart: true }).catch(async (e) => { await endDrain(d); throw e; });
       if (stopped0 !== 0) { await endDrain(d); return stopped0; }
       return up(d);
     }
     d.log(`Restarting Orcie because this is a new build (${d.buildId}; running ${st.build ?? "an unknown build"}). Running turns finish first; the agents and their storage are kept.`);
     await drainServer(d, o.drainTimeoutMs);
-    const stopped = await down(d).catch(async (e) => { await endDrain(d); throw e; });
+    const stopped = await down(d, undefined, { restart: true }).catch(async (e) => { await endDrain(d); throw e; });
     if (stopped !== 0) { await endDrain(d); return stopped; }
   }
   // D59: Orcie starts without a provider; its agents show "not signed in" and the owner's page asks for the sign-in.
@@ -602,6 +605,7 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
       ...(s.dockerNamespace ? { ORCIE_DOCKER_NAMESPACE: s.dockerNamespace } : {}),
     } : {}),
     ...(s.lanPort ? { ORCIE_LAN_PORT: String(s.lanPort) } : {}),
+    ...(s.diskCleanup === false ? { ORCIE_DISK_CLEANUP: "off" } : {}),
     ...(s.tailscalePort && s.tailscaleName ? { ORCIE_TAILSCALE_PORT: String(s.tailscalePort), ORCIE_TAILSCALE_NAME: s.tailscaleName } : {}),
     ...(s.publicHost && s.publicPort ? { ORCIE_PUBLIC_HOST: s.publicHost, ORCIE_PUBLIC_PORT: String(s.publicPort) } : {}),
     // The server reports these in /api/status and refuses to start an agent from an image labelled with another build.
@@ -681,7 +685,7 @@ export async function endDrain(d: Deps): Promise<void> {
  * Says which data folder and port it acted on, and exits 1 when nothing was running there (D34), so a `down`
  * aimed at the wrong folder never looks like success.
  */
-export async function down(d: Deps, graceMs = 15_000): Promise<number> {
+export async function down(d: Deps, graceMs = 15_000, o: { restart?: boolean } = {}): Promise<number> {
   const s = readSettings(d);
   const where = `${d.dataDir}${s ? `, port ${s.port}` : ""}`;
   const pid = readPid(d);
@@ -696,8 +700,17 @@ export async function down(d: Deps, graceMs = 15_000): Promise<number> {
   }
   rmSync(pidFile(d), { force: true });
   if (s) { try { writeFileSync(stoppedMark(d), `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch { /* no data folder: nothing to keep down */ } }
-  let stopped = 0;
-  if (s?.mode === "docker") stopped = await d.runtime.stopAll().catch(() => 0);
+  // #351 QA [automapal-orcie-be-4]: containers left running are said, never reported as a clean stop.
+  const r = s?.mode === "docker" ? await d.runtime.stopAll().catch((e: unknown) => (e instanceof ContainersLeftRunning ? e : new ContainersLeftRunning(0, undefined))) : 0;
+  const left = r instanceof ContainersLeftRunning ? r : undefined;
+  const stopped = left ? left.stopped : (r as number);
+  if (left) {
+    const part = `Stopped (${where}) only in part: ${left.message}.${stopped ? ` ${stopped} agent container${stopped === 1 ? "" : "s"} stopped.` : ""}`;
+    // 1297 review: a restart goes on to up() anyway, or one failed docker call during an auto-update leaves Orcie offline.
+    if (o.restart) { d.log(`${part} Starting Orcie again anyway; if agents misbehave, check that Docker is running, then run \`orcie restart\`.`); return 0; }
+    d.log(`${part} Check that Docker is running, then run \`orcie down\` again.`);
+    return 1;
+  }
   if (!serverRan && stopped === 0) { d.log(`Nothing was running for ${where}.`); return 1; }
   d.log(`Stopped (${where}).${stopped ? ` ${stopped} agent container${stopped === 1 ? "" : "s"} stopped; their storage is kept.` : ""}`);
   return 0;
@@ -787,7 +800,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
       next.mode !== prior?.mode ? `the mode changes to ${next.mode}` : "",
     ].filter(Boolean).join("; ") || "the settings changed";
     d.log(`\nRestarting Orcie because ${why}. Any agent turn running now is stopped; the agents and their storage are kept.`);
-    const stopped = await down(d);
+    const stopped = await down(d, undefined, { restart: true });
     if (stopped !== 0) return stopped;
   }
   writeSettings(d, next);
@@ -929,7 +942,7 @@ export async function uninstall(d: Deps, o: { keyPath?: string } = {}): Promise<
     for (const l of legacy?.left ?? []) d.log(`  left ${l.name} in place: ${l.reason}`);
     // The lead: uninstall unloads the browser's profile from a shared Colima VM the owner allowed it in (only that profile).
     if ((await unloadShared(engineIo(d, false), d.dataDir)) === "unloaded") done.push("the browser's profile removed from your Colima VM");
-    done.push(`${r ? `server stopped; ${r.containers} container(s), ${r.networks} network(s), ${r.volumes} volume(s) removed` : "server stopped"}${legacy?.removed.length ? `; ${legacy.removed.length} older container(s) removed` : ""}`);
+    done.push(`${r ? `server stopped; ${r.containers} container(s), ${r.networks} network(s), ${r.volumes} volume(s) removed${r.left ? ` (${r.left.join(", ")} left: Docker didn't remove them)` : ""}` : "server stopped"}${legacy?.removed.length ? `; ${legacy.removed.length} older container(s) removed` : ""}`);
   } else kept.push("the server and its containers");
   const pid = readPid(d);
   // A server started by hand has no pid file: anything answering on the saved port counts as running (backend).
@@ -1054,7 +1067,7 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
   const ws = await d.runtime.removeWorkspace?.().catch(() => undefined);
   await unloadShared(engineIo(d, false), d.dataDir).catch(() => "failed"); // before the data folder (and its consent record) goes
   await d.runtime.removeLegacy?.(d.workspaceId, d.dataDir).catch(() => undefined);
-  done.unshift(ws ? `server stopped; ${ws.containers} container(s), ${ws.networks} network(s), ${ws.volumes} volume(s) removed` : "server stopped");
+  done.unshift(ws ? `server stopped; ${ws.containers} container(s), ${ws.networks} network(s), ${ws.volumes} volume(s) removed${ws.left ? ` (${ws.left.join(", ")} left: Docker didn't remove them)` : ""}` : "server stopped");
   const ls = own ? { code: 1, stdout: "", stderr: "" } : await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
   const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim()).filter((n) => /^orcie-(agent|agent-codex|agent-gemini|browser|connectors)[^\s]*:/.test(n)) : [];
   let removed = 0;
@@ -1454,6 +1467,32 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
     }
     default:
       d.log("Usage: orcie lan on [--port=N] [--wait] | off | status | link [--url]");
+      return 1;
+  }
+}
+
+// ---------------------------------------------------------------- the weekly cleanup of the agents' disks (#1470)
+
+/** `orcie disk-cleanup on | off | status`: the owner's switch for the weekly cleanup of the agents' caches and build output. [automapal-orcie-be-3] */
+export function diskCleanupCommand(d: Deps, args: readonly string[]): number {
+  const s = readSettings(d);
+  if (!s) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
+  const on = s.diskCleanup !== false;
+  switch (args[0] ?? "status") {
+    case "on": case "off": {
+      const want = args[0] === "on";
+      if (want === on) { d.log(`The weekly disk cleanup is already ${want ? "on" : "off"}.`); return 0; }
+      const { diskCleanup: _, ...rest } = s;
+      writeSettings(d, want ? rest : { ...rest, diskCleanup: false });
+      d.log(`The weekly disk cleanup is ${want ? "on" : "off"} after \`${orcieCmd(d, "restart")}\`.${want ? "" : " Orcie still tells you when an agent's disk passes 85%."}`);
+      return 0;
+    }
+    case "status":
+      d.log(on ? "The weekly disk cleanup is on: each week Orcie removes the agents' npm and pip caches and the build and test output git ignores in checkouts with no uncommitted work. It never touches memory."
+        : `The weekly disk cleanup is off. Run \`${orcieCmd(d, "disk-cleanup on")}\` to turn it on.`);
+      return 0;
+    default:
+      d.log("Usage: orcie disk-cleanup on | off | status");
       return 1;
   }
 }

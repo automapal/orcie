@@ -9,6 +9,8 @@
 // Author: automapal-backend-dev-2.
 
 export const LAN_SECRET: ReadonlySet<string> = new Set([
+  "POST /api/plugins/:id/approve", // #1440: carries the plugin's secret slot values
+  "PUT /api/plugins/:id/secrets/:name", // #1440: carries a secret slot's value
   "POST /api/exports",
   "GET /api/exports/:id/file",
   "POST /api/providers/local/accounts", // carries the endpoint's key
@@ -55,6 +57,13 @@ export const LAN_SECRET: ReadonlySet<string> = new Set([
 ]);
 
 export const LAN_POWER: ReadonlySet<string> = new Set([
+  "POST /api/plugins/packages", // #1440: uploading, enabling, removing a plugin or clearing its secret is owner power
+  "DELETE /api/plugins/packages/:pendingId",
+  "POST /api/plugins/:id/enable",
+  "DELETE /api/plugins/:id",
+  "DELETE /api/plugins/:id/secrets/:name",
+  "PUT /api/plugins/store/auto-update", // #1538 [automapal-orcie-be-4]: the store's automatic-updates switch installs code
+  "POST /api/plugins/store/:id/install", // #1538 [automapal-orcie-be-4]: installing from the store is an upload
   "POST /api/agents/:id/browser/downloads/clear",
   "PUT /api/browser/download-cap",
   "POST /api/imports/:id/apply",
@@ -85,6 +94,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "DELETE /api/rooms/:id/trust",
   "DELETE /api/vault/:id",
   "GET /api/auth/google/link",
+  "GET /api/mcp-oauth/callback", // #1364 slice 4: carries the authorization code [automapal-orcie-be]
   "GET /api/local/drain",
   "POST /api/drain/skip",
   "PATCH /api/people/:id",
@@ -136,7 +146,14 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "GET /api/local/mcp",
   "PUT /api/agents/:id/mcp-connectors",
   "POST /api/mcp-connectors/:name/refresh",
+  "POST /api/mcp-connectors",
+  "PATCH /api/mcp-connectors/:name",
+  "PUT /api/mcp-connectors/:name/tools/:tool/label",
+  "POST /api/mcp-connectors/openapi/parse",
+  "PUT /api/settings/mcp-allow-private",
   "DELETE /api/local/mcp/:server",
+  "POST /api/mcp-oauth/start",
+  "POST /api/mcp-oauth/complete",
   "PUT /api/conversations/:id/relaxed",
   "PUT /api/invites/:id",
   "PUT /api/people/:id/access",
@@ -150,6 +167,10 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
 ]);
 
 export const LAN_OK: ReadonlySet<string> = new Set([
+  "GET /api/plugins", // #1440: no secret values in these three
+  "GET /api/plugins/packages/:pendingId",
+  "GET /api/plugins/:id/audit",
+  "POST /api/plugins/:id/disable", // #1440: the kill switch, like pausing
   "PUT /api/cloud/access",
   "POST /api/cloud/link-notice/seen",
   "GET /api/lan",
@@ -165,6 +186,10 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/version",
   "GET /api/session",
   "PATCH /api/me",
+  "GET /api/me/notifications",
+  "PUT /api/me/notifications/:id",
+  "POST /api/me/notifications/:id/link",
+  "DELETE /api/me/notifications/:id/link",
   "POST /api/session/logout",
   "GET /api/2fa",
   "POST /api/2fa/verify",
@@ -259,6 +284,8 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/safety/relaxed",
   "GET /api/safety/host-agents",
   "GET /api/settings/room-name",
+  "GET /api/settings/mcp-allow-private",
+  "GET /api/mcp-connectors/:name/labels",
   "POST /api/pause",
   "POST /api/resume",
   "GET /api/audit",

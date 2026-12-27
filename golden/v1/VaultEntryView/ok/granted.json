@@ -11,5 +11,6 @@
   "updatedAt": "2026-12-04T10:00:00Z",
   "kind": "login",
   "grantPrefixes": [],
-  "excludePrefixes": []
+  "excludePrefixes": [],
+  "unscopedAgents": []
 }

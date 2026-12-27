@@ -68,6 +68,7 @@ describe("stream events", () => {
         case "proposal": return `proposal ${ev.agentId} ${ev.proposal.id}`;
         case "server-drain": return `drain ${ev.draining} ${ev.running.length}`;
         case "provider-setup": return `setup ${ev.providerId} ${ev.state}`;
+        case "notify": return `notify ${ev.personId}`;
         default: return assertNever(ev);
       }
     };

@@ -16,7 +16,7 @@ import { SecurityNotices } from "../../src/SecurityNotices";
 afterEach(() => act(() => setLocale("en")));
 
 const HINT = { en: "Hidden while you type. A screen reader may still read it out.", "zh-CN": "输入时会隐藏。屏幕阅读器可能仍会读出来。" } as const;
-const BUSY = { en: "Taking it out…", "zh-CN": "正在退出…" } as const;
+const BUSY = { en: "Taking Writer out…", "zh-CN": "正在让 Writer 退出…" } as const;
 const pending = () => { let done!: () => void; let fail!: (e: unknown) => void; const p = new Promise<void>((y, n) => { done = y; fail = n; }); return { p, done, fail }; };
 const describedBy = (el: HTMLElement) => (el.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? `#${id}?`);
 

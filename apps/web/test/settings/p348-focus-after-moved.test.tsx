@@ -2,7 +2,7 @@
 // [automapal-orcie-be-2] useFocusAfter when the control it focused is taken out by the next commit: Delete of the last password
 // focused the toolbar's Add from the busy commit's effect, then the list went empty, the toolbar went with it and focus fell to the
 // page (the e2e a11y-passwords failed 10 in 40 under load). Focus must end on the Add that is shown now.
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { useFocusAfter, type FocusTo } from "../../src/focusAfter";
@@ -42,8 +42,9 @@ describe("useFocusAfter: the focused control goes in the next commit", () => {
     act(() => screen.getByTestId("confirm").focus());
     act(() => { go({ testid: "add" }); step(1.5); });
     expect(document.activeElement?.getAttribute("data-where")).toBe("toolbar");
-    act(() => step(1)); // the control is still there: done
-    act(() => (document.activeElement as HTMLElement).blur());
+    act(() => step(1)); // the control is still there
+    // #355 [automapal-orcie-be-2]: the owner clicks the page (a commit that still shows the control no longer ends it).
+    act(() => { fireEvent.pointerDown(document.body); (document.activeElement as HTMLElement).blur(); });
     act(() => step(2)); // focus on the page now is the owner's, not ours to move
     expect(document.activeElement).toBe(document.body);
   });

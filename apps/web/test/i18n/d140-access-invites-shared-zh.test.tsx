@@ -84,7 +84,7 @@ describe("D140 Don't add to shared rooms in zh-CN", () => {
     expect(screen.getByTestId("shared-leave-dialog")).toHaveTextContent("Ada 在 2 个与另一个 Orcie 共享的房间中。");
     expect(screen.getAllByTestId("shared-leave-room").map((r) => r.textContent)).toEqual(["#launch", "#ops"]);
     expect(screen.getByTestId("shared-leave-cancel")).toHaveTextContent("取消");
-    expect(screen.getByTestId("shared-leave-confirm")).toHaveTextContent("让它退出并开启");
+    expect(screen.getByTestId("shared-leave-confirm")).toHaveTextContent("让 Ada 退出并开启");
     expect(NO_SHARED_TEXT.menu).toBe("不加入共享房间");
     expect(NO_SHARED_TEXT.pickerHidden(3)).toBe("有 3 个智能体设为“不加入共享房间”，未列出。");
     expect(NO_SHARED_TEXT.left("Ada", 1)).toBe("Ada 已退出 1 个共享房间，并且不会再被加入共享房间。");

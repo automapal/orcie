@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { t, useT, type TKey, type TVars } from "./i18n";
 import { rich } from "./i18n/rich";
 // First-run path on the home screen (web-ui-parity U12), after `orcie setup`. Each step is checked off from live
@@ -84,7 +84,8 @@ export function getStartedProgress(s: GetStartedState): { done: number; total: n
   return { done: steps.filter((x) => x.done).length, total: steps.length };
 }
 
-export function GetStarted({ state, actions, onBack, health }: { state: GetStartedState; actions: GetStartedActions; onBack?: (() => void) | undefined; health?: ReactNode }) {
+// #484 [automapal-orcie-fe-4]: `tips` says which sidebar items this person has, so a scoped owner isn't told about Needs you or Pause all.
+export function GetStarted({ state, actions, onBack, health, tips = { needs: true, pause: true } }: { state: GetStartedState; actions: GetStartedActions; onBack?: (() => void) | undefined; health?: ReactNode; tips?: { needs: boolean; pause: boolean } }) {
   const tr = useT();
   const steps = stepsFor(state, actions, tr);
   const done = steps.filter((s) => s.done).length;
@@ -94,25 +95,53 @@ export function GetStarted({ state, actions, onBack, health }: { state: GetStart
   const titleRef = useRef<HTMLHeadingElement>(null);
   const phoneOpen = onBack !== undefined;
   useEffect(() => { if (phoneOpen) titleRef.current?.focus(); }, [phoneOpen]);
+  // #435 [automapal-orcie-fe-4]: a step checked off from live state is said in a status line that is in the page from the
+  // start; its button goes away, so focus that was on it moves to the next step's button (the title once all are done).
+  const uid = useId();
+  const listRef = useRef<HTMLOListElement>(null);
+  const [said, setSaid] = useState("");
+  const doneIds = steps.filter((s) => s.done).map((s) => s.id).join(" ");
+  const prevDone = useRef(doneIds);
+  const focusedStep = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const before = new Set(prevDone.current.split(" ").filter(Boolean));
+    prevDone.current = doneIds;
+    const fresh = steps.filter((s) => s.done && !before.has(s.id));
+    if (fresh.length === 0) return;
+    const titles = fresh.map((s) => s.title).join(", ");
+    setSaid(next ? tr("gs.doneSaid", { title: titles, done, total: steps.length }) : tr("gs.allDoneSaid", { title: titles }));
+    // Only a step that was just checked off loses its button; focus on another step's button stays tracked (#437).
+    const lost = focusedStep.current;
+    if (lost === undefined || !fresh.some((s) => s.id === lost)) return;
+    focusedStep.current = undefined;
+    if (document.activeElement === document.body || document.activeElement === null) {
+      const to = listRef.current?.querySelector<HTMLElement>(".gs-action.primary") ?? titleRef.current;
+      to?.focus();
+    }
+  });
   return (
     <section className="get-started" data-testid="get-started" aria-label={tr("gs.aria")}>
-      <h1 ref={titleRef} tabIndex={-1} data-testid="gs-title">{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}{next ? tr("gs.title.welcome") : tr("gs.title.done")}</h1>
+      {/* #473 [automapal-orcie-fe-4]: Back beside the title, not in it, so the heading's name is only the title (as #470). */}
+      <div className="gs-head">{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}<h1 ref={titleRef} tabIndex={-1} data-testid="gs-title">{next ? tr("gs.title.welcome") : tr("gs.title.done")}</h1></div>
       <p className="gs-lead" data-testid="gs-progress">
         {next ? tr("gs.progress", { done, total: steps.length }) : tr("gs.progress.done")}
       </p>
       {/* Item 4: the doctor's problems, if any, before the steps (they usually block them). */}
       {health}
-      <ol className="gs-steps">
+      <p className="sr-only" role="status" data-testid="gs-said">{said}</p>
+      <ol className="gs-steps" ref={listRef}>
         {steps.map((s) => (
           <li key={s.id} className={`gs-step${s.done ? " done" : ""}${s === next ? " next" : ""}`} data-testid="gs-step" data-step={s.id} data-done={s.done ? "true" : "false"}
             aria-current={s === next ? "step" : undefined /* [automapal-orcie-fe-3] the highlighted next step is announced as the current one */}>
             <span className="gs-check" aria-hidden="true">{s.done ? "✓" : ""}</span>
             <span className="gs-body">
-              <b>{s.title}</b>
+              <b id={`${uid}-${s.id}`}>{s.title}</b>
               <small>{s.detail}</small>
             </span>
             {!s.done && s.action ? (
-              <button type="button" className={s === next ? "gs-action primary" : "gs-action"} data-testid={`gs-${s.id}`} onClick={s.action.run}>{s.action.label}</button>
+              <button type="button" className={s === next ? "gs-action primary" : "gs-action"} data-testid={`gs-${s.id}`}
+                // #435: several steps can share a label ("Ask HR to hire", "Create a room"); the step's title tells them apart.
+                aria-describedby={`${uid}-${s.id}`} onFocus={() => { focusedStep.current = s.id; }} onBlur={(ev) => { if (ev.relatedTarget !== null && focusedStep.current === s.id) focusedStep.current = undefined; }} onClick={s.action.run}>{s.action.label}</button>
             ) : <span className="gs-state">{s.done ? tr("gs.stepDone") : ""}</span>}
           </li>
         ))}
@@ -120,8 +149,8 @@ export function GetStarted({ state, actions, onBack, health }: { state: GetStart
       <ul className="gs-tips" aria-label={tr("gs.tips")}>
         <li>{rich(tr("gs.tip.search"), { ctrl: <kbd>{"Ctrl"}</kbd>, k: <kbd>{"K"}</kbd> })}</li>
         {actions.onOpenOrg ? <li>{rich(tr("gs.tip.org"), { link: <button type="button" className="gs-link" data-testid="gs-org" onClick={actions.onOpenOrg}>{tr("gs.tip.org.link")}</button> })}</li> : null}
-        <li>{rich(tr("gs.tip.needs"), { name: <b>{tr("gs.tip.needs.name")}</b> })}</li>
-        <li>{rich(tr("gs.tip.pause"), { name: <b>{tr("gs.tip.pause.name")}</b> })}</li>
+        {tips.needs ? <li data-testid="gs-tip-needs">{rich(tr("gs.tip.needs"), { name: <b>{tr("gs.tip.needs.name")}</b> })}</li> : null}
+        {tips.pause ? <li data-testid="gs-tip-pause">{rich(tr("gs.tip.pause"), { name: <b>{tr("gs.tip.pause.name")}</b> })}</li> : null}
         <li>{rich(tr("gs.tip.colours"), { name: <b>{tr("gs.tip.colours.name")}</b> })}</li>
       </ul>
     </section>

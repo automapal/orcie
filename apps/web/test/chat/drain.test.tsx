@@ -106,11 +106,13 @@ describe("#453 DrainBanner", () => {
     const button = screen.getByTestId("drain-banner-skip");
     expect(button).toHaveTextContent("Update now");
     fireEvent.click(button);
-    await waitFor(() => expect(button).toBeDisabled());
+    // #241 [automapal-orcie-fe]: busy, it stays focusable (aria-disabled) and a second press does nothing.
+    await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(button);
     expect(button).toHaveTextContent("Updating…");
     expect(onSkip).toHaveBeenCalledTimes(1);
     act(() => finish());
-    await waitFor(() => expect(button).not.toBeDisabled());
+    await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "false"));
 
     rerender(<DrainBanner state={drain({ running: [{ agentId: "a_echo", name: "Echo" }, { agentId: "a_ada", name: "Ada" }] })} onSkip={onSkip} />);
     expect(screen.getByTestId("drain-banner")).toHaveTextContent("Updating Orcie, waiting for 2 running turns");

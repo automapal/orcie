@@ -388,4 +388,23 @@ describe("D109 email and password", () => {
     expect(json(si).secondFactor).toBe("verify"); // still enrolled
     expect((await mpost(cookieOf(si), "/api/2fa/verify", { code: fresh(m.key) })).status).toBe(204);
   });
+
+  for (const on of [false, true]) it(`#492 [automapal-orcie-fe-4]: features.twoFactor is on exactly when GET /api/2fa serves the session (passwordSecondFactor ${on ? "on" : "off"})`, async () => {
+    const w = await world(on);
+    const tfOf = async (cookie: string, viaPublic = false) => {
+      const get = async (path: string) => viaPublic ? (await pub("GET", path, [["Cookie", cookie]])) : (async (r) => ({ status: r.status, body: await r.text() }))(await fetch(`${srv!.url}${path}`, { headers: { cookie } }));
+      const s = await get("/api/session");
+      expect(s.status).toBe(200);
+      return [(JSON.parse(s.body) as any).features?.twoFactor === true, (await get("/api/2fa")).status === 200];
+    };
+    const t = tokenOf((await mkLink(w, { uses: 2, letInWithoutAsking: true })).url);
+    expect((await joinPwLocal(t, "fay@example.com")).status).toBe(201);
+    const loc = await localPost("/api/auth/password", { email: "fay@example.com", password: PW });
+    const pw = (loc.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    // Loopback: neither required nor enrolled, so only the flag tells the page the set-up offer is real.
+    expect(await tfOf(pw)).toEqual([on, on]);
+    const g = cookieOf(await w.signIn("sub-vic", "vic@example.com"));
+    expect(await tfOf(g, true)).toEqual([false, false]); // D83: a Google member has no two-step
+    expect(await tfOf(w.owner.cookie)).toEqual([true, true]);
+  });
 });

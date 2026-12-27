@@ -102,6 +102,10 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   const working = useRef(false);
   const ids = useId();
   const invalidId = `${ids}-invalid`, errorId = `${ids}-error`, diskErrorId = `${ids}-disk-error`;
+  // #455 [automapal-orcie-fe-4]: a title id of its own (two dialogs no longer share "res-title"); each CPU and memory control is
+  // described by its range (after the invalid line, when shown), and the memory slider says its unit.
+  const titleId = `${ids}-title`, cpuRange = `${ids}-cpu-range`, memRange = `${ids}-mem-range`;
+  const described = (ok: boolean, range: string) => (ok ? range : `${invalidId} ${range}`);
   // #295 [automapal-orcie-fe-3]: the fields are disabled while a change is saved, so after a refusal focus goes back to the one used.
   const focusAfter = useFocusAfter();
   useEffect(() => {
@@ -206,14 +210,14 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   return (
     <div className="modal-backdrop" data-testid="resources-dialog">
       {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
-      <div className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="res-title">
+      <div className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby={titleId} aria-busy={anyBusy || undefined}>
       <form className="modal-form" onSubmit={(e) => void submit(e)}>
-        <h2 id="res-title">{tr("res.title", { name })}</h2>
+        <h2 id={titleId}>{tr("res.title", { name })}</h2>
         <p>{tr("res.intro", { name })}</p>
         {switching ? <p className="res-note" data-testid="resources-provider-switching">{tr("res.switching", { name, to: providers.find((p) => p.id === switching.providerId)?.name ?? switching.providerId, stage: tr(switching.stage === "waiting" ? "res.stage.waiting" : "res.stage.restarting") })}</p> : null}
         {providerName && !canMove ? <p className="res-note" data-testid="resources-provider">{tr("res.provider", { name: providerName })}</p> : null}
         {loadError ? <p className="error" role="alert" data-testid="resources-load-error">{tr(loaded ? "res.loadErrorModel" : "res.loadError")}</p> : null}
-        {!loaded && !loadError ? <p className="admin-note">{tr("res.reading")}</p> : null}
+        {!loaded && !loadError ? <p className="admin-note" role="status" data-testid="resources-reading">{tr("res.reading")}</p> : null}
         {loaded ? (
           <>
             {canMove ? (
@@ -258,20 +262,20 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
               </div>
             ) : null}
             <label className="res-row">
-              <span className="res-label">{tr("res.cpu")} <span className="res-range">{tr("res.range", { min: host.cpusMin, max: host.cpusMax })}</span></span>
+              <span className="res-label">{tr("res.cpu")} <span className="res-range" id={cpuRange}>{tr("res.range", { min: host.cpusMin, max: host.cpusMax })}</span></span>
               <span className="res-pair">
-                <input type="range" data-testid="resources-cpus-range" min={host.cpusMin} max={host.cpusMax} step={1} value={cpus} aria-label={tr("res.cpu")}
+                <input type="range" data-testid="resources-cpus-range" min={host.cpusMin} max={host.cpusMax} step={1} value={cpus} aria-label={tr("res.cpu")} aria-describedby={cpuRange}
                   onChange={(e) => setCpus(Number(e.target.value))} disabled={busy || moving} />
-                <input type="number" className="res-num" data-testid="resources-cpus" min={host.cpusMin} max={host.cpusMax} step={1} value={cpus} aria-label={tr("res.cpuNumber")} aria-invalid={!cpusOk} aria-describedby={cpusOk ? undefined : invalidId}
+                <input type="number" className="res-num" data-testid="resources-cpus" min={host.cpusMin} max={host.cpusMax} step={1} value={cpus} aria-label={tr("res.cpuNumber")} aria-invalid={!cpusOk} aria-describedby={described(cpusOk, cpuRange)}
                   onChange={(e) => setCpus(Number(e.target.value))} disabled={busy || moving} />
               </span>
             </label>
             <label className="res-row">
-              <span className="res-label">{tr("res.memory")} <span className="res-range">{tr("res.range", { min: minGb, max: maxGb })}</span></span>
+              <span className="res-label">{tr("res.memory")} <span className="res-range" id={memRange}>{tr("res.range", { min: minGb, max: maxGb })}</span></span>
               <span className="res-pair">
-                <input type="range" data-testid="resources-memory-range" min={minGb} max={maxGb} step={1} value={gb} aria-label={tr("res.memoryGb")}
+                <input type="range" data-testid="resources-memory-range" min={minGb} max={maxGb} step={1} value={gb} aria-label={tr("res.memoryGb")} aria-valuetext={tr("res.gb", { gb })} aria-describedby={memRange}
                   onChange={(e) => setGb(Number(e.target.value))} disabled={busy || moving} />
-                <input type="number" className="res-num" data-testid="resources-memory" min={minGb} max={maxGb} step={1} value={gb} aria-label={tr("res.memoryNumber")} aria-invalid={!gbOk} aria-describedby={gbOk ? undefined : invalidId}
+                <input type="number" className="res-num" data-testid="resources-memory" min={minGb} max={maxGb} step={1} value={gb} aria-label={tr("res.memoryNumber")} aria-invalid={!gbOk} aria-describedby={described(gbOk, memRange)}
                   onChange={(e) => setGb(Number(e.target.value))} disabled={busy || moving} />
               </span>
             </label>

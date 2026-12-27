@@ -1,7 +1,7 @@
 // The owner's live view of an agent's browser (spec 07.1, agent-browser B3): watch, take control, hand back with a note, type
 // into the focused field (phones have no keyboard on the live view), restart. Live view first; screenshots when it fails.
 // Owner only; the server checks everything again. Page title, host and help reason are untrusted text, shown as plain text.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
 import { Api, ApiError, SignedOutError } from "../api";
 import { BROWSER_LIMITS, type BrowserState, type BrowserView } from "../contract";
 import { Icon } from "../Icons";
@@ -26,6 +26,10 @@ export interface BrowserPanelProps {
   /** The slow pace while the browser is down or busy, and the normal screenshot pace; tests run them fast on real timers. */
   downRetryMs?: number;
   shotEveryMs?: number;
+  /** #279 / PR 1328 [automapal-orcie-frontend]: a member (not the owner) watches: no downloads cap (an owner setting). */
+  member?: boolean;
+  /** A member who may not post (canSend=false) watches only: no Take, Restart, typing, hand-back or Clear (the server says 403). */
+  readOnly?: boolean;
 }
 
 /** Where the floating view sits: px from the viewport's right and bottom edges, and its width on a desktop (the owner can
@@ -75,6 +79,7 @@ function errorText(e: unknown, name: string): string {
     if (e.code === "browser_down") return t("browser.err.down", { name });
     if (e.code === "browser_busy") return t("browser.err.busy", { name });
     if (e.code === "not_holding") return t("browser.err.notHolding");
+    if (e.code === "cannot_send") return t("browser.err.watchOnly", { name });
   }
   return tryAgainText(e);
 }
@@ -95,7 +100,7 @@ function downOf(e: unknown): "off" | "down" | "busy" | undefined {
 /** How often a panel whose browser is down tries again. */
 export const DOWN_RETRY_MS = 15_000;
 
-export function BrowserPanel({ api, agentId, agentName, streamState, onClose, onSignedOut, liveDeps = defaultLiveDeps, quietMs = 4_000, downRetryMs = DOWN_RETRY_MS, shotEveryMs = BROWSER_LIMITS.screenshotEveryMs }: BrowserPanelProps) {
+export function BrowserPanel({ api, agentId, agentName, streamState, onClose, onSignedOut, liveDeps = defaultLiveDeps, quietMs = 4_000, downRetryMs = DOWN_RETRY_MS, shotEveryMs = BROWSER_LIMITS.screenshotEveryMs, member = false, readOnly = false }: BrowserPanelProps) {
   const tr = useT();
   const [view, setView] = useState<BrowserView | undefined>();
   const [live, setLive] = useState<LiveStatus>({ kind: "connecting" });
@@ -122,10 +127,11 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
   // (aria-disabled) and this ref refuses a second press while one is under way.
   const focusAfter = useFocusAfter(box);
   const busyNow = useRef(false);
+  const askId = useId();
 
   // The stream's state wins over an older fetched view (it is sent on every change).
   const state: BrowserState | undefined = streamState && view && streamState.since >= view.since ? streamState : view ?? streamState;
-  const owner = state?.holder === "owner";
+  const owner = !readOnly && state?.holder === "owner";
   const running = view ? view.running : true;
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setError(errorText(e, agentName)); }, [agentName, onSignedOut]);
 
@@ -335,10 +341,11 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
         <div className="bp-meta" data-testid="browser-meta">
           <span className={`bp-holder${down ? " down" : owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
           <span className="bp-page" data-testid="browser-page" title={page}>{page || (running ? "" : tr("browser.starting"))}</span>
-          <span className={`bp-mode mode-${!down ? live.kind : "off"}`} data-testid="browser-mode" title={mode}>{mode}</span>
+          {/* #392 [automapal-orcie-fe-3]: the mode is a status too, so a fall back to screenshots (or a pause) is announced. */}
+          <span className={`bp-mode mode-${!down ? live.kind : "off"}`} data-testid="browser-mode" title={mode} role="status">{mode}</span>
         </div>
-        {down === "down" ? <button type="button" className="bp-head-restart" data-testid="browser-head-restart" onClick={() => void restart()} aria-disabled={busy || undefined}>{tr("browser.restart")}</button> : null}
-        <button type="button" className="bp-icon" data-testid="browser-expand" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={tr(expanded ? "browser.shrink" : "browser.expand")} title={tr(expanded ? "browser.shrinkTitle" : "browser.expandTitle")}>
+        {down === "down" && !readOnly ? <button type="button" className="bp-head-restart" data-testid="browser-head-restart" onClick={() => void restart()} aria-disabled={busy || undefined}>{tr("browser.restart")}</button> : null}
+        <button type="button" className="bp-icon" data-testid="browser-expand" onClick={() => setExpanded((x) => !x)} aria-label={tr(expanded ? "browser.shrink" : "browser.expand")} title={tr(expanded ? "browser.shrinkTitle" : "browser.expandTitle")}>
           <Icon name={expanded ? "shrink" : "expand"} /></button>
         <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label={tr("browser.close")} title={tr("browser.closeKeeps", { name: agentName })}><Icon name="close" /></button>
       </header>
@@ -373,7 +380,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
         <div className="bp-side" data-testid="browser-side">
           {error ? <p className="bp-msg error" data-testid="browser-error" role="alert">{error}</p> : null}
           <div className="bp-controls">
-            {owner ? (
+            {readOnly ? <p className="bp-note" data-testid="browser-watch-only">{tr("browser.watchOnly", { name: agentName })}</p> : owner ? (
               <>
                 <form className="bp-row" data-testid="browser-type" onSubmit={type}>
                   <input type="text" data-testid="browser-type-text" value={text} onChange={(e) => setText(e.target.value)} maxLength={BROWSER_LIMITS.typeMax}
@@ -393,8 +400,9 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
               <div className="bp-row">
                 <button type="button" className="primary" data-testid="browser-take" onClick={() => void take()} disabled={!running} aria-disabled={busy || undefined}>{tr("browser.take")}</button>
                 {confirmRestart ? (
-                  <span className="bp-confirm bp-restart-confirm">
-                    <span>{tr("browser.restartAsk")}</span>
+                  <span className="bp-confirm bp-restart-confirm" role="group" aria-labelledby={askId} data-testid="browser-restart-confirm">
+                    {/* #392 [automapal-orcie-fe-3]: the question names the group, so Restart and Cancel are heard with what they answer. */}
+                    <span id={askId}>{tr("browser.restartAsk")}</span>
                     <button type="button" data-testid="browser-restart-now" onClick={() => void restart()} aria-disabled={busy || undefined}>{tr("browser.restart")}</button>
                     <button type="button" data-testid="browser-restart-cancel" onClick={() => { if (!busyNow.current) cancelRestart(); }} aria-disabled={busy || undefined}>{tr("common.cancel")}</button>
                   </span>
@@ -402,7 +410,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
               </div>
             )}
           </div>
-          <DownloadsSection compact={!expanded} leaveTo="browser-expand" api={api} agentId={agentId} agentName={agentName} onSignedOut={onSignedOut} />
+          <DownloadsSection member={member} readOnly={readOnly} compact={!expanded} leaveTo="browser-expand" api={api} agentId={agentId} agentName={agentName} onSignedOut={onSignedOut} />
         </div>
       </div>
     </section>

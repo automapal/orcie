@@ -29,19 +29,32 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
   // #334 [automapal-orcie-fe-2]: a busy trigger that is aria-disabled (not disabled) keeps focus while its request runs. Focus
   // still on that same control when the answer renders is the trigger staying, not the owner moving on, so it is moved.
   const from = useRef<Element | null>(null);
-  // [automapal-orcie-be-2] The control focus was put on. The early effect above can focus a `to` that the very next commit
-  // takes out of the page (Delete of the last password: the toolbar's Add goes, the empty list's Add comes), and focus falls to
-  // the page. So `want` is kept until a later commit: if that control is still in the page, we are done; if it went and focus
-  // fell with it, focus goes to the `to` shown now; if the owner moved focus on, it is left alone.
+  // [automapal-orcie-be-2] The control focus was put on. The early effect above can focus a `to` that a later commit takes out
+  // of the page (Delete of the last password: the toolbar's Add goes, the empty list's Add comes), and focus falls to the page.
+  // So `want` is kept while focus stays on that control: if it goes and focus fell with it, focus goes to the `to` shown now; if
+  // the owner moved focus on, it is left alone.
+  // #355 [automapal-orcie-be-2]: a commit that still shows that control is not the end. Under load one more commit of the old
+  // page (the toolbar still there) can come before the one that empties the list; ending there left focus on the page in zh-CN.
+  // It ends when the owner presses a key or the pointer (see the listeners below), or moves focus on.
   const placed = useRef<HTMLElement | null>(null);
+  const end = useCallback(() => { want.current = undefined; spared.current = false; from.current = null; placed.current = null; }, []);
+  useEffect(() => {
+    const owner = () => { if (placed.current) end(); };
+    document.addEventListener("keydown", owner, true);
+    document.addEventListener("pointerdown", owner, true);
+    return () => { document.removeEventListener("keydown", owner, true); document.removeEventListener("pointerdown", owner, true); };
+  }, [end]);
   useEffect(() => {
     const to = want.current;
     if (!to) return;
     const put = placed.current;
     if (put) {
-      const fell = !put.isConnected && (!document.activeElement || document.activeElement === document.body || document.activeElement === put);
+      const now = document.activeElement;
+      const gone = !put.isConnected || put.matches(":disabled") || put.closest("[hidden]") !== null;
+      if (!gone && now === put) return; // still where it was put: keep `want` for the commit that may take it out
+      const fell = gone && (!now || now === document.body || now === put);
       placed.current = null;
-      if (!fell) { want.current = undefined; spared.current = false; from.current = null; return; }
+      if (!fell) { end(); return; }
     }
     const base: ParentNode = root?.current ?? document;
     const scope = to.row === undefined ? base
@@ -54,7 +67,7 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
     // [automapal-orcie-frontend] So has one just taken out of the page (Chrome can still report it here: Delete on Passwords).
     const now = document.activeElement;
     if (now && now !== document.body && now !== el && now !== from.current && now.isConnected && !now.matches(":disabled") && !now.closest("[hidden]")) {
-      if (spared.current) { want.current = undefined; spared.current = false; from.current = null; } else spared.current = true;
+      if (spared.current) end(); else spared.current = true;
       return;
     }
     spared.current = false; from.current = null;

@@ -24,7 +24,7 @@ TooManyAttemptsError = Literal["too_many_attempts"]
 TwoFactorRefusalError = Literal["bad_code", "not_enrolled", "already_enrolled", "2fa_key_unavailable", "2fa_required"]
 VaultEntryViewKind = Literal["login", "code_host"]
 VaultEntryViewAccess = Literal["read", "write"]
-VaultEntryViewSudoCheck = Literal["ok", "pending", "personal", "scopes", "inactive", "rejected", "unreachable", "unverified"]
+VaultEntryViewSudoCheck = Literal["ok", "pending", "personal", "scopes", "inactive", "rejected", "unreachable", "unverified", "certificate", "no_https", "proxy", "redirect", "not_gitlab"]
 VaultEntryCreateKind = Literal["login", "code_host"]
 VaultEntryCreateAccess = Literal["read", "write"]
 VaultEntryUpdateAccess = Literal["read", "write"]
@@ -593,6 +593,9 @@ RULES = {
         "en",
         "zh-CN"
       ]
+    },
+    "scopedOwner": {
+      "kind": "bool"
     }
   },
   "orcie.v1.SessionFeatures": {
@@ -781,8 +784,27 @@ RULES = {
         "inactive",
         "rejected",
         "unreachable",
-        "unverified"
+        "unverified",
+        "certificate",
+        "no_https",
+        "proxy",
+        "redirect",
+        "not_gitlab"
       ]
+    },
+    "repoScope": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"
+    },
+    "checkedPath": {
+      "kind": "string"
+    },
+    "allowUnscoped": {
+      "kind": "bool"
+    },
+    "unscopedAgents": {
+      "kind": "string",
+      "repeated": True
     }
   },
   "orcie.v1.VaultList": {
@@ -830,6 +852,10 @@ RULES = {
     },
     "allowApi": {
       "kind": "bool"
+    },
+    "repoScope": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"
     }
   },
   "orcie.v1.VaultEntryUpdate": {
@@ -852,6 +878,10 @@ RULES = {
     },
     "allowApi": {
       "kind": "bool"
+    },
+    "repoScope": {
+      "kind": "string",
+      "pattern": "^$|^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"
     }
   },
   "orcie.v1.VaultGrants": {
@@ -866,6 +896,9 @@ RULES = {
     "excludePrefixes": {
       "kind": "string",
       "repeated": True
+    },
+    "allowUnscoped": {
+      "kind": "bool"
     }
   },
   "orcie.v1.VaultRefusal": {

@@ -27,9 +27,9 @@ describe("D140 People page in Chinese", () => {
 
   it("heading, lead, rows, invites, invite links and sign-ins", async () => {
     act(() => setLocale("zh-CN"));
-    render(<PeoplePage api={api} onSignedOut={() => undefined} onBack={() => undefined} rooms={[]} />);
+    render(<PeoplePage api={api} onSignedOut={() => undefined} onBack={() => undefined} onOpenNeeds={() => undefined} rooms={[]} />);
     expect(await screen.findByTestId("people-pending-note")).toHaveTextContent("有 1 位成员在等待你的批准。");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("‹成员");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("成员");
     expect(screen.getByTestId("back").getAttribute("aria-label")).toBe("返回对话");
     expect(screen.getByTestId("person-owner-tag").textContent).toBe("所有者");
     expect(screen.getByTestId("person-answer").textContent).toBe("在“待你处理”中回复");
@@ -56,7 +56,7 @@ describe("D140 People page in Chinese", () => {
     expect(screen.getByTestId("link-days").querySelector("option")?.textContent).toBe("1 天");
     expect(screen.getByTestId("link-create").textContent).toBe("生成链接");
     act(() => setLocale("en"));
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("‹People");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("People");
     expect(screen.getByTestId("link-create").textContent).toBe("Make the link");
   });
 
@@ -78,7 +78,7 @@ describe("D140 Passwords page in Chinese", () => {
     act(() => setLocale("zh-CN"));
     render(<PasswordsPage api={{ vaultList: vi.fn(async () => []) } as unknown as Api} agents={AGENTS} agentsUse={false} onSignedOut={() => undefined} onBack={() => undefined} />);
     expect(await screen.findByTestId("vault-empty")).toHaveTextContent("还没有密码");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("‹密码");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("密码");
     expect(screen.getByTestId("back").getAttribute("aria-label")).toBe("返回");
     expect(screen.getByTestId("vault-off")).toHaveTextContent("智能体暂时还不能使用密码");
     expect(screen.getByTestId("vault-add-codehost").textContent).toBe("添加代码托管令牌");

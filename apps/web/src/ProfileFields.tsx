@@ -29,7 +29,12 @@ function Field({ field, value, onChange, error, errorId }: { field: keyof AgentP
       <span className="label-row"><span id={`${id}-label`}>{tr(`profile.field.${field}.label`)}</span>
         {/* The count shows only near the limit: an empty form shouldn't look like a quota to fill. #235 [automapal-orcie-fe]: the
             live region is always mounted (one inserted with its text already in it is often not read), and the count fills it. */}
-        <span className="counter-live" aria-live="polite" data-testid={`${id}-count-live`}>{n >= max * 0.8 ? <span className={`counter${over ? " over" : ""}`} id={`${id}-count`} data-testid={`${id}-count`}>{n}/{max}</span> : null}</span></span>
+        <span className="counter-live" aria-live="polite" data-testid={`${id}-count-live`}>{n >= max * 0.8 ? <>
+          {/* #463 [automapal-orcie-fe-4]: "61/60" read out as numbers says neither "characters" nor "too long", so the visible
+              count is hidden from screen readers and words say it, also as the field's description once over the limit. */}
+          <span className={`counter${over ? " over" : ""}`} data-testid={`${id}-count`} aria-hidden="true">{n}/{max}</span>
+          <span className="sr-only" id={`${id}-count`} data-testid={`${id}-count-text`}>{over ? tr("profile.countOver", { n, max, extra: n - max }) : tr("profile.count", { n, max })}</span>
+        </> : null}</span></span>
       {field === "role" || field === "skills"
         ? <input data-testid={id} value={value} placeholder={tr(`profile.field.${field}.ph`)} onChange={(e) => onChange(e.target.value)} autoComplete="off" {...aria} />
         : <textarea data-testid={id} value={value} placeholder={tr(`profile.field.${field}.ph`)} rows={field === "instructions" || field === "startingMemory" ? 4 : 2} onChange={(e) => onChange(e.target.value)} {...aria} />}

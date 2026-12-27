@@ -1,9 +1,10 @@
 // What the owner's Mac does (tools/cloud-root.mjs): make signing keys, seal their private halves to the cloud's wrapping key,
 // and sign one list per day with the root key. Test-only; the real root key never exists in the repo.
 import { createPublicKey, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { afterAll } from "vitest";
 import { KeyStore, CLOUD_ISSUER } from "../src/keystore.js";
 import { ed25519FromSeed, newWrappingKey, seal, wrappingPublicFromRaw, type Sealed } from "../src/seal.js";
 
@@ -19,9 +20,22 @@ export function makeRoot() {
   return { publicKey, signList };
 }
 
+/**
+ * A temp folder removed after the test file (lead #430): makeCloud and many tests open SQLite stores in it that stay open for
+ * the file, at module or describe level as well as in tests, so it goes in one afterAll rather than per test. Under
+ * ORCIE_TMP_GUARD=strict (tools/test-tmp-guard.mjs) a folder left behind fails the file. [automapal-orcie-be-4]
+ */
+const made: string[] = [];
+afterAll(() => { for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 3 }); });
+export function testDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
+
 export const TEST_NOW = 1_800_000_000;
 export function makeCloud(root = makeRoot()) {
-  const dir = mkdtempSync(join(tmpdir(), "orcie-cloud-"));
+  const dir = testDir("orcie-cloud-");
   const wrap = newWrappingKey();
   const store = new KeyStore({ dbPath: join(dir, "cloud.db"), wrappingPrivatePem: wrap.privatePem, root: root.publicKey, nowMs: () => TEST_NOW * 1000 });
   const wrappingPub = wrappingPublicFromRaw(wrap.publicRaw)!;

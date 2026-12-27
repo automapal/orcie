@@ -12,7 +12,7 @@ const team = [
   { id: "w", name: "Writer", status: "idle", org: { manager: "e" } }, { id: "e", name: "Editor", status: "idle", org: { manager: "" } },
   { id: "a", name: "Analyst", status: "idle", org: { manager: "" } }, { id: "c", name: "copy", status: "idle", org: { manager: "e" } },
 ];
-const lines = (root: HTMLElement = document.body) => [...root.querySelectorAll<HTMLElement>(".org-tree-list > li")].map((li) => `${"  ".repeat(Number(li.dataset["depth"]))}${(li.querySelector(".tree-item .grow") ?? li.querySelector(".tree-item"))!.textContent!.trim()}`);
+const lines = (root: HTMLElement = document.body) => [...root.querySelectorAll<HTMLElement>(".org-tree-list li")].map((li) => `${"  ".repeat(Number(li.dataset["depth"]))}${(li.querySelector(".tree-item .grow") ?? li.querySelector(".tree-item"))!.textContent!.trim()}`);
 beforeEach(() => window.localStorage.clear());
 
 describe("orgOptions: a select in the tree's order", () => {

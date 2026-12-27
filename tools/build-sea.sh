@@ -5,6 +5,7 @@
 #   ORCIE_SEA_WEB          the built web UI the binary carries (default apps/web/dist)
 #   ORCIE_SEA_NODE         the Node that makes the executable (default: the node running this script): 24, or 26 and newer
 #   ORCIE_SEA_TARGET       linux-x64, linux-arm64, darwin-arm64 or darwin-x64 (default: this host's)
+#   ORCIE_SEA_TEST_BUILD   1: a test build (a `test-build` asset), which may run fake mode; never for a release
 #   ORCIE_SEA_TARGET_NODE  for a target other than this host's: that platform's `node` binary, the same version as ORCIE_SEA_NODE
 #                          (from the nodejs.org tarball); the executable is a copy of it
 # The binary runs the server with no arguments (the usual ORCIE_* settings), prints `--version`, and runs `setup`, `up`, `status`,
@@ -113,6 +114,11 @@ printf '%s\t%s\n' version.txt "$work/version.txt" >> "$assets"
 # A release's RELEASE ("<version>\n<commit>", full commit), which `--release` prints and install.sh writes beside the binary, so
 # its buildId is the package's. [automapal-orcie-be-4]
 if [ -f RELEASE ]; then printf '%s\n%s\n' "$v" "$c" > "$work/RELEASE"; printf '%s\t%s\n' RELEASE "$work/RELEASE" >> "$assets"; fi
+# #643 step 5: ORCIE_SEA_TEST_BUILD=1 (from tools/release-binaries.sh's ORCIE_TEST_BUILD=1, which only tools/linux-install-e2e.sh
+# sets) marks the binary a test build, the only kind that may run fake mode, as a TEST-BUILD file marks a package.
+if [ "${ORCIE_SEA_TEST_BUILD:-}" = 1 ]; then
+  printf 'test build\n' > "$work/test-build"; printf '%s\t%s\n' test-build "$work/test-build" >> "$assets"
+fi
 # The installer `orcie upgrade` runs; a release's is stamped with its version as scripts/package-release.sh stamps it, so an
 # upgrade never goes below it.
 if [ -f RELEASE ]; then

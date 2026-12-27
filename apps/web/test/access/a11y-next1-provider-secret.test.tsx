@@ -18,10 +18,10 @@ afterEach(() => { act(() => setLocale("en")); });
 const noop = () => undefined;
 const focused = () => (document.activeElement as HTMLElement | null)?.dataset.testid;
 const ids = (el: HTMLElement) => (el.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
-/** The field is described by the error first, then by one more line (the hidden-text hint), and both ids exist. */
-function describedByError(field: HTMLElement, error: HTMLElement) {
+/** The field is described by the error first, then by the hidden-text hint (#437: DeepSeek's steps line may follow), and all ids exist. */
+function describedByError(field: HTMLElement, error: HTMLElement, lines = 2) {
   const d = ids(field);
-  expect(d).toHaveLength(2);
+  expect(d).toHaveLength(lines);
   expect(d[0]).toBe(error.id);
   for (const id of d) expect(document.getElementById(id)).not.toBeNull();
 }
@@ -57,7 +57,7 @@ describe.each(["en", "zh-CN"] as const)("Next-1 ProviderSetup + SecretInput (%s)
     fireEvent.change(screen.getByTestId("deepseek-key"), { target: { value: "sk-" + "x".repeat(32) } });
     fireEvent.click(screen.getByTestId("deepseek-key-save"));
     const error = await screen.findByTestId("deepseek-key-error");
-    describedByError(screen.getByTestId("deepseek-key"), error);
+    describedByError(screen.getByTestId("deepseek-key"), error, 3);
     await waitFor(() => expect(focused()).toBe("deepseek-key"));
   });
 

@@ -97,6 +97,7 @@ export function CallDetail({ id, tool, hasDetail, tainted, onSignedOut, describe
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<{ kind: "idle" } | { kind: "loading" } | { kind: "none" } | { kind: "error" } | { kind: "ok"; d: ActivityDetail }>({ kind: "idle" });
   const bodyId = useId();
+  const errorId = `${bodyId}-error`;
   const toggleRef = useRef<HTMLButtonElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   if (!load || !hasDetail) return null;
@@ -129,9 +130,12 @@ export function CallDetail({ id, tool, hasDetail, tainted, onSignedOut, describe
     bodyRef.current?.focus();
     void fetchIt();
   }
+  // #274 [automapal-orcie-frontend]: a failed load describes the button that opened it and Try again, so moving back onto
+  // either says why the box is empty, not only the one-time alert.
+  const failed = open && state.kind === "error";
   return (
     <div className="call-detail-wrap" onKeyDown={onKey}>
-      <button type="button" ref={toggleRef} className="gs-link call-toggle" data-testid="call-detail-toggle" aria-expanded={open} aria-controls={open ? bodyId : undefined} aria-describedby={describedBy} onClick={toggle}>
+      <button type="button" ref={toggleRef} className="gs-link call-toggle" data-testid="call-detail-toggle" aria-expanded={open} aria-controls={open ? bodyId : undefined} aria-describedby={[describedBy, failed ? errorId : undefined].filter(Boolean).join(" ") || undefined} onClick={toggle}>
         {tr(open ? "call.hide" : "call.show")}
       </button>
       {/* [automapal-orcie-frontend] #237: one status that is there before the detail opens, so a screen reader hears Loading
@@ -142,13 +146,14 @@ export function CallDetail({ id, tool, hasDetail, tainted, onSignedOut, describe
         <div className="call-detail-body" id={bodyId} ref={bodyRef} tabIndex={-1} role="group" aria-label={tr("call.show")} data-testid="call-detail">
           {state.kind === "loading" ? <p className="muted" data-testid="call-detail-loading">{tr("common.loading")}</p> : null}
           {state.kind === "none" ? <p className="muted" data-testid="call-detail-none">{tr("call.none")}</p> : null}
-          {state.kind === "error" ? <p className="error" role="alert" data-testid="call-detail-error">{tr("call.loadError")} <button type="button" className="gs-link" data-testid="call-detail-retry" onClick={retry}>{tr("call.retry")}</button></p> : null}
+          {state.kind === "error" ? <p className="error" role="alert" data-testid="call-detail-error"><span id={errorId}>{tr("call.loadError")}</span> <button type="button" className="gs-link" data-testid="call-detail-retry" aria-describedby={errorId} onClick={retry}>{tr("call.retry")}</button></p> : null}
           {state.kind === "ok" ? (
             <>
               <p className={warn ? "call-trust warn" : "call-trust muted"} data-testid="call-detail-trust">
                 {tr(warn ? "call.untrusted" : "call.plain")}
               </p>
-              <p className="call-tool"><b>{tool}</b></p>
+              {/* #274: the tool's name (Bash, WebFetch, an MCP tool) is an identifier, read as English in a Chinese page. */}
+              <p className="call-tool"><b lang="en" data-testid="call-detail-tool">{tool}</b></p>
               <Block which="input" text={state.d.input} size={state.d.inputBytes} cut={state.d.inputTruncated} lines={INPUT_LINES} testId="call-input" />
               <hr className="call-divider" />
               {state.d.withheld

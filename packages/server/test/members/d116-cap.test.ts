@@ -1,13 +1,11 @@
 // D116: the daily turn cap's counting. Author: automapal-backend-dev-2
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { openSqlitePeople } from "../../src/adapters/sqlite-people.js";
+import { tempDir } from "../../test-support/temp-dir.js"; // removed when the test ends (lead #428)
 
 describe("D116 takeDmTurn", () => {
   it("counts per member and day, notifies once past the cap, and starts fresh the next day", () => {
-    const p = openSqlitePeople(mkdtempSync(join(tmpdir(), "orcie-d116c-")), "default", new Date());
+    const p = openSqlitePeople(tempDir("orcie-d116c-"), "default", new Date());
     p.setDmCap("owner", 2);
     expect(p.takeDmTurn("owner", "2026-12-13")).toEqual({ ok: true, notify: false });
     expect(p.takeDmTurn("owner", "2026-12-13")).toEqual({ ok: true, notify: false });

@@ -1,0 +1,12 @@
+{
+  "id": "hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "author": "You",
+  "orcieApi": "^1",
+  "entry": "main.js",
+  "runtime": "node20",
+  "ports": { "notify": [{ "id": "notes", "label": "Hello notes" }] },
+  "net": [],
+  "secrets": []
+}

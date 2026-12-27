@@ -24,7 +24,7 @@ const PARAMS: Readonly<Record<NoticeReason, Record<string, string | number>>> = 
   "agent.model_other_provider": { ...A, from: "m1", model: "m2", provider: "openai" }, "agent.switched_provider": { ...A, provider: "openai", model: "m2" },
   "agent.switch_failed": { ...A, provider: "openai", from: "claude", model: "m1", error: "no such image" },
   "agent.switch_failed_kept": { ...A, provider: "openai", from: "claude", model: "m1", error: "no such image" }, "agent.web_browser_default_on": { names: "Ada, Bo" },
-  "browser.no_capacity": A, "browser.wrong_profile": A, "browser.start_failed": A, "request.expired": { id: 7 }, "request.dismissed": { id: 7 },
+  "browser.no_capacity": A, "agent.disk_nearly_full": { ...A, percent: 90 }, "browser.wrong_profile": A, "browser.start_failed": A, "request.expired": { id: 7 }, "request.dismissed": { id: 7 },
   "task.held_for_approval": { title: "\"Ship it\"", id: "t1" }, "task.blocked": { title: "\"Ship it\"", id: "t1", count: 3 },
   "member.dm_limit": {}, "member.dm_limit_owner": { name: "Kim", limit: 20, agent: "Ada" },
   "room.agent_joined": A, "room.agent_left": A, "room.name_clash": { name: "Ada", org: "Acme" }, "room.shared_from": { org: "Acme" },

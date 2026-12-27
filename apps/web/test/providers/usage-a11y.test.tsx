@@ -56,7 +56,8 @@ for (const loc of ["en", "zh-CN"] as const) describe(`Usage a11y in ${loc}`, () 
 
     screen.getByTestId("usage-range-today").focus();
     fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
-    expect(screen.getByRole("status")).toBe(screen.getByTestId("usage-loading"));
+    // #278 [automapal-orcie-frontend]: the always-mounted usage-result status sits beside the loading one now.
+    expect(screen.getAllByRole("status")).toContain(screen.getByTestId("usage-loading"));
     await waitFor(() => expect(usage).toHaveBeenLastCalledWith("7d"));
     await act(async () => { resolve({ ...report, range: "7d" }); });
     await waitFor(() => expect(screen.queryByTestId("usage-loading")).toBeNull());

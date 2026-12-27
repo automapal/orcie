@@ -11,7 +11,7 @@ export const NO_SHARED_TEXT = {
   get menu() { return t("noShared.menu"); },
   confirmTitle: (name: string) => t("noShared.confirmTitle", { name }),
   confirmBody: (name: string, n: number) => (n === 1 ? t("noShared.confirmBody.one", { name }) : t("noShared.confirmBody.many", { name, count: n })),
-  get confirm() { return t("noShared.confirm"); },
+  confirm: (name: string) => t("noShared.confirm", { name }),
   on: (name: string) => t("noShared.on", { name }),
   left: (name: string, n: number) => (n === 1 ? t("noShared.left.one", { name }) : t("noShared.left.many", { name, count: n })),
   off: (name: string) => t("noShared.off", { name }),
@@ -31,14 +31,18 @@ export function notShareableText(e: unknown, agentName?: string, what: "add" | "
 /** The menu's switch. `onSet(on, leave)` throws ApiError 409 agent_in_shared_rooms (with rooms) while it is in shared rooms. */
 export function useNoSharedRooms(name: string, off: boolean, onSet: (on: boolean, leave: boolean) => Promise<void>, note: (n: { text: string; error: boolean }) => void, returnFocusTo?: ReturnFocusTo) {
   const [ask, setAsk] = useState<readonly SharedRoomRef[] | undefined>(undefined);
+  // #450 [automapal-orcie-fe-4]: one change at a time: a second press while the first is on its way sends nothing.
+  const busy = useRef(false);
   async function toggle() {
+    if (busy.current) return;
+    busy.current = true;
     try {
       if (off) { await onSet(true, false); note({ text: NO_SHARED_TEXT.off(name), error: false }); return; }
       await onSet(false, false); note({ text: NO_SHARED_TEXT.on(name), error: false });
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && e.code === "agent_in_shared_rooms" && e.rooms?.length) { setAsk(e.rooms); return; }
       note({ text: NO_SHARED_TEXT.failed, error: true });
-    }
+    } finally { busy.current = false; }
   }
   const dialog = ask ? (
     <LeaveSharedDialog name={name} rooms={ask} returnFocusTo={returnFocusTo} onClose={() => setAsk(undefined)}
@@ -74,15 +78,16 @@ export function LeaveSharedDialog({ name, rooms, onConfirm, onClose, returnFocus
       <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby={`${ids}-title`} aria-describedby={`${ids}-body`}>
         <h2 id={`${ids}-title`}>{NO_SHARED_TEXT.confirmTitle(name)}</h2>
         <p id={`${ids}-body`}>{NO_SHARED_TEXT.confirmBody(name, rooms.length)}</p>
-        <ul className="shared-leave-rooms">
+        {/* #450 [automapal-orcie-fe-4]: Confirm, its busy words and the list say which agent they are about. */}
+        <ul className="shared-leave-rooms" aria-label={tr("noShared.roomsLabel", { name })}>
           {rooms.map((r) => <li key={r.id} data-testid="shared-leave-room">#{r.title}</li>)}
         </ul>
         {error ? <p className="error" role="alert" data-testid="shared-leave-error" id={`${ids}-error`}>{error}</p> : null}
         <div className="modal-actions">
           <button type="button" ref={cancel} data-testid="shared-leave-cancel" onClick={() => { if (!busyRef.current) onClose(); }} aria-disabled={busy}>{tr("common.cancel")}</button>
-          <button type="button" className="danger" data-testid="shared-leave-confirm" aria-describedby={error ? `${ids}-error` : undefined} onClick={() => void go()} aria-disabled={busy}>{busy ? tr("noShared.takingOut") : NO_SHARED_TEXT.confirm}</button>
+          <button type="button" className="danger" data-testid="shared-leave-confirm" aria-describedby={error ? `${ids}-error` : undefined} onClick={() => void go()} aria-disabled={busy}>{busy ? tr("noShared.takingOut", { name }) : NO_SHARED_TEXT.confirm(name)}</button>
         </div>
-        <p className="sr-only" role="status" data-testid="shared-leave-status">{busy ? tr("noShared.takingOut") : ""}</p>
+        <p className="sr-only" role="status" data-testid="shared-leave-status">{busy ? tr("noShared.takingOut", { name }) : ""}</p>
       </div>
     </div>
   );
