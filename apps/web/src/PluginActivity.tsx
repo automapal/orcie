@@ -28,8 +28,10 @@ export function pluginKindWords(kind: string, tr: (k: TKey) => string): string {
 
 type Load = { readonly state: "idle" } | { readonly state: "loading" } | { readonly state: "failed" } | { readonly state: "done"; readonly lines: readonly PluginAuditLine[] };
 
-export function PluginActivity({ api, pluginId }: {
+export function PluginActivity({ api, pluginId, nameId }: {
   api: { pluginAudit(id: string): Promise<readonly PluginAuditLine[]> }; pluginId: string;
+  /** The id of the plugin's name in its row, so "Activity" and "Refresh" say whose. */
+  nameId?: string | undefined;
 }) {
   const tr = useT();
   const [open, setOpen] = useState(false);
@@ -57,10 +59,10 @@ export function PluginActivity({ api, pluginId }: {
 
   return (
     <div className="plugin-activity">
-      <button type="button" data-testid="plugins-activity" aria-expanded={open} aria-controls={panelId} onClick={toggle}>{tr("plugins.activity")}</button>
+      <button type="button" data-testid="plugins-activity" aria-expanded={open} aria-controls={panelId} aria-describedby={nameId} onClick={toggle}>{tr("plugins.activity")}</button>
       <div id={panelId} className="plugin-activity-panel" hidden={!open} aria-busy={busy} aria-describedby={leadId}>
         <p id={leadId} className="account-meta">{tr("plugins.activity.lead")}</p>
-        <button type="button" data-testid="plugins-activity-refresh" aria-disabled={busy} onClick={() => { if (!busy) fetchLines(); }}>{tr("plugins.activity.refresh")}</button>
+        <button type="button" data-testid="plugins-activity-refresh" aria-disabled={busy} aria-describedby={nameId} onClick={() => { if (!busy) fetchLines(); }}>{tr("plugins.activity.refresh")}</button>
         {load.state === "failed" ? <p className="error" role="alert" data-testid="plugins-activity-error">{tr("plugins.activity.loadFailed")}</p> : null}
         {shown !== undefined && shown.length === 0 ? <p data-testid="plugins-activity-none">{tr("plugins.activity.none")}</p> : null}
         {shown !== undefined && shown.length > 0 ? (
