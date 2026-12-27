@@ -7,8 +7,8 @@ import { serviceToken, signInAsOwner } from "./helpers";
 // The server side (be-3) is stubbed from the contract. ORCIE_SHOTS=<dir> also writes the screenshots there. Author: automapal-orcie-frontend.
 const noOverflow = (p: Page) => p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const WORDS = {
-  en: { diff: "set to Sonnet 5.5: balanced, ran Opus 5.5: strongest, slowest", opus: "Opus 5.5: strongest, slowest", haiku: "Haiku 5.5: fastest, lightest", priced16: "16 priced tokens", priced4: "4 priced tokens" },
-  "zh-CN": { diff: "设置为 Sonnet 5.5：均衡，实际运行 Opus 5.5：最强，最慢", opus: "Opus 5.5：最强，最慢", haiku: "Haiku 5.5：最快，最轻", priced16: "16 计价令牌", priced4: "4 计价令牌" },
+  en: { diff: "set to Sonnet 5.6: balanced, ran Opus 5.6: strongest, slowest", opus: "Opus 5.6: strongest, slowest", haiku: "Haiku 5.5: fastest, lightest", priced16: "16 priced tokens", priced4: "4 priced tokens" },
+  "zh-CN": { diff: "设置为 Sonnet 5.6：均衡，实际运行 Opus 5.6：最强，最慢", opus: "Opus 5.6：最强，最慢", haiku: "Haiku 5.5：最快，最轻", priced16: "16 计价令牌", priced4: "4 计价令牌" },
 } as const;
 
 for (const locale of ["en", "zh-CN"] as const) {
