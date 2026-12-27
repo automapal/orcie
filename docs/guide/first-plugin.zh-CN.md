@@ -23,7 +23,7 @@ Hello 把它写进自己的日志。真正的渠道会把通知发到聊天应�
 
 你需要：
 
-- **Node 20** 和 Orcie 代码仓库的检出副本。插件 SDK 还没有发布到 npm，所以要从仓库中使用。在仓库根目录运行：
+- 你电脑上的 **Node 20 或更高版本**（容器里运行的是 Node 20），以及 Orcie 代码仓库的检出副本。插件 SDK 还没有发布到 npm，所以要从仓库中使用。在仓库根目录运行：
 
   ```sh
   npm ci
@@ -35,6 +35,7 @@ Hello 把它写进自己的日志。真正的渠道会把通知发到聊天应�
 - 该服务器的**所有者权限**。只有所有者可以安装插件。
 
 在 `docs/guide/examples/hello-notify/` 中操作，或者在仓库内新建一个文件夹，这样才能找到 `@orcie/plugin-sdk`。
+如果新建了文件夹，请把 `examples/hello-notify/` 中的 `try.mjs` 和 `check.mjs` 复制进去：第 4 步和第 5 步会运行它们。
 
 ## 2. 编写清单文件
 
@@ -109,8 +110,8 @@ const methods = {
   async initialize({ pluginId }) {
     setImmediate(async () => {
       await call("register", { port: "notify", id: "notes", label: "Hello notes" });
+      await call("log", { level: "info", text: `${pluginId} is ready` }); // before ready, so it comes before any notice
       await call("ready", {});
-      await call("log", { level: "info", text: `${pluginId} is ready` });
     });
     return {};
   },
@@ -145,18 +146,18 @@ const methods = {
 node try.mjs
 ```
 
-你会看到类似下面的输出，各行的顺序可能略有不同：
+你会看到：
 
 ```text
 plugin answered call 1: {}
 plugin -> orcie: register {"port":"notify","id":"notes","label":"Hello notes"}
-plugin -> orcie: ready {}
 plugin -> orcie: log {"level":"info","text":"hello is ready"}
+plugin -> orcie: ready {}
 plugin -> orcie: log {"level":"info","text":"hello: Ana needs your answer / Request #7 is waiting in Needs you. (for pr_examp…)"}
 plugin answered call 2: {"ok":true}
 ```
 
-调用 1 是 Orcie 的 `initialize`，调用 2 是那条通知。如果插件一直没有调用 `ready`，请查看它打印的错误。`try.mjs` 在 10 秒后放弃。
+`try.mjs` 只打印插件发来的内容，所以第一行是插件对调用 1（Orcie 的 `initialize`）的回答。调用 2 是那条通知。如果插件一直没有调用 `ready`，请查看它打印的错误。`try.mjs` 在 10 秒后放弃。
 
 ## 5. 打包并检查
 
@@ -175,7 +176,7 @@ node check.mjs hello-1.0.0.orcieplugin
 ```
 
 你会看到 `ok: hello 1.0.0, 2 files, badge unsigned`。如果包被拒绝，`check.mjs` 会打印原因和每个问题，例如
-`ports.notify.0.id: …`。修正后重新打包。
+`ports.notify[0].id: …`。修正后重新打包。
 
 ## 6. 在 Orcie 中安装
 

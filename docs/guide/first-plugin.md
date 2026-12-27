@@ -24,8 +24,8 @@ The finished files are in [`examples/hello-notify/`](examples/hello-notify/). Yo
 
 You need:
 
-- **Node 20** and a checkout of the Orcie repository. The plugin SDK isn't published to npm yet, so you use it from the
-  checkout. In the repository root, run:
+- **Node 20 or later** on your computer (the container runs Node 20), and a checkout of the Orcie repository. The plugin
+  SDK isn't published to npm yet, so you use it from the checkout. In the repository root, run:
 
   ```sh
   npm ci
@@ -37,6 +37,7 @@ You need:
 - **Owner access** to that server. Only owners can install plugins.
 
 Work in `docs/guide/examples/hello-notify/`, or make your own folder inside the checkout so `@orcie/plugin-sdk` resolves.
+If you make your own folder, copy `try.mjs` and `check.mjs` from `examples/hello-notify/` into it: steps 4 and 5 run them.
 
 ## 2. Write the manifest
 
@@ -114,8 +115,8 @@ const methods = {
   async initialize({ pluginId }) {
     setImmediate(async () => {
       await call("register", { port: "notify", id: "notes", label: "Hello notes" });
+      await call("log", { level: "info", text: `${pluginId} is ready` }); // before ready, so it comes before any notice
       await call("ready", {});
-      await call("log", { level: "info", text: `${pluginId} is ready` });
     });
     return {};
   },
@@ -154,18 +155,19 @@ notice:
 node try.mjs
 ```
 
-You should see something like this. The lines can come in a slightly different order:
+You should see this:
 
 ```text
 plugin answered call 1: {}
 plugin -> orcie: register {"port":"notify","id":"notes","label":"Hello notes"}
-plugin -> orcie: ready {}
 plugin -> orcie: log {"level":"info","text":"hello is ready"}
+plugin -> orcie: ready {}
 plugin -> orcie: log {"level":"info","text":"hello: Ana needs your answer / Request #7 is waiting in Needs you. (for pr_examp…)"}
 plugin answered call 2: {"ok":true}
 ```
 
-Call 1 is Orcie's `initialize`, and call 2 is the notice. If the plugin never says `ready`, check the error it printed.
+`try.mjs` prints only what the plugin sends, so the first line is the plugin's answer to call 1, Orcie's `initialize`.
+Call 2 is the notice. If the plugin never says `ready`, check the error it printed.
 `try.mjs` gives up after 10 seconds.
 
 ## 5. Package and check it
@@ -186,7 +188,7 @@ node check.mjs hello-1.0.0.orcieplugin
 ```
 
 You should see `ok: hello 1.0.0, 2 files, badge unsigned`. If the package is refused, `check.mjs` prints the reason and each
-problem, such as `ports.notify.0.id: …`. Fix the problem and package it again.
+problem, such as `ports.notify[0].id: …`. Fix the problem and package it again.
 
 ## 6. Install it in Orcie
 

@@ -27,8 +27,8 @@ const methods = {
   async initialize({ pluginId }) {
     setImmediate(async () => {
       await call("register", { port: "notify", id: "notes", label: "Hello notes" });
+      await call("log", { level: "info", text: `${pluginId} is ready` }); // before ready, so it comes before any notice
       await call("ready", {});
-      await call("log", { level: "info", text: `${pluginId} is ready` });
     });
     return {};
   },
