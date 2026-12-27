@@ -24,7 +24,9 @@ function folder(name: string, files: Record<string, string>, exec: string[] = []
   for (const p of exec) chmodSync(join(dir, p), 0o755);
   return dir;
 }
-const reference = (dir: string): Buffer => referencePack(dir, listFiles(dir).filter((f) => !DEV_ONLY.some((re) => re.test(f))));
+// orcie-plugins check-all added releases/ and author.json to DEV_ONLY with #1538 §4.3, after the verbatim copy.
+const REF_DEV_ONLY = [...DEV_ONLY, /^releases\//, /^author\.json$/];
+const reference = (dir: string): Buffer => referencePack(dir, listFiles(dir).filter((f) => !REF_DEV_ONLY.some((re) => re.test(f))));
 const sha = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
 
 const plain = folder("plain", { "orcie-plugin.json": JSON.stringify(goodManifest()), "dist/main.js": "console.log('hi')\n", "zeta.txt": "z", "Alpha.txt": "A" });
@@ -35,6 +37,7 @@ const full = folder("full", {
   [longPath]: "long",
   "README.md": "dev", "README.fr.md": "dev", "try.mjs": "dev", "test/a.test.mjs": "dev", "node_modules/m/index.js": "dev",
   "package.json": "{}", "package-lock.json": "{}", "old-1.0.0.orcieplugin": "dev", "dist/1.0.0.sig": "dev",
+  "author.json": "{}", "releases/1.0.0.sig": "dev", "releases/notes.txt": "dev",
 }, ["bin/run"]);
 
 describe("packPlugin", () => {

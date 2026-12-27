@@ -11,6 +11,9 @@ import { gzipSync } from "node:zlib";
 /** Files a plugin folder may have that don't go in the package (paths relative to the folder, "/"-separated). */
 export const PLUGIN_DEV_ONLY: readonly RegExp[] = [
   /^README(\..+)?\.md$/, /^try\.mjs$/, /^test\//, /^node_modules\//, /^package(-lock)?\.json$/, /\.orcieplugin$/, /\.sig$/,
+  // Store metadata next to a plugin (docs/design/plugin-store.md §4.3): publish writes author.json after it signs, so it can't be in
+  // the signed bytes, and releases/ holds the .sig files.
+  /^releases\//, /^author\.json$/,
 ];
 
 /** Every file under `dir` that goes in the package, sorted, relative and "/"-separated. */
