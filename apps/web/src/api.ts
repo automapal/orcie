@@ -1719,7 +1719,10 @@ export class Api {
    *  as slice 2's `uploadPlugin`; a refusal throws `PluginUpdateRefusedError` with the same `{code, field?, range?}`. */
   async uploadPluginUpdate(file: Blob, sig?: Blob): Promise<PluginPackage> {
     if (file.size > PLUGIN_LIMITS.packageBytes) throw new ApiError(413, "too_big");
-    const p = pluginPackageOf(await this.postPluginPackage(file, sig, PluginUpdateRefusedError));
+    const res = await this.postPluginPackage(file, sig);
+    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (!res.ok) throw await pluginRefusalOf(res, PluginUpdateRefusedError);
+    const p = pluginPackageOf(await res.json());
     if (!p) throw new ApiError(500, "bad_answer");
     return p;
   }
@@ -1759,25 +1762,25 @@ export class Api {
    */
   async uploadPlugin(file: Blob, sig?: Blob): Promise<PluginPending> {
     if (file.size > PLUGIN_LIMITS.packageBytes) throw new PluginRefusedError(413, "too_big_file");
-    const p = pluginPendingOf(await this.postPluginPackage(file, sig, PluginRefusedError));
+    const res = await this.postPluginPackage(file, sig);
+    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (!res.ok) throw await pluginRefusalOf(res, PluginRefusedError);
+    const p = pluginPendingOf(await res.json());
     if (!p) throw new Error("bad upload answer");
     return p;
   }
   /**
-   * The one upload fetch behind install and Update [automapal-orcie-fe-2] (POST /api/plugins/packages, multipart `file` and
-   * `sig?`, §8): signs out on 401, throws `refused` built from the server's `{code, field?, range?}` otherwise, and returns the
-   * raw answer for the caller to read. The size check stays with each caller, since install and Update word it differently.
+   * The one upload request behind install and Update [automapal-orcie-fe-2] (POST /api/plugins/packages, multipart `file` and
+   * `sig?`, §8). It hands back the fetch itself, with no async step of its own, so each caller reads the answer exactly as it
+   * did before the two were shared: 401 signs out, a refusal maps to that caller's error, and the size check stays with it.
    */
-  private async postPluginPackage(file: Blob, sig: Blob | undefined, refused: typeof PluginRefusedError): Promise<unknown> {
+  private postPluginPackage(file: Blob, sig: Blob | undefined): Promise<Response> {
     if (this.csrf === undefined) throw new Error("session not loaded");
     const body = new FormData();
     body.append("file", file);
     if (sig) body.append("sig", sig);
     // No Content-Type: the browser sets the multipart boundary itself.
-    const res = await this.doFetch("/api/plugins/packages", { method: "POST", credentials: "same-origin", body, headers: { Accept: "application/json", "X-CSRF-Token": this.csrf } });
-    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
-    if (!res.ok) throw await pluginRefusalOf(res, refused);
-    return (await res.json()) as unknown;
+    return this.doFetch("/api/plugins/packages", { method: "POST", credentials: "same-origin", body, headers: { Accept: "application/json", "X-CSRF-Token": this.csrf } });
   }
   /** Approve an upload with what stayed ticked (POST /api/plugins/:id/approve). 410 once the `pendingId` has expired (30 min). */
   async approvePlugin(id: string, approval: PluginApproval): Promise<PluginRow | undefined> {

@@ -27,8 +27,7 @@ In **Settings → Plugins**, scroll down to the two tabs, **Installed** and **Br
 it."
 
 > **Still being built:** this server doesn't serve the store yet, so **Browse** says "This server doesn't offer the plugin
-> store." Automatic updates aren't built yet either. The rest of this section describes the tab as it will work.
-> [automapal-orcie-fe-2]
+> store." The rest of this section describes the tab as it will work. [automapal-orcie-fe-2]
 
 ### Find a plugin
 
@@ -66,6 +65,34 @@ If the server refuses the package, the row says why, for example:
 A plugin you installed shows "Installed (version 1.0.0)". When the store has a newer version, the row also says "Update
 available: version 1.1.0" and has an **Update** button. Choose it, and the page goes back to **Installed** and opens the
 update card for that plugin. From there it works as in [Update a plugin](#5-update-a-plugin).
+
+### Automatic updates
+
+**Browse** has an **Automatic updates** switch for the whole workspace. It is on by default. "When on, a plugin installed from
+the store updates by itself only if the new version is Verified, a minor or patch release by the same author, and asks for
+nothing new. Any other update waits for you." Only an owner with two-step sign-in can change it. If the change fails, you see
+"Automatic updates couldn't be changed. Try again."
+
+A plugin updates by itself only when all of these are true:
+
+- you installed it **from the store**. A plugin you uploaded as a file never updates by itself. If you upload a file over a
+  store install, that plugin stops updating by itself too.
+- the new version is signed by the **same author key** as the installed one.
+- it has the **same major version** and is higher: 1.2.0 to 1.3.0 or 1.2.1, but never 1.x to 2.0.0, and never down.
+- it is **Verified**. Until the store has a counter-sign key, no version is Verified, so nothing updates by itself yet
+  (see [Counter-signing](publish-plugin.md#5-counter-signing)).
+- it asks for **no new permissions**: no new host, secret or port. It keeps exactly what you ticked before.
+
+Anything else waits for you. The row shows "Update available: version …", and you choose **Update** as in
+[Update from the store](#update-from-the-store). A version that asks for more opens the update card with its new lines
+marked **New**.
+
+An automatic update uses the same path as yours. If the new version fails to start, Orcie goes back to the previous version
+("… didn't start, so the previous version is running again.") and doesn't try that version by itself again.
+**Update** still offers it, if you want to try it by hand.
+
+Automatic updates pause while the list is out of date, that is, while the store can't be reached (see below). They start
+again after the next successful check.
 
 ### When the store can't be reached
 
