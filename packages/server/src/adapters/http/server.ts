@@ -38,6 +38,7 @@ import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
 import { openPluginStore } from "../plugin-store.js";
+import { supervisorHooks } from "../../domain/plugin-supervisor-hooks.js";
 import { createPluginHost, type PluginFailure, type PluginResult } from "../../domain/plugins.js";
 import { multipartBoundary, parseMultipart } from "./multipart.js";
 
@@ -229,15 +230,19 @@ export interface ServerOptions {
    * constructor, here on the server; none is passed to an agent or a container. Ids must be unique (domain/notifications.ts).
    */
   readonly notificationChannels?: readonly import("../../ports.js").NotificationChannel[];
-  /** #1440 slice 5: the plugin supervisor's side of install, enable, disable, update and remove; unset runs no containers. */
+  /**
+   * #1440 slice 5: the plugin supervisor's side of install, enable, disable, update and remove. Tests only: when unset and `plugins`
+   * is set, the routes drive the supervisor below (domain/plugin-supervisor-hooks.ts); when both are unset nothing runs.
+   */
   readonly pluginHooks?: import("../../domain/plugins.js").PluginHooks;
   /** #1440: the Orcie publisher keys a package's "verified" badge is checked against (plugin-host.md §8). */
   readonly pluginOrcieKeys?: import("@orcie/plugin-sdk").CheckOptions["orcieKeys"];
   /**
-   * #1440 slice 2 [automapal-orcie-be]: the installed plugins and how each one runs (adapters/plugin-docker.ts in production, a fake in
-   * tests). Install, enable and remove routes come in slice 5; until then this list is the whole set.
+   * #1440 slice 2 [automapal-orcie-be]: how each plugin runs (adapters/plugin-docker.ts in production, a fake in tests). The plugins
+   * installed through the routes (slice 5) are added at start, each running if it was on [automapal-orcie-be-2]; `installed` adds
+   * more by hand, for the supervisor's own tests.
    */
-  readonly plugins?: { readonly installed: readonly InstalledPlugin[]; readonly processes: import("../../ports.js").PluginProcessFactory };
+  readonly plugins?: { readonly installed?: readonly InstalledPlugin[]; readonly processes: import("../../ports.js").PluginProcessFactory };
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
   /** Windows audit B3: `POST /api/local/stop` (service token, local) calls this after answering; main.ts stops the process. */
@@ -1576,14 +1581,26 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   for (const ch of opts.notificationChannels ?? []) notifier.register(ch);
   // #1440 slice 5: the plugin host (domain/plugins.ts). Secrets are sealed with a key derived from the server key, only when one is set.
   const pluginStore = openPluginStore(opts.dataDir, workspaceId, () => derive(serverKey.load(true)!, "plugin-secrets"));
-  const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(),
-    ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}), ...(opts.pluginHooks ? { hooks: opts.pluginHooks } : {}) });
   // #1440 slice 2 [automapal-orcie-be]: the plugin supervisor (domain/plugin-host.ts). With no plugins it starts nothing, but
   // forgetPerson still runs on every person-delete path, so a later plugin gets the queue.
   const pluginRuntimeStore = openSqlitePlugins(opts.dataDir, workspaceId);
   const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(),
     processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }) });
   for (const p of opts.plugins?.installed ?? []) pluginHost.add(p);
+  // #1440 slice 6 [automapal-orcie-be-2]: with a runtime, the routes start and stop the plugins through the supervisor, and every
+  // approved plugin is added now, running if it was on. One that can't be unpacked is left out and shows as failing.
+  const pluginHooks = opts.pluginHooks ?? (opts.plugins ? supervisorHooks({ host: pluginHost, unpack: pluginStore.unpack }) : undefined);
+  if (opts.plugins && !opts.pluginHooks) {
+    for (const r of pluginStore.list()) {
+      if (!r.current?.grants) continue;
+      try {
+        const packageDir = pluginStore.unpack(r.id, r.current.version, r.current.digest);
+        pluginHost.add({ pluginId: r.id, packageDir, entry: r.current.manifest.entry, grants: r.current.grants }, r.enabled);
+      } catch { audit.record({ kind: "plugin.failing", detail: `${r.id} unpack_failed` }, clock.now()); }
+    }
+  }
+  const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(),
+    ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}), ...(pluginHooks ? { hooks: pluginHooks } : {}) });
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);
   const passwords = openSqlitePasswords(opts.dataDir, workspaceId);

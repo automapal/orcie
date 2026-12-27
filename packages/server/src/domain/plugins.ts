@@ -18,7 +18,7 @@ export interface PluginRunStatus { readonly state: "starting" | "running" | "res
 /** What the supervisor does for the host. Every hook is optional, so the routes work (and are tested) before the supervisor lands. */
 export interface PluginHooks {
   /** Starts the container and resolves once it sent `ready`; throws when it didn't. It registers the notify channels itself. */
-  start?(p: { id: string; installId: string; version: string; manifest: PluginManifest; grants: PluginGrants; packagePath: string }): Promise<void> | void;
+  start?(p: { id: string; installId: string; version: string; digest: string; manifest: PluginManifest; grants: PluginGrants; packagePath: string }): Promise<void> | void;
   /** Stops the container. Must not throw for one that isn't running. */
   stop?(id: string): Promise<void> | void;
   /** Ends the sessions that came from this plugin's sign-in (§7 Disable step 5). */
@@ -260,7 +260,8 @@ export function createPluginHost(o: {
     };
   };
   const startArgs = (r: PluginRecord, v: PluginVersion) => ({
-    id: r.id, installId: r.installId, version: v.version, manifest: v.manifest, grants: v.grants!, packagePath: store.packagePath(r.id, v.version),
+    id: r.id, installId: r.installId, version: v.version, digest: v.digest, manifest: v.manifest, grants: v.grants!,
+    packagePath: store.packagePath(r.id, v.version),
   });
   /** Starts the approved version; on a throw takes back any channel it registered. */
   const start = async (r: PluginRecord, v: PluginVersion): Promise<boolean> => {

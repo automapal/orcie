@@ -49,7 +49,11 @@ export interface PluginHostDeps {
 export interface PluginHost {
   /** Adds an installed plugin and starts it unless `enabled` is false. */
   add(p: InstalledPlugin, enabled?: boolean): void;
+  /** Adds the plugin disabled, or replaces an added one's definition (a new version): stopped, then disabled until `start`. */
+  set(p: InstalledPlugin): void;
   start(pluginId: string): void;
+  /** Resolves once the current run has said `ready`; rejects if that run exits or is stopped first, or if none is running. */
+  ready(pluginId: string): Promise<void>;
   /** Stops it and takes its channels out; members' on/off choices stay. */
   disable(pluginId: string): void;
   /** Disable, then drop its channels' choices, its forget queue and its install id (§7). */
@@ -83,11 +87,13 @@ interface Running {
   readyTimer?: ReturnType<typeof setTimeout>;
   crashReason?: string;
   ready: boolean;
+  /** `ready()` callers waiting on this run. */
+  readonly waiters: Array<{ ok: () => void; fail: (e: Error) => void }>;
   /** stderr after its last newline, until the line ends (at most STDERR_LINE_MAX). */
   stderrTail: string;
 }
 interface Slot {
-  readonly plugin: InstalledPlugin;
+  plugin: InstalledPlugin;
   status: PluginStatus;
   run?: Running;
   restartTimer?: ReturnType<typeof setTimeout>;
@@ -159,6 +165,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
   };
 
   const dropChannels = (r: Running) => { for (const id of r.channels) deps.notifier.unregister(id); r.channels.clear(); };
+  const settle = (r: Running, e?: Error) => { for (const w of r.waiters.splice(0)) if (e) w.fail(e); else w.ok(); };
 
   const sendForget = async (s: Slot, ref: string, queued: boolean): Promise<void> => {
     const id = s.plugin.pluginId;
@@ -206,6 +213,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         r.ready = true;
         s.status = "running";
         audit("plugin.started", s.plugin.pluginId);
+        settle(r);
         return { ok: true };
       }
       case "log": {
@@ -246,7 +254,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       onCall: (m, params) => onCall(s, r)(m, params),
       onProtocolError: (code) => { r.crashReason = code; proc.kill(); },
     });
-    r = { proc, rpc, channels: new Set(), ready: false, stderrTail: "" };
+    r = { proc, rpc, channels: new Set(), ready: false, waiters: [], stderrTail: "" };
     s.run = r;
     proc.onStdout((c) => rpc.feed(c));
     proc.onStderr((c) => appendStderr(s, r, c));
@@ -257,8 +265,10 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       rpc.close();
       dropChannels(r);
       s.run = undefined;
+      const reason = r.crashReason ?? (code === null ? "signal" : String(code));
+      settle(r, new Error(`plugin ${pluginId} exited before ready: ${reason}`));
       if (s.status === "disabled") return;
-      audit("plugin.crashed", `${pluginId} ${r.crashReason ?? (code === null ? "signal" : String(code))}`);
+      audit("plugin.crashed", `${pluginId} ${reason}`);
       s.crashes.push(now());
       scheduleRestart(s);
     });
@@ -276,6 +286,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     if (r.readyTimer) clearTimeout(r.readyTimer);
     r.rpc.close();
     dropChannels(r);
+    settle(r, new Error(`plugin ${s.plugin.pluginId} stopped before ready`));
     r.proc.kill();
   };
 
@@ -303,14 +314,29 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     return grants.net.some((h) => h.toLowerCase() === host);
   };
 
+  const add = (p: InstalledPlugin, enabled = true) => {
+    if (slots.has(p.pluginId)) throw new Error(`plugin ${p.pluginId} is already added`);
+    pluginChannelId(p.pluginId, "x"); // the id rule (§2)
+    slots.set(p.pluginId, { plugin: p, status: enabled ? "stopped" : "disabled", crashes: [], log: "", window: { start: now(), bytes: 0, capped: false } });
+    if (enabled) start(p.pluginId);
+  };
+
   return {
-    add(p, enabled = true) {
-      if (slots.has(p.pluginId)) throw new Error(`plugin ${p.pluginId} is already added`);
-      pluginChannelId(p.pluginId, "x"); // the id rule (§2)
-      slots.set(p.pluginId, { plugin: p, status: enabled ? "stopped" : "disabled", crashes: [], log: "", window: { start: now(), bytes: 0, capped: false } });
-      if (enabled) start(p.pluginId);
+    add,
+    set(p) {
+      const s = slots.get(p.pluginId);
+      if (!s) { add(p, false); return; }
+      stop(s, "disabled");
+      s.plugin = p;
+      s.crashes = [];
     },
     start(pluginId) { const s = slotOf(pluginId); s.crashes = []; start(pluginId); },
+    ready(pluginId) {
+      const r = slots.get(pluginId)?.run;
+      if (!r) return Promise.reject(new Error(`plugin ${pluginId} is not running`));
+      if (r.ready) return Promise.resolve();
+      return new Promise((ok, fail) => { r.waiters.push({ ok, fail }); });
+    },
     disable(pluginId) { stop(slotOf(pluginId), "disabled"); },
     remove(pluginId) {
       const s = slotOf(pluginId);
