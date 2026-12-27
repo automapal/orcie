@@ -20,7 +20,7 @@
 
 /** The wrapper's commands (the `orcie` script and bin/orcie.cjs; a test checks the three lists agree). */
 const COMMANDS = ["setup", "up", "wait", "down", "update", "upgrade", "restart", "status", "logs", "doctor", "recreate", "autostart", "watch",
-  "signin", "connect", "disconnect", "2fa-reset", "2fa", "provider", "public", "lan", "owner-password", "images", "browser-profile", "uninstall", "reset"];
+  "signin", "connect", "disconnect", "2fa-reset", "2fa", "provider", "public", "lan", "owner-password", "images", "browser-profile", "disk-cleanup", "plugin", "uninstall", "reset"];
 /** The bundles in the binary: the scripts of packages/server/dist that are run, not imported. */
 const ENTRIES = ["main", "cli/orcie", "cli/update-check", "cli/login-start", "cli/signin", "cli/connect", "cli/twofa-enroll", "cli/twofa-setup-code", "cli/twofa-reset"];
 
@@ -80,6 +80,8 @@ function serverPlan(argv, f) {
   const svc = env.ORCIE_SERVER_USER || "orcie";
   const launcher = env.ORCIE_LAUNCHER || f.exe;
   // D147: `sudo orcie setup` on Linux is the server setup with or without --server.
+  // #1538 [automapal-orcie-be-2]: `orcie plugin` touches no Orcie data or service: it runs as whoever typed it, with no data folder.
+  if (cmd === "plugin") return { env: {} };
   const serverFlag = argv.includes("--server") || (cmd === "setup" && f.uid === 0 && f.platform === "linux");
   if (cmd === "upgrade" && f.envFile === null) {
     return { exit: 1, err: "orcie upgrade is for a server install (sudo orcie setup --headless --server); run the install command again to upgrade this one.\n" };
@@ -140,7 +142,7 @@ function ownedByOther(st, uid) { return uid !== -1 && st.uid !== uid && st.uid !
 
 /**
  * [automapal-orcie-be-3] #191 QA-1 part 2: why extractWeb refuses dir, given the folder p on its path that openToOthers flagged (its
- * stat st), and what to do. chmod can't fix another user's folder (sudo on macOS keeps HOME=/Users/ann): run as that user, or point
+ * stat st), and what to do. chmod can't fix another user's folder (sudo on macOS keeps the user's HOME): run as that user, or point
  * the cache elsewhere, XDG_CACHE_HOME on Linux, sudo -H on macOS (whose cache folder is always under HOME).
  */
 function unsafeFolder(p, dir, st, uid, platform) {
@@ -409,7 +411,7 @@ function main() {
   if (p.entry === "main") provideWeb(sea);
   if (p.entry === "main" || p.entry === "cli/orcie") provideImageContext(sea);
   const home = dirname(process.execPath);
-  if (p.cli) process.chdir(home);
+  if (p.cli) { process.env.ORCIE_START_DIR = process.cwd(); process.chdir(home); } // #1538: where the command was typed
   const script = join(home, "packages/server/dist", `${p.entry}.js`);
   globalThis.__orcieSeaUrl = pathToFileURL(script).href;
   // The script reads its arguments from process.argv.slice(2), as under `node script.js ...`.

@@ -197,7 +197,8 @@ export function createPluginStoreIndex(o: {
   const nowMs = () => o.now().getTime();
   const stale = () => !!index && nowMs() > Date.parse(index.expiresAt);
   const due = () => fetchedAt === undefined || nowMs() - fetchedAt >= STORE_TIMING.dueMs;
-  const settingsFor = (id: string) => ({ autoUpdate: o.settings.autoUpdate(), failed: o.settings.failed(id) });
+  // The row's `auto` (§7) answers as runAutoUpdates would: a version whose package asked for more grants is never automatic (lead #7029).
+  const settingsFor = (id: string) => ({ autoUpdate: o.settings.autoUpdate(), failed: o.settings.failed(id), moreGrants: o.settings.moreGrants(id) });
 
   async function doRefresh(): Promise<void> {
     const key = o.key!;

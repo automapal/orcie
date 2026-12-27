@@ -1,6 +1,7 @@
 /** The image label naming the build an image came from (setup and `up` set it; see cli/ops.ts). */
 export const IMAGE_BUILD_LABEL = "com.automapal.orcie.version";
 import { accountCredentials } from "./provider-accounts.js";
+import { cleanAgentDisk } from "./disk-cleanup.js";
 import { BROWSER_PROVIDERS, RELAXED_BROWSER_PROVIDERS } from "./relaxed.js";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -97,6 +98,8 @@ export interface AgentContainers {
   diskInfo?(agentId: string): { diskGb: number; browserDiskGb?: number } | undefined;
   /** /data's space in use in GB (one decimal), read from the running container; undefined if it can't be read. */
   diskUsedGb?(agentId: string): Promise<number | undefined>;
+  /** #1470: the weekly cleanup (disk-cleanup.ts) in the running container; undefined when it isn't running or its disk is being resized. */
+  cleanDisk?(agentId: string): Promise<readonly string[] | undefined>;
   /**
    * Resizes /data to `gb`. Growing is live. Shrinking takes the container out, shrinks the disk offline, calls `saved` (the
    * caller stores the size) and starts the container again; on a failure `saved` is not called and the container is started
@@ -200,6 +203,10 @@ export function createAgentContainers(opts: {
         const used = Number(r.stdout.trim().split("\n").pop()?.split(/\s+/)[2]);
         return r.code === 0 && Number.isFinite(used) ? Math.round((used / 1024 / 1024) * 10) / 10 : undefined;
       } catch { return undefined; }
+    },
+    async cleanDisk(agentId) {
+      if (shrinking.has(agentId) || (await opts.runtime.inspect(agentId)).state !== "running") return undefined;
+      return cleanAgentDisk((argv) => opts.runtime.exec(agentId, argv));
     },
     resizeDisk(agentId, gb, saved) {
       // QA (1314592): one resize per agent at a time, and the lock is taken before the first await, so a turn whose start

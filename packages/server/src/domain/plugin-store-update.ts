@@ -8,21 +8,30 @@ import type { PluginRecord, PluginStore } from "../adapters/plugin-store.js";
 import type { StoreSettings } from "../adapters/plugin-store-settings.js";
 import { compareVersions, type PluginHost } from "./plugins.js";
 
-export interface StoreIndexVersion { readonly version: string; readonly orcieApi: string; readonly badge: "verified" | "unverified" }
+/** §3.1 a version's `grants` summary: a hint only (ports by category); the upload's `moreGrants` is the check that counts. */
+export interface StoreGrantsHint {
+  readonly net: readonly string[];
+  readonly secrets: readonly { readonly name: string; readonly url?: true }[];
+  readonly ports: readonly ("notify" | "signin" | "hooks")[];
+  readonly people: readonly string[];
+}
+export interface StoreIndexVersion {
+  readonly version: string; readonly orcieApi: string; readonly badge: "verified" | "unverified"; readonly grants?: StoreGrantsHint;
+}
 export interface StoreIndexPlugin { readonly id: string; readonly authorKey: string; readonly versions: readonly StoreIndexVersion[] }
 /** What this module needs of the store index: its plugins, and whether the cached copy is stale (§5.2 rule 7). */
 export interface StoreIndexView { readonly stale: boolean; readonly plugins: readonly StoreIndexPlugin[] }
-/** The workspace's switch and, for one plugin, the versions whose automatic update failed to start. */
-export interface AutoUpdateSettings { readonly autoUpdate: boolean; readonly failed: readonly string[] }
+/** The workspace's switch and, for one plugin, the versions whose automatic update failed to start and those whose downloaded
+ *  package asked for more grants than the index hint said (`StoreSettings.moreGrants`). */
+export interface AutoUpdateSettings { readonly autoUpdate: boolean; readonly failed: readonly string[]; readonly moreGrants?: readonly string[] }
 
 export type AutoUpdateSkip =
-  | "not_store" | "owner_reviewing" | "switch_off" | "stale" | "author_key" | "no_update" | "major" | "not_verified" | "failed_before";
+  | "not_store" | "owner_reviewing" | "switch_off" | "stale" | "author_key" | "no_update" | "major" | "not_verified" | "failed_before" | "more_grants";
 export type AutoUpdateDecision = { ok: true; version: string } | { ok: false; reason: AutoUpdateSkip };
 
 export type AutoUpdateOutcome =
   | { id: string; outcome: "skipped"; reason: Exclude<AutoUpdateSkip, "no_update"> }
   | { id: string; version: string; outcome: "updated" }
-  | { id: string; version: string; outcome: "held" }
   | { id: string; version: string; outcome: "refused"; reason: "not_verified" }
   | { id: string; version: string; outcome: "failed"; reason: string };
 
@@ -38,6 +47,15 @@ const newer = (r: PluginRecord, index: StoreIndexView): StoreIndexVersion[] => {
   const e = entryFor(r, index);
   if (!cur || !e) return [];
   return e.versions.filter((v) => compareVersions(v.version, cur) > 0 && fits(v.orcieApi)).sort((a, b) => compareVersions(b.version, a.version));
+};
+/** §5.2 rule 6, ahead of any download: whether the index's hint asks for a host, secret, port category or people grant the
+ *  current version doesn't hold. No hint, no answer here; the upload's `moreGrants` still decides. */
+const hintAsksMore = (r: PluginRecord, v: StoreIndexVersion): boolean => {
+  const h = v.grants, g = r.current?.grants;
+  if (!h) return false;
+  if (!g) return true;
+  return h.net.some((n) => !g.net.includes(n)) || h.secrets.some((x) => !g.secrets.includes(x.name))
+    || h.ports.some((c) => !(g.ports[c]?.length)) || h.people.some((p) => !(g.people as readonly string[]).includes(p));
 };
 const sameKey = (r: PluginRecord, index: StoreIndexView) => r.authorKey !== undefined && entryFor(r, index)?.authorKey === r.authorKey;
 
@@ -64,6 +82,7 @@ export function autoUpdateFor(r: PluginRecord, index: StoreIndexView, s: AutoUpd
   if (!verified.length) return no("not_verified");
   const fresh = verified.filter((v) => !s.failed.includes(v.version));
   if (!fresh.length) return no("failed_before");
+  if (hintAsksMore(r, fresh[0]!) || s.moreGrants?.includes(fresh[0]!.version)) return no("more_grants");
   return { ok: true, version: fresh[0]!.version };
 }
 
@@ -87,13 +106,14 @@ export interface RunAutoUpdates {
 /**
  * §5.2: applies every automatic update due now, one plugin at a time. A plugin with nothing newer is left out of the result. A
  * failed start rolls back (the host restarts the old version), the pending upload is cancelled and the version is remembered so the
- * automatic path doesn't offer it again; a failed download is simply tried on the next run.
+ * automatic path doesn't offer it again. A package that asks for more grants than the index hint said is cancelled and its version
+ * remembered the same way, so it isn't downloaded again; a failed download is simply tried on the next run.
  */
 export async function runAutoUpdates(o: RunAutoUpdates): Promise<AutoUpdateOutcome[]> {
   const out: AutoUpdateOutcome[] = [];
   for (const r of o.store.list()) {
     if (!r.current) continue;
-    const d = autoUpdateFor(r, o.index, { autoUpdate: o.settings.autoUpdate(), failed: o.settings.failed(r.id) });
+    const d = autoUpdateFor(r, o.index, { autoUpdate: o.settings.autoUpdate(), failed: o.settings.failed(r.id), moreGrants: o.settings.moreGrants(r.id) });
     if (!d.ok) {
       if (d.reason !== "no_update") out.push({ id: r.id, outcome: "skipped", reason: d.reason });
       continue;
@@ -110,7 +130,22 @@ export async function runAutoUpdates(o: RunAutoUpdates): Promise<AutoUpdateOutco
       out.push({ id: r.id, version, outcome: "refused", reason: "not_verified" });
       continue;
     }
-    if (!update || update.moreGrants) { out.push({ id: r.id, version, outcome: "held" }); continue; }
+    // §5.2 rule 6: more grants is never automatic. Cancel the upload so nothing is held; the row offers the update to the owner.
+    // The index hint undercounted, so remember the version: later runs skip it without downloading it again (#501).
+    // No `update` means the host doesn't hold the installed version: that says nothing about grants, so cancel and retry next run.
+    if (!update) {
+      await o.host.cancel(pendingId);
+      failed("not_installed");
+      continue;
+    }
+    if (update.moreGrants) {
+      // Remember the version only once the upload is really gone; a failed cancel leaves it pending (owner_reviewing next run).
+      const c = await o.host.cancel(pendingId);
+      if (!c.ok) { failed(c.code); continue; }
+      o.settings.markMoreGrants(r.id, version);
+      out.push({ id: r.id, outcome: "skipped", reason: "more_grants" });
+      continue;
+    }
     // No `grants`: everything requested, which is within the current grants (moreGrants is false). No secrets: the current ones stay.
     const ap = await o.host.approve(r.id, { pendingId }, "store auto");
     if (!ap.ok) {

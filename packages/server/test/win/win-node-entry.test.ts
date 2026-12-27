@@ -51,6 +51,7 @@ describe("bin/orcie.cjs on Windows", () => {
     expect(entry.planWindows(["status"], { ORCIE_DATA_DIR: "D:\\orcie" }, root, "22.13.0").env?.["ORCIE_DATA_DIR"]).toBe("D:\\orcie");
     expect(entry.planWindows(["uninstall"], { LOCALAPPDATA: LOCAL }, root, "22.13.0").mkdir).toBe(false);
     expect(entry.planWindows(["reset"], { LOCALAPPDATA: LOCAL }, root, "22.13.0").mkdir).toBe(false);
+    expect(entry.planWindows(["plugin", "keygen"], { LOCALAPPDATA: LOCAL }, root, "22.13.0").mkdir).toBe(false); // #1538: no Orcie data
     expect(entry.planWindows(["up"], { LOCALAPPDATA: "relative" }, root, "22.13.0")).toMatchObject({ exit: 1 });
   });
   it("sends signin and the 2FA commands to their own scripts", () => {
