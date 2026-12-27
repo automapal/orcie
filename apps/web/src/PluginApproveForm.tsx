@@ -72,9 +72,11 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
         {rich(tr("plugins.approve.heading"), { name: m.name, version: m.version })}{" "}
         <span className={`plugins-badge ${pending.badge}`} data-testid="plugins-badge" data-badge={pending.badge}>{tr(`plugins.badge.${pending.badge}` as TKey)}</span>
       </h3>
-      <p className="admin-sub" id={`${id}-badge`}>{tr(`plugins.badge.${pending.badge}.hint` as TKey)}</p>
-      {m.author ? <p className="admin-sub">{rich(tr("plugins.approve.author"), { author: m.author })}</p> : null}
-      <p className="admin-sub">{tr("plugins.approve.lead")}</p>
+      <div className="plugins-approve-intro">
+        <p className="admin-sub" id={`${id}-badge`}>{tr(`plugins.badge.${pending.badge}.hint` as TKey)}</p>
+        {m.author ? <p className="admin-sub">{rich(tr("plugins.approve.author"), { author: m.author })}</p> : null}
+        <p className="admin-sub">{tr("plugins.approve.lead")}</p>
+      </div>
       {unsigned ? (
         <label className="check plugins-unsigned">
           <input type="checkbox" data-testid="plugins-approve-unsigned" required aria-required="true" aria-describedby={`${id}-badge`}
@@ -98,8 +100,10 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
               const k = secretKey(s.name);
               const why = grants.autoOff.get(k);
               const whyId = `${id}-why-${s.name}`;
-              const hosts = s.hosts.map((h, i) => <span key={h}>{i ? sep : ""}<code>{h}</code></span>);
-              return grant(k, rich(tr("plugins.grant.secret"), { label: s.label, secret: code(s.name), hosts }), {
+              // §2 URL slot [automapal-orcie-be]: no hosts in the manifest; the owner's URL gives the one host.
+              const hosts = (s.hosts ?? []).map((h, i) => <span key={h}>{i ? sep : ""}<code>{h}</code></span>);
+              const text = s.url ? rich(tr("plugins.grant.secretUrl"), { label: s.label, secret: code(s.name) }) : rich(tr("plugins.grant.secret"), { label: s.label, secret: code(s.name), hosts });
+              return grant(k, text, {
                 described: why ? whyId : undefined,
                 children: <>
                   {why ? <p className="admin-sub" id={whyId} data-testid="plugins-secret-why">{rich(tr("plugins.grant.secretNeedsHost"), { host: code(why) })}</p> : null}

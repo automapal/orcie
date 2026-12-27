@@ -66,6 +66,8 @@ manifest is written, and often the URL's path is itself the credential. For thes
   they can be the credential.
 - **Changing it.** A new URL with the same host is a plain secret change (`plugin.secret.set`). A new URL with a different host is a new
   grant: the owner sees the approval card again with the old and the new host, and the old URL stays in use until they approve.
+  The secrets PUT then answers `202` with `{ "held": true }` and saves nothing from that request, not even its other slots, until
+  the owner approves.
 - **Not in `net`.** The owner's host isn't added to `net` or to the plugin's `initialize` grants. The plugin can reach it only by
   writing the whole slot as the `fetch` URL (§6), so it never learns the URL or the host from Orcie.
 - A slot with `"url": true` and `hosts` is refused, and so is `"url"` with any value other than `true`. A plugin can have at most 4 URL
@@ -165,7 +167,8 @@ code. For a `register {port: "signin", id, label}`, the host builds an adapter t
 - `signin.complete {query}` returns `{sub, email?, name?}`. `query` is the callback's query string. The plugin turns it into an
   identity, normally with `fetch` calls to its IdP. Core then does everything else: it checks `state`, the replay set, people linking
   (refused unless the owner granted `people: ["link"]`), 2FA, the session and cookies. A plugin never sets a cookie and never sees one.
-  It gets the `personRef` back in a `signin.linked` notification, so it can fill its address book.
+  It gets `signin.linked {id, sub, personRef}` back, a notification with the `sub` it returned and the person core linked it to, so it
+  can fill its address book. Several sign-ins can be in flight at once, so the `sub` is what tells them apart.
 
 **Hooks.** `POST /plugins/<id>/hook/<path>` is mounted through `route-registry.ts`, with the manifest's `maxBody` (64 KB by default,
 1 MB at most). The host sends `hook.request {path, headers, body}` with the body as base64, and the plugin returns `{status, body?}`.
@@ -176,6 +179,9 @@ Hooks carry no Orcie session. Checking the vendor's signature is the plugin's jo
 
 - `fetch {url, method, headers, body?}` returns `{status, headers, body}`. See §5.
 - `kv.get`, `kv.put` and `kv.delete` give the plugin 1 MB in total.
+  The total counts the UTF-8 bytes of every key and value. A key is 1–256 bytes, and a value is a string. A `kv.put` that would go over
+  the total is refused with `kv_full` and writes nothing. Replacing a key doesn't count its old value. One message is at most 1 MB too,
+  so a single `kv.put` holds a little less than that. [automapal-orcie-be-4]
 - `log {level, text}`, which goes to the local log, not the audit.
 
 There is no call that reads rooms, messages, people lists, the vault or other plugins.
@@ -193,12 +199,13 @@ Every outbound request is the host's `fetch`, made by the server on the plugin's
   `httpsHost` normalisation as `vault-egress.ts`). No userinfo is allowed. The one exception is a URL that is exactly
   `{{secret:NAME}}` for an owner-set URL slot (§2): the host fills it in first, then runs every check here on the result, and its
   host must match the host approved for that slot. Redirects are not followed: a 3xx is returned to the plugin,
-  which must call `fetch` again, so the target is checked again.
+  which must call `fetch` again, so the target is checked again. For a URL-slot request, the host removes the 3xx's `Location`
+  header before returning it, because it can echo the URL.
 - **Address.** The host is resolved for each call, and every address must pass the private-address guard from #229 / #1364 slice 3
   (`mcp-egress.ts` with `isForbiddenIp` and the server's own addresses). The connection then goes to the checked IP with
   `pinnedRequest`, so a name can't move between the check and the connection.
-- **Limits.** 60 requests a minute per plugin, a 10 s timeout, a 1 MB request body and a 5 MB response body. A plugin that goes over
-  gets an error, and the host audits it.
+- **Limits.** 60 requests a minute per plugin, counting `net` hosts and URL-slot hosts together, a 10 s timeout, a 1 MB request
+  body and a 5 MB response body. A plugin that goes over gets an error, and the host audits it.
 - **Refusals** (the host isn't granted, a forbidden address, http, a non-443 port) are an RPC error with a fixed code, and the host
   audits them. They never fall back to anything.
 
@@ -342,6 +349,8 @@ Lead's ruling on PR 1453: 1–5, 7 and 8 are agreed. 6 waits on the owner.
 3. `fetch` with the allowlist, pinning, limits and secrets, plus the canary test from §6.
    - 3b. Owner-set URL slots (§2): the manifest rule in the SDK and contract, the URL checks at approval, the whole-URL placeholder in
      `fetch`, and the card and audit wording. The first official plugin, `webhook-notify` in the official plugin repo, uses it.
+     Its tests also cover these: a 3xx from a URL slot reaches the plugin without `Location`; a secrets PUT that changes a URL slot's
+     host answers `202` held and saves none of its slots; and URL-slot requests use up the same 60-a-minute limit as `net` hosts.
 4. Hooks through `route-registry.ts`, and `signin` against the `IdentityProvider` port once the pilot user's PR lands.
 5. Owner-only routes for install, approve, enable, disable, update and remove, and the audit lines. Step 3 builds Settings → Plugins on
    these routes.

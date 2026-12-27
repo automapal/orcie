@@ -1008,6 +1008,14 @@ export interface PluginStore {
   dropRefLinks(pluginId: string, personRef: string): void;
   /** Remove: everyone's account links (§7). */
   dropLinks(pluginId: string): void;
+  /** #1440 §4 `kv.get` [automapal-orcie-be-4]: the value, or undefined when the key isn't set. */
+  kvGet(pluginId: string, key: string): string | undefined;
+  /** `kv.put`: sets the key unless the plugin's total (UTF-8 bytes of every key plus value, the replaced value not counted) would go
+   *  over `capBytes`. False, with nothing written, when it would. */
+  kvPut(pluginId: string, key: string, value: string, capBytes: number): boolean;
+  kvDelete(pluginId: string, key: string): void;
+  /** Remove: the plugin's whole kv (§7). */
+  dropKv(pluginId: string): void;
 }
 
 /** D91: what the clear rule reads from the messages table. "Local owner" is senderRole owner with no senderOrg. */
