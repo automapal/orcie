@@ -26,7 +26,7 @@ import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type Doc
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
-import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
+import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint, ROOM_NOTE_MAX } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
@@ -36,7 +36,9 @@ import { openSqliteSessions } from "../sqlite-sessions.js";
 import { openSqliteTurns } from "../sqlite-turns.js";
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
-import { openServerKey } from "../server-key.js";
+import { derive, openServerKey } from "../server-key.js";
+import { openPluginStore } from "../plugin-store.js";
+import { createPluginHost } from "../../domain/plugins.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
 import type { MemberStatus, ConversationView } from "@orcie/contract";
 import { openSqlitePeople, OWNER_ID, LOCALES, type Locale, type OwnerScope, type Person } from "../sqlite-people.js";
@@ -219,6 +221,10 @@ export interface ServerOptions {
    * constructor, here on the server; none is passed to an agent or a container. Ids must be unique (domain/notifications.ts).
    */
   readonly notificationChannels?: readonly import("../../ports.js").NotificationChannel[];
+  /** #1440 slice 5: the plugin supervisor's side of install, enable, disable, update and remove; unset runs no containers. */
+  readonly pluginHooks?: import("../../domain/plugins.js").PluginHooks;
+  /** #1440: the Orcie publisher keys a package's "verified" badge is checked against (plugin-host.md §8). */
+  readonly pluginOrcieKeys?: import("@orcie/plugin-sdk").CheckOptions["orcieKeys"];
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
   /** Windows audit B3: `POST /api/local/stop` (service token, local) calls this after answering; main.ts stops the process. */
@@ -1555,6 +1561,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   notifier.register({ id: "inbox", label: "In Orcie", defaultOn: true,
     send: (to, n) => { store.publishEvent({ type: "notify", personId: to.personId, title: n.title, text: n.text, ...(n.link ? { link: n.link } : {}) }); } });
   for (const ch of opts.notificationChannels ?? []) notifier.register(ch);
+  // #1440 slice 5: the plugin host (domain/plugins.ts). Secrets are sealed with a key derived from the server key, only when one is set.
+  const pluginStore = openPluginStore(opts.dataDir, workspaceId, () => derive(serverKey.load(true)!, "plugin-secrets"));
+  const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(),
+    ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}), ...(opts.pluginHooks ? { hooks: opts.pluginHooks } : {}) });
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);
   const passwords = openSqlitePasswords(opts.dataDir, workspaceId);
@@ -3024,6 +3034,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     });
 
   const notFound = (res: ServerResponse) => send(res, 404, { error: "not_found" });
+  /** #1440 slice 5: a plugin package as the raw body; undefined once it passes PLUGIN_LIMITS.packageBytes (the caller refuses it). */
+  const readPackage = (req: IncomingMessage): Promise<Uint8Array | undefined> =>
+    new Promise((done) => {
+      const chunks: Buffer[] = [];
+      let size = 0, settled = false;
+      const onData = (c: Buffer) => {
+        size += c.length;
+        if (size > PLUGIN_LIMITS.packageBytes) { settled = true; req.off("data", onData); done(undefined); } else chunks.push(c);
+      };
+      req.on("data", onData);
+      req.on("end", () => { if (!settled) { settled = true; done(Buffer.concat(chunks)); } });
+      req.on("error", () => { if (!settled) { settled = true; done(new Uint8Array()); } });
+    });
 
   function serveStatic(req: IncomingMessage, res: ServerResponse, path: string) {
     if (!webRoot || (req.method !== "GET" && req.method !== "HEAD")) return notFound(res);
@@ -3739,6 +3762,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (session && isCoOwner(session.person) && hit && FIRST_OWNER_ONLY(method, hit.policy.pattern)) {
         req.resume(); audit.record({ kind: "owner.refused", detail: `${method} ${hit.policy.pattern}` }, clock.now());
         return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+      }
+      // #1440 slice 5 (plugin-host.md §7, lead #6439): the refusal of a plugin route is audited, and the gate below answers it like
+      // every other owner route, exactly like an unknown route. A co-owner passes; a scoped owner gets 403 from scopedGate.
+      if (session && session.person.role !== "owner" && hit && hit.policy.pattern.startsWith("/api/plugins")) {
+        audit.record({ kind: "owner.refused", detail: `${method} ${hit.policy.pattern}` }, clock.now());
       }
       if (session && session.person.role !== "owner") {
         const pat = hit?.policy.pattern;
@@ -8374,6 +8402,45 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!secondStepPassed(session!)) return exportNeeds2fa(res);
           const r = imports.delete(id!);
           return r.ok ? send(res, 200, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
+        }
+        // #1440 slice 5 (plugin-host.md §7): owner only; the gate above answered anyone else 403 owner_only.
+        case "GET /api/plugins": return send(res, 200, { plugins: plugins.list() });
+        case "POST /api/plugins":
+        case "POST /api/plugins/:id/update": {
+          const declared = Number(req.headers["content-length"]);
+          const tooLarge = { error: "the package is too large", code: "too_large" };
+          if (Number.isFinite(declared) && declared > PLUGIN_LIMITS.packageBytes) return refuseUpload(req, res, 413, tooLarge);
+          const sigHeader = req.headers["x-orcie-plugin-signature"];
+          let signature: Uint8Array | undefined;
+          if (sigHeader !== undefined) {
+            const raw = Array.isArray(sigHeader) ? "" : sigHeader.trim();
+            const bytes = /^[A-Za-z0-9+/]+={0,2}$/.test(raw) ? Buffer.from(raw, "base64") : Buffer.alloc(0);
+            if (bytes.length === 0 || bytes.length > PLUGIN_LIMITS.signatureBytes) { req.resume(); return send(res, 400, { error: "bad_signature_header", code: "bad_signature_header" }); }
+            signature = bytes;
+          }
+          const body = await readPackage(req);
+          if (!body) return refuseUpload(req, res, 413, tooLarge);
+          const r = key === "POST /api/plugins" ? await plugins.install(body, signature)
+            : await plugins.update(id!, body, signature, { downgrade: url.searchParams.get("downgrade") === "1" });
+          return r.ok ? send(res, r.status, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
+        }
+        case "POST /api/plugins/:id/approve": {
+          const body = await readJson(req, 64 * 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          const r = await plugins.approve(id!, body.value);
+          return r.ok ? send(res, r.status, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
+        }
+        case "POST /api/plugins/:id/enable":
+        case "POST /api/plugins/:id/disable": {
+          req.resume();
+          const by = session!.person.id === OWNER_ID ? "owner" : `co-owner ${session!.person.id}`;
+          const r = key.endsWith("/enable") ? await plugins.enable(id!, by) : await plugins.disable(id!, by);
+          return r.ok ? send(res, r.status, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
+        }
+        case "DELETE /api/plugins/:id": {
+          req.resume();
+          const r = await plugins.remove(id!);
+          return r.ok ? send(res, r.status, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
         }
         case "GET /api/lan": {
           const st = lanManager?.status();

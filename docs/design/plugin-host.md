@@ -311,5 +311,7 @@ Lead's ruling on PR 1453: 1–5, 7 and 8 are agreed. 6 waits on the owner.
 4. Hooks through `route-registry.ts`, and `signin` against the `IdentityProvider` port once the pilot user's PR lands.
 5. Owner-only routes for install, approve, enable, disable, update and remove, and the audit lines. Step 3 builds Settings → Plugins on
    these routes.
+   Anyone but an owner gets the unknown-route 404 from them, like every other owner route; a scoped owner gets 403 `full_owner_only`.
+   Both leave an `owner.refused` line. (This replaces the 403 for non-owners in lead #429.) [automapal-orcie-be-2]
 
 [automapal-orcie-be]

@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@orcie/contract": "*",
+    "@orcie/plugin-sdk": "*",
     "@orcie/relay": "*",
     "qrcode-generator": "2.0.4"
   },

@@ -9,6 +9,7 @@
 // Author: automapal-backend-dev-2.
 
 export const LAN_SECRET: ReadonlySet<string> = new Set([
+  "POST /api/plugins/:id/approve", // #1440: carries the plugin's secret slot values
   "POST /api/exports",
   "GET /api/exports/:id/file",
   "POST /api/providers/local/accounts", // carries the endpoint's key
@@ -55,6 +56,10 @@ export const LAN_SECRET: ReadonlySet<string> = new Set([
 ]);
 
 export const LAN_POWER: ReadonlySet<string> = new Set([
+  "POST /api/plugins", // #1440: installing, updating, enabling or removing a plugin is owner power
+  "POST /api/plugins/:id/update",
+  "POST /api/plugins/:id/enable",
+  "DELETE /api/plugins/:id",
   "POST /api/agents/:id/browser/downloads/clear",
   "PUT /api/browser/download-cap",
   "POST /api/imports/:id/apply",
@@ -158,6 +163,8 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
 ]);
 
 export const LAN_OK: ReadonlySet<string> = new Set([
+  "GET /api/plugins", // #1440: no secret values in it
+  "POST /api/plugins/:id/disable", // #1440: the kill switch, like pausing
   "PUT /api/cloud/access",
   "POST /api/cloud/link-notice/seen",
   "GET /api/lan",
