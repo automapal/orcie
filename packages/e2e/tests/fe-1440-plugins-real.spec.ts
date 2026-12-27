@@ -1,11 +1,11 @@
-// #1440 [automapal-orcie-frontend]: the plugin lifecycle on the real server routes, nothing mocked (docs/design/plugins-settings-ui.md
-// §8): an empty list, install the test package (plugin-package.ts) through Settings → Connectors, approve it with its secret and the
-// unsigned tick, turn it off with the switch, then remove it. There is no remove control in the web yet, so remove is the owner's
-// DELETE /api/plugins/:id and the page is read again. The e2e server has no plugin host, so turning a plugin on only stores the state.
-// At 1280 px in English and 390 px in 简体中文; with ORCIE_AXE set, axe checks the plugins block at each step.
+// #1440 [automapal-orcie-frontend]: the first half of the plugin lifecycle on the real server routes, nothing mocked
+// (docs/design/plugins-settings-ui.md §8): an empty list, install the test package (plugin-package.ts) through Settings → Connectors,
+// approve it with its secret and the unsigned tick, then turn it off with the switch. Settings, Update and Remove are fe-3's
+// fe3-1440-plugins-manage-real.spec.ts, which starts from plugins installed over the API, so this spec covers what that one skips.
+// The e2e server has no plugin host, so turning a plugin on only stores the state. Each step is checked in the page and on the
+// server (GET /api/plugins). At 1280 px in English and 390 px in 简体中文; with ORCIE_AXE set, axe checks the plugins block each step.
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { CSRF } from "./helpers";
 import { ownServer } from "./own-server";
 import { testPackage } from "./plugin-package";
 test.use({ bypassCSP: true, reducedMotion: "reduce" });
@@ -28,7 +28,7 @@ test.beforeAll(async () => { await srv.setup(); });
 test.afterAll(async () => { await srv.teardown(); });
 
 const SECRET = "e2e-echo-token-5b9e";
-for (const [lang, width] of [["en", 1280], ["zh-CN", 390]] as const) test(`plugin list, install, approve, disable, remove on the real routes at ${width} px, ${lang}`, async ({ page }) => {
+for (const [lang, width] of [["en", 1280], ["zh-CN", 390]] as const) test(`plugin list, install, approve, disable on the real routes at ${width} px, ${lang}`, async ({ page }) => {
   test.setTimeout(120_000);
   const id = `e2e-echo-${width}`;
   const owner = await srv.owner();
@@ -66,6 +66,12 @@ for (const [lang, width] of [["en", 1280], ["zh-CN", 390]] as const) test(`plugi
   await expect(row.getByTestId("plugins-badge")).toHaveAttribute("data-badge", "unsigned");
   await expect(row.getByTestId("plugins-switch")).toBeChecked();
   expect(await page.evaluate(() => document.documentElement.outerHTML)).not.toContain(SECRET);
+  const listed = await owner.request.get("/api/plugins");
+  const text = await listed.text();
+  expect(text).not.toContain(SECRET);
+  const got = (JSON.parse(text) as { plugins: { id: string; state: string; slots: { name: string; set: boolean }[] }[] }).plugins.find((p) => p.id === id);
+  expect(got?.state).toBe("running");
+  expect(got?.slots).toEqual([expect.objectContaining({ name: "ECHO_TOKEN", set: true })]);
   await check(page, "installed", "plugins-note");
 
   // Disable: no sign-in slot, so the switch turns it off without a confirm; a reload reads the same from the server.
@@ -77,13 +83,6 @@ for (const [lang, width] of [["en", 1280], ["zh-CN", 390]] as const) test(`plugi
   await expect(row.getByTestId("plugins-state")).toHaveAttribute("data-state", "off");
   await check(page, "disabled");
 
-  // Remove: the owner's DELETE, then the row is gone from the list the server sends.
-  const del = await owner.request.delete(`/api/plugins/${id}`, { headers: { [CSRF]: owner.csrf } });
-  expect(del.status(), await del.text()).toBeLessThan(300);
-  await page.reload();
-  await expect(block.getByTestId("plugins-loading")).toHaveCount(0);
-  await expect(row).toHaveCount(0);
-  const list = await owner.request.get("/api/plugins");
-  expect(((await list.json()) as { plugins: { id: string }[] }).plugins.map((p) => p.id)).not.toContain(id);
-  await check(page, "removed");
+  const on = ((await (await owner.request.get("/api/plugins")).json()) as { plugins: { id: string; state: string }[] }).plugins.find((p) => p.id === id);
+  expect(on?.state).toBe("off");
 });
