@@ -6,7 +6,7 @@
 //
 // Steps, each checked in the page and on the server:
 //   seq 1  ntfy 1.0.0, verified. The owner opens Browse and installs it by keyboard through the existing approval card;
-//          GET /api/plugins shows 1.0.0 with source "store".
+//          GET /api/plugins shows 1.0.0, audited `plugin.installed ntfy 1.0.0 verified store`.
 //   seq 2  1.1.0, signed by the author only (unverified): "Update available 1.1.0", nothing installed (§5.2 rule 3).
 //   seq 3  the same 1.1.0 bytes gain the Orcie counter-signature (§4.3): the server updates by itself, audited
 //          `plugin.updated ntfy 1.1.0 verified store auto`.
@@ -20,9 +20,8 @@
 // (PluginStoreView, StoreRow). Install switches to Installed and opens plugins-approve; Update opens the row's update card.
 // Server test settings still to be confirmed by step 2:
 //   - ORCIE_PLUGIN_STORE_URL / ORCIE_PLUGIN_STORE_KEY (§3.1) point the server at the local mirror;
-//   - ORCIE_TEST_PLUGIN_STORE_LOOPBACK=1 (with ORCIE_TEST_LOGIN=1) lets that mirror be https://localhost:<port>;
+//   - ORCIE_TEST_PLUGIN_STORE_LOOPBACK=1 (with ORCIE_TEST_LOGIN=1) lets that mirror be https://localhost:<port>, for the index and its download URLs;
 //   - ORCIE_TEST_PLUGIN_ORCIE_KEY=<kid>:<raw base64url> (with ORCIE_TEST_LOGIN=1) adds one Orcie counter-sign key;
-//   - GET /api/plugins rows carry source "store" for a store install.
 import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -135,9 +134,10 @@ test.afterAll(async () => {
 
 // ---- the server's view ----
 // As apps/web/src/api.ts reads it (PR 1548 PluginStoreView / StoreRow), cut to what this test checks.
-type StoreRow = { id: string; latest: { version: string; badge: "verified" | "unverified" }; installed?: { version: string }; update?: { version: string; auto: boolean } };
-type StoreAnswer = { stale: boolean; offline: boolean; autoUpdate: boolean; plugins: StoreRow[] };
-type Row = { id: string; version: string; source?: string; grants: { net: string[] }; held?: { version: string } };
+// plugin-store.md §7 (and PR 1574): `offline` is only there when true, `installed` also carries its badge.
+type StoreRow = { id: string; latest: { version: string; badge: "verified" | "unverified" }; installed?: { version: string; badge: string }; update?: { version: string; auto: boolean } };
+type StoreAnswer = { stale: boolean; offline?: true; autoUpdate: boolean; plugins: StoreRow[] };
+type Row = { id: string; version: string; grants: { net: string[] }; held?: { version: string } };
 /** The store answer; `refresh` asks for a new fetch, at most once a minute (§3.2), so the test clock moves 61 s first. */
 async function storeOf(api: APIRequestContext, refresh = false): Promise<StoreAnswer> {
   if (refresh) await srv.advance(61_000);
@@ -150,8 +150,8 @@ const ntfyOf = async (api: APIRequestContext) => {
   expect(r.status()).toBe(200);
   return ((await r.json()) as { plugins: Row[] }).plugins.find((p) => p.id === "ntfy");
 };
-const updatedLines = async (api: APIRequestContext) => {
-  const r = await api.get("/api/audit?kind=plugin.updated");
+const auditLines = async (api: APIRequestContext, kind: string) => {
+  const r = await api.get(`/api/audit?kind=${kind}`);
   expect(r.status()).toBe(200);
   return JSON.stringify(await r.json());
 };
@@ -189,7 +189,7 @@ test("install from the store, then Update available and the §5.2 auto-update ru
   const v100 = pkg("1.0.0");
   expect(publish("1.0.0", v100, true)).toEqual({ seq: 1, versions: ["1.0.0"] });
   const s1 = await storeOf(api, true);
-  expect([s1.stale, s1.offline, s1.autoUpdate]).toEqual([false, false, true]);
+  expect([s1.stale, s1.offline ?? false, s1.autoUpdate]).toEqual([false, false, true]);
   expect(s1.plugins.map((p) => [p.id, p.latest.version, p.latest.badge, p.installed])).toEqual([["ntfy", "1.0.0", "verified", undefined]]);
   let row = await openBrowse(page);
   await expect(row.getByTestId("plugins-store-badge")).toHaveAttribute("data-badge", "verified");
@@ -202,9 +202,11 @@ test("install from the store, then Update available and the §5.2 auto-update ru
   await check(page, "approve card");
   await submit.focus(); await page.keyboard.press("Enter");
   await expect(page.getByTestId("plugins-approve")).toHaveCount(0);
-  await expect.poll(async () => { const n = await ntfyOf(api); return [n?.version, n?.source]; }).toEqual(["1.0.0", "store"]);
+  await expect.poll(async () => (await ntfyOf(api))?.version).toBe("1.0.0");
+  // GET /api/plugins rows don't carry the record's source (§5 step 5 keeps it in state.json); the audit line says store.
+  expect(await auditLines(api, "plugin.installed")).toContain("ntfy 1.0.0 verified store");
   expect(hits).toContain("/download/ntfy-v1.0.0/ntfy-1.0.0.orcieplugin");
-  expect((await storeOf(api)).plugins[0]?.installed).toEqual({ version: "1.0.0" });
+  expect((await storeOf(api)).plugins[0]?.installed).toEqual({ version: "1.0.0", badge: "verified" });
   await check(page, "installed");
 
   // seq 2: 1.1.0, author-signed only. Update available, and nothing is installed (§5.2 rule 3: only Verified is automatic).
@@ -218,13 +220,13 @@ test("install from the store, then Update available and the §5.2 auto-update ru
   await expect(row).toContainText("Update available: version 1.1.0");
   await expect(row.getByTestId("plugins-store-update")).toHaveAccessibleDescription(/Update available: version 1\.1\.0/);
   await check(page, "update available, unverified");
-  expect(await updatedLines(api)).not.toContain("ntfy 1.1.0");
+  expect(await auditLines(api, "plugin.updated")).not.toContain("ntfy 1.1.0");
 
   // seq 3: the same 1.1.0 bytes, now counter-signed (§4.3). Every rule holds, so the server updates by itself.
   expect(publish("1.1.0", v110, true)).toEqual({ seq: 3, versions: ["1.1.0", "1.0.0"] });
   await storeOf(api, true);
   await expect.poll(async () => (await ntfyOf(api))?.version, { timeout: 30_000 }).toBe("1.1.0");
-  expect(await updatedLines(api)).toContain("ntfy 1.1.0 verified store auto");
+  expect(await auditLines(api, "plugin.updated")).toContain("ntfy 1.1.0 verified store auto");
   expect((await storeOf(api)).plugins[0]?.update).toBeUndefined();
   row = await openBrowse(page);
   await expect(row.getByTestId("plugins-store-installed")).toContainText("1.1.0");
@@ -236,7 +238,7 @@ test("install from the store, then Update available and the §5.2 auto-update ru
   const s4 = await storeOf(api, true);
   expect(s4.plugins[0]?.update).toEqual({ version: "1.2.0", auto: false });
   expect((await ntfyOf(api))?.version).toBe("1.1.0");
-  expect(await updatedLines(api)).not.toContain("ntfy 1.2.0");
+  expect(await auditLines(api, "plugin.updated")).not.toContain("ntfy 1.2.0");
   row = await openBrowse(page);
   await expect(row).toContainText("Update available: version 1.2.0");
   await check(page, "update available, more grants");
@@ -252,8 +254,8 @@ test("install from the store, then Update available and the §5.2 auto-update ru
   const s5 = await storeOf(api, true);
   expect(s5.plugins[0]?.update).toEqual({ version: "2.0.0", auto: false });
   expect((await ntfyOf(api))?.version).toBe("1.1.0");
-  expect(await updatedLines(api)).not.toContain("ntfy 2.0.0");
-  expect((await updatedLines(api)).match(/ auto/g)).toHaveLength(1);
+  expect(await auditLines(api, "plugin.updated")).not.toContain("ntfy 2.0.0");
+  expect((await auditLines(api, "plugin.updated")).match(/ auto/g)).toHaveLength(1);
   row = await openBrowse(page);
   await expect(row).toContainText("Update available: version 2.0.0");
   await expect(row.getByTestId("plugins-store-update")).toBeVisible();
