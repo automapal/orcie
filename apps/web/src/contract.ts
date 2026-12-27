@@ -24,7 +24,7 @@ export { REQUEST_LIMITS } from "@orcie/contract";
 export type { UploadedFile, SearchHit, SearchBody } from "@orcie/contract";
 export { FILE_LIMITS, INLINE_IMAGE_TYPES, FILE_NAME_HEADER, SEARCH_LIMITS } from "@orcie/contract";
 export type { ResourceHostView, ResourcePreset } from "@orcie/contract";
-export { AGENT_MODELS, AGENT_LIMIT_BOUNDS, AGENT_LIMIT_DEFAULTS } from "@orcie/contract";
+export { AGENT_MODELS, CLAUDE_MODEL_VERSION, AGENT_LIMIT_BOUNDS, AGENT_LIMIT_DEFAULTS } from "@orcie/contract";
 export type { AgentLimitsView } from "@orcie/contract";
 export { EXTERNAL_BASE, EXTERNAL_LIMITS } from "@orcie/contract";
 export type { PeerView, PeerState, PeersView, PendingCodeView, CodeStateView, PairingCodeCreated, PeerRefusal, PairingCodeBody } from "@orcie/contract";

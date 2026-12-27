@@ -1,6 +1,7 @@
 import { ApiError } from "./api";
 import { browserProblem } from "./browser-status";
 import type { AgentBrowserStatus } from "./contract";
+import { CLAUDE_MODEL_VERSION } from "./contract"; // the version each Claude alias resolves to
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { HeaderNoteContext, type HeaderNote } from "./headerNote";
 import { Avatar, StatusDot } from "./Avatar";
@@ -17,8 +18,6 @@ const SHORT_TITLE = 5;
 
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
-/** Claude's family names resolve to the current 5.x version, so the header shows a clear version number (owner: "opus 5.5"). */
-const CLAUDE_MODEL_VERSION: Readonly<Record<string, string>> = { sonnet: "sonnet-5-5", opus: "opus-5-5", haiku: "haiku-5-5" };
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
 /** The one thing a member needs from the subtitle: who answers them. */
