@@ -131,7 +131,7 @@ export function PluginStoreBrowse({ api, onSignedOut, onSetUpTwoFactor, twoFacto
         : view === undefined ? <p role="status" data-testid="plugins-store-loading">{tr("common.loading")}</p>
         : <>
           {needs2fa ? <>
-            <p className="admin-sub" role="note" id={needs2faId} data-testid="plugins-needs2fa">{tr("plugins.needs2fa")}</p>
+            <p className="admin-sub" role="note" id={needs2faId} data-testid="plugins-store-needs2fa">{tr("plugins.needs2fa")}</p>
             {onSetUpTwoFactor ? <button type="button" onClick={onSetUpTwoFactor}>{tr("settings.export.setUp2fa")}</button> : null}
           </> : null}
           {view.offline ? <p className="error" role="alert" data-testid="plugins-store-offline">{tr("plugins.store.offline")}</p> : notes}
