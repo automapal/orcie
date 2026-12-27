@@ -266,4 +266,25 @@ describe("#1538 automatic updates after a refresh (§5.2) [automapal-orcie-be]",
     expect(w.store.get("acme-chat")?.current?.version).toBe("1.0.0");
     expect(w.store.get("acme-chat")?.pending).toBeUndefined();
   });
+  it("a version that asked for more grants (be-4's memo) shows update auto:false in the store list (lead #7029)", async () => {
+    const k = keys();
+    let t = T0.getTime();
+    const w = world(k, { at: () => new Date(t), auto: true });
+    publish(w, k, 1, [release(k, { version: "1.0.0" })]);
+    const s = w.mk();
+    const up = await s.install("acme-chat", undefined);
+    if (!up.ok) throw new Error("install");
+    await w.host.approve("acme-chat", { pendingId: up.value.pendingId, secrets: { ACME_TOKEN: "x" } }, "owner");
+
+    w.settings.setAutoUpdate(false); // no automatic run while the index moves on
+    t += 61_000;
+    publish(w, k, 2, [release(k, { version: "1.1.0" }), release(k, { version: "1.0.0" })]);
+    await s.view(true); await s.settled();
+    w.settings.setAutoUpdate(true);
+    expect((await s.view(false)).plugins[0]?.update).toEqual({ version: "1.1.0", auto: true });
+
+    w.settings.markMoreGrants("acme-chat", "1.1.0");
+    expect((await s.view(false)).plugins[0]?.update).toEqual({ version: "1.1.0", auto: false });
+    expect(w.store.get("acme-chat")?.current?.version).toBe("1.0.0");
+  });
 });
