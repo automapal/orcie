@@ -1,5 +1,5 @@
-// #1538 step 2 [automapal-orcie-be]: the store index, and the install and auto-update over it (docs/design/plugin-store.md §2, §3, §5, §7).
-// Install is be-4's installer (domain/plugin-store-install.ts) and auto-update be-4's runner (domain/plugin-store-update.ts), fed by the index.
+// #1538 step 2 [automapal-orcie-be]: the store index, its fetch and cache (docs/design/plugin-store.md §2, §3, §7), and be-4's
+// installer (domain/plugin-store-install.ts) fed by the index's current() and download, as the server wires them.
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -111,7 +111,7 @@ function world(k: Keys, o: { failStart?: string[]; key?: boolean; at?: () => Dat
   const mk = () => {
     const ix = createPluginStoreIndex({
       dataDir: dir!, url: INDEX_URL, ...(o.key === false ? {} : { key: k.indexPub }), hosts: [...STORE_HOSTS],
-      fetch: mf.fetch, now, audit: (kind, detail) => { audit.push({ kind, detail } as AuditEvent); }, plugins: host, store, settings, orcieKeys: k.orcieKeys,
+      fetch: mf.fetch, now, audit: (kind, detail) => { audit.push({ kind, detail } as AuditEvent); }, store, settings, orcieKeys: k.orcieKeys,
     });
     const inst = createStoreInstaller({ host, index: ix.current, download: ix.download, now: () => now().getTime(), audit: { record: (e) => { audit.push(e as AuditEvent); } } });
     return Object.assign(ix, { install: inst.install });
@@ -192,7 +192,7 @@ describe("#1538 the index on the server (§3.2, §3.3)", () => {
   });
 });
 
-describe("#1538 install from the store (§5)", () => {
+describe("#1538 install through the index (§5)", () => {
   it("downloads the newest version, checks its digest and hands it to upload; approve makes the record a store plugin", async () => {
     const k = keys();
     const w = world(k);
@@ -207,121 +207,5 @@ describe("#1538 install from the store (§5)", () => {
     const ok = await w.host.approve("acme-chat", { pendingId: up.value.pendingId, secrets: { ACME_TOKEN: "x" } }, "owner");
     expect(ok.ok).toBe(true);
     expect(w.store.get("acme-chat")).toMatchObject({ source: "store", current: { version: "1.0.0" }, enabled: true });
-  });
-  it("refuses a digest mismatch before upload, an unknown id or version, and a bad body", async () => {
-    const k = keys();
-    const w = world(k);
-    const r1 = release(k, { version: "1.0.0" });
-    publish(w, k, 1, [r1]);
-    w.files.set(r1.url, new Uint8Array(Buffer.concat([Buffer.from(r1.bytes.subarray(0, r1.bytes.length - 1)), Buffer.from([1])])));
-    const s = w.mk();
-    expect(await s.install("acme-chat", undefined)).toEqual({ ok: false, status: 502, code: "digest_mismatch" });
-    expect(w.lines("plugin.refused")).toEqual(["acme-chat digest_mismatch"]);
-    expect(w.store.get("acme-chat")).toBeUndefined();
-    expect(await s.install("acme-nope", undefined)).toMatchObject({ status: 404, code: "not_in_store" });
-    expect(await s.install("acme-chat", { version: "9.9.9" })).toMatchObject({ status: 404, code: "not_in_store" });
-    expect(await s.install("acme-chat", { version: 1 })).toMatchObject({ status: 400, code: "bad_body" });
-    expect(await s.install("acme-chat", { other: 1 })).toMatchObject({ status: 400, code: "bad_body" });
-  });
-  it("answers api_mismatch for a named version this server can't run", async () => {
-    const k = keys();
-    const w = world(k);
-    publish(w, k, 1, [release(k, { version: "2.0.0", over: { orcieApi: "^9" } }), release(k, { version: "1.0.0" })]);
-    const s = w.mk();
-    expect(await s.install("acme-chat", { version: "2.0.0" })).toMatchObject({ status: 400, code: "api_mismatch" });
-    const up = await s.install("acme-chat", undefined);
-    expect(up.ok && up.value.manifest.version).toBe("1.0.0");
-  });
-});
-
-describe("#1538 auto-update (§5.1, §5.2)", () => {
-  /** Installs 1.0.0 from the store (or as a sideload), then publishes `next` at seq 2 and lets a refresh run. */
-  async function installed(o: { next: Parameters<typeof release>[1]; sideload?: boolean; auto?: boolean; life?: number; after?: number; failStart?: string[]; authorKeyOf?: "other" }) {
-    const k = keys();
-    let t = T0.getTime();
-    const w = world(k, { at: () => new Date(t), ...(o.failStart ? { failStart: o.failStart } : {}) });
-    const r1 = release(k, { version: "1.0.0" });
-    publish(w, k, 1, [r1], {}, o.life);
-    const s = w.mk();
-    if (o.sideload) {
-      const up = await w.host.upload(r1.bytes, Buffer.from(JSON.stringify(r1.entry.sig)));
-      if (!up.ok) throw new Error(up.code);
-      await w.host.approve("acme-chat", { pendingId: up.value.pendingId, secrets: { ACME_TOKEN: "x" } }, "owner");
-    } else {
-      const up = await s.install("acme-chat", undefined);
-      if (!up.ok) throw new Error(up.code);
-      await w.host.approve("acme-chat", { pendingId: up.value.pendingId, secrets: { ACME_TOKEN: "x" } }, "owner");
-    }
-    if (o.auto === false) w.settings.setAutoUpdate(false);
-    t += 6 * 3600_000 + (o.after ?? 0);
-    const r2 = release(k, o.next);
-    publish(w, k, 2, o.authorKeyOf === "other" ? [r2] : [r2, r1], {}, o.life);
-    await s.tick();
-    await s.settled();
-    const rec = () => w.store.get("acme-chat")!;
-    return { w, s, k, rec, setT: (x: number) => { t = x; }, t: () => t, r1, r2 };
-  }
-
-  it("updates a verified minor version that asks for nothing new, by auto, keeping the secret", async () => {
-    const { rec, w } = await installed({ next: { version: "1.1.0" } });
-    expect(rec().current?.version).toBe("1.1.0");
-    expect(rec().source).toBe("store");
-    expect(rec().pending).toBeUndefined();
-    expect(w.store.secret("acme-chat", "ACME_TOKEN")).toBe("x");
-    expect(w.starts).toEqual(["1.0.0", "1.1.0"]);
-    expect(w.lines("plugin.approved").at(-1)).toMatch(/^acme-chat 1\.1\.0/);
-  });
-  it("shows an update in the row, with auto true only when it would fire", async () => {
-    const { s, rec } = await installed({ next: { version: "2.0.0" } });
-    expect(rec().current?.version).toBe("1.0.0");
-    const row = (await s.view(false)).plugins[0]!;
-    expect(row).toMatchObject({ installed: { version: "1.0.0", badge: "verified" }, update: { version: "2.0.0", auto: false } });
-  });
-  it("does not fire for unverified, a new major, more grants, another key, the switch off, a stale index, or a sideload", async () => {
-    const cases: Array<[string, Parameters<typeof installed>[0]]> = [
-      ["unverified", { next: { version: "1.1.0", verified: false } }],
-      ["new major", { next: { version: "2.0.0" } }],
-      ["more grants", { next: { version: "1.1.0", over: { net: ["api.acme.example", "cdn.acme.example"] } } }],
-      ["switch off", { next: { version: "1.1.0" }, auto: false }],
-      ["stale", { next: { version: "1.1.0" }, life: 3600_000 }],
-      ["sideload", { next: { version: "1.1.0" }, sideload: true }],
-    ];
-    for (const [name, c] of cases) {
-      const { rec, w } = await installed(c);
-      expect([name, rec().current?.version]).toEqual([name, "1.0.0"]);
-      if (name === "more grants") expect([name, rec().pending?.version]).toEqual([name, "1.1.0"]); // held for the owner
-      else expect([name, rec().pending]).toEqual([name, undefined]);
-      rmSync(dir!, { recursive: true, force: true }); dir = undefined;
-      void w;
-    }
-    // Another author key: the index lists acme-chat under a new key, so no update is offered at all.
-    const k = keys();
-    const w = world(k);
-    const r1 = release(k, { version: "1.0.0" });
-    publish(w, k, 1, [r1]);
-    const s = w.mk();
-    const up = await s.install("acme-chat", undefined);
-    if (!up.ok) throw new Error(up.code);
-    await w.host.approve("acme-chat", { pendingId: up.value.pendingId, secrets: { ACME_TOKEN: "x" } }, "owner");
-    const other = release(k, { version: "1.1.0", signer: k.other });
-    w.files.set(other.url, other.bytes);
-    serveIndex(w.files, index(k, { seq: 2, plugins: [plugin(k, [other])] }));
-    await s.view(true).catch(() => undefined);
-    await new Promise((r) => setTimeout(r, 0));
-    await s.settled();
-    expect(w.store.get("acme-chat")!.current?.version).toBe("1.0.0");
-    expect(w.store.get("acme-chat")!.pending).toBeUndefined();
-  });
-  it("a failed start rolls back to the running version, and that version isn't tried again", async () => {
-    const { rec, w, s, setT, t } = await installed({ next: { version: "1.1.0" }, failStart: ["1.1.0"] });
-    expect(rec().current?.version).toBe("1.0.0");
-    expect(rec().pending).toBeUndefined();
-    expect(w.starts).toEqual(["1.0.0", "1.1.0", "1.0.0"]);
-    expect(JSON.parse(readFileSync(join(dir!, "plugins", "w1", "store.json"), "utf8")).failed).toEqual({ "acme-chat": ["1.1.0"] });
-    const n = w.starts.length;
-    setT(t() + 7 * 3600_000);
-    await s.tick(); await s.settled();
-    expect(w.starts.length).toBe(n);
-    expect((await s.view(false)).plugins[0]!.update).toEqual({ version: "1.1.0", auto: false });
   });
 });

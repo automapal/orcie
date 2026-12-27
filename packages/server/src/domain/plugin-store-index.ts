@@ -2,8 +2,7 @@
  * #1538 step 2 [automapal-orcie-be]: the plugin store's index on the server (docs/design/plugin-store.md §2–§7).
  * The index is fetched from the store (an allowlisted host), checked against the index key and the §2.2 rules, and cached under
  * `<dataDir>/plugin-store/`. A refused or failed refresh keeps the last good index. It serves `GET /api/plugins/store` and hands
- * the install route (domain/plugin-store-install.ts) its index and download; the update check and auto-update rule (§5.1, §5.2)
- * are domain/plugin-store-update.ts's, run after each good refresh and on the server's 6-hour tick.
+ * the install route (domain/plugin-store-install.ts) its index and download. A row's update (§5.1) is domain/plugin-store-update.ts's.
  */
 import { verify, type KeyObject } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, utimesSync } from "node:fs";
@@ -11,14 +10,14 @@ import { join } from "node:path";
 import type { PluginBadge, PluginSignatureFile } from "@orcie/contract";
 import { PLUGIN_API_VERSION, PLUGIN_ID, PLUGIN_ID_MAX, PLUGIN_ID_MIN, PLUGIN_LIMITS, PLUGIN_UNSAFE_TEXT, pluginIndexMessage } from "@orcie/contract";
 import {
-  apiSatisfies, encodeSignatureFile, isSemver, parseApiRange, parseSignatureFile, sha256Hex, verifyPackageSignatures, type OrciePluginKey,
+  apiSatisfies, isSemver, parseApiRange, parseSignatureFile, sha256Hex, verifyPackageSignatures, type OrciePluginKey,
 } from "@orcie/plugin-sdk";
 import { writeAtomic, type PluginStore } from "../adapters/plugin-store.js";
 import type { StoreSettings } from "../adapters/plugin-store-settings.js";
 import { STORE_FETCH_LIMITS, StoreFetchError, storeUrlHost, type StoreFetch } from "../adapters/plugin-store-fetch.js";
-import { compareVersions, type PluginHost } from "./plugins.js";
+import { compareVersions } from "./plugins.js";
 import { StoreDownloadError, type StoreDownload } from "./plugin-store-install.js";
-import { runAutoUpdates, storeRowUpdate } from "./plugin-store-update.js";
+import { storeRowUpdate } from "./plugin-store-update.js";
 
 export const STORE_DEFAULT_URL = "https://github.com/automapal/orcie-plugins/releases/download/store/index.json";
 export const STORE_TIMING = { dueMs: 6 * 3600_000, throttleMs: 60_000, maxLifeMs: 14 * 86400_000 } as const;
@@ -166,15 +165,15 @@ export interface PluginStoreIndex {
   current(): Promise<StoreIndex | undefined>;
   /** The install route's download: the store fetch, its failures as the installer's StoreDownloadError. */
   readonly download: StoreDownload;
-  /** A refresh if one is due, then §5.2's auto-updates (domain/plugin-store-update.ts); the server calls it every 6 hours. */
+  /** A refresh if one is due; the server calls it every 6 hours. */
   tick(): Promise<void>;
-  /** The refresh in flight and the auto-updates it started, for tests. */
+  /** The refresh in flight, for tests. */
   settled(): Promise<void>;
 }
 
 export function createPluginStoreIndex(o: {
   dataDir: string; url?: string; key?: KeyObject; hosts: readonly string[]; fetch: StoreFetch;
-  now: () => Date; audit: (kind: string, detail: string) => void; plugins: PluginHost; store: PluginStore; settings: StoreSettings;
+  now: () => Date; audit: (kind: string, detail: string) => void; store: PluginStore; settings: StoreSettings;
   orcieKeys?: readonly OrciePluginKey[]; log?: (line: string) => void;
 }): PluginStoreIndex {
   const url = o.url ?? STORE_DEFAULT_URL;
@@ -183,7 +182,7 @@ export function createPluginStoreIndex(o: {
   const hosts = new Set(o.hosts.map((h) => h.toLowerCase()));
   const log = o.log ?? (() => undefined);
   let index: StoreIndex | undefined, fetchedAt: number | undefined, lastError: string | undefined, lastTry = -Infinity;
-  let inflight: Promise<void> | undefined, updating: Promise<void> | undefined;
+  let inflight: Promise<void> | undefined;
 
   if (o.key && existsSync(indexPath) && existsSync(sigPath)) {
     const c = validateIndex({ bytes: readFileSync(indexPath), sigBytes: readFileSync(sigPath), key: o.key, hosts, orcieKeys: o.orcieKeys });
@@ -214,9 +213,7 @@ export function createPluginStoreIndex(o: {
     } catch (e) {
       lastError = e instanceof StoreFetchError ? e.code : e instanceof Error && /^[a-z_]+$/.test(e.message) ? e.message : "unreachable";
       o.audit("plugin.store.refreshed", `failed ${lastError}`);
-      return;
     }
-    kickUpdates();
   }
   /** One refresh at a time, and at most one attempt a minute. */
   function refresh(force: boolean): Promise<void> {
@@ -236,35 +233,6 @@ export function createPluginStoreIndex(o: {
       throw e;
     }
   };
-  /** §5.2's download: the package, checked against the index's size and SHA-256 like an install, and the index's signature. */
-  async function fetchPackage(id: string, version: string) {
-    const v = index?.plugins.find((p) => p.id === id)?.versions.find((x) => x.version === version);
-    if (!v) return undefined;
-    let got;
-    try {
-      got = await download(v.url, v.size);
-    } catch (e) {
-      const code = e instanceof StoreDownloadError ? e.code : "unreachable";
-      o.audit("plugin.store.download", `${id} ${version} ${(e instanceof StoreDownloadError && e.host) || storeUrlHost(v.url) || "-"} ${code} -`);
-      return undefined;
-    }
-    o.audit("plugin.store.download", `${id} ${version} ${got.host} ${got.status} ${got.ms}`);
-    if (got.bytes.byteLength !== v.size || sha256Hex(got.bytes) !== v.sha256) {
-      o.audit("plugin.refused", `${id} digest_mismatch`);
-      return undefined;
-    }
-    return { bytes: got.bytes, signature: encodeSignatureFile(v.sig) };
-  }
-  async function runUpdates() {
-    if (!index) return;
-    const out = await runAutoUpdates({ host: o.plugins, store: o.store, settings: o.settings, index: { stale: stale(), plugins: index.plugins }, fetchPackage });
-    for (const r of out) if (r.outcome === "failed") log(`plugin store: auto-update ${r.id} ${r.version} failed: ${r.reason}`);
-  }
-  function kickUpdates() {
-    if (updating) return;
-    updating = runUpdates().catch((e) => log(`plugin store: auto-update failed: ${String(e)}`)).finally(() => { updating = undefined; });
-  }
-
   return {
     async view(force) {
       await refresh(force);
@@ -296,12 +264,9 @@ export function createPluginStoreIndex(o: {
     download,
     async tick() {
       await refresh(false);
-      kickUpdates();
-      await updating;
     },
     async settled() {
       await inflight;
-      await updating;
     },
   };
 }

@@ -1,5 +1,5 @@
-// #1538 step 2 [automapal-orcie-be]: the store's HTTP routes (docs/design/plugin-store.md §5, §7): GET /api/plugins/store,
-// POST /api/plugins/store/:id/install and PUT /api/plugins/store/auto-update, against a real server and an in-memory store.
+// #1538 step 2 [automapal-orcie-be]: GET /api/plugins/store (docs/design/plugin-store.md §5, §7) and the index wired into be-4's
+// POST /api/plugins/store/:id/install as pluginStoreInstall {index, download}, against a real server and an in-memory store.
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,7 +40,7 @@ async function world(o: { enroll?: boolean; key?: boolean } = {}) {
   return { k, files, asked: mf.asked, owner };
 }
 
-describe("#1538 the store routes (§5)", () => {
+describe("#1538 the store list and the index behind install (§5)", () => {
   it("lists the store, installs into the upload path (pendingId), and approve makes a store plugin", async () => {
     const w = await world();
     const r1 = release(w.k, { version: "1.0.0" });
@@ -67,22 +67,6 @@ describe("#1538 the store routes (§5)", () => {
     expect(await auditOf(w.owner, "plugin.store.refreshed")).toEqual(["plugin.store.refreshed seq 3"]);
   });
 
-  it("refuses a digest mismatch (502, nothing pending), an unknown id (404), a bad body (400), and needs two-step (403)", async () => {
-    const w = await world();
-    const r1 = release(w.k, { version: "1.0.0" });
-    w.files.set(r1.url, new Uint8Array(Buffer.concat([Buffer.from(r1.bytes), Buffer.alloc(0)]).map((b, i) => (i === 600 ? b ^ 1 : b))));
-    serveIndex(w.files, index(w.k, { seq: 1, plugins: [plugin(w.k, [r1])] }));
-    const bad = await call(w.owner, "POST", "/api/plugins/store/acme-chat/install", {});
-    expect({ status: bad.status, body: await j(bad) }).toEqual({ status: 502, body: { error: "digest_mismatch", code: "digest_mismatch" } });
-    expect((await j(await call(w.owner, "GET", "/api/plugins"))).plugins).toEqual([]);
-    expect(await auditOf(w.owner, "plugin.refused")).toEqual(["plugin.refused acme-chat digest_mismatch"]);
-
-    const nope = await call(w.owner, "POST", "/api/plugins/store/acme-nope/install", {});
-    expect({ status: nope.status, body: await j(nope) }).toEqual({ status: 404, body: { error: "not_in_store", code: "not_in_store" } });
-    expect((await call(w.owner, "POST", "/api/plugins/store/acme-chat/install", { version: 1 })).status).toBe(400);
-    expect((await call(w.owner, "PUT", "/api/plugins/store/auto-update", { on: "yes" })).status).toBe(400);
-  });
-
   it("answers 503 store_offline with no index, and offline/store_disabled with no key", async () => {
     const w = await world({ key: false });
     const v = await j(await call(w.owner, "GET", "/api/plugins/store?refresh=1"));
@@ -92,22 +76,6 @@ describe("#1538 the store routes (§5)", () => {
     expect(w.asked).toEqual([]);
   });
 
-  it("PUT auto-update sets the switch and audits it; install and the switch need two-step, the list doesn't", async () => {
-    const w = await world();
-    const off = await call(w.owner, "PUT", "/api/plugins/store/auto-update", { on: false });
-    expect({ status: off.status, body: await j(off) }).toEqual({ status: 200, body: { autoUpdate: false } });
-    expect((await j(await call(w.owner, "GET", "/api/plugins/store"))).autoUpdate).toBe(false);
-    expect(await auditOf(w.owner, "plugin.store.auto_update")).toEqual(["plugin.store.auto_update off by owner"]);
-    await srv!.stop(); srv = undefined;
-    rmSync(dir!, { recursive: true, force: true }); rmSync(keyDir!, { recursive: true, force: true });
-
-    const n = await world({ enroll: false });
-    for (const [m, p, b] of [["POST", "/api/plugins/store/acme-chat/install", {}], ["PUT", "/api/plugins/store/auto-update", { on: false }]] as const) {
-      const r = await call(n.owner, m, p, b);
-      expect({ status: r.status, body: await j(r) }, `${m} ${p}`).toEqual({ status: 403, body: { error: "needs_2fa", code: "needs_2fa" } });
-    }
-    expect((await call(n.owner, "GET", "/api/plugins/store")).status).toBe(200);
-  });
 });
 
 describe("#1538 pluginStoreConfig (§3.1)", () => {

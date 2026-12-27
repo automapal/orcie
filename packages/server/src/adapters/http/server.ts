@@ -1637,14 +1637,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // #6728 [automapal-orcie-be]: a URL slot's checks (at approve and in the secrets PUT) use the same lookup as a plugin's fetch.
   const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(), urlSlot: { resolve: pluginResolve },
     ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}), ...(pluginHooks ? { hooks: pluginHooks } : {}) });
-  // #1538 [automapal-orcie-be]: the plugin store's index and its auto-update tick (domain/plugin-store-index.ts).
+  // #1538 [automapal-orcie-be]: the plugin store's index and its 6-hour refresh (domain/plugin-store-index.ts).
   const storeConf = pluginStoreConfig(opts.pluginStoreIndex);
   const storeIndex = createPluginStoreIndex({
     dataDir: opts.dataDir, url: storeConf.url, hosts: storeConf.hosts,
     ...(storeConf.key ? { key: storeConf.key } : {}), ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}),
     fetch: opts.pluginStoreIndex?.fetch ?? createStoreFetch({ hosts: storeConf.hosts, resolve: pluginResolve }),
     now: () => clock.now(), audit: (kind, detail) => audit.record({ kind, detail }, clock.now()),
-    plugins, store: pluginStore, settings: pluginStoreSettings, log: (line) => console.warn(line),
+    store: pluginStore, settings: pluginStoreSettings, log: (line) => console.warn(line),
   });
   const storeTimer = setInterval(() => { void storeIndex.tick().catch(() => undefined); }, STORE_TIMING.dueMs);
   storeTimer.unref();
