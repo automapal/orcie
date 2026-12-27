@@ -62,6 +62,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "POST /api/plugins/:id/enable",
   "DELETE /api/plugins/:id",
   "DELETE /api/plugins/:id/secrets/:name",
+  "PUT /api/plugins/store/auto-update", // #1538 [automapal-orcie-be-4]: the store's automatic-updates switch installs code
   "POST /api/agents/:id/browser/downloads/clear",
   "PUT /api/browser/download-cap",
   "POST /api/imports/:id/apply",

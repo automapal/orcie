@@ -38,6 +38,7 @@ import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
 import { openPluginStore } from "../plugin-store.js";
+import { openStoreSettings } from "../plugin-store-settings.js";
 import { supervisorHooks } from "../../domain/plugin-supervisor-hooks.js";
 import { createPluginHost, type PluginFailure, type PluginResult } from "../../domain/plugins.js";
 import { multipartBoundary, parseMultipart } from "./multipart.js";
@@ -1591,6 +1592,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   for (const ch of opts.notificationChannels ?? []) notifier.register(ch);
   // #1440 slice 5: the plugin host (domain/plugins.ts). Secrets are sealed with a key derived from the server key, only when one is set.
   const pluginStore = openPluginStore(opts.dataDir, workspaceId, () => derive(serverKey.load(true)!, "plugin-secrets"));
+  // #1538 [automapal-orcie-be-4]: the plugin store's settings (plugin-store.md §5.2): the automatic-updates switch and failed versions.
+  const pluginStoreSettings = openStoreSettings(opts.dataDir, workspaceId);
   const pluginResolve = opts.plugins?.resolve ?? (async (h: string) => (await dnsLookup(h, { all: true })).map((a) => a.address));
   // #1440 slice 2 [automapal-orcie-be]: the plugin supervisor (domain/plugin-host.ts). With no plugins it starts nothing, but
   // forgetPerson still runs on every person-delete path, so a later plugin gets the queue.
@@ -8583,6 +8586,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return pluginSend(res, plugins.clearSecret(id!, hit.params["name"] ?? ""));
         }
         case "GET /api/plugins/:id/audit": return send(res, 200, plugins.audit(id!));
+        // #1538 [automapal-orcie-be-4] (plugin-store.md §5.2): the Automatic updates switch. Body exactly {on: boolean}.
+        case "PUT /api/plugins/store/auto-update": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, undefined); }
+          const body = await readJson(req, 1024);
+          const b = body.ok ? (body.value as Record<string, unknown> | null) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "on" || typeof b["on"] !== "boolean") {
+            return send(res, 400, { error: "bad_body", code: "bad_body" });
+          }
+          const on = b["on"];
+          pluginStoreSettings.setAutoUpdate(on);
+          audit.record({ kind: "plugin.store.auto_update", detail: `${on ? "on" : "off"} by ${pluginBy(session!)}` }, clock.now());
+          return send(res, 200, { autoUpdate: on });
+        }
         case "GET /api/lan": {
           const st = lanManager?.status();
           // D144: how the HTTPS name is coming along (setup and `orcie lan status` show it).

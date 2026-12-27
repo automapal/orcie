@@ -363,4 +363,6 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "DELETE", pattern: "/api/plugins/:id", access: "owner" },
   { method: "PUT", pattern: "/api/plugins/:id/secrets/:name", access: "owner" },
   { method: "DELETE", pattern: "/api/plugins/:id/secrets/:name", access: "owner" },
+  /** #1538 [automapal-orcie-be-4] (plugin-store.md §5.2): body exactly {on: boolean}; answers {autoUpdate}. Two-step required. */
+  { method: "PUT", pattern: "/api/plugins/store/auto-update", access: "owner" },
 ];
