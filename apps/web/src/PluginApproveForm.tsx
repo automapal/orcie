@@ -72,9 +72,11 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
         {rich(tr("plugins.approve.heading"), { name: m.name, version: m.version })}{" "}
         <span className={`plugins-badge ${pending.badge}`} data-testid="plugins-badge" data-badge={pending.badge}>{tr(`plugins.badge.${pending.badge}` as TKey)}</span>
       </h3>
-      <p className="admin-sub" id={`${id}-badge`}>{tr(`plugins.badge.${pending.badge}.hint` as TKey)}</p>
-      {m.author ? <p className="admin-sub">{rich(tr("plugins.approve.author"), { author: m.author })}</p> : null}
-      <p className="admin-sub">{tr("plugins.approve.lead")}</p>
+      <div className="plugins-approve-intro">
+        <p className="admin-sub" id={`${id}-badge`}>{tr(`plugins.badge.${pending.badge}.hint` as TKey)}</p>
+        {m.author ? <p className="admin-sub">{rich(tr("plugins.approve.author"), { author: m.author })}</p> : null}
+        <p className="admin-sub">{tr("plugins.approve.lead")}</p>
+      </div>
       {unsigned ? (
         <label className="check plugins-unsigned">
           <input type="checkbox" data-testid="plugins-approve-unsigned" required aria-required="true" aria-describedby={`${id}-badge`}
