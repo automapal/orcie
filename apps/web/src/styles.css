@@ -1082,6 +1082,19 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .plugins-secret .vault-field { min-width: 0; flex: 1 1 220px; }
 .plugins-secret input[type="password"] { width: 100%; box-sizing: border-box; }
 .plugins-update-card input[type="file"] { max-width: 100%; }
+/* #1538 step 4 [automapal-orcie-frontend]: Settings → Plugins tabs and Browse. Chips and grant lines wrap at 390. */
+.plugins-tabs { margin-top: 24px; }
+.plugins-tabs .plugins-installed { margin-top: 8px; }
+.plugins-store-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 10px; }
+.plugins-store-search { max-width: 420px; }
+.plugins-store-search input { width: 100%; box-sizing: border-box; }
+.plugins-store-categories { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.plugins-store-row p { margin: 0 0 6px; overflow-wrap: anywhere; }
+.plugins-store-summary { line-height: 1.4; }
+.plugins-store-cats { display: flex; flex-wrap: wrap; gap: 6px; }
+.plugins-store-cat { padding: 0 6px; border-radius: 4px; background: var(--chip-bg, rgba(127, 127, 127, 0.12)); font-size: 12px; }
+.plugins-store-grants { margin: 0 0 8px; padding-left: 20px; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.plugins-store-row .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 /* Settings → Agents (D71): one card per agent, like AI providers, with a switch on the right (PM, 0.0.86). */
 .sudo-label { display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .sudo-token { margin: 4px 0 0; overflow-wrap: anywhere; }
