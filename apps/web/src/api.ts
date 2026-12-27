@@ -11,8 +11,8 @@ import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normal
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
-import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
-import type { AgentMcpPick, McpToolWho, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
+import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
+import type { AgentMcpPick, McpToolLabel, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
@@ -619,12 +619,16 @@ function mcpWhoOf(v: unknown): McpToolWho | undefined {
 export function mcpTicksBody(picks: readonly AgentMcpPick[]): SetAgentMcpBody["connectors"] {
   return picks.map((c) => ({ server: c.server, tools: c.tools.map((n) => { const who = c.who?.[n]; return who === undefined ? n : { name: n, who }; }) }));
 }
+/** Where a tool's label came from, as McpToolView names them. */
+const MCP_LABEL_SOURCES = ["annotation", "owner", "openapi"] as const satisfies readonly NonNullable<McpToolView["labelSource"]>[];
 function mcpToolOf(x: unknown): McpToolView | undefined {
-  const t = x as { name?: unknown; description?: unknown; annotations?: unknown } | null;
+  const t = x as { name?: unknown; description?: unknown; annotations?: unknown; label?: unknown; labelSource?: unknown } | null;
   if (!t || typeof t.name !== "string" || t.name === "") return undefined;
   const a = t.annotations && typeof t.annotations === "object" && !Array.isArray(t.annotations)
     ? Object.fromEntries(Object.entries(t.annotations as Record<string, unknown>).filter((e): e is [string, boolean] => typeof e[1] === "boolean")) : undefined;
-  return { name: t.name, ...(typeof t.description === "string" && t.description !== "" ? { description: t.description } : {}), ...(a && Object.keys(a).length ? { annotations: a } : {}) };
+  const label = codeIn(MCP_TOOL_LABELS, t.label), labelSource = codeIn(MCP_LABEL_SOURCES, t.labelSource);
+  return { name: t.name, ...(typeof t.description === "string" && t.description !== "" ? { description: t.description } : {}), ...(a && Object.keys(a).length ? { annotations: a } : {}),
+    ...(label ? { label } : {}), ...(label && labelSource ? { labelSource } : {}) };
 }
 /**
  * A connected connector as the page may show it: its host only, header names mapped to vault entry ids, never a value.
@@ -2385,6 +2389,20 @@ export class Api {
     const body: SetAgentMcpBody = { connectors: connectors.map((c) => ({ server: c.server, tools: [...c.tools] })) };
     const r = await this.call<{ connectors?: unknown } | null>("PUT", `/api/agents/${Api.id(agentId)}/mcp-connectors`, body);
     return mcpPicksOf(r?.connectors);
+  }
+  /**
+   * #1364 §10.2 [automapal-orcie-fe-2]: an owner sets a connector tool's label for every agent; it wins over later annotations.
+   * `null` drops the owner's label (back to the default). The answer is the tool as now labelled; if it can't be read, a label
+   * that was set is taken as sent, by an owner, and a dropped one is `undefined` (the caller reloads: the default isn't known here).
+   */
+  async setToolLabel(server: string, tool: string, label: McpToolLabel | null): Promise<McpToolView | undefined> {
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(server) || tool === "" || tool.length > 128) throw new ApiError(400, "bad_name");
+    if (label !== null && !MCP_TOOL_LABELS.includes(label)) throw new ApiError(400, "bad_body");
+    const body: SetToolLabelBody = { label };
+    const r = await this.call<unknown>("PUT", `/api/mcp-connectors/${encodeURIComponent(server)}/tools/${encodeURIComponent(tool)}/label`, body);
+    const got = r === null || r === undefined ? undefined : mcpToolOf(r);
+    if (got?.name === tool && got.label) return got;
+    return label === null ? undefined : { name: tool, label, labelSource: "owner" };
   }
   /**
    * D71: the owner's sudo switch for one agent. An agent with sudo keeps its password grants (#455).
