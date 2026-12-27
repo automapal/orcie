@@ -300,7 +300,7 @@ The rules for these strings:
 
 ## 8. Routes this UI needs (proposed for §10.5)
 
-These are owner only, and the server refuses anyone else with 403. Calls that change something need two-step sign-in, enable included, and the server answers `needs_2fa` otherwise. The one exception is disable, the kill switch (§1). Every row and every manifest field the UI shows comes from these answers. The UI never unpacks a package itself.
+The `/api/plugins` routes are owner only, and the server refuses anyone else with 403. The two `/api/me/notifications/:id/link` routes are the exception: any signed-in member calls them for their own account. Plugin calls that change something need two-step sign-in, enable included, and the server answers `needs_2fa` otherwise. The one exception is disable, the kill switch (§1). Every row and every manifest field the UI shows comes from these answers. The UI never unpacks a package itself.
 
 | Method and path | Body | Answer |
 |---|---|---|
