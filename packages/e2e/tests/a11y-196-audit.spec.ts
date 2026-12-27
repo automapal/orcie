@@ -10,15 +10,18 @@ const AXE = process.env.ORCIE_AXE ? readFileSync(process.env.ORCIE_AXE, "utf8") 
 const focusedId = (page: Page) => page.evaluate(() => { const e = document.activeElement as HTMLElement | null; return !e || e === document.body ? "BODY" : e.dataset.testid ?? e.tagName; });
 async function check(page: Page, label: string, focus?: string) {
   if (focus) await expect.poll(() => focusedId(page), { message: `${label}: focus` }).toBe(focus);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label}: overflow`).toBeLessThanOrEqual(0);
+  // Overflow and axe are read until they hold: one read raced the list's re-render under release load [automapal-orcie-be-3].
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), { message: `${label}: overflow` }).toBeLessThanOrEqual(0);
   if (!AXE) return;
   await page.addScriptTag({ content: AXE });
+  await expect(async () => {
   const v = await page.evaluate(async () => {
     const w = window as unknown as { axe: { run: (c: object, o: object) => Promise<{ violations: { id: string; nodes: { target: string[]; html: string }[] }[] }> } };
     const r = await w.axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] } });
     return r.violations.map((x) => `${x.id}: ${x.nodes.map((n) => n.target.join(" ") + " " + n.html.slice(0, 120)).join(" | ")}`);
   });
   expect(v, `${label}: axe`).toEqual([]);
+  }).toPass({ timeout: 15_000 });
 }
 const size = (w: number) => ({ width: w, height: w === 390 ? 844 : 800 });
 const filter = (page: Page, area: string) => page.locator(`[data-testid="audit-filter"][data-area="${area}"]`);

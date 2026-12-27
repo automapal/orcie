@@ -43,14 +43,17 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
       .filter((s) => s.endsWith(String(w)));
     await expect.poll(mine).toEqual([`0:Lead${w}`, `1:Ann${w}`, `2:Kit${w}`, `1:Bo${w}`]);
     const x = async (n: string) => (await page.getByTestId(`vault-grant-${svc}-${n}`).boundingBox())!.x;
-    expect(await x(`Kit${w}`)).toBeGreaterThan(await x(`Ann${w}`));
-    expect(await x(`Ann${w}`)).toBeGreaterThan(await x(`Lead${w}`));
     const toggle = grants.locator(`[data-testid="org-toggle"][data-agent="${lead}"]`);
-    const box = (await toggle.boundingBox())!;
-    expect(box.width).toBeGreaterThanOrEqual(24);
-    expect((await toggle.locator("svg").boundingBox())!.width).toBeGreaterThanOrEqual(16); // the commander: a 20px arrow, not a text triangle
-    if (w < 700) expect(box.height).toBeGreaterThanOrEqual(44);
-    expect(await noOverflow(page)).toBe(0);
+    // Layout is read until it holds: one read raced the list's re-layout under release load [automapal-orcie-be-3].
+    await expect(async () => {
+      expect(await x(`Kit${w}`)).toBeGreaterThan(await x(`Ann${w}`));
+      expect(await x(`Ann${w}`)).toBeGreaterThan(await x(`Lead${w}`));
+      const box = (await toggle.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(24);
+      expect((await toggle.locator("svg").boundingBox())!.width).toBeGreaterThanOrEqual(16); // the commander: a 20px arrow, not a text triangle
+      if (w < 700) expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(await noOverflow(page)).toBe(0);
+    }).toPass({ timeout: 15_000 });
     await grants.scrollIntoViewIfNeeded();
     await page.screenshot({ path: test.info().outputPath(`org-tree-passwords-open-${w}.png`), fullPage: true });
     await toggle.click();
@@ -66,13 +69,13 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.goto(`${srv.base()}/settings/agents`);
     const sudo = page.getByTestId("sudo-agents");
     await expect.poll(tree(sudo, ".sudo-text strong")).toEqual([`0:Lead${w}`, `1:Ann${w}`, `2:Kit${w}`, `1:Bo${w}`]);
-    expect(await noOverflow(page)).toBe(0);
+    await expect.poll(() => noOverflow(page)).toBe(0);
     await page.screenshot({ path: test.info().outputPath(`org-tree-sudo-${w}.png`), fullPage: true });
     await page.goto(`${srv.base()}/`);
     await page.getByRole("button", { name: "Create a room" }).first().click();
     const pick = page.locator(".pick-agents");
     await expect.poll(tree(pick, ".grow")).toEqual([`0:Lead${w}`, `1:Ann${w}`, `2:Kit${w}`, `1:Bo${w}`]);
-    expect(await noOverflow(page)).toBe(0);
+    await expect.poll(() => noOverflow(page)).toBe(0);
     await page.screenshot({ path: test.info().outputPath(`org-tree-room-${w}.png`), fullPage: true });
   });
 }
