@@ -175,7 +175,7 @@ describe("#1440 plugin supervisor (§3, §4)", () => {
     host.add(plugin());
     await settle(); await settle();
     expect(got.map((m) => (m as { error?: { data: { code: string } } }).error?.data.code))
-      .toEqual(["not_granted", "not_implemented", "not_implemented", "bad_port", "bad_register", "not_implemented", "after_ready"]);
+      .toEqual(["not_granted", "not_granted", "not_granted", "bad_port", "bad_register", "not_implemented", "after_ready"]);
     expect(notifier.list("p1")).toEqual([]);
   });
 
