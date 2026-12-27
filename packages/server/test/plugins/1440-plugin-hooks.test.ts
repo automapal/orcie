@@ -41,7 +41,10 @@ async function setup(plugins: MountedPlugin[], o: { signedIn?: SignedIn; timeout
   const port = (server!.address() as AddressInfo).port;
   const send = (method: string, path: string, headers: Record<string, string> = {}, body?: Buffer) =>
     new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }>((resolve, reject) => {
-      const rq = request({ host: "127.0.0.1", port, method, path, headers }, (res) => {
+      // Frame every body: Node's client sends a GET body with no Content-Length or chunking, so its bytes would start the next
+      // request on the kept-alive socket, and Node 26 then drops the connection ("socket hang up" on the following send).
+      const framed = body && !headers["transfer-encoding"] && !headers["content-length"] ? { ...headers, "content-length": String(body.length) } : headers;
+      const rq = request({ host: "127.0.0.1", port, method, path, headers: framed }, (res) => {
         const parts: Buffer[] = [];
         res.on("data", (c: Buffer) => parts.push(c));
         res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(parts).toString("utf8") }));
