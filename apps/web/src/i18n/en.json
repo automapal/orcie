@@ -2252,7 +2252,7 @@
  "connectors.settings.heading": "Plugins",
  "connectors.settings.lead": "Plugins give agents tools. Pick which tools each agent may use on its profile.",
  "connectors.settings.unserved": "This Orcie can't connect MCP servers yet.",
- "connectors.settings.none": "No plugins yet. Add one by address, or connect one from an agent's profile.",
+ "connectors.settings.none": "No MCP servers connected yet. Add one by address, or connect one from an agent's profile.",
  "connectors.settings.usedBy": "Used by: {names}",
  "connectors.settings.unused": "No agent uses it.",
  "skills.settings.heading": "Skills",

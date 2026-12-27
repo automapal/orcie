@@ -2207,7 +2207,7 @@
  "connectors.settings.heading": "插件",
  "connectors.settings.lead": "插件为智能体提供工具。在每个智能体的资料页上选择它可以用哪些工具。",
  "connectors.settings.unserved": "这个 Orcie 还不能连接 MCP 服务器。",
- "connectors.settings.none": "还没有插件。请按地址添加一个，或从某个智能体的资料页连接一个。",
+ "connectors.settings.none": "还没有连接 MCP 服务器。请按地址添加一个，或从某个智能体的资料页连接一个。",
  "connectors.settings.usedBy": "使用者：{names}",
  "connectors.settings.unused": "没有智能体在用。",
  "skills.settings.heading": "技能",
@@ -3712,7 +3712,7 @@
  "plugins.store.offline": "无法连接插件商店，且此服务器没有保存的副本。请稍后重试。",
  "plugins.store.stale": "由于无法连接商店，此列表已过期。你仍可从中安装；自动更新已暂停。",
  "plugins.store.lastError": "刚才无法检查商店。这是上次检查时的列表。",
- "plugins.store.checked": "检查于 {when}。",
+ "plugins.store.checked": "检查于{when}。",
  "plugins.store.none": "商店中还没有插件。",
  "plugins.store.noMatch": "没有匹配的插件。",
  "plugins.store.count": {

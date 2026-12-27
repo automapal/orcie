@@ -121,7 +121,7 @@ If that fails, you see one of these:
 To install from the store instead, see [Install from the store](#install-from-the-store).
 
 1. Open **Settings → Plugins**. The page starts with the plugins that give agents tools ("Plugins give agents tools…", **Add
-   a plugin by address**). Its "No plugins yet." is about those only. Scroll down to **Installed plugins** and **Install a
+   a plugin by address**). Its "No MCP servers connected yet." is about those only. Scroll down to **Installed plugins** and **Install a
    plugin**, on the **Installed** tab, and choose **Install a plugin**.
 2. Under **Plugin file (.orcieplugin)**, choose the package. If you have a `.sig` file, choose it under **Signature file
    (.sig), if you have one**.
