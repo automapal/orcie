@@ -92,6 +92,13 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
     const code = e instanceof ApiError ? e.code : undefined;
     if (code && TWO_FACTOR.includes(code)) { setNeeds2fa(true); setError(undefined); return; }
     if (code === "too_big_file") { setError(tr("plugins.install.tooBig")); return; }
+    // #1440 slice 3b [automapal-orcie-frontend]: the server's own URL check (it also resolves the host) refused an owner-set URL.
+    const urlSlot = e instanceof ApiError ? e.extra?.urlSlot : undefined;
+    if (urlSlot) {
+      const label = (step.at === "approve" ? step.pending.manifest.secrets?.find((s) => s.name === urlSlot.name)?.label : undefined) ?? urlSlot.name;
+      setError(rich(tr("plugins.url.refused"), { label, reason: tr(`plugins.url.reason.${urlSlot.reason}` as TKey) }));
+      return;
+    }
     if (code && (REFUSALS as readonly string[]).includes(code)) {
       const r = e instanceof PluginRefusedError ? e : undefined;
       setError(rich(tr(`plugins.install.err.${code}` as TKey), { field: r?.manifestField ?? "?", range: r?.range ?? "?" }));
