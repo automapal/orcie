@@ -244,7 +244,7 @@ export function createPluginHost(o: {
     const v: PluginVersion = r.current ?? r.pending!;
     const m = v.manifest;
     const st = r.current && r.enabled ? hooks.status?.(r.id) : undefined;
-    const state: PluginState = !docker() ? "needsDocker" : !r.current ? "unapproved" : !r.enabled ? "off" : (st?.state ?? "running");
+    const state: PluginState = !docker() ? "needsDocker" : !r.current ? "unapproved" : !r.enabled ? "off" : (st?.state ?? "starting");
     const grants = r.current?.grants ?? requestedGrants(m);
     const filled = new Set(store.secretNames(r.id));
     const slots = (m.secrets ?? []).filter((s) => grants.secrets.includes(s.name)).map((s): PluginSlotView => {
@@ -275,12 +275,32 @@ export function createPluginHost(o: {
     await hooks.stop?.(r.id);
     for (const ch of notifyChannels(r.id, r.current?.grants)) notifier.unregister(ch);
   };
-  /** Swaps a running plugin to `next`: stop the old, start the new, and on a failed start bring the old one back (§7 Update). */
-  const swap = async (r: PluginRecord, next: PluginVersion): Promise<boolean> => {
+  /**
+   * Swaps a running plugin to `next`: stop the old, start the new, and on a failed start bring the old one back (§7 Update).
+   * `undo` runs before the old version restarts, so it starts with the secrets it had (#6584 item 2).
+   */
+  const swap = async (r: PluginRecord, next: PluginVersion, undo: () => void): Promise<boolean> => {
     await stopRunning(r);
     if (await start(r, next)) return true;
+    undo();
     if (!(await start(r, r.current!))) store.put({ ...r, enabled: false });
     return false;
+  };
+  /**
+   * Stores an approve's secrets and drops the slots `g` no longer grants, before anything starts, so the new version
+   * starts with its secrets. Returns an undo that puts back each changed slot's old value and set time.
+   */
+  const stageSecrets = (id: string, secrets: Record<string, string>, g: PluginGrants): (() => void) => {
+    const names = new Set([...Object.keys(secrets), ...store.secretNames(id).filter((n) => !g.secrets.includes(n))]);
+    const was = [...names].map((n) => ({ n, v: store.secret(id, n), at: store.secretSetAt(id, n) }));
+    for (const [name, v] of Object.entries(secrets)) store.setSecret(id, name, v, o.now());
+    for (const name of store.secretNames(id)) if (!g.secrets.includes(name)) store.dropSecret(id, name);
+    return () => {
+      for (const w of was) {
+        if (w.v === undefined) store.dropSecret(id, w.n);
+        else store.setSecret(id, w.n, w.v, w.at ? new Date(w.at) : o.now());
+      }
+    };
   };
   /** Runs `fn` with the id marked busy, so two owner tabs can't interleave a swap. */
   const exclusive = async <T>(id: string, fn: () => Promise<PluginResult<T>>): Promise<PluginResult<T>> => {
@@ -371,9 +391,10 @@ export function createPluginHost(o: {
           if (!g.secrets.includes(name)) return fail(400, "secret_not_granted");
         }
         const next: PluginVersion = { version: p.version, digest: p.digest, badge: p.badge, manifest: p.manifest, grants: g };
-        if (r.current && r.enabled && !(await swap(r, next))) return refuse(id, 502, "start_failed");
-        for (const [name, v] of Object.entries(secrets)) { store.setSecret(id, name, v as string, o.now()); audit("plugin.secret.set", `${id} ${name}`); }
-        for (const name of store.secretNames(id)) if (!g.secrets.includes(name)) store.dropSecret(id, name);
+        // Secrets go in before the swap so the new version starts with them; a failed start puts the old ones back (#6584 item 2).
+        const undo = stageSecrets(id, secrets as Record<string, string>, g);
+        if (r.current && r.enabled && !(await swap(r, next, undo))) return refuse(id, 502, "start_failed");
+        for (const name of Object.keys(secrets)) audit("plugin.secret.set", `${id} ${name}`);
         const first = !r.current;
         let done: PluginRecord = { ...r, current: next, pending: undefined };
         store.put(done);

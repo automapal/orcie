@@ -193,7 +193,7 @@ describe("#1440 slice 5: the owner's lifecycle and its audit lines (§7, §8)", 
     expect(apText).not.toContain(SECRET);
     const row = JSON.parse(apText);
     expect(row).toMatchObject({
-      id: "acme-chat", name: "Acme Chat", version: "1.0.0", author: "Acme", badge: "unverified", state: "running", signInOnly: 0,
+      id: "acme-chat", name: "Acme Chat", version: "1.0.0", author: "Acme", badge: "unverified", state: "starting", signInOnly: 0,
       grants: { net: ["api.acme.example"], secrets: ["ACME_TOKEN"] },
       slots: [{ name: "ACME_TOKEN", label: "Bot token", hosts: ["api.acme.example"], set: true, setAt: expect.any(String) }],
     });
@@ -203,7 +203,7 @@ describe("#1440 slice 5: the owner's lifecycle and its audit lines (§7, §8)", 
 
     const en = await call(o, "POST", "/api/plugins/acme-chat/enable", {});
     expect(en.status).toBe(200); // already on: no second line
-    expect(await j(en)).toMatchObject({ id: "acme-chat", state: "running" });
+    expect(await j(en)).toMatchObject({ id: "acme-chat", state: "starting" });
     expect(started).toEqual(["acme-chat 1.0.0"]);
 
     // Same grants and signed by the pinned key: an update the owner approves, swapped while running.
@@ -224,7 +224,7 @@ describe("#1440 slice 5: the owner's lifecycle and its audit lines (§7, §8)", 
     expect(held.status).toBe(200);
     const heldView = await j(held);
     expect(heldView).toMatchObject({ update: { from: "1.1.0", moreGrants: true, newGrants: { net: ["cdn.acme.example"] } } });
-    expect((await list(o)).plugins).toMatchObject([{ version: "1.1.0", state: "running", pendingId: heldView.pendingId, held: { version: "1.2.0", newGrants: { net: ["cdn.acme.example"] } } }]);
+    expect((await list(o)).plugins).toMatchObject([{ version: "1.1.0", state: "starting", pendingId: heldView.pendingId, held: { version: "1.2.0", newGrants: { net: ["cdn.acme.example"] } } }]);
 
     // A downgrade replaces the held upload and goes through approve too.
     const v0 = pkg({ version: "1.0.1" });
@@ -235,7 +235,7 @@ describe("#1440 slice 5: the owner's lifecycle and its audit lines (§7, §8)", 
     expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { pendingId: heldView.pendingId })).status).toBe(410); // replaced
     expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { pendingId: downView.pendingId })).status).toBe(200);
     const afterDown = (await list(o)).plugins[0];
-    expect(afterDown).toMatchObject({ version: "1.0.1", state: "running" });
+    expect(afterDown).toMatchObject({ version: "1.0.1", state: "starting" });
     expect(afterDown.held).toBeUndefined();
     expect(afterDown.pendingId).toBeUndefined();
 
@@ -375,7 +375,7 @@ describe("#1440 slice 5: every change but Disable needs two-step (§8)", () => {
       expect({ status: r.status, body: await j(r) }, `${m} ${p}`).toEqual({ status: 403, body: { error: "needs_2fa", code: "needs_2fa" } });
     }
     // Nothing changed, the reads answer.
-    expect((await list(o)).plugins).toMatchObject([{ id: "acme-chat", version: "1.0.0", state: "running", pendingId: u.pendingId }]);
+    expect((await list(o)).plugins).toMatchObject([{ id: "acme-chat", version: "1.0.0", state: "starting", pendingId: u.pendingId }]);
     expect((await call(o, "GET", `/api/plugins/packages/${u.pendingId}`)).status).toBe(200);
     expect((await call(o, "GET", "/api/plugins/acme-chat/audit")).status).toBe(200);
     // The kill switch isn't behind two-step; turning it back on is.
@@ -419,7 +419,7 @@ describe("#1440 slice 5: an upload waits 30 minutes, a held update waits for the
     await advance(31 * 60_000);
     expect((await call(o, "GET", `/api/plugins/packages/${same.pendingId}`)).status).toBe(410);
     const r = (await list(o)).plugins[0];
-    expect(r).toMatchObject({ version: "1.2.0", state: "running" });
+    expect(r).toMatchObject({ version: "1.2.0", state: "starting" });
     expect(r.pendingId).toBeUndefined();
 
     expect((await auditOf(o, "plugin.")).filter((l) => l.startsWith("plugin.expired"))).toEqual(["plugin.expired acme-chat 1.0.0", "plugin.expired acme-chat 1.3.0"]);
@@ -443,7 +443,7 @@ describe("#1440 slice 5: an upload waits 30 minutes, a held update waits for the
     const u = await j(await upload(o, pkg({ version: "1.1.0" })));
     expect((await call(o, "DELETE", `/api/plugins/packages/${u.pendingId}`)).status).toBe(204);
     const r = (await list(o)).plugins[0];
-    expect(r).toMatchObject({ version: "1.0.0", state: "running" });
+    expect(r).toMatchObject({ version: "1.0.0", state: "starting" });
     expect(r.pendingId).toBeUndefined();
     expect((await auditOf(o, "plugin.")).filter((l) => l.startsWith("plugin.cancelled"))).toEqual(["plugin.cancelled acme-chat 1.0.0", "plugin.cancelled acme-chat 1.1.0"]);
   });
@@ -492,7 +492,7 @@ describe("#1440 slice 5: a co-owner's changes name them (§7)", () => {
 });
 
 // ---- the host on its own ----
-function host(over: { calls?: string[] } = {}) {
+function host(over: { calls?: string[]; hooks?: PluginHooks } = {}) {
   dir = mkdtempSync(join(tmpdir(), "orcie-1440s5-dom-"));
   const calls = over.calls ?? [];
   const log: AuditEvent[] = [];
@@ -503,6 +503,7 @@ function host(over: { calls?: string[] } = {}) {
     notifier: { unregister: (ch: string) => { calls.push(`unregister ${ch}`); return true; } } as never,
     prefs: { forgetChannel: (ch: string) => { calls.push(`forget ${ch}`); } } as never,
     now: () => new Date("2026-12-27T10:00:00Z"),
+    ...(over.hooks ? { hooks: over.hooks } : {}),
   });
   return { h, store, log };
 }
@@ -521,7 +522,7 @@ describe("#1440 slice 5: approve takes the upload the owner reviewed (lead #6496
     expect(await h.approve("acme-chat", { pendingId: a.value.pendingId, acceptUnsigned: true }, "owner")).toMatchObject({ ok: false, status: 410 });
     expect(Buffer.from(readFileSync(store.packagePath("acme-chat", "1.0.0"))).equals(Buffer.from(swapped))).toBe(true);
     expect(await h.approve("acme-chat", { version: "1.0.0", acceptUnsigned: true }, "owner")).toMatchObject({ ok: false, status: 400, code: "bad_body" });
-    expect(await h.approve("acme-chat", { pendingId: b.value.pendingId, acceptUnsigned: true }, "owner")).toMatchObject({ ok: true, status: 200, value: { version: "1.0.0", state: "running" } });
+    expect(await h.approve("acme-chat", { pendingId: b.value.pendingId, acceptUnsigned: true }, "owner")).toMatchObject({ ok: true, status: 200, value: { version: "1.0.0", state: "starting" } });
   });
 });
 
@@ -539,4 +540,72 @@ describe("#1440 slice 5: Remove forgets the channels' choices (§7)", () => {
     expect(calls).toEqual(["unregister acme-chat--dm", "forget acme-chat--dm", "unregister acme-chat--team", "forget acme-chat--team"]);
     expect(h.list()).toEqual({ docker: true, plugins: [] });
   });
+});
+
+describe("#1440 slice 5: an update's secrets are in place before its start, and a failed start puts the old ones back (#6584 item 2)", () => {
+  /** A host whose start records what ACME_TOKEN holds at each start, and throws for the versions in `bad`. */
+  const updating = (bad: string[]) => {
+    const starts: string[] = [];
+    const t = host({ hooks: {
+      start: (p) => { starts.push(`${p.version} ${t.store.secret(p.id, "ACME_TOKEN") ?? "-"}`); if (bad.includes(p.version)) throw new Error("boom"); },
+      stop: () => {},
+    } });
+    return { ...t, starts };
+  };
+  const installOld = async (t: ReturnType<typeof updating>) => {
+    const v = await t.h.upload(pkg());
+    if (!v.ok) throw new Error(v.code);
+    expect((await t.h.approve("acme-chat", { pendingId: v.value.pendingId, acceptUnsigned: true, secrets: { ACME_TOKEN: "old-token" } }, "owner")).status).toBe(200);
+    t.store.setSecret("acme-chat", "ACME_TOKEN", "old-token", new Date("2026-12-01T00:00:00Z")); // an earlier set time, to see it come back
+    const u = await t.h.upload(pkg({ version: "1.1.0" }));
+    if (!u.ok) throw new Error(u.code);
+    return u.value.pendingId;
+  };
+
+  it("the new version starts with the secrets the update approved", async () => {
+    const t = updating([]);
+    const pendingId = await installOld(t);
+    const r = await t.h.approve("acme-chat", { pendingId, acceptUnsigned: true, secrets: { ACME_TOKEN: "new-token" } }, "owner");
+    expect(r).toMatchObject({ ok: true, status: 200, value: { version: "1.1.0", state: "starting" } });
+    expect(t.starts).toEqual(["1.0.0 old-token", "1.1.0 new-token"]);
+    expect(t.store.secret("acme-chat", "ACME_TOKEN")).toBe("new-token");
+    expect(t.log.filter((e) => e.kind === "plugin.secret.set").length).toBe(2);
+  });
+
+  it("a failed start rolls back to the old version with its old secrets, keeps the update pending and logs no secret.set", async () => {
+    const t = updating(["1.1.0"]);
+    const pendingId = await installOld(t);
+    const before = t.log.length;
+    const r = await t.h.approve("acme-chat", { pendingId, acceptUnsigned: true, secrets: { ACME_TOKEN: "new-token" } }, "owner");
+    expect(r).toMatchObject({ ok: false, status: 502, code: "start_failed" });
+    expect(t.starts).toEqual(["1.0.0 old-token", "1.1.0 new-token", "1.0.0 old-token"]);
+    expect(t.store.secret("acme-chat", "ACME_TOKEN")).toBe("old-token");
+    expect(t.store.secretSetAt("acme-chat", "ACME_TOKEN")).toBe("2026-12-01T00:00:00.000Z");
+    const rec = t.store.get("acme-chat")!;
+    expect(rec).toMatchObject({ enabled: true, current: { version: "1.0.0" }, pending: { pendingId, version: "1.1.0" } });
+    expect(t.log.slice(before).map((e) => `${e.kind} ${e.detail}`)).toEqual(["plugin.refused acme-chat start_failed"]);
+  });
+
+  it("a failed start also brings back a slot the update would have dropped", async () => {
+    const t = updating(["1.1.0"]);
+    const pendingId = await installOld(t);
+    const r = await t.h.approve("acme-chat", { pendingId, acceptUnsigned: true, grants: { secrets: [] } }, "owner");
+    expect(r).toMatchObject({ ok: false, status: 502 });
+    expect(t.starts).toEqual(["1.0.0 old-token", "1.1.0 -", "1.0.0 old-token"]);
+    expect(t.store.secretNames("acme-chat")).toEqual(["ACME_TOKEN"]);
+  });
+});
+
+describe("#1440 slice 5: an enabled plugin with no status from a supervisor shows Starting, not Running (#1526 guide run)", () => {
+  const approved = async (hooks?: PluginHooks) => {
+    const t = host(hooks ? { hooks } : {});
+    const v = await t.h.upload(pkg());
+    if (!v.ok) throw new Error(v.code);
+    const r = await t.h.approve("acme-chat", { pendingId: v.value.pendingId, acceptUnsigned: true }, "owner");
+    if (!r.ok) throw new Error(r.code);
+    return t.h.list().plugins[0]!.state;
+  };
+  it("no supervisor wired: starting", async () => { expect(await approved()).toBe("starting"); });
+  it("a supervisor that has no status for it yet: starting", async () => { expect(await approved({ status: () => undefined })).toBe("starting"); });
+  it("a supervisor that says running: running", async () => { expect(await approved({ status: () => ({ state: "running" }) })).toBe("running"); });
 });

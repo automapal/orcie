@@ -1,5 +1,6 @@
 // #1440 slice 2 [automapal-orcie-be]: core's plugin rows (docs/design/plugin-host.md §4, §7): each plugin's install id and the
 // person.forget refs waiting for its next start, and which refs have linked an account on which channel. Refs only, never a person id.
+// #1440 slice 3 [automapal-orcie-be-4]: plus each plugin's own key-value store (§4 `kv.*`), with its size kept per row for the cap.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -22,6 +23,8 @@ export function openSqlitePlugins(dataDir: string, workspaceId: string): PluginS
       PRIMARY KEY (workspace_id, plugin_id, person_ref));
     CREATE TABLE IF NOT EXISTS plugin_link (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, entry_id TEXT NOT NULL, person_ref TEXT NOT NULL,
       PRIMARY KEY (workspace_id, plugin_id, entry_id, person_ref));
+    CREATE TABLE IF NOT EXISTS plugin_kv (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL,
+      bytes INTEGER NOT NULL, PRIMARY KEY (workspace_id, plugin_id, k));
   `);
   setupDone();
   const getInstall = db.prepare("SELECT install_id FROM plugin_install WHERE workspace_id=? AND plugin_id=?");
@@ -36,6 +39,12 @@ export function openSqlitePlugins(dataDir: string, workspaceId: string): PluginS
   const dropLink = db.prepare("DELETE FROM plugin_link WHERE workspace_id=? AND plugin_id=? AND entry_id=? AND person_ref=?");
   const dropRefLinks = db.prepare("DELETE FROM plugin_link WHERE workspace_id=? AND plugin_id=? AND person_ref=?");
   const dropLinks = db.prepare("DELETE FROM plugin_link WHERE workspace_id=? AND plugin_id=?");
+  const kvGet = db.prepare("SELECT v FROM plugin_kv WHERE workspace_id=? AND plugin_id=? AND k=?");
+  const kvOthers = db.prepare("SELECT COALESCE(SUM(bytes), 0) AS n FROM plugin_kv WHERE workspace_id=? AND plugin_id=? AND k<>?");
+  const kvPut = db.prepare("INSERT INTO plugin_kv (workspace_id, plugin_id, k, v, bytes) VALUES (?,?,?,?,?) "
+    + "ON CONFLICT (workspace_id, plugin_id, k) DO UPDATE SET v=excluded.v, bytes=excluded.bytes");
+  const kvDelete = db.prepare("DELETE FROM plugin_kv WHERE workspace_id=? AND plugin_id=? AND k=?");
+  const dropKv = db.prepare("DELETE FROM plugin_kv WHERE workspace_id=? AND plugin_id=?");
   return {
     installId: (pluginId) => {
       addInstall.run(workspaceId, pluginId, randomBytes(16).toString("base64url"));
@@ -51,6 +60,21 @@ export function openSqlitePlugins(dataDir: string, workspaceId: string): PluginS
     dropLink: (pluginId, entryId, ref) => { dropLink.run(workspaceId, pluginId, entryId, ref); },
     dropRefLinks: (pluginId, ref) => { dropRefLinks.run(workspaceId, pluginId, ref); },
     dropLinks: (pluginId) => { dropLinks.run(workspaceId, pluginId); },
+    kvGet: (pluginId, key) => (kvGet.get(workspaceId, pluginId, key) as { v: string } | undefined)?.v,
+    kvPut: (pluginId, key, value, capBytes) => {
+      const bytes = Buffer.byteLength(key, "utf8") + Buffer.byteLength(value, "utf8");
+      // The check and the write in one transaction, so another connection to the file can't slip in between and pass the cap.
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const others = Number((kvOthers.get(workspaceId, pluginId, key) as { n: number | bigint }).n);
+        if (others + bytes > capBytes) { db.exec("ROLLBACK"); return false; }
+        kvPut.run(workspaceId, pluginId, key, value, bytes);
+        db.exec("COMMIT");
+        return true;
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
+    kvDelete: (pluginId, key) => { kvDelete.run(workspaceId, pluginId, key); },
+    dropKv: (pluginId) => { dropKv.run(workspaceId, pluginId); },
     close: () => db.close(),
   };
 }

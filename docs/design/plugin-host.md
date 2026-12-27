@@ -178,6 +178,9 @@ Hooks carry no Orcie session. Checking the vendor's signature is the plugin's jo
 
 - `fetch {url, method, headers, body?}` returns `{status, headers, body}`. See §5.
 - `kv.get`, `kv.put` and `kv.delete` give the plugin 1 MB in total.
+  The total counts the UTF-8 bytes of every key and value. A key is 1–256 bytes, and a value is a string. A `kv.put` that would go over
+  the total is refused with `kv_full` and writes nothing. Replacing a key doesn't count its old value. One message is at most 1 MB too,
+  so a single `kv.put` holds a little less than that. [automapal-orcie-be-4]
 - `log {level, text}`, which goes to the local log, not the audit.
 
 There is no call that reads rooms, messages, people lists, the vault or other plugins.
@@ -271,7 +274,9 @@ The routes are the ones plugins-settings-ui.md §8 lists. Every change except Di
 **Update.**
 
 - **Same or fewer grants needed:** the update still goes through Approve with its `pendingId` (§8 shows it as an update). Then the host swaps the version, which means stopping the old container, starting the new one, and
-  rolling back to the old one if `ready` doesn't arrive. The old version's channels are unregistered from the notifier before the new
+  rolling back to the old one if `ready` doesn't arrive. The secrets the owner entered at Approve are stored before the new version
+  starts, so it starts with them. A rollback puts the old values back first, so the old version restarts with what it had. It answers
+  `start_failed` and keeps the update pending. The old version's channels are unregistered from the notifier before the new
   version's `register` calls, so registering `feishu--bot` again doesn't throw. Members' on/off choices for a channel id that the new
   version registers again are kept, because it is the same install.
 - **More grants needed** (a new host, slot, port or `people`; a new URL slot counts, an existing one keeps its approved host): the new
