@@ -455,16 +455,24 @@ export function createPluginHost(o: {
     },
 
     audit: (id) => {
-      const lines: { at: string; kind: string; detail: string }[] = [];
-      let before: number | undefined;
-      // Every plugin line starts with its id (§7); scan back a bounded number of pages for this one's.
-      for (let pages = 0; pages < 20 && lines.length < PLUGIN_AUDIT_LINES; pages++) {
-        const page = o.audit.page({ limit: 200, kind: "plugin.", ...(before !== undefined ? { before } : {}) });
-        for (const e of page) if (e.detail.startsWith(`${id} `) && lines.length < PLUGIN_AUDIT_LINES) lines.push({ at: e.at, kind: e.kind, detail: e.detail });
-        if (page.length < 200) break;
-        before = page[page.length - 1]!.id;
-      }
-      return { lines };
+      // §7: a plugin.* line's detail is "<id>" or "<id> …"; a notice line (notify.*) names the namespaced channel "<id>--<port> …".
+      // Scan each kind back a bounded number of pages, then merge newest first.
+      const scan = (kind: string, mine: (detail: string) => boolean) => {
+        const out: Array<{ seq: number; at: string; kind: string; detail: string }> = [];
+        let before: number | undefined;
+        for (let pages = 0; pages < 20 && out.length < PLUGIN_AUDIT_LINES; pages++) {
+          const page = o.audit.page({ limit: 200, kind, ...(before !== undefined ? { before } : {}) });
+          for (const e of page) if (mine(e.detail) && out.length < PLUGIN_AUDIT_LINES) out.push({ seq: e.id, at: e.at, kind: e.kind, detail: e.detail });
+          if (page.length < 200) break;
+          before = page[page.length - 1]!.id;
+        }
+        return out;
+      };
+      const merged = [
+        ...scan("plugin.", (d) => d === id || d.startsWith(`${id} `)),
+        ...scan("notify.", (d) => d.startsWith(`${id}--`)),
+      ].sort((a, b) => b.seq - a.seq).slice(0, PLUGIN_AUDIT_LINES);
+      return { lines: merged.map(({ at, kind, detail }) => ({ at, kind, detail })) };
     },
   };
 }
