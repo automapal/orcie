@@ -3614,6 +3614,8 @@
  "plugins.grant.peopleOff": "Without this, sign-in with this plugin will be refused.",
  "plugins.approve.submit": "Approve and turn on",
  "plugins.approve.expired": "This upload expired after 30 minutes. Choose the file again.",
+ "plugins.approve.chooseFile": "Choose file",
+ "plugins.review": "Review",
  "plugins.installed.note": "{name} is installed and starting.",
  "plugins.secret.value": "New value for {label}",
  "plugins.heading": "Installed plugins",

@@ -18,12 +18,16 @@ const ON: ReadonlySet<PluginState> = new Set<PluginState>(["starting", "running"
  * Without two-step sign-in the list is read-only, except that a running plugin can still be turned off: that is the kill switch.
  * Install, approve, Review, secrets, update and remove come in later slices.
  */
-export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, twoFactor }: {
+export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, twoFactor, onReview, reloadKey }: {
   api: Api; onSignedOut: () => void;
   /** Opens two-step set-up. Left out where the page already offers it, so there is one Set up button. */
   onSetUpTwoFactor?: (() => void) | undefined;
   /** The session's two-step state when known: false shows the block read-only from the start. */
   twoFactor?: boolean | undefined;
+  /** #1440 [automapal-orcie-fe-4]: an unapproved row's Review, with its `pendingId` (§2, §11 item 8). No Review without it. */
+  onReview?: ((pendingId: string) => void) | undefined;
+  /** Grows when the install card changed what the server holds (an upload expired, was dropped or approved): read the list again. */
+  reloadKey?: number | undefined;
 }) {
   const tr = useT();
   const [view, setView] = useState<PluginsView | undefined>(undefined);
@@ -93,6 +97,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
     const timer = setInterval(() => { if (!stopped && document.visibilityState === "visible") void load(); }, PLUGINS_POLL_MS);
     return () => { stopped = true; clearInterval(timer); };
   }, [load]);
+  useEffect(() => { if (reloadKey) void load(); }, [reloadKey, load]);
 
   const put = (row: PluginRow) => {
     setView((v) => v && { ...v, plugins: v.plugins.map((p) => (p.id === row.id ? row : p)) });
@@ -208,6 +213,10 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
                           <button type="button" className="danger" data-testid="plugins-disable-yes" aria-describedby={`${rowId}-name`} onClick={() => turnOff(p)}>{tr("plugins.disable.confirm")}</button>
                         </div>
                       </div>
+                    ) : null}
+                    {p.state === "unapproved" && p.pendingId && onReview ? (
+                      <button type="button" data-testid="plugins-review" aria-describedby={`${rowId}-name`}
+                        onClick={() => onReview(p.pendingId!)}>{tr("plugins.review")}</button>
                     ) : null}
                     <PluginActivity api={api} pluginId={p.id} nameId={`${rowId}-name`} />
                   </li>

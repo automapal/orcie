@@ -2,6 +2,8 @@
 // plugin. Pick the package (and its .sig), Check uploads it (nothing runs yet), and the approval form is built from what the
 // server read. A refusal says why in core's words. Cancel, or Escape, drops the upload. Approve installs it and turns it on.
 // It sits under slice 1's installed list (fe-3), which says the needs-Docker line; here that text only describes the off button.
+// Review (§2, §11 item 8): an unapproved row's Review reads its pending upload again and reopens this approval card; once that
+// upload has expired (410), `plugins-note` says so with Choose file, and the list is read again so the row goes.
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ApiError, PluginRefusedError, SignedOutError, type Api, type PluginApproval, type PluginPending } from "./api";
 import { useT, type TKey } from "./i18n";
@@ -15,10 +17,15 @@ const TWO_FACTOR = ["needs_2fa", "2fa_setup_required", "not_enrolled", "2fa_requ
 type Step = { at: "closed" } | { at: "file" } | { at: "approve"; pending: PluginPending };
 type Focus = "install" | "file" | "note" | "error" | undefined;
 
-export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor }: {
+export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onChanged }: {
   api: Api; onSignedOut: () => void; onSetUpTwoFactor?: (() => void) | undefined;
+  /** The unapproved row whose Review was pressed; `seq` grows with each press, so pressing it again reads it again. */
+  review?: { pendingId: string; seq: number } | undefined;
+  /** The list above may have changed (an upload expired, was dropped or approved): it is read again. */
+  onChanged?: (() => void) | undefined;
 }) {
   const tr = useT();
+  const trRef = useRef(tr); trRef.current = tr;
   const id = useId();
   /** undefined until probed; null means this server has no plugin host (404), and nothing shows. */
   const [docker, setDocker] = useState<boolean | null | undefined>(undefined);
@@ -28,11 +35,15 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor }: {
   const [error, setError] = useState<ReactNode | undefined>(undefined);
   const [needs2fa, setNeeds2fa] = useState(false);
   const [note, setNote] = useState<ReactNode | undefined>(undefined);
+  /** A reviewed upload had expired: `plugins-note` is then an alert with Choose file. */
+  const [expired, setExpired] = useState(false);
   const [focus, setFocus] = useState<Focus>(undefined);
   const fileRef = useRef<HTMLInputElement>(null);
   const sigRef = useRef<HTMLInputElement>(null);
   const installRef = useRef<HTMLButtonElement>(null);
   const noteRef = useRef<HTMLParagraphElement>(null);
+  const changedRef = useRef(onChanged); changedRef.current = onChanged;
+  const signedOutRef = useRef(onSignedOut); signedOutRef.current = onSignedOut;
   const errorRef = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
@@ -50,7 +61,29 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor }: {
     const el = focus === "install" ? installRef.current : focus === "file" ? fileRef.current : focus === "note" ? noteRef.current : errorRef.current;
     el?.focus();
     setFocus(undefined);
-  }, [focus, step, note, error]);
+  }, [focus, step, note, error, expired]);
+
+  useEffect(() => {
+    if (!review || busyRef.current) return;
+    let live = true;
+    busyRef.current = true; setBusy(true);
+    setNote(undefined); setExpired(false); setError(undefined); setNeeds2fa(false);
+    api.pluginUpload(review.pendingId).then((pending) => {
+      if (!live) return;
+      // The form takes focus on its first field as it mounts (it is keyed by the pendingId).
+      setStep({ at: "approve", pending });
+    }, (e: unknown) => {
+      if (!live) return;
+      if (e instanceof SignedOutError) { signedOutRef.current(); return; }
+      setStep({ at: "closed" });
+      if (e instanceof ApiError && (e.status === 410 || e.code === "expired")) {
+        setExpired(true); setFocus("note"); changedRef.current?.();
+        return;
+      }
+      setError(trRef.current("plugins.install.err.other")); setFocus("error");
+    }).finally(() => { busyRef.current = false; if (live) setBusy(false); });
+    return () => { live = false; busyRef.current = false; };
+  }, [api, review]);
 
   if (docker === undefined || docker === null) return null;
 
@@ -72,10 +105,10 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor }: {
     try { await work(); } finally { busyRef.current = false; setBusy(false); }
   };
 
-  const open = () => { if (docker === false) return; setNote(undefined); setError(undefined); setNeeds2fa(false); setStep({ at: "file" }); setFocus("file"); };
+  const open = () => { if (docker === false) return; setNote(undefined); setExpired(false); setError(undefined); setNeeds2fa(false); setStep({ at: "file" }); setFocus("file"); };
   const close = () => {
     if (busyRef.current) return;
-    if (step.at === "approve") void api.cancelPluginUpload(step.pending.pendingId).catch(() => { /* it expires on its own */ });
+    if (step.at === "approve") void api.cancelPluginUpload(step.pending.pendingId).then(() => changedRef.current?.(), () => { /* it expires on its own */ });
     setStep({ at: "closed" }); setError(undefined); setNeeds2fa(false); setFocus("install");
   };
   const check = () => run(async () => {
@@ -95,9 +128,10 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor }: {
       setStep({ at: "closed" });
       setNote(rich(tr("plugins.installed.note"), { name: step.pending.manifest.name }));
       setFocus("note");
+      onChanged?.();
     } catch (e) {
       if (e instanceof ApiError && e.status === 410) {
-        setStep({ at: "file" }); setError(tr("plugins.approve.expired")); setFocus("file");
+        setStep({ at: "file" }); setError(tr("plugins.approve.expired")); setFocus("file"); onChanged?.();
         return;
       }
       fail(e); setFocus("error");
@@ -121,6 +155,12 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor }: {
       <h3 id={`${id}-h`}>{tr("plugins.install")}</h3>
       {docker === false ? <span className="sr-only" id={`${id}-docker`}>{tr("plugins.needDocker")}</span> : null}
       {note ? <p className="admin-ok" role="status" tabIndex={-1} ref={noteRef} data-testid="plugins-note">{note}</p> : null}
+      {expired ? <>
+        <p className="error" role="alert" tabIndex={-1} ref={noteRef} data-testid="plugins-note">{tr("plugins.approve.expired")}</p>
+        <button type="button" data-testid="plugins-choose-file" aria-disabled={docker === false}
+          aria-describedby={docker === false ? `${id}-docker` : undefined} onClick={open}>{tr("plugins.approve.chooseFile")}</button>
+      </> : null}
+      {step.at === "closed" ? errorLine : null}
       {step.at === "closed" ? (
         <button type="button" ref={installRef} data-testid="plugins-install" aria-disabled={docker === false}
           aria-describedby={docker === false ? `${id}-docker` : undefined} onClick={open}>{tr("plugins.install")}</button>
