@@ -10,9 +10,10 @@ import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract"
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
+import { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginGrants, type PluginManifest, type PluginPorts, type PluginSecretSlot } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
-import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
-import type { AgentMcpPick, McpToolWho, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
+import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
+import type { AgentMcpPick, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
@@ -310,7 +311,36 @@ export const DOWNLOAD_CAP_FALLBACK_MB = 10240;
 export interface ManagedOrgAgent { readonly id: string; readonly name: string; readonly role: string; readonly team: string; readonly manager: string }
 
 /** #1444: one notification channel as GET /api/me/notifications lists it. */
-export interface NotificationChannel { id: string; label: string; on: boolean }
+export interface NotificationChannel {
+  id: string; label: string; on: boolean;
+  /** #1440 slice 5 [automapal-orcie-fe-2]: only on a plugin channel with a "Link my account" flow: whether this person linked it. */
+  link?: { linked: boolean };
+}
+
+/** #1440 step 3 slice 1 [automapal-orcie-fe-3]: an installed plugin's state as GET /api/plugins sends it (plugins-settings-ui.md §2). */
+export const PLUGIN_STATES = ["off", "starting", "running", "restarting", "failing", "held", "needsDocker", "unapproved"] as const;
+export type PluginState = (typeof PLUGIN_STATES)[number];
+export const PLUGIN_BADGES = ["verified", "unverified", "unsigned"] as const satisfies readonly PluginBadge[];
+export interface PluginSlot { name: string; label: string; hosts: string[]; set: boolean; setAt?: string }
+/** One installed plugin (§8 `PluginRow`). Plugin-supplied text (name, author, labels, hosts) is shown as plain text only. */
+export interface PluginRow {
+  id: string; name: string; version: string; author: string; badge: PluginBadge; state: PluginState;
+  restartTry?: number; exitCode?: number;
+  /** How many people sign in only with this plugin: turning it off signs them out (§2). */
+  signInOnly: number;
+  grants: PluginGrants; slots: PluginSlot[];
+  /** A new version waiting for approval (§7). The installed version keeps running: when `state` is its own state rather than
+   * "held", the row shows that state after a `·`. */
+  held?: { version: string; newGrants: PluginGrants };
+  /** `unapproved`: the upload Review reopens (§2). */
+  pendingId?: string;
+}
+export interface PluginsView { docker: boolean; plugins: PluginRow[] }
+/** #1440 step 3 slice 2 [automapal-orcie-fe-4]: an uploaded package waiting for approval (§8 `POST /api/plugins/packages`).
+ * Nothing in it runs yet. `manifest` keeps only well-formed entries; every string in it is plugin-supplied and shown as text. */
+export interface PluginPending { pendingId: string; manifest: PluginManifest; badge: PluginBadge }
+/** The approve body (§8): only what stayed ticked, and secret values for ticked slots that were filled in. */
+export interface PluginApproval { pendingId: string; grants: PluginGrants; secrets: Record<string, string>; acceptUnsigned?: true }
 
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
@@ -333,6 +363,10 @@ export class ApiError extends Error {
       readonly specReason?: OpenApiSpecReason; readonly opsReason?: OpenApiOpsReason;
       /** #1017: with 400 `token_scope`, why the token can't go to an agent with sudo: the entry's GitLab check, or "not_allowed". */
       readonly tokenScope?: TokenScopeReason }) { super(`request failed (${status})`); }
+}
+/** A refused upload (§3 step 2). `manifestField` and `range` are the server's short words, shown inside the sentence, never its free text. */
+export class PluginRefusedError extends ApiError {
+  constructor(status: number, code: string | undefined, readonly manifestField?: string, readonly range?: string) { super(status, code); this.name = "PluginRefusedError"; }
 }
 
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
@@ -619,12 +653,31 @@ function mcpWhoOf(v: unknown): McpToolWho | undefined {
 export function mcpTicksBody(picks: readonly AgentMcpPick[]): SetAgentMcpBody["connectors"] {
   return picks.map((c) => ({ server: c.server, tools: c.tools.map((n) => { const who = c.who?.[n]; return who === undefined ? n : { name: n, who }; }) }));
 }
+/** Where a tool's label came from, as McpToolView names them. */
+const MCP_LABEL_SOURCES = ["annotation", "owner", "openapi"] as const satisfies readonly NonNullable<McpToolView["labelSource"]>[];
 function mcpToolOf(x: unknown): McpToolView | undefined {
-  const t = x as { name?: unknown; description?: unknown; annotations?: unknown } | null;
+  const t = x as { name?: unknown; description?: unknown; annotations?: unknown; label?: unknown; labelSource?: unknown; labelHeld?: unknown } | null;
   if (!t || typeof t.name !== "string" || t.name === "") return undefined;
   const a = t.annotations && typeof t.annotations === "object" && !Array.isArray(t.annotations)
     ? Object.fromEntries(Object.entries(t.annotations as Record<string, unknown>).filter((e): e is [string, boolean] => typeof e[1] === "boolean")) : undefined;
-  return { name: t.name, ...(typeof t.description === "string" && t.description !== "" ? { description: t.description } : {}), ...(a && Object.keys(a).length ? { annotations: a } : {}) };
+  const label = codeIn(MCP_TOOL_LABELS, t.label), labelSource = codeIn(MCP_LABEL_SOURCES, t.labelSource);
+  return { name: t.name, ...(typeof t.description === "string" && t.description !== "" ? { description: t.description } : {}), ...(a && Object.keys(a).length ? { annotations: a } : {}),
+    ...(label ? { label } : {}), ...(label && labelSource ? { labelSource } : {}),
+    // #1364 [automapal-orcie-fe-2]: a held tool (a Refresh changed it since it was read) counts as write until an owner labels it.
+    ...(label && t.labelHeld === true ? { labelHeld: true as const } : {}) };
+}
+/** #1364 [automapal-orcie-fe-2]: GET /api/mcp-connectors/:name/labels as read: a row without a name or a known label is dropped. */
+const isoOr = (v: unknown) => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : undefined);
+export function mcpToolLabelsOf(x: unknown): McpToolLabelsView {
+  const tools = (x as { tools?: unknown } | null)?.tools;
+  return { tools: (Array.isArray(tools) ? tools : []).flatMap((r: unknown) => {
+    const t = r as { name?: unknown; label?: unknown; labelSource?: unknown; labelHeld?: unknown; setBy?: unknown; setAt?: unknown; heldAt?: unknown } | null;
+    const label = codeIn(MCP_TOOL_LABELS, t?.label), labelSource = codeIn(MCP_LABEL_SOURCES, t?.labelSource);
+    if (!t || typeof t.name !== "string" || t.name === "" || !label || !labelSource) return [];
+    const setAt = isoOr(t.setAt), heldAt = isoOr(t.heldAt);
+    return [{ name: t.name, label, labelSource, ...(t.labelHeld === true ? { labelHeld: true as const } : {}),
+      ...(typeof t.setBy === "string" && t.setBy !== "" ? { setBy: t.setBy } : {}), ...(setAt ? { setAt } : {}), ...(heldAt ? { heldAt } : {}) }];
+  }) };
 }
 /**
  * A connected connector as the page may show it: its host only, header names mapped to vault entry ids, never a value.
@@ -947,6 +1000,23 @@ export function originOf(url: string | undefined): string | undefined {
 }
 
 const ISO = (v: unknown): v is string => typeof v === "string" && !Number.isNaN(Date.parse(v));
+
+/** #1440 slice 4 [automapal-orcie-frontend]: one line of a plugin's activity (plugins-settings-ui.md §6, §8). */
+export interface PluginAuditLine { readonly at: string; readonly kind: string; readonly detail: string }
+export const PLUGIN_AUDIT_MAX = 100;
+/** The audit answer as the page may trust it: {lines} of string at (a time), kind and detail; anything else dropped, at most 100. */
+export function pluginAuditOf(v: unknown): PluginAuditLine[] {
+  const lines = (v as { lines?: unknown } | null)?.lines;
+  if (!Array.isArray(lines)) return [];
+  const out: PluginAuditLine[] = [];
+  for (const l of lines) {
+    if (out.length >= PLUGIN_AUDIT_MAX) break;
+    const r = l as Record<string, unknown> | null;
+    if (!r || typeof r !== "object" || !ISO(r["at"]) || typeof r["kind"] !== "string" || r["kind"] === "" || typeof r["detail"] !== "string") continue;
+    out.push({ at: r["at"], kind: r["kind"], detail: r["detail"] });
+  }
+  return out;
+}
 
 /** Requests as the page may trust them (U6): known kind, state and urgency, valid ids and times, text cut to the contract limits. */
 /** #633 [automapal-orcie-fe-2]: a big-download approval's facts, or undefined when any part is off (the card then shows the title and body). */
@@ -1547,12 +1617,75 @@ export class Api {
   async notificationChannels(): Promise<NotificationChannel[]> {
     const r = await this.call<{ channels?: unknown }>("GET", "/api/me/notifications");
     return (Array.isArray(r.channels) ? r.channels : []).filter((c): c is NotificationChannel =>
-      typeof c === "object" && c !== null && typeof (c as NotificationChannel).id === "string" && typeof (c as NotificationChannel).label === "string" && typeof (c as NotificationChannel).on === "boolean");
+      typeof c === "object" && c !== null && typeof (c as NotificationChannel).id === "string" && typeof (c as NotificationChannel).label === "string" && typeof (c as NotificationChannel).on === "boolean")
+      // #1440 slice 5 [automapal-orcie-fe-2]: a `link` of any other shape is dropped, and the channel shows with no link line.
+      .map(({ id, label, on, link }) => (typeof link === "object" && link !== null && typeof (link as { linked?: unknown }).linked === "boolean"
+        ? { id, label, on, link: { linked: (link as { linked: boolean }).linked } } : { id, label, on }));
+  }
+  /** #1440 slice 5 [automapal-orcie-fe-2]: start linking this person's account on a plugin channel (POST /api/me/notifications/:id/link). The plugin's sign-in address. */
+  async linkNotificationChannel(id: string): Promise<string> {
+    const r = await this.call<{ url?: unknown }>("POST", `/api/me/notifications/${encodeURIComponent(id)}/link`);
+    if (typeof r.url !== "string") throw new ApiError(502);
+    return r.url;
+  }
+  /** #1440 slice 5 [automapal-orcie-fe-2]: forget this person's link on a plugin channel (DELETE /api/me/notifications/:id/link); whether it is still linked. */
+  async unlinkNotificationChannel(id: string): Promise<boolean> {
+    const r = await this.call<{ linked?: unknown }>("DELETE", `/api/me/notifications/${encodeURIComponent(id)}/link`);
+    return r.linked === true;
+  }
+  /** #1440 slice 4 [automapal-orcie-frontend]: a plugin's last audit lines (GET /api/plugins/:id/audit), newest first, at most 100.
+   * Owner only. Lines that are not {at, kind, detail} strings are dropped. */
+  async pluginAudit(id: string): Promise<readonly PluginAuditLine[]> {
+    return pluginAuditOf(await this.call<unknown>("GET", `/api/plugins/${encodeURIComponent(id)}/audit`));
   }
   /** #1444: turn one channel on or off (PUT /api/me/notifications/:id {on}); the server's answer is what is kept. */
   async setNotificationChannel(id: string, on: boolean): Promise<boolean> {
     const r = await this.call<{ on?: unknown }>("PUT", `/api/me/notifications/${encodeURIComponent(id)}`, { on });
     return typeof r.on === "boolean" ? r.on : on;
+  }
+  /** #1440 step 3 slice 1 [automapal-orcie-fe-3]: the installed plugins (GET /api/plugins, owner only). A 404 means this server
+   * has no plugin host. Rows that aren't well formed are left out; plugin-supplied text is kept as text and never trusted as markup. */
+  async plugins(): Promise<PluginsView> {
+    const r = await this.call<{ docker?: unknown; plugins?: unknown }>("GET", "/api/plugins");
+    const rows = Array.isArray(r.plugins) ? r.plugins.map(pluginRowOf).filter((p): p is PluginRow => p !== undefined) : [];
+    return { docker: r.docker !== false, plugins: rows };
+  }
+  /** Turn a plugin on (POST /api/plugins/:id/enable). Needs two-step; it also clears a `failing` plugin's crash count (§11.3). */
+  async enablePlugin(id: string): Promise<PluginRow | undefined> {
+    return pluginRowOf(await this.call<unknown>("POST", `/api/plugins/${encodeURIComponent(id)}/enable`, {}));
+  }
+  /** Turn a plugin off (POST /api/plugins/:id/disable): the kill switch, never behind two-step. */
+  async disablePlugin(id: string): Promise<PluginRow | undefined> {
+    return pluginRowOf(await this.call<unknown>("POST", `/api/plugins/${encodeURIComponent(id)}/disable`, {}));
+  }
+  /**
+   * #1440 step 3 slice 2 [automapal-orcie-fe-4]: upload a package and its optional `.sig` (POST /api/plugins/packages, multipart).
+   * Nothing runs yet; the answer is what the approval form is built from. A file over `PLUGIN_LIMITS.packageBytes` is refused
+   * here first with `too_big_file` (the server checks again). A refusal throws `PluginRefusedError`.
+   */
+  async uploadPlugin(file: Blob, sig?: Blob): Promise<PluginPending> {
+    if (file.size > PLUGIN_LIMITS.packageBytes) throw new PluginRefusedError(413, "too_big_file");
+    if (this.csrf === undefined) throw new Error("session not loaded");
+    const body = new FormData();
+    body.append("file", file);
+    if (sig) body.append("sig", sig);
+    // No Content-Type: the browser sets the multipart boundary itself.
+    const res = await this.doFetch("/api/plugins/packages", { method: "POST", credentials: "same-origin", body, headers: { Accept: "application/json", "X-CSRF-Token": this.csrf } });
+    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (!res.ok) throw await pluginRefusalOf(res);
+    const p = pluginPendingOf(await res.json());
+    if (!p) throw new Error("bad upload answer");
+    return p;
+  }
+  /** Approve an upload with what stayed ticked (POST /api/plugins/:id/approve). 410 once the `pendingId` has expired (30 min). */
+  async approvePlugin(id: string, approval: PluginApproval): Promise<PluginRow | undefined> {
+    if (!PLUGIN_ID.test(id)) throw new Error("invalid plugin id");
+    return pluginRowOf(await this.call<unknown>("POST", `/api/plugins/${id}/approve`, approval));
+  }
+  /** Drop an upload that wasn't approved (DELETE /api/plugins/packages/:pendingId). */
+  async cancelPluginUpload(pendingId: string): Promise<void> {
+    if (!PENDING_ID.test(pendingId)) throw new Error("invalid pending id");
+    await this.call("DELETE", `/api/plugins/packages/${pendingId}`);
   }
   async signInWithPassword(email: string, password: string): Promise<void> {
     await this.publicPost("/api/auth/password", { email, password });
@@ -2386,6 +2519,25 @@ export class Api {
     const r = await this.call<{ connectors?: unknown } | null>("PUT", `/api/agents/${Api.id(agentId)}/mcp-connectors`, body);
     return mcpPicksOf(r?.connectors);
   }
+  /** #1364 [automapal-orcie-fe-2]: every tool's label on a connector, with who set an owner's label and when a held one was held. */
+  async mcpLabels(server: string): Promise<McpToolLabelsView> {
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(server)) throw new ApiError(400, "bad_name");
+    return mcpToolLabelsOf(await this.call<unknown>("GET", `/api/mcp-connectors/${encodeURIComponent(server)}/labels`));
+  }
+  /**
+   * #1364 §10.2 [automapal-orcie-fe-2]: an owner sets a connector tool's label for every agent; it wins over later annotations.
+   * `null` drops the owner's label (back to the default). The answer is the tool as now labelled; if it can't be read, a label
+   * that was set is taken as sent, by an owner, and a dropped one is `undefined` (the caller reloads: the default isn't known here).
+   */
+  async setToolLabel(server: string, tool: string, label: McpToolLabel | null): Promise<McpToolView | undefined> {
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(server) || tool === "" || tool.length > 128) throw new ApiError(400, "bad_name");
+    if (label !== null && !MCP_TOOL_LABELS.includes(label)) throw new ApiError(400, "bad_body");
+    const body: SetToolLabelBody = { label };
+    const r = await this.call<unknown>("PUT", `/api/mcp-connectors/${encodeURIComponent(server)}/tools/${encodeURIComponent(tool)}/label`, body);
+    const got = r === null || r === undefined ? undefined : mcpToolOf(r);
+    if (got?.name === tool && got.label) return got;
+    return label === null ? undefined : { name: tool, label, labelSource: "owner" };
+  }
   /**
    * D71: the owner's sudo switch for one agent. An agent with sudo keeps its password grants (#455).
    */
@@ -2982,4 +3134,89 @@ export function updateStatusOf(raw: unknown): UpdateStatus {
   const r = raw as Record<string, unknown>;
   if (r.checked !== true || r.available !== true || typeof r.latest !== "string" || !VERSION_RE.test(r.latest)) return {};
   return { latest: r.latest, command: typeof r.command === "string" && UPDATE_COMMANDS.has(r.command) ? r.command : "orcie update" };
+}
+
+/** #1440 step 3 slice 1 [automapal-orcie-fe-3]: one `PluginRow` from the server, or undefined when it isn't one. */
+export function pluginRowOf(v: unknown): PluginRow | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  const str = (x: unknown, max: number) => (typeof x === "string" && x.length > 0 ? x.slice(0, max) : undefined);
+  const id = str(o.id, 32), name = str(o.name, 64), version = str(o.version, 64);
+  const state = PLUGIN_STATES.find((s) => s === o.state);
+  if (!id || !name || !version || !state) return undefined;
+  // An unknown badge is shown as the least trusted one, never as Verified.
+  const badge = PLUGIN_BADGES.find((b) => b === o.badge) ?? "unsigned";
+  const count = (x: unknown) => (typeof x === "number" && Number.isInteger(x) && x >= 0 ? x : undefined);
+  const words = (x: unknown) => (Array.isArray(x) ? x.filter((w): w is string => typeof w === "string") : []);
+  const grantsOf = (x: unknown): PluginGrants => {
+    const g = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+    const ports = (typeof g.ports === "object" && g.ports !== null ? g.ports : {}) as PluginGrants["ports"];
+    return { ports, net: words(g.net), secrets: words(g.secrets), people: words(g.people).flatMap((p) => PLUGIN_PEOPLE_GRANTS.filter((k) => k === p)) };
+  };
+  const slots = Array.isArray(o.slots) ? o.slots.flatMap((x): PluginSlot[] => {
+    const s = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+    if (typeof s.name !== "string" || typeof s.label !== "string") return [];
+    return [{ name: s.name, label: s.label, hosts: words(s.hosts), set: s.set === true, ...(typeof s.setAt === "string" ? { setAt: s.setAt } : {}) }];
+  }) : [];
+  const held = typeof o.held === "object" && o.held !== null && typeof (o.held as { version?: unknown }).version === "string"
+    ? { version: (o.held as { version: string }).version.slice(0, 64), newGrants: grantsOf((o.held as { newGrants?: unknown }).newGrants) } : undefined;
+  const restartTry = count(o.restartTry), exitCode = typeof o.exitCode === "number" && Number.isInteger(o.exitCode) ? o.exitCode : undefined;
+  const pendingId = typeof o.pendingId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(o.pendingId) ? o.pendingId : undefined;
+  return {
+    id, name, version, author: str(o.author, 128) ?? "", badge, state, signInOnly: count(o.signInOnly) ?? 0, grants: grantsOf(o.grants), slots,
+    ...(restartTry !== undefined ? { restartTry } : {}), ...(exitCode !== undefined ? { exitCode } : {}),
+    ...(held ? { held } : {}), ...(pendingId ? { pendingId } : {}),
+  };
+}
+
+/** #1440 step 3 slice 2 [automapal-orcie-fe-4]: a pending upload's id, as slice 1's `pluginRowOf` reads it. */
+const PENDING_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** A refused upload's `{code, field?, range?}`; `field` and `range` only when they are short, plain words. */
+async function pluginRefusalOf(res: Response): Promise<PluginRefusedError> {
+  let body: Record<string, unknown> = {};
+  try { const b: unknown = await res.json(); if (typeof b === "object" && b !== null) body = b as Record<string, unknown>; } catch { /* no body */ }
+  const word = (v: unknown, re: RegExp) => (typeof v === "string" && re.test(v) ? v : undefined);
+  const code = word(body.code, /^[a-z0-9_]{1,40}$/) ?? word(body.error, /^[a-z0-9_]{1,40}$/);
+  return new PluginRefusedError(res.status, code, word(body.field, /^[A-Za-z0-9_.[\]-]{1,64}$/), word(body.range, /^[0-9A-Za-z.^~<>=| *-]{1,40}$/));
+}
+/** The upload answer, or undefined when it isn't one. Malformed ports, hosts and slots are left out, so the form can't offer them. */
+export function pluginPendingOf(v: unknown): PluginPending | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  const m = (typeof o.manifest === "object" && o.manifest !== null ? o.manifest : undefined) as Record<string, unknown> | undefined;
+  if (typeof o.pendingId !== "string" || !PENDING_ID.test(o.pendingId) || !m) return undefined;
+  const str = (x: unknown, max: number) => (typeof x === "string" && x.length > 0 ? x.slice(0, max) : undefined);
+  const id = typeof m.id === "string" && PLUGIN_ID.test(m.id) && m.id.length <= 32 ? m.id : undefined;
+  const name = str(m.name, PLUGIN_LIMITS.nameChars), version = str(m.version, 64);
+  if (!id || !name || !version) return undefined;
+  const list = (x: unknown) => (Array.isArray(x) ? (x as unknown[]).filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null) : []);
+  const host = (x: unknown) => (typeof x === "string" && x.length <= 253 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(x) ? x : undefined);
+  const uniq = <T,>(xs: T[], key: (x: T) => string) => xs.filter((x, i) => xs.findIndex((y) => key(y) === key(x)) === i);
+  const entries = (x: unknown) => uniq(list(x).flatMap((e) => {
+    const label = str(e.label, PLUGIN_LIMITS.labelChars);
+    return typeof e.id === "string" && PLUGIN_PORT_ID.test(e.id) && e.id.length <= 32 && label ? [{ id: e.id, label, ...(e.link === true ? { link: true } : {}) }] : [];
+  }).slice(0, PLUGIN_LIMITS.portsPerKind), (e) => e.id);
+  const p = (typeof m.ports === "object" && m.ports !== null ? m.ports : {}) as Record<string, unknown>;
+  const signin = entries(p.signin).map(({ id: i, label }) => ({ id: i, label }));
+  const notify = entries(p.notify);
+  const hooks = uniq(list(p.hooks).flatMap((h) => (typeof h.path === "string" && PLUGIN_HOOK_PATH.test(h.path) ? [{ path: h.path }] : [])).slice(0, PLUGIN_LIMITS.portsPerKind), (h) => h.path);
+  const ports: PluginPorts = { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}) };
+  const net = uniq((Array.isArray(m.net) ? (m.net as unknown[]) : []).flatMap((h) => { const x = host(h); return x ? [x] : []; }), (h) => h).slice(0, PLUGIN_LIMITS.netHosts);
+  // A slot whose hosts aren't all in `net` is malformed (§2), so it isn't offered.
+  const secrets = uniq(list(m.secrets).flatMap((x): PluginSecretSlot[] => {
+    const label = str(x.label, PLUGIN_LIMITS.labelChars);
+    const hosts = Array.isArray(x.hosts) ? (x.hosts as unknown[]).filter((h): h is string => typeof h === "string") : [];
+    return typeof x.name === "string" && PLUGIN_SECRET_NAME.test(x.name) && label && hosts.length > 0 && hosts.every((h) => net.includes(h)) ? [{ name: x.name, label, hosts: uniq(hosts, (h) => h) }] : [];
+  }), (x) => x.name).slice(0, PLUGIN_LIMITS.secrets);
+  const people = (Array.isArray(m.people) ? (m.people as unknown[]) : []).flatMap((x) => PLUGIN_PEOPLE_GRANTS.filter((k) => k === x));
+  const runtime = m.runtime === "node20" ? m.runtime : "node20";
+  return {
+    pendingId: o.pendingId,
+    // An unknown badge is shown as the least trusted one, never as Verified.
+    badge: PLUGIN_BADGES.find((b) => b === o.badge) ?? "unsigned",
+    manifest: {
+      id, name, version, author: str(m.author, PLUGIN_LIMITS.authorChars) ?? "", orcieApi: str(m.orcieApi, 40) ?? "", entry: str(m.entry, 255) ?? "", runtime,
+      ports, net, ...(secrets.length ? { secrets } : {}), ...(people.length ? { people: [...new Set(people)] } : {}),
+    },
+  };
 }

@@ -126,7 +126,7 @@ test.describe("#1364 OAuth sign-in for a workspace connector", () => {
     await page.context().addCookies(cookies);
     await page.goto(`${srv.base()}/settings/connectors`);
 
-    // Settings → Add endpoint → Sign in with OAuth.
+    // Settings → Plugins → Add a plugin by address (format MCP, the default) → Sign in with OAuth. [automapal-orcie-fe-3]
     await page.getByTestId("connectors-settings-add").click();
     await page.getByTestId("mcp-endpoint-name").fill(NAME);
     await page.getByTestId("mcp-endpoint-url").fill(`${origin}/mcp`);

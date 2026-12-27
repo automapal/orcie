@@ -29,7 +29,9 @@ describe.each(["en", "zh-CN"] as const)("#457 Resources and remote agents a11y (
     const a = render(<ResourcesDialog name="Ada" current={cur} load={load} onSave={async () => undefined} onClose={noop} />);
     expect(a.getByTestId("resources-reading")).toHaveAttribute("role", "status");
     const b = render(<ResourcesDialog name="Bo" current={cur} load={load} onSave={async () => undefined} onClose={noop} />);
-    await a.findAllByTestId("resources-cpus");
+    // Wait for each dialog's own load: a.findAllBy* searches the whole body, so it could return once only Ada's had loaded.
+    await within(a.container).findByTestId("resources-cpus");
+    await within(b.container).findByTestId("resources-cpus");
     const [one, two] = screen.getAllByRole("dialog");
     expect(one).toHaveAccessibleName(t("res.title", { name: "Ada" }));
     expect(two).toHaveAccessibleName(t("res.title", { name: "Bo" }));

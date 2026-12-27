@@ -189,6 +189,11 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
   useEffect(() => { toHeader?.(note); }, [toHeader, note]);
   useEffect(() => () => toHeader?.(undefined), [toHeader]);
   const [restarting, setRestarting] = useState(false);
+  // #446 [automapal-orcie-fe-4]: what is still being sent. The items for it stay in the menu, focusable but aria-disabled, and a
+  // ref (set before the first await) turns away a second click or Enter in the same tick, so each change is sent once.
+  const [autonomyBusy, setAutonomyBusy] = useState(false);
+  const [sharedBusy, setSharedBusy] = useState(false);
+  const sending = useRef({ restart: false, autonomy: false, shared: false });
   const [shownToken, setShownToken] = useState<{ token: string; endpoint: string | null } | undefined>(undefined);
   const [revoking, setRevoking] = useState(false);
   const [denyOpen, setDenyOpen] = useState(false);
@@ -259,14 +264,17 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
   const AUTONOMY_LEVELS = ["off", "supervised", "autonomous"] as const;
   const AUTONOMY_KEY = { off: "agent.autonomy.off", supervised: "agent.autonomy.sup", autonomous: "agent.autonomy.auto" } as const;
   async function setAutonomy(level: AutonomyLevel) {
+    sending.current.autonomy = true; setAutonomyBusy(true);
     setOpen(false); setNote(undefined);
     try {
       await actions.onAutonomy!(agent.id, level);
       setNote({ text: t(level === "off" ? "agent.autonomy.offNote" : level === "supervised" ? "agent.autonomy.supNote" : "agent.autonomy.autoNote", { name: agent.name }), error: false });
     }
     catch { setNote({ text: t("agent.autonomy.failed"), error: true }); }
+    finally { sending.current.autonomy = false; setAutonomyBusy(false); }
   }
   function autonomy(level: AutonomyLevel) {
+    if (sending.current.autonomy) return;
     if (level === "autonomous") { setOpen(false); setNote(undefined); setAutoAsk(true); return; }
     void setAutonomy(level);
   }
@@ -294,10 +302,18 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
     catch (e) { setNote({ text: externalErrorText(e), error: true }); }
   }
   async function restart() {
+    if (sending.current.restart) return;
+    sending.current.restart = true;
     setOpen(false); setRestarting(true); setNote(undefined);
     try { await actions.onRestart(agent.id); setNote({ text: t("agent.restarted", { name: agent.name }), error: false }); }
     catch (e) { setNote({ text: agentActionErrorText(e, "restart"), error: true }); }
-    finally { setRestarting(false); }
+    finally { sending.current.restart = false; setRestarting(false); }
+  }
+  async function toggleShared() {
+    if (sending.current.shared) return;
+    sending.current.shared = true; setSharedBusy(true);
+    setOpen(false); setNote(undefined);
+    try { await shared.toggle(); } finally { sending.current.shared = false; setSharedBusy(false); }
   }
   return (
     <div className="agent-menu" ref={box}>
@@ -318,10 +334,11 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
           {actions.onReminders ? <button type="button" role="menuitem" data-testid="menu-reminders" onClick={() => { setOpen(false); actions.onReminders!(agent.id); }}>{tr("agent.menu.reminders")}</button> : null}
           {actions.onAutonomy && !external ? (
             <div className="agent-menu-group" role="group" aria-label={tr("agent.autonomy")}>
-              <span className="agent-menu-label">{tr("agent.autonomy")}</span>
+              {/* The group's own name says it; the visible label is not read again as text between the items. */}
+              <span className="agent-menu-label" aria-hidden="true">{tr("agent.autonomy")}</span>
               {AUTONOMY_LEVELS.map((l) => (
                 <button key={l} type="button" role="menuitemradio" aria-checked={(agent.autonomy ?? "off") === l} data-testid={`autonomy-${l}`}
-                  onClick={() => autonomy(l)}>{(agent.autonomy ?? "off") === l ? "✓ " : ""}{tr(AUTONOMY_KEY[l])}</button>
+                  aria-disabled={autonomyBusy} onClick={() => autonomy(l)}>{(agent.autonomy ?? "off") === l ? "✓ " : ""}{tr(AUTONOMY_KEY[l])}</button>
               ))}
             </div>
           ) : null}
@@ -345,9 +362,9 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
           ) : null}
           {actions.onSharedRooms ? (
             <button type="button" role="menuitemcheckbox" aria-checked={agent.noSharedRooms === true} data-testid="menu-no-shared-rooms"
-              onClick={() => { setOpen(false); setNote(undefined); void shared.toggle(); }}>{agent.noSharedRooms ? "✓ " : ""}{NO_SHARED_TEXT.menu}</button>
+              aria-disabled={sharedBusy} onClick={() => void toggleShared()}>{agent.noSharedRooms ? "✓ " : ""}{NO_SHARED_TEXT.menu}</button>
           ) : null}
-          {!external ? <button type="button" role="menuitem" data-testid="menu-restart" onClick={() => void restart()}>{tr("agent.restart")}</button> : null}
+          {!external ? <button type="button" role="menuitem" data-testid="menu-restart" aria-disabled={restarting} onClick={() => void restart()}>{tr("agent.restart")}</button> : null}
           {agent.role !== "hr" ? <button type="button" role="menuitem" className="danger-text" data-testid="menu-layoff" onClick={() => { setOpen(false); setLayoff(true); }}>{tr("agent.menu.layoff")}</button> : null}
         </div>
       ) : null}

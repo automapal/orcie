@@ -26,6 +26,9 @@ ver="$1"; commit="$2"; pkg="$3"; out="$4"
 here="$(cd "$(dirname "$0")/.." && pwd)"
 case "$ver" in *[!0-9.]*|"") echo "not a version: $ver" >&2; exit 2 ;; esac
 case "$commit" in *[!0-9a-f]*|"") echo "not a commit: $commit" >&2; exit 2 ;; esac
+# #643 step 5: ORCIE_TEST_BUILD=1 marks the binaries test builds (a `test-build` asset), the only kind that may run fake mode.
+# Only tools/linux-install-e2e.sh sets it; scripts/release-brew.sh never does (a test checks), and install.sh has no such flag.
+test_build=""; [ "${ORCIE_TEST_BUILD:-}" != 1 ] || { test_build=1; echo "note: ORCIE_TEST_BUILD=1: these binaries are test builds, never for a release." >&2; }
 
 if ! grep -q ORCIE_SEA_TARGET_NODE "$here/tools/build-sea.sh" 2>/dev/null; then
   echo "note: no single binaries for $ver (this commit's tools/build-sea.sh can't make another platform's binary yet, #643)."
@@ -69,7 +72,7 @@ stamped=1; printf '%s\n%s\n' "$ver" "$commit" > "$here/RELEASE"
 built="$work/built"; mkdir -p "$built"
 for t in $TARGETS; do
   if [ "$t" = "$host" ]; then tn="$host_node"; else node_for "$t" || exit 1; tn="$work/node-$t/bin/node"; fi
-  ORCIE_SEA_TARGET="$t" ORCIE_SEA_NODE="$host_node" ORCIE_SEA_TARGET_NODE="$tn" \
+  ORCIE_SEA_TEST_BUILD="$test_build" ORCIE_SEA_TARGET="$t" ORCIE_SEA_NODE="$host_node" ORCIE_SEA_TARGET_NODE="$tn" \
     ORCIE_SEA_DIST="$pkg/packages/server/dist" ORCIE_SEA_WEB="$pkg/apps/web/dist" \
     "$here/tools/build-sea.sh" "$work/sea" || { echo "the $t binary was not made" >&2; exit 1; }
   b="orcie-$ver-$t"

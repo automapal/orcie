@@ -25,6 +25,8 @@ function server(answer: (c: Call) => Response | undefined = () => undefined) {
     if (u === "/api/agents") return json({ agents: [] });
     if (u === "/api/local/mcp") return json({ servers: [], connectors: rows });
     if (u.startsWith("/api/vault")) return json(vault);
+    // #1440: the installed plugins block below the list reads /api/plugins on its own; these tests look at the connectors calls only.
+    if (u.startsWith("/api/plugins")) return json({ error: "missing" }, 404);
     const c: Call = { method, url: u, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}), csrf: new Headers(init?.headers).get("x-csrf-token") };
     calls.push(c);
     const a = answer(c);
@@ -42,8 +44,8 @@ function server(answer: (c: Call) => Response | undefined = () => undefined) {
 }
 
 const T = {
-  en: { add: "Add endpoint", added: "nb is added. Tools: 2.", private: "private network", badUrl: "Use an https:// address", taken: "already uses this name", edit: "Edit", saved: "docs is saved." },
-  "zh-CN": { add: "添加端点", added: "已添加 nb。工具：2。", private: "私有网络", badUrl: "请使用 https:// 地址", taken: "已经在用这个名称", edit: "编辑", saved: "已保存 docs。" },
+  en: { add: "Add a plugin by address", added: "nb is added. Tools: 2.", private: "private network", badUrl: "Use an https:// address", taken: "already uses this name", edit: "Edit", saved: "docs is saved." },
+  "zh-CN": { add: "按地址添加插件", added: "已添加 nb。工具：2。", private: "私有网络", badUrl: "请使用 https:// 地址", taken: "已经在用这个名称", edit: "编辑", saved: "已保存 docs。" },
 } as const;
 
 const narrow = () => vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(max-width: 900px)", media: q, addEventListener: vi.fn(), removeEventListener: vi.fn() }));

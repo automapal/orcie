@@ -1,7 +1,7 @@
 // #231: install.sh run as root installs system-wide by default (/opt/orcie, /usr/local/bin), anyone else as before; and the
 // `sudo orcie setup` on Linux is the server setup (was: stopped and pointed to `--server`). install.sh runs for real against a local release host,
 // with a fake `id` first on PATH to play root, so nothing here ever needs (or uses) root. Author: automapal-orcie-be-3.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,19 +15,19 @@ const tmps: string[] = [];
 afterEach(() => { for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); tmps.push(d); return d; };
 const which = (c: string) => { const r = spawnSync("sh", ["-c", `command -v ${c}`], { encoding: "utf8" }); return r.status === 0 ? r.stdout.trim() : undefined; };
-const TOOLS = ["sh", "cp", "mkdir", "rm", "mv", "cat", "tar", "gzip", "grep", "cut", "tr", "sed", "mktemp", "uname", "chmod", "printf", "head", "sha256sum", "shasum", "dirname", "ln", "wc", "env", "curl", "node"];
+const TOOLS = ["sh", "cp", "mkdir", "rm", "mv", "cat", "tar", "gzip", "grep", "cut", "tr", "sed", "mktemp", "uname", "chmod", "printf", "head", "sha256sum", "shasum", "dirname", "ln", "wc", "env", "curl"]; // no node: the single binary needs none (#643 step 5) [automapal-orcie-be-4]
 
-/** A release host laid out like GitHub's: latest/download/LATEST and download/vX.Y.Z/ with the package and its sha256. */
+/** A release host laid out like GitHub's: latest/download/LATEST and download/vX.Y.Z/ with the single binary for this machine and
+ * its sha256 (#643 step 5: no package any more [automapal-orcie-be-4]). */
+const BIN = `orcie-${V}-${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
 function host(o: { badSum?: boolean } = {}) {
-  const h = tmp("orcie-rel-"), work = tmp("orcie-build-");
-  const rel = join(work, `orcie-${V}`);
-  mkdirSync(rel); writeFileSync(join(rel, "RELEASE"), `${V}\n`); writeFileSync(join(rel, "orcie"), "#!/bin/sh\necho orcie\n"); chmodSync(join(rel, "orcie"), 0o755);
+  const h = tmp("orcie-rel-");
   mkdirSync(join(h, "latest", "download"), { recursive: true }); writeFileSync(join(h, "latest", "download", "LATEST"), `${V}\n`);
   const d = join(h, "download", `v${V}`); mkdirSync(d, { recursive: true });
-  const tgz = join(d, `orcie-${V}.tar.gz`);
-  execFileSync("tar", ["-czf", tgz, "-C", work, `orcie-${V}`]);
-  const sum = o.badSum ? "0".repeat(64) : createHash("sha256").update(readFileSync(tgz)).digest("hex");
-  writeFileSync(`${tgz}.sha256`, `${sum}  orcie-${V}.tar.gz\n`);
+  const bin = join(d, BIN);
+  writeFileSync(bin, `#!/bin/sh\n[ "$1" = --release ] && { printf '%s\\n%s\\n' "${V}" 0123456789abcdef0123456789abcdef01234567; exit 0; }\necho orcie\n`); // it names its commit as a release binary does (`--release`), which install.sh writes into RELEASE [automapal-orcie-be-4]
+  const sum = o.badSum ? "0".repeat(64) : createHash("sha256").update(readFileSync(bin)).digest("hex");
+  writeFileSync(`${bin}.sha256`, `${sum}  ${BIN}\n`);
   return h;
 }
 
@@ -49,7 +49,7 @@ const nextLine = (uid: number) => (uid === 0 && process.platform === "linux" ? "
 
 describe("#231 install.sh as root", { timeout: 60_000 }, () => {
   it("defaults to /opt/orcie and /usr/local/bin, says so in one line, before anything is downloaded or written", () => {
-    // A package that fails its checksum: the run stops before writing, so it never touches /opt even where tests run as root.
+    // A binary that fails its checksum: the run stops before writing, so it never touches /opt even where tests run as root.
     const r = install(0, { badSum: true });
     expect(r.status).not.toBe(0);
     expect(r.out).toContain(ROOT_LINE);

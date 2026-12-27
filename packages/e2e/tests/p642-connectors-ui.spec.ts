@@ -50,8 +50,8 @@ async function mockMcp(page: Page) {
 for (const [w, h] of [[1280, 800], [390, 844]] as const) {
   for (const zh of [false, true]) {
     const L = zh
-      ? { title: "连接器", stdio: "本地命令", claudeAi: "claude.ai", mapAll: "为每个请求头选好条目后才能连接。", ro: "只读", destructive: "可能修改或删除内容", saved: "下一轮就能用这些工具", usedBy: "使用者：echo", removed: "已从所有智能体移除 linear。", forgotten: "已忘记 linear。", gone: "linear 已经被忘记了。列表现在是最新的。" }
-      : { title: "Connectors", stdio: "Local command", claudeAi: "claude.ai", mapAll: "Pick an entry for every header to connect.", ro: "read only", destructive: "can change or delete things", saved: "gets these tools at its next turn", usedBy: "Used by: echo", removed: "linear is removed from every agent.", forgotten: "linear is forgotten.", gone: "linear was already forgotten. The list is up to date now." };
+      ? { title: "插件", stdio: "本地命令", claudeAi: "claude.ai", mapAll: "为每个请求头选好条目后才能连接。", ro: "只读", destructive: "可能修改或删除内容", saved: "下一轮就能用这些工具", usedBy: "使用者：echo", removed: "已从所有智能体移除 linear。", forgotten: "已忘记 linear。", gone: "linear 已经被忘记了。列表现在是最新的。" }
+      : { title: "Plugins", stdio: "Local command", claudeAi: "claude.ai", mapAll: "Pick an entry for every header to connect.", ro: "read only", destructive: "can change or delete things", saved: "gets these tools at its next turn", usedBy: "Used by: echo", removed: "linear is removed from every agent.", forgotten: "linear is forgotten.", gone: "linear was already forgotten. The list is up to date now." };
     test(`connectors: agent section and Settings at ${w}${zh ? " in 简体中文" : ""}`, async ({ page }, info) => {
       await signInAsOwner(page.request);
       await page.setViewportSize({ width: w, height: h });

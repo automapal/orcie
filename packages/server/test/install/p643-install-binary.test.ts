@@ -1,6 +1,7 @@
-// #643 part 2: scripts/install.sh installs the single binary (orcie-X.Y.Z-<plat>-<arch>) when the release has one for this
-// machine, checked like the package (its .sha256 on GitHub, its line in the signed SHA256SUMS on the mirror), and the package
-// as before when it hasn't. Runs the real script against local release folders, with a PATH that has no Node.
+// #643: scripts/install.sh installs the single binary (orcie-X.Y.Z-<plat>-<arch>), checked against its .sha256 on GitHub or its
+// line in the signed SHA256SUMS on the mirror. Since step 5 it is the only download: a release with no binary for this machine
+// installs nothing and says so. Runs the real script against local release folders, with a PATH that has no Node.
+// Step 5 changes: [automapal-orcie-be-4]
 // Author: automapal-orcie-fe-3.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -37,7 +38,7 @@ function binary(o: { pre?: string; release?: boolean; version?: string } = {}) {
   return `#!/bin/sh\n${o.pre ?? ""}case "$1" in --release) ${rel} ;; --version) echo "${o.version ?? `orcie ${V} (built from ${COMMIT.slice(0, 7)})`}" ;; *) echo binary ;; esac\n`;
 }
 
-/** The release's two kinds of asset: the package tarball (RELEASE + orcie) and a stand-in single binary. */
+/** A release's assets: a stand-in single binary and, as an older release had, the package tarball (which must go unused). */
 function assets(into: string, binBody = binary()) {
   const work = tmp("p643-build-"), pkg = join(work, `orcie-${V}`);
   mkdirSync(pkg); writeFileSync(join(pkg, "RELEASE"), `${V}\n`); writeFileSync(join(pkg, "orcie"), "#!/bin/sh\necho package\n"); chmodSync(join(pkg, "orcie"), 0o755);
@@ -75,7 +76,7 @@ describe("#643 install.sh from GitHub", { timeout: 60_000 }, () => {
     expect(r.ran).toBe("binary");
     expect(r.out).toContain(`Using the single binary for ${plat}-${narch}.`);
     expect(r.out).toContain("Node.js: not needed");
-    expect(r.out).not.toContain("deprecated"); // #643 step 4: only the package path warns [automapal-orcie-be-4]
+    expect(r.out).not.toContain("package"); // #643 step 5: the package is never mentioned on the binary path [automapal-orcie-be-4]
     expect(r.launcher).not.toContain("PATH=");
     expect(r.launcher).toContain(`exec "${join(r.home, "install", "releases", V, "orcie")}" "$@"`); // the line installed_version and upgrade read
     expect(readFileSync(join(r.home, "install", "releases", V, "RELEASE"), "utf8")).toBe(`${V}\n${COMMIT}\n`); // #4857: with the commit
@@ -114,23 +115,40 @@ describe("#643 install.sh from GitHub", { timeout: 60_000 }, () => {
     expect(r.ran).toBeUndefined();
   });
 
-  // #643 step 4 [automapal-orcie-be-4]: the package path still works, and now says why it was taken and that the package is going.
-  it("no binary for this machine (an older release), or ORCIE_NO_BINARY: the package, with the deprecation note", () => {
+  // #643 step 5 [automapal-orcie-be-4]: no package fallback. An older release (package only) installs nothing, says why and
+  // where to go, even with Node on the PATH; ORCIE_NO_BINARY no longer chooses anything.
+  it("no binary for this machine (an older release): nothing installed, and it points at the release's own install.sh", () => {
     const none = install({ ORCIE_RELEASES: github() }, ["node"]);
-    expect(none.status, none.out).toBe(0);
-    expect(none.ran).toBe("package");
-    expect(none.out).not.toContain("Using the single binary");
-    expect(none.out).toContain(`Using the package (this release has no single binary for ${plat}-${narch}). Note: the package is deprecated`);
-    expect(none.out).toContain("see INSTALL.md");
+    expect(none.status).not.toBe(0);
+    expect(none.ran).toBeUndefined();
+    expect(none.out).toContain(`couldn't get ${BIN_NAME}.sha256 for ${V}: release ${V} has no single binary for ${plat}-${narch}, so nothing was installed.`);
+    expect(none.out).toContain(`the install.sh inside that release's orcie-${V}.tar.gz (INSTALL.md, "An older release")`);
+    expect(existsSync(join(none.home, "install", "releases", V))).toBe(false);
     const optedOut = install({ ORCIE_RELEASES: github({ binSum: "right" }), ORCIE_NO_BINARY: "1" }, ["node"]);
     expect(optedOut.status, optedOut.out).toBe(0);
-    expect(optedOut.ran).toBe("package");
-    expect(optedOut.out).toContain("Using the package (ORCIE_NO_BINARY is set). Note: the package is deprecated");
+    expect(optedOut.ran).toBe("binary");
+  });
+
+  it("a pinned version GitHub answers for but has no binary of is not sent to the mirror", () => {
+    const rel = github();
+    const sc = join(tmp("p643-sc-"), "install.sh");
+    // The default GitHub host is this folder as a file:// URL (curl probes it), so ORCIE_RELEASES stays unset and the mirror
+    // fallback is live; the mirror base is unreachable, so going there would show in the output.
+    const src = readFileSync(join(repo, "scripts/install.sh"), "utf8").replace("https://github.com/automapal/orcie-releases/releases", `file://${rel}`);
+    writeFileSync(sc, src);
+    const r = spawnSync("sh", [sc, "--yes", "--version", V], {
+      encoding: "utf8", timeout: 60_000,
+      env: { PATH: pathWith(), HOME: tmp("p643-home-"), ORCIE_SKIP_DOCKER: "1", ORCIE_MIRROR_BASE: "http://127.0.0.1:9/unreachable" },
+    });
+    const out = `${r.stdout}${r.stderr}`;
+    expect(r.status).not.toBe(0);
+    expect(out).not.toContain("mirror");
+    expect(out).toContain(`release ${V} has no single binary for ${plat}-${narch}`);
   });
 });
 
 // Commander's #1106 run on plain ubuntu:24.04 [automapal-orcie-be-4]: the single binary carries Node's Linux build, which needs
-// libatomic.so.1, so install.sh runs the binary before installing it and offers libatomic1 as it does for Node. The stand-in
+// libatomic.so.1, so install.sh runs the binary before installing it and offers libatomic1. The stand-in
 // binary fails like Node does until the fake apt-get has "installed" libatomic1 (a marker file).
 describe("#643 install.sh: a single binary that can't start here", { timeout: 60_000 }, () => {
   const LIBATOMIC = "error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory";
@@ -226,27 +244,27 @@ describe("#643 install.sh from the mirror", { timeout: 60_000 }, () => {
     expect(r.launcher).not.toContain("PATH=");
   });
 
-  // #643 step 1 [automapal-orcie-be-4]: a cloud deployed before the mirror served binaries answers 404 for one the list names.
-  it("a binary the signed list names but the mirror can't serve: the signed package instead, and it says so", () => {
+  // #643 step 5 [automapal-orcie-be-4]: a binary the list names but the mirror can't serve fails; no signed package instead.
+  it("a binary the signed list names but the mirror can't serve: nothing installed", () => {
     const x = mirror(true);
     rmSync(join(x.m, V, BIN_NAME));
     const r = install({ ORCIE_MIRROR: "automapal", ORCIE_MIRROR_BASE: x.m }, ["node"], x.sc);
-    expect(r.status, r.out).toBe(0);
-    expect(r.ran).toBe("package");
-    expect(r.out).toContain(`Using the package (the single binary for ${plat}-${narch} couldn't be downloaded). Note: the package is deprecated`);
+    expect(r.status).not.toBe(0);
+    expect(r.ran).toBeUndefined();
+    expect(r.out).toContain(`couldn't download ${x.m}/${V}/${BIN_NAME}`);
     expect(r.out).not.toContain("Using the single binary");
   });
 
-  it("a binary the signed list doesn't name is never used: the package (and its signed checks) instead", () => {
+  it("a binary the signed list doesn't name is never used, and the listed package isn't either", () => {
     const x = mirror(false);
     // A correct .sha256 beside the binary, as on GitHub, must not stand in for the signed list on the mirror. [automapal-orcie-be-4]
     const bin = join(x.m, V, BIN_NAME);
     writeFileSync(`${bin}.sha256`, `${sha(bin)}  ${BIN_NAME}\n`);
     const r = install({ ORCIE_MIRROR: "automapal", ORCIE_MIRROR_BASE: x.m }, ["node"], x.sc);
-    expect(r.status, r.out).toBe(0);
-    expect(r.ran).toBe("package");
+    expect(r.status).not.toBe(0);
+    expect(r.ran).toBeUndefined();
     expect(r.out).not.toContain("Using the single binary");
-    expect(r.out).toContain(`Using the package (this release has no single binary for ${plat}-${narch}). Note: the package is deprecated`); // [automapal-orcie-be-4]
+    expect(r.out).toContain(`the signed checksum list for ${V} doesn't name ${BIN_NAME}: release ${V} has no single binary for ${plat}-${narch}`);
   });
 });
 
@@ -260,8 +278,8 @@ describe("#643: INSTALL.md matches install.sh's binary path", () => {
     expect(doc).toContain("`Using the single binary for linux-x64` (or `linux-arm64`)");
     expect(script).toContain('say "Node.js: not needed (the single binary carries its own)."');
     expect(doc).toContain("`Node.js: not needed`");
-    expect(script).toContain("ORCIE_NO_BINARY");
-    expect(doc).toContain("`ORCIE_NO_BINARY=1`");
+    expect(script).not.toContain("ORCIE_NO_BINARY"); // #643 step 5: nothing left to opt out to [automapal-orcie-be-4]
+    expect(doc).not.toContain("ORCIE_NO_BINARY");
     expect(script).toContain("${XDG_DATA_HOME:-$HOME/.local/share}/automapal-orcie/install");
     expect(doc).toContain("`~/.local/share/automapal-orcie/install`");
     expect(script).toContain('BIN="${ORCIE_BIN_DIR:-$HOME/.local/bin}"');
@@ -276,16 +294,19 @@ describe("#643: INSTALL.md matches install.sh's binary path", () => {
   });
   // #1069 review [automapal-orcie-be-4]: the mirror path takes a binary its signed SHA256SUMS lists; the doc must not say otherwise.
   it("the mirror case says what install.sh does: a binary only when the signed list names it", () => {
-    expect(script).toContain('bsum="$(signed "$bname")"');
+    expect(script).toContain('sum="$(signed "$bname")"');
     expect(doc).toContain("From the mirror, it uses a binary only when the release's signed checksum list names it.");
     expect(doc).not.toContain("doesn't serve the binaries");
   });
-  // #643 step 4 [automapal-orcie-be-4]: the installer's note points at INSTALL.md, so the doc must carry the deprecation and its window.
-  it("the doc says the package is deprecated, how long it stays, and that installs using it say so", () => {
-    expect(script).toContain("Note: the package is deprecated and will stop being made in a later release");
-    expect(doc).toContain("**The package is deprecated.**");
-    expect(doc).toContain("for at least three releases after that");
-    expect(doc).toContain("The release notes name the last release");
-    expect(doc).toContain("An install that\nuses the package says why, and says the package is going.");
+  // #643 step 5 [automapal-orcie-be-4]: the installer's error points at "An older release", so the doc must have it, with
+  // the package's own install.sh, and must say the package is no longer made.
+  it("the doc says the package is no longer made and how to install an older release", () => {
+    expect(script).toContain('(INSTALL.md, \\"An older release\\")');
+    expect(script).not.toContain("deprecated");
+    expect(doc).toContain("**The package is no longer made.**");
+    expect(doc).toContain("### An older release");
+    expect(doc).toContain("curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz.sha256\n");
+    expect(doc).toContain("sh orcie-$v/install.sh --version $v\n");
+    expect(doc).not.toContain("deprecated");
   });
 });
