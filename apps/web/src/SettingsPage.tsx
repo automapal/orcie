@@ -183,7 +183,7 @@ export function SettingsPage({ scoped = false, member = false, account = {}, api
     providers: () => <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} providerSetup={providerSetup} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />,
     agents: () => <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />,
     skills: () => <SkillsSettingsSection api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} />,
-    connectors: () => <ConnectorsSettingsSection api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} oauthReturn={oauthReturn} onOAuthTaken={() => setOAuthReturn(undefined)} />,
+    connectors: () => <ConnectorsSettingsSection api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} twoFactor={twoFactor} oauthReturn={oauthReturn} onOAuthTaken={() => setOAuthReturn(undefined)} />,
     browser: () => <BrowserSettingsSection api={api} onSignedOut={onSignedOut} />,
     safety: () => <SafetySection api={api} onSignedOut={onSignedOut} />,
     connections: () => <>
