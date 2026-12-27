@@ -178,6 +178,9 @@ Hooks carry no Orcie session. Checking the vendor's signature is the plugin's jo
 
 - `fetch {url, method, headers, body?}` returns `{status, headers, body}`. See §5.
 - `kv.get`, `kv.put` and `kv.delete` give the plugin 1 MB in total.
+  The total counts the UTF-8 bytes of every key and value. A key is 1–256 bytes, and a value is a string. A `kv.put` that would go over
+  the total is refused with `kv_full` and writes nothing. Replacing a key doesn't count its old value. One message is at most 1 MB too,
+  so a single `kv.put` holds a little less than that. [automapal-orcie-be-4]
 - `log {level, text}`, which goes to the local log, not the audit.
 
 There is no call that reads rooms, messages, people lists, the vault or other plugins.
