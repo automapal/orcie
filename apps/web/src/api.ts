@@ -10,6 +10,7 @@ import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract"
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
+import { PLUGIN_PEOPLE_GRANTS, type PluginBadge, type PluginGrants } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, McpToolWho, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
@@ -311,6 +312,26 @@ export interface ManagedOrgAgent { readonly id: string; readonly name: string; r
 
 /** #1444: one notification channel as GET /api/me/notifications lists it. */
 export interface NotificationChannel { id: string; label: string; on: boolean }
+
+/** #1440 step 3 slice 1 [automapal-orcie-fe-3]: an installed plugin's state as GET /api/plugins sends it (plugins-settings-ui.md §2). */
+export const PLUGIN_STATES = ["off", "starting", "running", "restarting", "failing", "held", "needsDocker", "unapproved"] as const;
+export type PluginState = (typeof PLUGIN_STATES)[number];
+export const PLUGIN_BADGES = ["verified", "unverified", "unsigned"] as const satisfies readonly PluginBadge[];
+export interface PluginSlot { name: string; label: string; hosts: string[]; set: boolean; setAt?: string }
+/** One installed plugin (§8 `PluginRow`). Plugin-supplied text (name, author, labels, hosts) is shown as plain text only. */
+export interface PluginRow {
+  id: string; name: string; version: string; author: string; badge: PluginBadge; state: PluginState;
+  restartTry?: number; exitCode?: number;
+  /** How many people sign in only with this plugin: turning it off signs them out (§2). */
+  signInOnly: number;
+  grants: PluginGrants; slots: PluginSlot[];
+  /** A new version waiting for approval (§7). The installed version keeps running: when `state` is its own state rather than
+   * "held", the row shows that state after a `·`. */
+  held?: { version: string; newGrants: PluginGrants };
+  /** `unapproved`: the upload Review reopens (§2). */
+  pendingId?: string;
+}
+export interface PluginsView { docker: boolean; plugins: PluginRow[] }
 
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
@@ -1553,6 +1574,21 @@ export class Api {
   async setNotificationChannel(id: string, on: boolean): Promise<boolean> {
     const r = await this.call<{ on?: unknown }>("PUT", `/api/me/notifications/${encodeURIComponent(id)}`, { on });
     return typeof r.on === "boolean" ? r.on : on;
+  }
+  /** #1440 step 3 slice 1 [automapal-orcie-fe-3]: the installed plugins (GET /api/plugins, owner only). A 404 means this server
+   * has no plugin host. Rows that aren't well formed are left out; plugin-supplied text is kept as text and never trusted as markup. */
+  async plugins(): Promise<PluginsView> {
+    const r = await this.call<{ docker?: unknown; plugins?: unknown }>("GET", "/api/plugins");
+    const rows = Array.isArray(r.plugins) ? r.plugins.map(pluginRowOf).filter((p): p is PluginRow => p !== undefined) : [];
+    return { docker: r.docker !== false, plugins: rows };
+  }
+  /** Turn a plugin on (POST /api/plugins/:id/enable). Needs two-step; it also clears a `failing` plugin's crash count (§11.3). */
+  async enablePlugin(id: string): Promise<PluginRow | undefined> {
+    return pluginRowOf(await this.call<unknown>("POST", `/api/plugins/${encodeURIComponent(id)}/enable`, {}));
+  }
+  /** Turn a plugin off (POST /api/plugins/:id/disable): the kill switch, never behind two-step. */
+  async disablePlugin(id: string): Promise<PluginRow | undefined> {
+    return pluginRowOf(await this.call<unknown>("POST", `/api/plugins/${encodeURIComponent(id)}/disable`, {}));
   }
   async signInWithPassword(email: string, password: string): Promise<void> {
     await this.publicPost("/api/auth/password", { email, password });
@@ -2982,4 +3018,37 @@ export function updateStatusOf(raw: unknown): UpdateStatus {
   const r = raw as Record<string, unknown>;
   if (r.checked !== true || r.available !== true || typeof r.latest !== "string" || !VERSION_RE.test(r.latest)) return {};
   return { latest: r.latest, command: typeof r.command === "string" && UPDATE_COMMANDS.has(r.command) ? r.command : "orcie update" };
+}
+
+/** #1440 step 3 slice 1 [automapal-orcie-fe-3]: one `PluginRow` from the server, or undefined when it isn't one. */
+export function pluginRowOf(v: unknown): PluginRow | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  const str = (x: unknown, max: number) => (typeof x === "string" && x.length > 0 ? x.slice(0, max) : undefined);
+  const id = str(o.id, 32), name = str(o.name, 64), version = str(o.version, 64);
+  const state = PLUGIN_STATES.find((s) => s === o.state);
+  if (!id || !name || !version || !state) return undefined;
+  // An unknown badge is shown as the least trusted one, never as Verified.
+  const badge = PLUGIN_BADGES.find((b) => b === o.badge) ?? "unsigned";
+  const count = (x: unknown) => (typeof x === "number" && Number.isInteger(x) && x >= 0 ? x : undefined);
+  const words = (x: unknown) => (Array.isArray(x) ? x.filter((w): w is string => typeof w === "string") : []);
+  const grantsOf = (x: unknown): PluginGrants => {
+    const g = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+    const ports = (typeof g.ports === "object" && g.ports !== null ? g.ports : {}) as PluginGrants["ports"];
+    return { ports, net: words(g.net), secrets: words(g.secrets), people: words(g.people).flatMap((p) => PLUGIN_PEOPLE_GRANTS.filter((k) => k === p)) };
+  };
+  const slots = Array.isArray(o.slots) ? o.slots.flatMap((x): PluginSlot[] => {
+    const s = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+    if (typeof s.name !== "string" || typeof s.label !== "string") return [];
+    return [{ name: s.name, label: s.label, hosts: words(s.hosts), set: s.set === true, ...(typeof s.setAt === "string" ? { setAt: s.setAt } : {}) }];
+  }) : [];
+  const held = typeof o.held === "object" && o.held !== null && typeof (o.held as { version?: unknown }).version === "string"
+    ? { version: (o.held as { version: string }).version.slice(0, 64), newGrants: grantsOf((o.held as { newGrants?: unknown }).newGrants) } : undefined;
+  const restartTry = count(o.restartTry), exitCode = typeof o.exitCode === "number" && Number.isInteger(o.exitCode) ? o.exitCode : undefined;
+  const pendingId = typeof o.pendingId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(o.pendingId) ? o.pendingId : undefined;
+  return {
+    id, name, version, author: str(o.author, 128) ?? "", badge, state, signInOnly: count(o.signInOnly) ?? 0, grants: grantsOf(o.grants), slots,
+    ...(restartTry !== undefined ? { restartTry } : {}), ...(exitCode !== undefined ? { exitCode } : {}),
+    ...(held ? { held } : {}), ...(pendingId ? { pendingId } : {}),
+  };
 }
