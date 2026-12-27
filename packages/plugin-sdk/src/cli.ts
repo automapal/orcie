@@ -1,5 +1,5 @@
-// `orcie plugin keygen | pack | publish` (#1538, docs/design/plugin-store.md §4.1, §4.2). It lives in the SDK so an author can
-// run it with npx and no Orcie server; the server's `orcie plugin` calls runPluginCli. It never uploads anything: publish writes
+// `orcie plugin keygen | pack | publish` (#1538, docs/design/plugin-store.md §4.1, §4.2). It lives in the SDK, next to the
+// packer and the checks it runs; the server's `orcie plugin` calls runPluginCli. It never uploads anything: publish writes
 // the `.sig` (and `author.json` the first time) into an orcie-plugins checkout, and the store's CI rebuilds the package from the
 // reviewed source (§4.3). [automapal-orcie-be-2]
 import { createPrivateKey, generateKeyPairSync, type KeyObject } from "node:crypto";

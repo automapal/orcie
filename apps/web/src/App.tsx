@@ -2,7 +2,7 @@ import { useRoomRequestCount } from "./RoomApply";
 import { useFocusAfter } from "./focusAfter";
 import { focusLost } from "./focusOnOpen";
 import { reloadInto, type SwitcherProps } from "./sessions";
-import { unarchived } from "./archived";
+import { isEndedRoom, unarchived } from "./archived";
 import { parseAccount, type AccountView } from "./account";
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -1122,7 +1122,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const unreadFromStream = (c: ConversationView): ConversationView => ({ ...c, unread: c.id === selectedId ? 0 : (state.unread[c.id] ?? c.unread) });
   const shown = useMemo(() => conversations.map(unreadFromStream), [conversations, state.unread, selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const unreadTotal = shown.filter((c) => c.kind !== "agent-pair").reduce((n, c) => n + c.unread, 0);
+  const unreadTotal = shown.filter((c) => c.kind !== "agent-pair" && !isEndedRoom(c)).reduce((n, c) => n + c.unread, 0);
   useEffect(() => { document.title = pageTitle(unreadTotal, selected); }, [unreadTotal, selected?.id, selected?.title, selected?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
   // Phone only: Home is the sidebar, so the checklist opens over it from the "Get started" row, and Back closes it.
   const [homeOnPhone, setHomeOnPhone] = useState(false);

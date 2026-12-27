@@ -17,12 +17,14 @@ const TWO_FACTOR = ["needs_2fa", "2fa_setup_required", "not_enrolled", "2fa_requ
 type Step = { at: "closed" } | { at: "file" } | { at: "approve"; pending: PluginPending };
 type Focus = "install" | "file" | "note" | "error" | undefined;
 
-export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onChanged }: {
+export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onChanged, opened }: {
   api: Api; onSignedOut: () => void; onSetUpTwoFactor?: (() => void) | undefined;
   /** The unapproved row whose Review was pressed; `seq` grows with each press, so pressing it again reads it again. */
   review?: { pendingId: string; seq: number } | undefined;
   /** The list above may have changed (an upload expired, was dropped or approved): it is read again. */
   onChanged?: (() => void) | undefined;
+  /** #1538 step 4 [automapal-orcie-frontend]: a package Browse → Install had the server fetch; `seq` grows with each, so its card opens. */
+  opened?: { pending: PluginPending; seq: number } | undefined;
 }) {
   const tr = useT();
   const trRef = useRef(tr); trRef.current = tr;
@@ -30,6 +32,7 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
   /** undefined until probed; null means this server has no plugin host (404), and nothing shows. */
   const [docker, setDocker] = useState<boolean | null | undefined>(undefined);
   const [step, setStep] = useState<Step>({ at: "closed" });
+  const stepRef = useRef(step); stepRef.current = step;
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<ReactNode | undefined>(undefined);
@@ -84,6 +87,17 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
     }).finally(() => { busyRef.current = false; if (live) setBusy(false); });
     return () => { live = false; busyRef.current = false; };
   }, [api, review]);
+
+  useEffect(() => {
+    if (!opened) return;
+    // A card already open for another upload drops that upload; the form takes focus on its first field as it mounts.
+    const s = stepRef.current;
+    if (s.at === "approve" && s.pending.pendingId !== opened.pending.pendingId) {
+      void api.cancelPluginUpload(s.pending.pendingId).catch(() => { /* it expires on its own */ });
+    }
+    setStep({ at: "approve", pending: opened.pending });
+    setNote(undefined); setExpired(false); setError(undefined); setNeeds2fa(false);
+  }, [api, opened]);
 
   if (docker === undefined || docker === null) return null;
 

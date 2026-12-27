@@ -90,8 +90,10 @@ export function grantLines(id: string, g: PluginGrants, secrets: readonly Secret
 
 const escape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
 
-export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, onNote, onRow, onUpdating, onRemoved, signedOut, onNeeds2fa, markBusy, isBusy, lead, tail }: {
+export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, onNote, onRow, onUpdating, onRemoved, signedOut, onNeeds2fa, markBusy, isBusy, lead, tail, storeUpdate }: {
   api: Api; row: PluginRow;
+  /** #1538 step 4: the package Browse → Update fetched for this row; `seq` grows with each press. */
+  storeUpdate?: { pkg: PluginPackage; seq: number } | undefined;
   /** The row's id base (`${idBase}-plugin-${i}`): the ids in here start with it. */
   rowId: string;
   needs2fa: boolean; needs2faId: string;
@@ -117,6 +119,9 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   const [removing, setRemoving] = useState(false);
   const [card, setCard] = useState<{ from: "plugins-update" | "plugins-update-review"; stage: "file" | "loading" | "confirm"; pkg?: PluginPackage; error?: ReactNode } | undefined>(undefined);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  /** An unsigned upload's "I understand" tick (§5): the same as an unsigned install's, and Confirm waits for it. */
+  const [accepted, setAccepted] = useState(false);
+  const unsignedRef = useRef<HTMLInputElement>(null);
   // #1440 slice 3b: a new URL slot's field on the update card, and its check result (the host or why it fails, never the URL).
   const urlFields = useRef(new Map<string, HTMLInputElement>());
   const [urlChecks, setUrlChecks] = useState<ReadonlyMap<string, UrlSlotCheck>>(new Map());
@@ -168,9 +173,24 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   };
   const showPackage = (pkg: PluginPackage, from: "plugins-update" | "plugins-update-review") => {
     setTicked(new Set(grantLines(row.id, pkg.update?.newGrants ?? { ports: {}, net: [], secrets: [], people: [] }, pkg.secrets, tr, false).map((l) => l.key)));
+    setAccepted(false);
     wantFirst.current = true; setUrlChecks(new Map());
     setCard({ from, stage: "confirm", pkg });
   };
+  // #1538 step 4 [automapal-orcie-frontend]: Browse → Update had the server fetch the store's newer version; its card opens here.
+  // A card already open on this row is replaced, and the upload it held is dropped as Cancel would (a held one is kept).
+  const cardRef = useRef(card); cardRef.current = card;
+  const showRef = useRef(showPackage); showRef.current = showPackage;
+  useEffect(() => {
+    if (!storeUpdate || storeUpdate.pkg.id !== row.id) return;
+    const c = cardRef.current;
+    if (c?.pkg && c.pkg.pendingId !== storeUpdate.pkg.pendingId && !(row.held && row.pendingId === c.pkg.pendingId)) {
+      void api.cancelPluginPackage(c.pkg.pendingId).catch(() => undefined);
+    }
+    onNote(undefined); setRemoving(false); setSettings(false);
+    showRef.current(storeUpdate.pkg, "plugins-update");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per Update press (`seq`), not when the row is read again
+  }, [storeUpdate]);
   const review = async () => {
     if (needs2fa || card || !row.pendingId) return;
     onNote(undefined); setRemoving(false);
@@ -220,7 +240,10 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   };
   const confirmUpdate = async () => {
     const pkg = card?.pkg;
-    if (!pkg || !markBusy(updateKey, true)) return;
+    if (!pkg) return;
+    const unsigned = pkg.badge === "unsigned";
+    if (unsigned && !accepted) { if (!isBusy(updateKey)) unsignedRef.current?.focus(); return; }
+    if (!markBusy(updateKey, true)) return;
     const extra = pkg.update?.newGrants;
     const grants = extra ? unionGrants(row.grants, extra, (k) => ticked.has(k)) : row.grants;
     // #1518: the values typed for new plain secrets; new URL slots take theirs from the URL field instead.
@@ -233,7 +256,7 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
     }
     setUrlChecks(new Map());
     try {
-      const next = await api.approvePluginUpdate(row.id, pkg.pendingId, grants, secrets);
+      const next = await api.approvePluginUpdate(row.id, pkg.pendingId, grants, secrets, unsigned);
       markBusy(updateKey, false);
       setCard(undefined); toRow("plugins-update");
       onUpdating({ id: row.id, name: row.name, from: row.version, to: pkg.version }, next);
@@ -266,6 +289,7 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   const more = pkg?.update?.moreGrants === true;
   const down = pkg ? compareVersions(pkg.version, row.version) < 0 : false;
   const updating = isBusy(updateKey);
+  const unsignedPkg = pkg?.badge === "unsigned", unsignedId = `${rowId}-update-unsigned`;
   const isUrlSlot = (key: string) => key.startsWith("secret:") && slotsInfo.find((x) => x.name === key.slice(7))?.url === true;
   /** A new URL slot, still ticked, whose URL fails the checks: it blocks Update. */
   const badUrl = card?.stage === "confirm" ? slotsInfo.find((x) => x.url === true && ticked.has(`secret:${x.name}`) && urlChecks.get(x.name)?.ok === false) : undefined;
@@ -378,6 +402,13 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
             </> : (
               <p tabIndex={-1} ref={first}>{rich(tr("plugins.update.confirm"), { name: row.name, from: <code>{row.version}</code>, to: <code>{pkg.version}</code> })}</p>
             )}
+            {unsignedPkg ? (
+              <label className="check plugins-unsigned">
+                <input type="checkbox" data-testid="plugins-approve-unsigned" required aria-required="true" ref={unsignedRef}
+                  checked={accepted} onChange={(e) => setAccepted(e.currentTarget.checked)} />
+                <span id={unsignedId}>{tr("plugins.approve.unsigned")}</span>
+              </label>
+            ) : null}
           </> : null}
           {badUrl ? <p className="admin-sub" role="status" id={urlBlocksId} data-testid="plugins-url-blocks">{rich(tr("plugins.grant.urlBlocks"), { label: badUrl.label })}</p> : null}
           {card.error ? <p className="error" role="alert" id={cardError} data-testid="plugins-install-error">{card.error}</p> : null}
@@ -386,8 +417,8 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
               {card.stage === "file" ? (
                 <button type="button" data-testid="plugins-install-check" aria-disabled={updating || undefined} onClick={() => void check()}>{tr("plugins.install.check")}</button>
               ) : <>
-                <button type="button" data-testid="plugins-update-confirm" aria-disabled={updating || badUrl !== undefined || undefined}
-                  aria-describedby={[badUrl ? urlBlocksId : "", card.error ? cardError : ""].filter(Boolean).join(" ") || undefined}
+                <button type="button" data-testid="plugins-update-confirm" aria-disabled={updating || badUrl !== undefined || (unsignedPkg && !accepted) || undefined}
+                  aria-describedby={[badUrl ? urlBlocksId : "", unsignedPkg && !accepted ? unsignedId : "", card.error ? cardError : ""].filter(Boolean).join(" ") || undefined}
                   onClick={() => { if (badUrl) { urlFields.current.get(badUrl.name)?.focus(); return; } void confirmUpdate(); }}>{tr("plugins.update")}</button>
                 {more ? <button type="button" data-testid="plugins-update-notnow" onClick={notNow}>{tr("plugins.update.notNow")}</button> : null}
               </>}

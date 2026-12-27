@@ -350,6 +350,23 @@ export interface PluginPackage {
 /** #1440 step 3 slice 2 [automapal-orcie-fe-4]: an uploaded package waiting for approval (§8 `POST /api/plugins/packages`).
  * Nothing in it runs yet. `manifest` keeps only well-formed entries; every string in it is plugin-supplied and shown as text. */
 export interface PluginPending { pendingId: string; manifest: PluginManifest; badge: PluginBadge }
+/** #1538 step 4 [automapal-orcie-frontend]: the store's categories (plugin-store.md §6), from a package's ports. */
+export const STORE_CATEGORIES = ["notify", "signin", "hooks"] as const;
+export type StoreCategory = (typeof STORE_CATEGORIES)[number];
+/** One store row (§7 `StoreRow`). Every string is the author's and shown as plain text. The grants line is a hint only: the
+ *  approval card is always built from the package's own manifest. Only signed packages are listed, so the badge is never unsigned. */
+export interface StoreRow {
+  id: string; name: string; author: string; summary: { en: string; "zh-CN"?: string }; categories: StoreCategory[];
+  latest: { version: string; badge: "verified" | "unverified"; grants: StoreGrants; size?: number; publishedAt?: string };
+  installed?: { version: string };
+  update?: { version: string; auto: boolean };
+}
+/** The `grants` hint (§2.2): hosts, secret slots (an owner-set URL slot has `url`), the ports it plugs into, and people grants. */
+export interface StoreGrants { net: string[]; secrets: { name: string; url?: true }[]; ports: StoreCategory[]; people: string[] }
+export interface PluginStoreView {
+  /** The workspace's Automatic updates switch (§5.2); absent when the server doesn't say, and then no switch is shown. */
+  stale: boolean; offline: boolean; lastError: boolean; autoUpdate?: boolean; fetchedAt?: string; plugins: StoreRow[];
+}
 /** The approve body (§8): only what stayed ticked, and secret values for ticked slots that were filled in. */
 export interface PluginApproval { pendingId: string; grants: PluginGrants; secrets: Record<string, string>; acceptUnsigned?: true }
 
@@ -1698,10 +1715,14 @@ export class Api {
   async removePlugin(id: string): Promise<void> {
     await this.call<unknown>("DELETE", Api.pluginPath(id));
   }
-  /** Upload a package to update an installed plugin (POST /api/plugins/packages, multipart `file` and `sig?`, §8). */
+  /** Upload a package to update an installed plugin (POST /api/plugins/packages, multipart `file` and `sig?`, §8). The same post
+   *  as slice 2's `uploadPlugin`; a refusal throws `PluginUpdateRefusedError` with the same `{code, field?, range?}`. */
   async uploadPluginUpdate(file: Blob, sig?: Blob): Promise<PluginPackage> {
     if (file.size > PLUGIN_LIMITS.packageBytes) throw new ApiError(413, "too_big");
-    const p = pluginPackageOf(await this.postPluginPackage(file, sig, PluginUpdateRefusedError));
+    const res = await this.postPluginPackage(file, sig);
+    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (!res.ok) throw await pluginRefusalOf(res, PluginUpdateRefusedError);
+    const p = pluginPackageOf(await res.json());
     if (!p) throw new ApiError(500, "bad_answer");
     return p;
   }
@@ -1712,9 +1733,11 @@ export class Api {
     return p;
   }
   /** Approve an update (POST /api/plugins/:id/approve): the current grants, plus any new ones the owner kept ticked, and the values
-   *  typed for newly granted secrets (#1518), including the URLs of new owner-set URL slots (#1440 slice 3b). */
-  async approvePluginUpdate(id: string, pendingId: string, grants: PluginGrants, secrets: Readonly<Record<string, string>> = {}): Promise<PluginRow | undefined> {
-    return pluginRowOf(await this.call<unknown>("POST", `${Api.pluginPath(id)}/approve`, { pendingId, grants, secrets }));
+   *  typed for newly granted secrets (#1518), including the URLs of new owner-set URL slots (#1440 slice 3b). An unsigned upload
+   *  needs `acceptUnsigned`, the same tick as an unsigned install, or the server refuses it (unsigned_not_accepted). */
+  async approvePluginUpdate(id: string, pendingId: string, grants: PluginGrants, secrets: Readonly<Record<string, string>> = {}, acceptUnsigned = false): Promise<PluginRow | undefined> {
+    return pluginRowOf(await this.call<unknown>("POST", `${Api.pluginPath(id)}/approve`,
+      { pendingId, grants, secrets, ...(acceptUnsigned ? { acceptUnsigned: true } : {}) }));
   }
   /** Drop an upload (DELETE /api/plugins/packages/:pendingId). */
   async cancelPluginPackage(pendingId: string): Promise<void> {
@@ -1739,25 +1762,25 @@ export class Api {
    */
   async uploadPlugin(file: Blob, sig?: Blob): Promise<PluginPending> {
     if (file.size > PLUGIN_LIMITS.packageBytes) throw new PluginRefusedError(413, "too_big_file");
-    const p = pluginPendingOf(await this.postPluginPackage(file, sig, PluginRefusedError));
+    const res = await this.postPluginPackage(file, sig);
+    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (!res.ok) throw await pluginRefusalOf(res, PluginRefusedError);
+    const p = pluginPendingOf(await res.json());
     if (!p) throw new Error("bad upload answer");
     return p;
   }
   /**
-   * The one upload fetch behind install and Update [automapal-orcie-fe-2] (POST /api/plugins/packages, multipart `file` and
-   * `sig?`, §8): signs out on 401, throws `refused` built from the server's `{code, field?, range?}` otherwise, and returns the
-   * raw answer for the caller to read. The size check stays with each caller, since install and Update word it differently.
+   * The one upload request behind install and Update [automapal-orcie-fe-2] (POST /api/plugins/packages, multipart `file` and
+   * `sig?`, §8). It hands back the fetch itself, with no async step of its own, so each caller reads the answer exactly as it
+   * did before the two were shared: 401 signs out, a refusal maps to that caller's error, and the size check stays with it.
    */
-  private async postPluginPackage(file: Blob, sig: Blob | undefined, refused: typeof PluginRefusedError): Promise<unknown> {
+  private postPluginPackage(file: Blob, sig: Blob | undefined): Promise<Response> {
     if (this.csrf === undefined) throw new Error("session not loaded");
     const body = new FormData();
     body.append("file", file);
     if (sig) body.append("sig", sig);
     // No Content-Type: the browser sets the multipart boundary itself.
-    const res = await this.doFetch("/api/plugins/packages", { method: "POST", credentials: "same-origin", body, headers: { Accept: "application/json", "X-CSRF-Token": this.csrf } });
-    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
-    if (!res.ok) throw await pluginRefusalOf(res, refused);
-    return (await res.json()) as unknown;
+    return this.doFetch("/api/plugins/packages", { method: "POST", credentials: "same-origin", body, headers: { Accept: "application/json", "X-CSRF-Token": this.csrf } });
   }
   /** Approve an upload with what stayed ticked (POST /api/plugins/:id/approve). 410 once the `pendingId` has expired (30 min). */
   async approvePlugin(id: string, approval: PluginApproval): Promise<PluginRow | undefined> {
@@ -1776,6 +1799,38 @@ export class Api {
   async cancelPluginUpload(pendingId: string): Promise<void> {
     if (!PENDING_ID.test(pendingId)) throw new Error("invalid pending id");
     await this.call("DELETE", `/api/plugins/packages/${pendingId}`);
+  }
+  /** #1538 step 4 [automapal-orcie-frontend]: the plugin store's list (GET /api/plugins/store, plugin-store.md §7). `refresh` asks
+   *  the server to read the store now (it still checks at most once a minute, §9.7). Owner only: 404 for others and on a server
+   *  without the store. */
+  async pluginStore(refresh = false): Promise<PluginStoreView> {
+    const v = pluginStoreOf(await this.call<unknown>("GET", `/api/plugins/store${refresh ? "?refresh=1" : ""}`));
+    if (!v) throw new ApiError(500, "bad_answer");
+    return v;
+  }
+  /** Install from the store (POST /api/plugins/store/:id/install {version?}): the server fetches and checks the package and
+   *  answers as an upload does, so the approval card opens from its own manifest (§5). Nothing runs yet. */
+  async installFromStore(id: string, version?: string): Promise<PluginPending> {
+    const p = pluginPendingOf(await this.call<unknown>("POST", `${Api.pluginStorePath(id)}/install`, version ? { version } : {}));
+    if (!p) throw new ApiError(500, "bad_answer");
+    return p;
+  }
+  /** A row's Update (§5.1): the same route with that version, read as an update of the installed plugin. */
+  async updateFromStore(id: string, version: string): Promise<PluginPackage> {
+    const p = pluginPackageOf(await this.call<unknown>("POST", `${Api.pluginStorePath(id)}/install`, { version }));
+    if (!p) throw new ApiError(500, "bad_answer");
+    return p;
+  }
+  /** #1538 [automapal-orcie-frontend]: the workspace's Automatic updates switch (PUT /api/plugins/store/auto-update {on}, §5.2, §7).
+   *  Owner only, after two-step; answers with the value the server keeps. */
+  async setPluginStoreAutoUpdate(on: boolean): Promise<boolean> {
+    const r = await this.call<{ autoUpdate?: unknown }>("PUT", "/api/plugins/store/auto-update", { on });
+    if (typeof r?.autoUpdate !== "boolean") throw new ApiError(500, "bad_answer");
+    return r.autoUpdate;
+  }
+  private static pluginStorePath(id: string): string {
+    if (!PLUGIN_ID.test(id)) throw new Error("invalid plugin id");
+    return `/api/plugins/store/${id}`;
   }
   async signInWithPassword(email: string, password: string): Promise<void> {
     await this.publicPost("/api/auth/password", { email, password });
@@ -3250,6 +3305,45 @@ export function pluginPackageOf(v: unknown): PluginPackage | undefined {
       ? [{ name: s.name, label: s.label.slice(0, 64), hosts: s.url === true ? [] : words(s.hosts), ...(s.url === true ? { url: true as const } : {}) }] : [];
   }) : [];
   return { pendingId: o.pendingId, id, name, version, badge, secrets, ...(update ? { update } : {}) };
+}
+
+/** #1538 step 4 [automapal-orcie-frontend]: the store list (§7), or undefined when it isn't one. A row that isn't well formed is
+ *  left out; a badge other than verified reads as unverified, never as Verified; every string is capped and shown as text. */
+export function pluginStoreOf(v: unknown): PluginStoreView | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  if (!Array.isArray(o.plugins)) return undefined;
+  const obj = (x: unknown) => (typeof x === "object" && x !== null ? x as Record<string, unknown> : undefined);
+  const str = (x: unknown, max: number) => (typeof x === "string" && x.trim().length > 0 ? x.slice(0, max) : undefined);
+  const cats = (x: unknown) => [...new Set(words(x))].flatMap((c) => STORE_CATEGORIES.filter((k) => k === c));
+  const host = (x: string) => x.length <= 253 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(x);
+  const seen = new Set<string>();
+  const plugins = (o.plugins as unknown[]).slice(0, 500).flatMap((x): StoreRow[] => {
+    const r = obj(x); const l = obj(r?.latest); const s = obj(r?.summary);
+    const id = typeof r?.id === "string" && PLUGIN_ID.test(r.id) && r.id.length <= 32 ? r.id : undefined;
+    const name = str(r?.name, PLUGIN_LIMITS.nameChars), version = str(l?.version, 64), en = str(s?.en, 200);
+    if (!r || !l || !id || !name || !version || !en || seen.has(id)) return [];
+    seen.add(id);
+    const zh = str(s?.["zh-CN"], 200);
+    const g = obj(l.grants) ?? {};
+    const secrets = (Array.isArray(g.secrets) ? g.secrets : []).flatMap((e) => {
+      const n = obj(e)?.name;
+      return typeof n === "string" && PLUGIN_SECRET_NAME.test(n) ? [{ name: n, ...(obj(e)?.url === true ? { url: true as const } : {}) }] : [];
+    });
+    const grants: StoreGrants = { net: words(g.net).filter(host).slice(0, PLUGIN_LIMITS.netHosts), secrets, ports: cats(g.ports), people: words(g.people).flatMap((p) => PLUGIN_PEOPLE_GRANTS.filter((k) => k === p)) };
+    const size = typeof l.size === "number" && Number.isInteger(l.size) && l.size > 0 ? l.size : undefined;
+    const publishedAt = typeof l.publishedAt === "string" && !Number.isNaN(Date.parse(l.publishedAt)) ? l.publishedAt : undefined;
+    const iv = str(obj(r.installed)?.version, 64);
+    const u = obj(r.update); const uv = str(u?.version, 64);
+    return [{
+      id, name, author: str(r.author, 128) ?? "", summary: { en, ...(zh ? { "zh-CN": zh } : {}) }, categories: cats(r.categories),
+      latest: { version, badge: l.badge === "verified" ? "verified" : "unverified", grants, ...(size ? { size } : {}), ...(publishedAt ? { publishedAt } : {}) },
+      ...(iv ? { installed: { version: iv } } : {}), ...(iv && uv ? { update: { version: uv, auto: u?.auto === true } } : {}),
+    }];
+  });
+  const fetchedAt = typeof o.fetchedAt === "string" && !Number.isNaN(Date.parse(o.fetchedAt)) ? o.fetchedAt : undefined;
+  return { stale: o.stale === true, offline: o.offline === true, lastError: o.lastError !== undefined && o.lastError !== null && o.lastError !== false,
+    ...(typeof o.autoUpdate === "boolean" ? { autoUpdate: o.autoUpdate } : {}), ...(fetchedAt ? { fetchedAt } : {}), plugins };
 }
 
 /** #1440 step 3 slice 1 [automapal-orcie-fe-3]: one `PluginRow` from the server, or undefined when it isn't one. */

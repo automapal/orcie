@@ -291,6 +291,8 @@ res = await call("fetch", { url: WEBHOOK, method: "POST", headers: { "content-ty
 - **连接真实的服务。** 把它的主机加到 `net`，在 `secrets` 中加一个槽位（见[请求密钥](#请求密钥可选)），然后在 `notify.send` 中用
   `fetch` 把通知发过去。用 `kv` 在多次运行之间保存少量数据。
 - **交给所有者。** [安装插件](install-plugin.zh-CN.md) 介绍了所有者看到的批准卡片、密钥、更新和移除。
+- **放进商店。** [把插件发布到商店](publish-plugin.zh-CN.md) 介绍了作者密钥、版本规则和向 orcie-plugins 提交的拉取请求。
+  [automapal-orcie-fe-2]
 - **阅读协议。** [docs/design/plugin-host.md](../design/plugin-host.md) 列出了所有方法、限制和错误代码。
 
 示例与 Orcie 不一致时一定会有测试失败：`packages/plugin-sdk/test/guide-example.test.ts` 检查并签名这个包，
