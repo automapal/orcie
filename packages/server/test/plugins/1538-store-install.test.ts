@@ -42,22 +42,24 @@ function tar(files: Array<[string, string | null]>): Uint8Array {
   return Buffer.concat(parts);
 }
 const ID = "acme-chat";
-const manifest = (version: string, orcieApi: string) => ({
-  id: ID, name: "Acme Chat", version, author: "Acme", orcieApi, entry: "dist/main.js", runtime: "node20",
+const manifest = (version: string, orcieApi: string, id = ID) => ({
+  id, name: "Acme Chat", version, author: "Acme", orcieApi, entry: "dist/main.js", runtime: "node20",
   ports: { notify: [{ id: "dm", label: "Acme DM", link: true }] }, net: ["api.acme.example"],
   secrets: [{ name: "ACME_TOKEN", label: "Bot token", hosts: ["api.acme.example"] }],
 });
-const pkg = (version: string, orcieApi: string) =>
-  tar([["orcie-plugin.json", JSON.stringify(manifest(version, orcieApi))], ["dist/", null], ["dist/main.js", `export {}; // ${version}\n`]]);
+const pkg = (version: string, orcieApi: string, id = ID) =>
+  tar([["orcie-plugin.json", JSON.stringify(manifest(version, orcieApi, id))], ["dist/", null], ["dist/main.js", `export {}; // ${version}\n`]]);
 
 const author = generateKeyPairSync("ed25519"), orcie = generateKeyPairSync("ed25519");
 const KID = "plugins-2026";
 const HOST = "release-assets.githubusercontent.com";
 /** One index version and the bytes its URL serves. */
-function published(version: string, orcieApi = "^1"): { v: StoreInstallVersion; bytes: Uint8Array } {
-  const bytes = pkg(version, orcieApi);
-  const s = signPackage({ id: ID, version, bytes, privateKey: author.privateKey });
-  const sig: PluginSignatureFile = countersignPackage({ id: ID, version, bytes, signature: s, kid: KID, privateKey: orcie.privateKey });
+/** `as` makes the package (and its signature) another id's or version's while the index entry still says `version` of ID. */
+function published(version: string, orcieApi = "^1", as: { id?: string; version?: string } = {}): { v: StoreInstallVersion; bytes: Uint8Array } {
+  const pid = as.id ?? ID, pver = as.version ?? version;
+  const bytes = pkg(pver, orcieApi, pid);
+  const s = signPackage({ id: pid, version: pver, bytes, privateKey: author.privateKey });
+  const sig: PluginSignatureFile = countersignPackage({ id: pid, version: pver, bytes, signature: s, kid: KID, privateKey: orcie.privateKey });
   return { v: { version, orcieApi, url: `https://github.com/acme/chat/releases/download/v${version}/${ID}-${version}.tgz`, sha256: sha256Hex(bytes), size: bytes.length, sig }, bytes };
 }
 
@@ -197,6 +199,18 @@ describe("#1538 §5 POST /api/plugins/store/:id/install (the module)", () => {
     expect(r).toEqual({ ok: false, status: 413, code: "too_big" });
     expect(w.fetched).toEqual([]);
   });
+
+  const others: Array<[string, { id?: string; version?: string }]> = [["another plugin's", { id: "other-plugin" }], ["another version's", { version: "1.0.9" }]];
+  for (const [name, as] of others) {
+    it(`a well-signed package that is ${name} is 502 digest_mismatch, audited, and its pending upload cancelled`, async () => {
+      const w = world();
+      const r = await installer(w, [published("1.1.0", "^1", as)]).install(ID, undefined);
+      expect(r).toEqual({ ok: false, status: 502, code: "digest_mismatch" });
+      expect(lines(w, "plugin.refused")).toEqual([`${ID} digest_mismatch`]);
+      expect(lines(w, "plugin.cancelled")).toEqual([`${as.id ?? ID} ${as.version ?? "1.1.0"}`]);
+      for (const pid of [ID, "other-plugin"]) expect(w.store.get(pid)?.pending, pid).toBeUndefined();
+    });
+  }
 
   it("the index's signature is what upload checks: a sig for other bytes is refused by upload as for a file", async () => {
     const w = world();

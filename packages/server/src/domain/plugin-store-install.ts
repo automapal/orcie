@@ -4,7 +4,7 @@
 // signature and `via: "store"`, so approve marks the install `source: "store"`. The answer is the upload's plus `store: {version,
 // seq}`. The index and the download are injected: fetching, caching and serving the index live in the store index module.
 // Audit: `plugin.store.download <id> <version> <host> <status|code> <ms>` (hosts only, never a URL) and, for a package that isn't the
-// one the index lists, `plugin.refused <id> digest_mismatch`.
+// one the index lists (other bytes, or a package whose manifest is another id or version), `plugin.refused <id> digest_mismatch`.
 import { PLUGIN_API_VERSION, PLUGIN_LIMITS, type PluginSignatureFile } from "@orcie/contract";
 import { apiSatisfies, encodeSignatureFile, parseApiRange, sha256Hex } from "@orcie/plugin-sdk";
 import type { AuditLog } from "../ports.js";
@@ -101,6 +101,12 @@ export function createStoreInstaller(o: StoreInstallerOptions): StoreInstaller {
 
       const up = await o.host.upload(got.bytes, encodeSignatureFile(v.sig), "store");
       if (!up.ok) return up;
+      // A well-signed package that is another plugin's or another version's than the index entry says: cancel what the upload left
+      // pending (it may sit on another plugin's record) and refuse it like other bytes, as the auto-update does.
+      if (up.value.manifest.id !== id || up.value.manifest.version !== v.version) {
+        await o.host.cancel(up.value.pendingId);
+        return mismatch();
+      }
       return { ok: true, status: up.status, value: { ...up.value, store: { version: v.version, seq: index.seq } } };
     },
   };
