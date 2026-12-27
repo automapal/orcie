@@ -126,7 +126,8 @@ no_binary_why() { printf '%s' "release $VERSION has no single binary for $plat-$
 
 # 1. The release, first: downloaded and checked before anything is written. The host is laid out like GitHub releases: latest/download/LATEST names the newest version, and
 #    download/vX.Y.Z/ holds orcie-X.Y.Z-<linux|darwin>-<x64|arm64> with its .sha256 beside it. The checksum is required (lead's rule).
-# #643 step 5: the single binary is the only download; the package (orcie-X.Y.Z.tar.gz) is no longer made. [automapal-orcie-be-4]
+# #643 step 5: the single binary is the only download; install.sh never fetches the package (orcie-X.Y.Z.tar.gz). [automapal-orcie-be-4]
+# #1207: releases still attach it, for installers from 0.1.302 or older. [automapal-orcie-be-4]
 USE_MIRROR=""
 case "${ORCIE_MIRROR:-}" in automapal) USE_MIRROR=1 ;; "") ;; *) die "ORCIE_MIRROR can only be automapal" ;; esac
 # GitHub first, unless the mirror was asked for. If it doesn't answer and nobody chose another host, the mirror instead.
