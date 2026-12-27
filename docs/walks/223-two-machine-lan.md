@@ -11,7 +11,7 @@ One agent from A and one from B both answer in it. A cut ends it on both sides, 
 
 ## 0. The automatic part (one process, no network needed)
 ```
-cd <repo> && TMPDIR=<a dir that allows exec> npx vitest run packages/server/test/c2-lan-pairing.test.ts
+cd <repo> && TMPDIR=<a dir that allows exec> npx vitest run packages/server/test/lan/c2-lan-pairing.test.ts
 ```
 Expected: it passes. Two instances run in one process with LAN https on. Each one does code → accept → fingerprint confirm →
 share → a message each way → cut. This covers the protocol. The real network, the firewall and the clocks are what the rest of

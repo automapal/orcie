@@ -2,12 +2,12 @@
 // answers, the grant's action hash, list order and the answer's tag. Storage is in adapters/sqlite-requests.ts; wiring in
 // adapters/http/server.ts. Ported from the old Orcie's server/src/requests.ts, reshaped to packages/contract/src/requests.ts.
 import { createHash } from "node:crypto";
-import { ASK_KINDS, REQUEST_LIMITS, VAULT_REQUEST_REASON_MAX, REQUEST_URGENCIES, type RequestAnswer, type RequestKind, type RequestUrgency, type RequestView } from "@orcie/contract";
+import { ASK_KINDS, REQUEST_LIMITS, VAULT_REQUEST_REASON_MAX, REQUEST_URGENCIES, type RequestAnswer, type RequestDownload, type RequestKind, type RequestUrgency, type RequestView } from "@orcie/contract";
 
 export const APPROVAL_OPTIONS = ["approve", "deny"] as const;
 /** Open approvals expire, and unused grants lapse, this long after they start (spec 05.4). */
 export const APPROVAL_TTL_MS = REQUEST_LIMITS.approvalHours * 3600_000;
-/** A fyi at most once a minute per agent, the last 20 kept (spec 05.2). */
+/** A fyi at most once a minute per agent, the last 20 kept (spec 05.2). Server-made notices (agent "platform") skip the minute. */
 export const FYI_LIMITS = { perMinute: 1, kept: 20 } as const;
 
 export interface Ask {
@@ -20,6 +20,10 @@ export interface Ask {
   readonly conversationId?: string;
   /** password only: the origin. */
   readonly site?: string;
+  /** Server-made notices only (agent "platform"), stored as JSON: never from parseAsk. */
+  readonly detail?: Readonly<Record<string, unknown>>;
+  /** approval only, the server's big-download ask alone (#633); parseAsk never sets it. */
+  readonly download?: RequestDownload;
 }
 
 // Plain text only: no control characters but tab and line breaks in multi-line fields, no line or paragraph separators.
@@ -132,11 +136,14 @@ export const openOrder = (a: RequestView, b: RequestView) => urgencyRank(a.urgen
  * so "option 2" and answer.option never disagree.
  * [automapal-orcie-be]
  */
-export function agentRequestView(r: RequestView): Omit<RequestView, "answer"> & { readonly answer?: { readonly option: number; readonly label?: string } | { readonly text: string } } {
+export function agentRequestView(r: RequestView): Omit<RequestView, "answer" | "answeredByMember"> & { readonly answer?: { readonly option: number; readonly label?: string } | { readonly text: string }; readonly answeredByMember?: true } {
+  // #1317: a manager's answer says so, without the person's id, so the agent never takes it for the owner's.
+  const { answeredByMember, ...rest } = r;
+  const base = answeredByMember !== undefined ? { ...rest, answeredByMember: true as const } : rest;
   const a = r.answer;
-  if (!a || !("option" in a)) return r;
+  if (!a || !("option" in a)) return base;
   const label = r.kind === "approval" ? APPROVAL_OPTIONS[a.option] : r.options?.[a.option];
-  return { ...r, answer: { option: a.option + 1, ...(label !== undefined ? { label } : {}) } };
+  return { ...base, answer: { option: a.option + 1, ...(label !== undefined ? { label } : {}) } };
 }
 
 /**

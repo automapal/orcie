@@ -102,7 +102,7 @@ describe("C4 §3 consent text", () => {
     setLocale("zh-CN");
     try {
       await show(invite);
-      expect(screen.getByTestId("room-pending-consent").textContent).toBe("Beta Co, Gamma 的成员及其 Orcie 从现在起将看到此房间中的每条消息。该名单由房主发送，我们无法核实。");
+      expect(screen.getByTestId("room-pending-consent").textContent).toBe("Beta Co、Gamma 的成员及其 Orcie 从现在起将看到此房间中的每条消息。该名单由房主发送，我们无法核实。");
       expect(screen.getByTestId("room-pending-pairs").textContent).toBe("这也会将你的 Orcie 与 Beta Co 配对。");
     } finally { setLocale("en"); }
   });

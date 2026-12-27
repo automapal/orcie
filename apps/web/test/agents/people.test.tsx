@@ -102,9 +102,9 @@ describe("PeoplePage", () => {
     await waitFor(() => expect(api.setPersonState).toHaveBeenCalledTimes(1));
     const sess = screen.getAllByTestId("session-row");
     expect(sess[0]).toHaveTextContent("This browser");
-    // the page reloads after the change and keeps its buttons disabled until that finishes; a click on a disabled button does nothing
+    // the page reloads after the change and keeps its buttons aria-disabled until that finishes; a click on one does nothing
     const revoke = sess[1]!.querySelector("[data-testid=session-revoke]") as HTMLButtonElement;
-    await waitFor(() => expect(revoke).toBeEnabled());
+    await waitFor(() => expect(revoke).toHaveAttribute("aria-disabled", "false"));
     fireEvent.click(revoke);
     fireEvent.click(await screen.findByTestId("session-revoke-confirm"));
     await waitFor(() => expect(api.revokeSession).toHaveBeenCalledWith(sid(2)));

@@ -68,7 +68,7 @@ Status: requested by the owner ("I need that capability"); priority before L2. S
 
 ### AppArmor profile `orcie-browser` (D58)
 
-The profile is `packages/browser/apparmor/orcie-browser`: moby's docker-default (pinned template `moby-template-v0.2.1.go.txt`) with `abi <abi/4.0>`, `userns,` and `unix,` (D58 has the why; `packages/server/test/apparmor-profile.test.ts` allows no other rule change). `tools/apparmor/check-userns-abi.sh` shows, read-only with the host's parser, that `userns,` needs ABI 4.0.
+The profile is `packages/browser/apparmor/orcie-browser`: moby's docker-default (pinned template `moby-template-v0.2.1.go.txt`) with `abi <abi/4.0>`, `userns,` and `unix,` (D58 has the why; `packages/server/test/browser/apparmor-profile.test.ts` allows no other rule change). `tools/apparmor/check-userns-abi.sh` shows, read-only with the host's parser, that `userns,` needs ABI 4.0.
 
 **The one-time load (one new owner approval that names the profile's sha256 and these commands; it replaces #28 and #29).**
 1. **Seccomp first (QA):** the sidecar runs with `--security-opt seccomp=packages/browser/seccomp/chromium.json` (`docker-runtime.ts`), whose last rule allows `clone`, `unshare`, `setns` and `chroot` with no argument filter or capability; `clone3` answers an error as in Docker's default, so glibc falls back to `clone`. `apparmor-profile.test.ts` checks this. Before loading, post that rule from the file being shipped.

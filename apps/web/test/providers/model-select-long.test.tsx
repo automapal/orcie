@@ -44,7 +44,8 @@ describe("model picker with a long account list", () => {
     expect(screen.getByTestId("m-matches")).toHaveTextContent("No other model matches.");
     fireEvent.change(screen.getByTestId("m-filter"), { target: { value: "" } });
     expect(shown()).toHaveLength(40);
-    expect(screen.queryByTestId("m-matches")).toBeNull();
+    // The status line stays (empty), so the next count typed is still read out.
+    expect(screen.getByTestId("m-matches")).toBeEmptyDOMElement();
   });
 
   it("matches every typed word in the id or the shown words, ignoring case", () => {

@@ -2,16 +2,19 @@
 // provider and model with an inline switch (the same PUT /resources, confirmation and errors as the agent's settings), paused or
 // running, token use for today / 7 days / 30 days with a per-day sparkline, and a "Work done" column that waits for the
 // activity endpoint. Counts only. Author: automapal-orcie-frontend.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { SignedOutError, type Api, type ProviderModels, type UsageLine, type UsageReport } from "./api";
 import { USAGE_RANGES, type AgentActivityRow, type UsageRange } from "./contract";
+import { endpointOptions, pickEndpoint } from "./localModels";
+import { useFocusAfter } from "./focusAfter";
+import { useBusy } from "./busy";
 import { modelLabel, ownThenSignedIn, resourcesErrorText, type SizeChange } from "./ResourcesDialog";
 import { compact, RanModel, totalTokensText, USAGE_TEXT } from "./UsageSection";
 import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
 import { ConnectorStatusChip, connectorOf } from "./ConnectedAgents";
 
-export interface OverviewAgent { readonly id: string; readonly name: string; readonly providerId?: string | undefined; readonly model?: string | undefined; readonly paused?: boolean | undefined; readonly status?: string | undefined; /** #229: a connected agent's service tag and sign-in status. */ readonly connector?: unknown }
+export interface OverviewAgent { readonly id: string; readonly name: string; readonly providerId?: string | undefined; readonly model?: string | undefined; /** #558/#474: the account (for a local model, the endpoint) the agent is on. */ readonly providerAccountId?: string | undefined; readonly paused?: boolean | undefined; readonly status?: string | undefined; /** #229: a connected agent's service tag and sign-in status. */ readonly connector?: unknown }
 export interface OverviewRow { readonly key: string; readonly name: string; readonly agent?: OverviewAgent; readonly lines: Partial<Record<UsageRange, UsageLine>> }
 
 const priced = (l: UsageLine | undefined) => l?.pricedTokens ?? 0;
@@ -39,47 +42,87 @@ export function Sparkline({ days, label }: { days: readonly { day: string; price
   );
 }
 
-const split = (v: string): [string, string] => { const i = v.indexOf("/"); return [v.slice(0, i), v.slice(i + 1)]; };
+// An option's value is `provider/model`, or `local#endpoint/model` for a local endpoint's model (#558): the model may hold "/"
+// and ":", the provider and endpoint ids never do.
+const split = (v: string): [string, string, string | undefined] => {
+  const i = v.indexOf("/"); const head = v.slice(0, i); const h = head.indexOf("#");
+  return h < 0 ? [head, v.slice(i + 1), undefined] : [head.slice(0, h), v.slice(i + 1), head.slice(h + 1)];
+};
+const valueOf = (provider: string, model: string, endpoint?: string) => `${provider}${endpoint !== undefined ? `#${endpoint}` : ""}/${model}`;
 
 function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: OverviewAgent; providers: readonly ProviderModels[]; onSet: (id: string, c: SizeChange) => Promise<unknown>; onSignedOut: () => void }) {
   const tr = useT();
   const own = agent.providerId ?? "claude";
-  const current = `${own}/${agent.model ?? ""}`;
+  const ownBy = providers.find((p) => p.id === own)?.byAccount;
+  // #558: a local agent's endpoint is its account; one the list doesn't know (or an older agent with none) falls back to the first.
+  const ownEndpoint = ownBy !== undefined ? pickEndpoint(ownBy, agent.providerAccountId) : undefined;
+  const current = valueOf(own, agent.model ?? "", ownBy !== undefined && agent.providerAccountId !== undefined && ownBy[agent.providerAccountId] !== undefined ? agent.providerAccountId : undefined);
   const [pick, setPick] = useState(current);
-  const [busy, setBusy] = useState(false);
+  // [automapal-orcie-fe-3] Lead #373: Save and Cancel are aria-disabled while saving (focus stays on Save); a second press does nothing.
+  const { busy, start, end } = useBusy();
   const [error, setError] = useState<string | undefined>(undefined);
+  const [said, setSaid] = useState("");
+  const errorId = useId();
   useEffect(() => { setPick(current); }, [current]);
+  // #558 a11y [automapal-orcie-fe]: Save and Cancel hide themselves; focus goes back to this agent's model picker, not the page.
+  const focusAfter = useFocusAfter();
+  const back = () => focusAfter({ testid: `overview-model-${agent.id}` });
   const list = ownThenSignedIn(providers, own);
-  const [pp, pm] = split(pick);
+  const [pp, pm, pe] = split(pick);
   const moving = pp !== own;
-  const to = providers.find((p) => p.id === pp)?.name ?? pp;
+  const endpointMoving = !moving && pe !== undefined && pe !== (agent.providerAccountId ?? ownEndpoint);
+  const target = providers.find((p) => p.id === pp);
+  const to = pe !== undefined && target?.byAccount?.[pe] ? `${target.name} · ${target.byAccount[pe]!.label}` : target?.name ?? pp;
   async function save() {
-    setBusy(true); setError(undefined);
-    try { await onSet(agent.id, moving ? { providerId: pp, model: pm } : { model: pm }); }
-    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(resourcesErrorText(e)); setPick(current); }
-    finally { setBusy(false); }
+    if (!start()) return;
+    setError(undefined); setSaid("");
+    const account = pe !== undefined ? { providerAccountId: pe } : {};
+    try { await onSet(agent.id, moving ? { providerId: pp, model: pm, ...account } : endpointMoving ? { model: pm, ...account } : { model: pm }); setSaid(tr("overview.saved", { name: agent.name, model: modelLabel(pm) })); back(); }
+    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(resourcesErrorText(e)); setPick(current); back(); }
+    finally { end(); }
   }
-  const known = list.some((p) => p.id === own && p.models.includes(agent.model ?? ""));
+  const cancel = () => { if (busy) return; back(); setPick(current); };
+  const known = list.some((p) => p.id === own && (p.byAccount !== undefined
+    ? Object.entries(p.byAccount).some(([id, e]) => e.models.includes(agent.model ?? "") && current === valueOf(own, agent.model ?? "", id))
+    : p.models.includes(agent.model ?? "")));
   return (
     <div className="ov-model">
-      <select data-testid={`overview-model-${agent.id}`} aria-label={tr("overview.modelFor", { name: agent.name })} value={pick} disabled={busy || list.length === 0} onChange={(e) => { setPick(e.target.value); setError(undefined); }}>
+      <select data-testid={`overview-model-${agent.id}`} aria-label={tr("overview.modelFor", { name: agent.name })} aria-describedby={error ? errorId : undefined} value={pick} disabled={busy || list.length === 0} onChange={(e) => { setPick(e.target.value); setError(undefined); setSaid(""); }}>
         {!known && agent.model ? <option value={current}>{modelLabel(agent.model)}</option> : null}
-        {list.map((p) => (
-          <optgroup key={p.id} label={p.signedIn || p.id === own ? p.name : `${p.name} ${tr("overview.signInFirst")}`}>
-            {p.models.map((m) => <option key={m} value={`${p.id}/${m}`} disabled={!p.signedIn && p.id !== own}>{modelLabel(m)}</option>)}
-          </optgroup>
-        ))}
+        {list.flatMap((p) => {
+          const off = !p.signedIn && p.id !== own;
+          const label = (name: string) => (off ? `${name} ${tr("overview.signInFirst")}` : name);
+          // #558: a local provider lists each endpoint as its own group, its models marked when the tool probe failed (shown, not blocked).
+          if (p.byAccount !== undefined) {
+            return Object.entries(p.byAccount).map(([id, e]) => (
+              <optgroup key={`${p.id}#${id}`} label={label(`${p.name} · ${e.label}`)} data-testid={`overview-endpoint-${agent.id}-${id}`}>
+                {endpointOptions(e, tr, modelLabel).map((o) => <option key={o.value} value={valueOf(p.id, o.value, id)} disabled={off}>{o.label}</option>)}
+              </optgroup>
+            ));
+          }
+          return [
+            <optgroup key={p.id} label={label(p.name)}>
+              {p.models.map((m) => <option key={m} value={valueOf(p.id, m)} disabled={off}>{modelLabel(m)}</option>)}
+            </optgroup>,
+          ];
+        })}
       </select>
       {pick !== current ? (
-        <div className="ov-confirm" data-testid={`overview-confirm-${agent.id}`}>
-          {moving ? <p className="res-note">{tr("res.move", { name: agent.name, to })}</p> : null}
+        // [automapal-orcie-fe-3] Lead #373: the ask is a group named for its agent (every row has a Save), Save is described by the
+        // restart note, and Escape cancels like Cancel.
+        <div className="ov-confirm" role="group" aria-label={tr("overview.changeFor", { name: agent.name })} data-testid={`overview-confirm-${agent.id}`}
+          onKeyDown={(ev) => { if (ev.key === "Escape" && !ev.defaultPrevented) { ev.preventDefault(); cancel(); } }}>
+          {/* #558 [automapal-orcie-fe]: another endpoint of the same local provider restarts the agent too (the server's switchProvider). */}
+          {moving || endpointMoving ? <p className="res-note" id={`overview-move-${agent.id}`} data-testid={`overview-move-${agent.id}`}>{tr("res.move", { name: agent.name, to })}</p> : null}
           <div className="row">
-            <button type="button" className="primary" data-testid={`overview-save-${agent.id}`} disabled={busy} onClick={() => void save()}>{busy ? tr("res.saving") : tr("res.save")}</button>
-            <button type="button" disabled={busy} onClick={() => setPick(current)}>{tr("common.cancel")}</button>
+            <button type="button" className="primary" data-testid={`overview-save-${agent.id}`} aria-disabled={busy || undefined} aria-describedby={moving || endpointMoving ? `overview-move-${agent.id}` : undefined} onClick={() => void save()}>{busy ? tr("res.saving") : tr("res.save")}</button>
+            <button type="button" aria-disabled={busy || undefined} data-testid={`overview-cancel-${agent.id}`} onClick={cancel}>{tr("common.cancel")}</button>
           </div>
         </div>
       ) : null}
-      {error ? <p className="error" role="alert" data-testid={`overview-error-${agent.id}`}>{error}</p> : null}
+      {/* #453 [automapal-orcie-fe-4]: focus comes back to the picker after a failed save; the picker is described by why. */}
+      {error ? <p className="error" role="alert" id={errorId} data-testid={`overview-error-${agent.id}`}>{error}</p> : null}
+      <p className="sr-only" role="status" data-testid={`overview-status-${agent.id}`}>{busy ? tr("res.saving") : said}</p>
     </div>
   );
 }
@@ -87,7 +130,8 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
 type Tr = ReturnType<typeof useT>;
 /** The 7-day counts for one agent: "12 messages · 4 turns · 9 actions · 3 tasks · PRs —"; zero everywhere when it did nothing; unavailable when the server has no activity. */
 function workText(work: ReadonlyMap<string, AgentActivityRow> | null | undefined, key: string, tr: Tr) {
-  if (work === null) return <span className="muted">…</span>;
+  // #453 [automapal-orcie-fe-4]: a screen reader heard "…" (or nothing) while the counts load; it now hears "Loading…".
+  if (work === null) return <span className="muted" data-testid={`overview-work-loading-${key}`}><span aria-hidden="true">…</span><span className="sr-only">{tr("common.loading")}</span></span>;
   if (work === undefined) return <span className="muted">{tr("overview.work.soon")}</span>;
   const a = work.get(key);
   const n = (x: number) => String(x);
@@ -139,7 +183,8 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
         {tr("side.agents")}
       </h1>
       <p className="admin-sub page-lead">{tr("overview.lead")}</p>
-      {reports === null ? <p className="admin-sub" role="status">{tr("settings.usage.loading")}</p> : null}
+      {/* [automapal-orcie-fe-3] Lead #373: always in the page, so a screen reader is listening before "Loading…" is put in it. */}
+      <p className={reports === null ? "admin-sub" : "sr-only"} role="status" data-testid="overview-loading">{reports === null ? tr("settings.usage.loading") : ""}</p>
       {reports === undefined ? <p className="error" role="alert" data-testid="overview-failed">{USAGE_TEXT.failed}</p> : null}
       {reports ? (
         <ul className="ov-list" data-testid="overview-list">
@@ -149,7 +194,8 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
             return (
               <li key={r.key} className={`ov-row${a ? "" : " retired"}`} data-testid={`overview-row-${r.key}`}>
                 <div className="ov-who">
-                  <strong className="ov-name">{r.name}</strong>
+                  {/* Next 2 a11y [automapal-orcie-fe]: each agent is a heading under the page's h1, so a screen reader can jump row to row. */}
+                  <h2 className="ov-name">{r.name}</h2>
                   {a ? <span className={`tag${a.paused ? " paused-agent-tag" : ""}`} data-testid={`overview-state-${r.key}`}>{a.paused ? tr("header.paused") : tr("tasks.state.running")}</span>
                     : <span className="tag" data-testid={`overview-state-${r.key}`}>{tr("overview.retired")}</span>}
                   {/* #229: a connected agent whose service sign-in lapsed says so on its card (Sign in again is in Settings → Safety). */}
@@ -167,18 +213,21 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
                   const ranDiffers = hasFlag ? mismatch : r.lines.today?.ranDiffers === true;
                   return <div className="ov-ran"><RanModel line={{ ranModel: shown.ranModel, ranDiffers }} set={a?.model} testId={`overview-ran-${r.key}`} /></div>;
                 })()}
+                {/* Next 2 a11y: the sparkline sits beside the <dl>, not in it (a <dl> holds only dt/dd groups; axe definition-list). */}
+                <div className="ov-use">
                 <dl className="ov-usage" data-testid={`overview-usage-${r.key}`}>
                   {USAGE_RANGES.map((x) => {
                     const l = r.lines[x];
                     return (
                       <div key={x} className="ov-range" data-testid={`overview-usage-${r.key}-${x}`}>
                         <dt>{USAGE_TEXT.ranges[x]}</dt>
-                        <dd>{l ? <><span className="ov-total">{totalTokensText(l.legacyTokens, l.estTurns)}</span> <span className="ov-priced" title={USAGE_TEXT.pricedHint}>{USAGE_TEXT.priced} {compact(l.pricedTokens)}</span></> : "—"}</dd>
+                        <dd>{l ? <><span className="ov-total">{totalTokensText(l.legacyTokens, l.estTurns)}</span> <span className="ov-priced" title={USAGE_TEXT.pricedHint}>{USAGE_TEXT.priced} {compact(l.pricedTokens)}<span className="sr-only" data-testid="ov-priced-hint"> ({USAGE_TEXT.pricedHint})</span></span></> : "—"}</dd>
                       </div>
                     );
                   })}
-                  {week?.daily?.length ? <div className="ov-spark"><Sparkline days={week.daily} label={tr("overview.sparkLabel", { name: r.name })} /></div> : null}
                 </dl>
+                {week?.daily?.length ? <div className="ov-spark"><Sparkline days={week.daily} label={tr("overview.sparkLabel", { name: r.name })} /></div> : null}
+                </div>
                 <div className="ov-work" data-testid={`overview-work-${r.key}`}><span className="ov-work-h">{tr("overview.work")}</span> {workText(work, r.key, tr)}</div>
                 {senseText(work, r.key, tr)}
               </li>

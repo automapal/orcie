@@ -100,14 +100,23 @@ for (const size of SIZES) {
       await expect(page.locator("#root > *").first()).toBeVisible();
       // Not "networkidle": Settings polls. Give the page's own start-up calls time to land.
       await page.waitForLoadState("load");
+      if (path.startsWith("/c/")) await expect(page.getByTestId("message-list")).toBeVisible();
       await page.waitForTimeout(1000);
-      const findings: Finding[] = [...(await inspect(page, size.width < 500)), ...errors.map((e) => ({ rule: "console" as const, detail: e }))];
-      await page.screenshot({ path: test.info().outputPath(`${path.replace(/\W+/g, "_") || "home"}-${size.width}.png`), fullPage: true });
-      await test.info().attach("findings", { body: JSON.stringify(findings, null, 2), contentType: "application/json" });
-      const failing = [...new Set(findings.map((f) => f.rule))];
-      console.log(`${path}@${size.width}: ${findings.length ? findings.map((f) => `[${f.rule}] ${f.detail}`).join("\n  ") : "clean"}`);
-      expect(failing.filter((r) => !known.includes(r)), "rules failing that are not in KNOWN").toEqual([]);
-      expect(known.filter((r) => !failing.includes(r)), "rules in KNOWN that now pass; remove them").toEqual([]);
+      // One inspect() raced the page's late renders under load (the echo DM at both widths): the layout is read until it
+      // holds, for up to 15 s. Console errors only grow, so a retry never hides one [automapal-orcie-be-3].
+      let findings: Finding[] = [];
+      try {
+        await expect(async () => {
+          findings = [...(await inspect(page, size.width < 500)), ...errors.map((e) => ({ rule: "console" as const, detail: e }))];
+          const failing = [...new Set(findings.map((f) => f.rule))];
+          expect(failing.filter((r) => !known.includes(r)), "rules failing that are not in KNOWN").toEqual([]);
+          expect(known.filter((r) => !failing.includes(r)), "rules in KNOWN that now pass; remove them").toEqual([]);
+        }).toPass({ timeout: 15_000 });
+      } finally {
+        await page.screenshot({ path: test.info().outputPath(`${path.replace(/\W+/g, "_") || "home"}-${size.width}.png`), fullPage: true });
+        await test.info().attach("findings", { body: JSON.stringify(findings, null, 2), contentType: "application/json" });
+        console.log(`${path}@${size.width}: ${findings.length ? findings.map((f) => `[${f.rule}] ${f.detail}`).join("\n  ") : "clean"}`);
+      }
     });
   }
 }

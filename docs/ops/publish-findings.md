@@ -8,7 +8,7 @@ follows one value across places without showing it. Rerun on the commit that get
 
 | Finding | Where | What to do |
 |---|---|---|
-| A GitHub-token-shaped string (`a5b6981c`), random-looking, in a redaction test | `packages/server/test/tool-detail-redact.test.ts:7` | **Fixed in this branch:** it's built from two parts, so GitHub's secret scanning and push protection don't flag it. Whether it was ever a real token can't be told from the repo, so step 4 should revoke any GitHub token that may have been pasted into a test. |
+| A GitHub-token-shaped string (`a5b6981c`), random-looking, in a redaction test | `packages/server/test/security/tool-detail-redact.test.ts:7` | **Fixed in this branch:** it's built from two parts, so GitHub's secret scanning and push protection don't flag it. Whether it was ever a real token can't be told from the repo, so step 4 should revoke any GitHub token that may have been pasted into a test. |
 | The company's commit email | `AGENTS.md`, `CONTRIBUTING.md`, `scripts/release-brew.sh` | **Owner's call:** publish it as the project's contact, or replace it. The public CONTRIBUTING draft here doesn't carry it. |
 | Two `@automapal.com` addresses | `docs/ops/google-cloud-setup.md` | Leaves with `docs/ops` in D92 step 1, to the private repo. |
 | The team's internal rules: agents' names, their test ports, the owner's dated rulings | `CONTRIBUTING.md`, `AGENTS.md` | Replaced by `docs/publish/CONTRIBUTING.md`; `AGENTS.md` stays private or is rewritten. |

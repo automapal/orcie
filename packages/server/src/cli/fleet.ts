@@ -75,7 +75,7 @@ export async function restart(d: Deps, o: { now?: boolean; waitMs?: number; poll
       await d.sleep(pollMs); waited += pollMs;
     }
   }
-  if (st.running) { const r = await down(d); if (r !== 0) return r; }
+  if (st.running) { const r = await down(d, undefined, { restart: true }); if (r !== 0) return r; }
   return up(d);
 }
 
@@ -196,7 +196,7 @@ export async function doctor(d: Deps): Promise<number> {
       const providers = d.credentials.list("provider");
       add(providers.length
         ? { name: "AI providers", level: "ok", detail: providers.join(", ") }
-        : { name: "AI providers", level: "fail", detail: "none signed in, so no agent can answer", fix: "Sign in on the page under Settings → AI providers, or run `orcie provider signin claude`." });
+        : { name: "AI providers", level: "fail", detail: "none signed in, so no agent can answer", fix: "Sign in on the page under Settings → AI providers, or run `orcie provider signin <name>`." }); // #1001: names no provider
       if (d.buildId) {
         const img = imagesFor(d.buildId);
         let browserBuilt = false;
@@ -274,6 +274,6 @@ async function browserFix(d: Deps): Promise<string> {
   if (vm.kind === "shared") return readConsent(d.dataDir)[vm.profile] === true
     ? "Agents still answer, with their browser off. Run `orcie up`: it loads the profile in your Colima VM."
     : "Agents still answer, with their browser off. Run `orcie browser-profile on` to let Orcie load it into your Colima VM (it asks first).";
-  if ((d.os ?? process.platform) === "linux") return "Agents still answer, with their browser off. Load the profile with `sudo apparmor_parser -r /etc/apparmor.d/orcie-browser` (`sudo orcie setup` puts the file there; run it again if the file is missing).";
+  if ((d.os ?? process.platform) === "linux") return "Agents still answer, with their browser off. Load the profile with `sudo apparmor_parser -r /etc/apparmor.d/orcie-browser` (`sudo orcie setup --server` puts the file there; run it again if the file is missing).";
   return "Agents still answer, with their browser off. The browser needs Colima; Docker Desktop and OrbStack can't run it safely.";
 }

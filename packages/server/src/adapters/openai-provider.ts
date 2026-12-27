@@ -2,7 +2,7 @@
 // calls come through the server (D46), which checks them with openaiRules and adds the stored credential.
 // Sign-in is the owner's ChatGPT account only, never an API key (owner, request #7, 2026-12-05): see chatgpt-login.ts.
 
-import { createModelLimiter } from "./model-proxy.js";
+import { createModelLimiter, createProviderCooldown } from "./model-proxy.js";
 import { runContainerTurn } from "./claude-provider.js";
 import { createDeviceSignIns, freshChatGPTCredential, startChatGPTLogin, type DeviceSignInOptions } from "./chatgpt-login.js";
 import { accountModelsReader } from "./openai-models.js";
@@ -27,7 +27,7 @@ export interface OpenAIProviderOptions {
   fetch?: typeof fetch;
   /** Setup's sign-in on this machine: shows the owner the ChatGPT sign-in link and waits for it. */
   showLink?(url: string): void;
-  modelAudit?(agentId: string, detail: string): void;
+  modelAudit?(agentId: string, detail: string, repeatKey?: string): void;
   modelLog?(line: string): void;
   /** Only for tests: fake hosts. */
   modelUpstream?: { chatgpt?: string; issuer?: string };
@@ -35,7 +35,7 @@ export interface OpenAIProviderOptions {
 
 export function createOpenAIProvider(opts: OpenAIProviderOptions): AiProvider {
   const doFetch = opts.fetch ?? fetch;
-  const limiter = createModelLimiter();
+  const limiter = createModelLimiter(), cooldown = createProviderCooldown(); // #1007: one cooldown per account after a 429
   const rules = openaiRules(opts.modelUpstream?.chatgpt ? { chatgpt: opts.modelUpstream.chatgpt } : {});
   const issuer = opts.modelUpstream?.issuer ? { issuer: opts.modelUpstream.issuer } : {};
   // With any fake host set (tests, e2e) the list is never read from the real chatgpt.com: the fake chatgpt host, else the fake issuer.
@@ -54,7 +54,7 @@ export function createOpenAIProvider(opts: OpenAIProviderOptions): AiProvider {
       return (await freshChatGPTCredential(opts.credentials, { fetch: doFetch, ...issuer })) === undefined ? "missing" : "ok";
     },
     accountModels,
-    runTurn: (input) => runContainerTurn({ providerId: OPENAI_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
+    runTurn: (input) => runContainerTurn({ providerId: OPENAI_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter, cooldown, cooldownKey: opts.accountOf?.(input.agentId) ?? "",
       // Refreshed before each model call that needs it; the tokens never leave the server.
       credential: () => freshChatGPTCredential(accountCredentials(opts.credentials, opts.accountOf?.(input.agentId)), { fetch: doFetch, ...issuer }), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
   };

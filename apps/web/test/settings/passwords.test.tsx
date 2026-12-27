@@ -3,14 +3,15 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Api, ApiError, isVaultUrl, normalizeVaultEntry } from "../../src/api";
-import { PasswordsPage, suggestedSite, vaultErrorText, type VaultAgent } from "../../src/PasswordsPage";
+import { PasswordsPage, sudoCheckText, suggestedSite, vaultErrorText, type VaultAgent } from "../../src/PasswordsPage";
 import { afterTwoFactor, formatLocation, parseLocation } from "../../src/routes";
 import type { VaultEntryView } from "../../src/contract";
+import zh from "../../src/i18n/zh-CN.json";
 
 const CANARY = "unitVaultCanary9";
 const AT = "2026-12-05T10:00:00.000Z";
 const entry = (service: string, over: Partial<VaultEntryView> = {}): VaultEntryView =>
-  ({ id: `v_${service.replace(/[^A-Za-z0-9]/g, "")}00000000`, service, account: `${service}@example.com`, grantedTo: [], short: false, createdAt: AT, updatedAt: AT, kind: "login", grantPrefixes: [], excludePrefixes: [], ...over }) as VaultEntryView;
+  ({ id: `v_${service.replace(/[^A-Za-z0-9]/g, "")}00000000`, service, account: `${service}@example.com`, grantedTo: [], short: false, createdAt: AT, updatedAt: AT, kind: "login", grantPrefixes: [], excludePrefixes: [], unscopedAgents: [], ...over }) as VaultEntryView;
 const AGENTS: VaultAgent[] = [{ id: "a_ada", name: "Ada", external: false }, { id: "a_bob", name: "Bob", external: false }, { id: "a_ext", name: "Remote", external: true }];
 
 type Fake = Api & { [K in "vaultList" | "vaultCreate" | "vaultCreateCodeHost" | "vaultUpdate" | "vaultRemove" | "vaultSetGrants"]: ReturnType<typeof vi.fn> };
@@ -384,7 +385,7 @@ describe("Passwords: code-host tokens (D66)", () => {
     fireEvent.change(screen.getByTestId("codehost-exclude-gh"), { target: { value: "intern, bo" } });
     expect(screen.getByTestId("vault-excluded-gh-Bob")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("vault-share-save-gh"));
-    await waitFor(() => expect(setGrants).toHaveBeenCalledWith(e.id, ["a_ada", "a_bob"], { grantPrefixes: ["dev-", "build-"], excludePrefixes: ["intern", "bo"] }));
+    await waitFor(() => expect(setGrants).toHaveBeenCalledWith(e.id, ["a_ada", "a_bob"], { grantPrefixes: ["dev-", "build-"], excludePrefixes: ["intern", "bo"], allowUnscoped: false }));
   });
   it("owner #59: an agent with sudo can be given a token, marked as able to read it; a password can be shared with it too", async () => {
     const SUDO: VaultAgent[] = [...AGENTS, { id: "a_root", name: "Root", external: false, sudo: true }];
@@ -393,11 +394,11 @@ describe("Passwords: code-host tokens (D66)", () => {
     page(fakeApi([e, entry("mail", { url: "https://mail.example/" })], { vaultSetGrants: setGrants }), { agents: SUDO });
     fireEvent.click(await screen.findByTestId("vault-open-gh"));
     fireEvent.click(await screen.findByTestId("vault-share-gh"));
-    expect(screen.getByTestId("codehost-sudo-gh-Root")).toHaveTextContent("could read this token; use a token limited to one repository, created with \"Only select repositories\"");
+    expect(screen.getByTestId("codehost-sudo-gh-Root")).toHaveTextContent("can read this token; limit it to the repositories it needs, one or several but never all, with “Only select repositories”");
     expect(screen.queryByTestId("codehost-sudo-gh-Ada")).toBeNull();
     fireEvent.click(screen.getByTestId("vault-grant-gh-Root"));
     fireEvent.click(screen.getByTestId("vault-share-save-gh"));
-    await waitFor(() => expect(setGrants).toHaveBeenCalledWith(e.id, ["a_root"], { grantPrefixes: [], excludePrefixes: [] }));
+    await waitFor(() => expect(setGrants).toHaveBeenCalledWith(e.id, ["a_root"], { grantPrefixes: [], excludePrefixes: [], allowUnscoped: false }));
     fireEvent.click(await screen.findByTestId("vault-open-mail"));
     expect(screen.getByTestId("vault-grant-mail-Root")).not.toBeDisabled();
     expect(screen.getByTestId("vault-sudo-mail-Root")).toHaveTextContent("admin (sudo)");
@@ -405,7 +406,7 @@ describe("Passwords: code-host tokens (D66)", () => {
   });
   it("tells the owner the HR agent and outside agents can't have one, and that GitHub needs a token", () => {
     expect(vaultErrorText(new ApiError(400, "grant_not_eligible"))).toContain("HR agent");
-    expect(vaultErrorText(new ApiError(400, "token_scope"))).toContain("limited to one repository");
+    expect(vaultErrorText(new ApiError(400, "token_scope"))).toContain("limited to the repositories it needs");
     expect(vaultErrorText(new ApiError(400, "token_scope"))).toContain("Only select repositories");
     expect(vaultErrorText(new ApiError(400, "not_a_token"))).toContain("not the account password");
   });
@@ -415,11 +416,194 @@ describe("Passwords: code-host tokens (D66)", () => {
     expect(await screen.findByTestId("vault-git-hint-automapal github")).toHaveTextContent("Git can't use it");
     expect(screen.queryByTestId("vault-git-hint-mail")).toBeNull();
   });
+  // [automapal-orcie-be-3] #1017: a GitLab token, for gitlab.com or the owner's own server (host[:port]).
+  it("#1017: adds a GitLab token for a server with a port, user name oauth2 by default, api only when ticked", async () => {
+    const GLPAT = ["glpat", "UnitCanaryGitlab0123456789"].join("-");
+    const create = vi.fn(async (v: { service: string; host: string; access: "read" | "write"; allowApi?: boolean }) => code(v.service, { host: v.host, access: v.access, account: "oauth2", allowApi: v.allowApi === true, sudoCheck: "pending" }));
+    page(fakeApi([], { vaultCreateCodeHost: create }));
+    fireEvent.click(await screen.findByTestId("vault-add-codehost"));
+    expect(screen.queryByTestId("codehost-new-allow-api")).toBeNull();
+    expect(screen.queryByTestId("codehost-host-hint")).toBeNull();
+    fireEvent.click(screen.getByTestId("codehost-kind-gitlab"));
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("project or group access token");
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("oauth2");
+    // Lead #4530: Developer, not Maintainer (no CI/CD variables through the API), and read_api so Orcie can see the token's user.
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("role Developer, not Maintainer");
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("CI/CD variables");
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("write_repository and read_api");
+    expect(zh["passwords.gitlab.guide"]).toContain("不要用 Maintainer");
+    expect(zh["passwords.gitlab.guide"]).toContain("read_api");
+    expect(screen.getByTestId("codehost-host-hint")).toHaveTextContent("10.0.0.5:8443");
+    expect((screen.getByTestId("codehost-host") as HTMLInputElement).value).toBe("gitlab.com");
+    expect(screen.getByTestId("codehost-new-account")).toHaveAttribute("placeholder", "oauth2");
+    fireEvent.change(screen.getByTestId("codehost-host"), { target: { value: "git.corp.internal:8443" } });
+    fireEvent.click(screen.getByTestId("codehost-new-access-write"));
+    fireEvent.click(screen.getByTestId("codehost-new-allow-api"));
+    fireEvent.change(screen.getByTestId("codehost-new-secret"), { target: { value: GLPAT } });
+    fireEvent.click(screen.getByTestId("codehost-new-save"));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ service: "git.corp.internal-8443", host: "git.corp.internal:8443", account: "", secret: GLPAT, access: "write", allowApi: true }));
+    fireEvent.click(await screen.findByTestId("vault-open-git.corp.internal-8443"));
+    expect(screen.getByTestId("vault-allowapi-git.corp.internal-8443")).toHaveTextContent("api scope is allowed");
+    expect(screen.getByTestId("vault-sudocheck-git.corp.internal-8443")).toHaveTextContent("not checked yet");
+    expect(document.body.innerHTML).not.toContain(GLPAT);
+    // Back to GitHub: the host and the api box go back too.
+    fireEvent.click(screen.getByTestId("vault-add-codehost"));
+    fireEvent.click(screen.getByTestId("codehost-kind-gitlab"));
+    fireEvent.click(screen.getByTestId("codehost-kind-github"));
+    expect((screen.getByTestId("codehost-host") as HTMLInputElement).value).toBe("github.com");
+    expect(screen.queryByTestId("codehost-new-allow-api")).toBeNull();
+  });
+  it("#1017: an entry's GitLab check and the grant's refusal say why, for each outcome", async () => {
+    page(fakeApi([code("gl", { host: "gitlab.com", account: "oauth2", sudoCheck: "personal" })]));
+    fireEvent.click(await screen.findByTestId("vault-open-gl"));
+    expect(screen.getByTestId("vault-sudocheck-gl")).toHaveTextContent("Check with GitLab for agents with sudo: it's a personal token.");
+    expect(screen.queryByTestId("vault-allowapi-gl")).toBeNull();
+    const scope = (reason?: string) => vaultErrorText(new ApiError(400, "token_scope", undefined, undefined, undefined, reason ? { tokenScope: reason as never } : undefined));
+    expect(scope()).toContain("Only select repositories");
+    expect(scope("not_allowed")).toContain("Only select repositories");
+    expect(scope("scopes")).toBe("This GitLab token can't be given to an agent with sudo: its scopes are wider than read_repository, write_repository and read_api. Create one with only those (or allow api above).");
+    for (const [r, w] of [["ok", "passed"], ["pending", "not checked yet"], ["personal", "personal token"], ["inactive", "revoked"], ["rejected", "doesn't accept"], ["unreachable", "couldn't reach"], ["unverified", "didn't show"]])
+      expect(sudoCheckText(r as never), r).toContain(w);
+  });
+  // [automapal-orcie-fe-2] #353: the refusal said "limited to one repository" and read as "one agent, one repo".
+  // It must allow several repositories (never all), name GitLab project/group tokens (the not_allowed case on a GitLab host) and say why.
+  it("#353: the token_scope refusal allows several repositories, names GitLab project or group tokens, and says why", () => {
+    const scope = (reason?: string) => vaultErrorText(new ApiError(400, "token_scope", undefined, undefined, undefined, reason ? { tokenScope: reason as never } : undefined));
+    for (const text of [scope(), scope("not_allowed")]) {
+      expect(text).not.toContain("one repository");
+      expect(text).toContain("one or several, but never all");
+      expect(text).toContain("github_pat_");
+      expect(text).toContain("project or group access token, not a personal one");
+      expect(text).toContain("as root it can read the token");
+    }
+    const z = zh["passwords.err.tokenScope"];
+    expect(z).not.toContain("一个仓库");
+    expect(z).toContain("一个或多个");
+    expect(z).toContain("不要选全部");
+    expect(z).toContain("项目或群组访问令牌");
+    expect(z).toContain("root 身份可以读取令牌");
+  });
+  it("#1017: reads the api choice and the check from the server, and edits the api choice alone", async () => {
+    expect(normalizeVaultEntry({ ...code("gl", { host: "10.0.0.5:8443" }), allowApi: true, sudoCheck: "ok" })).toMatchObject({ host: "10.0.0.5:8443", allowApi: true, sudoCheck: "ok" });
+    expect(normalizeVaultEntry({ ...code("gl"), allowApi: "yes", sudoCheck: "great" })).not.toHaveProperty("sudoCheck");
+    const e = code("gl", { host: "gitlab.com", account: "oauth2" });
+    const update = vi.fn(async (_id: string, c: { allowApi?: boolean }) => ({ ...e, ...c }));
+    page(fakeApi([e], { vaultUpdate: update }));
+    fireEvent.click(await screen.findByTestId("vault-open-gl"));
+    fireEvent.click(screen.getByTestId("vault-edit-gl"));
+    expect(screen.queryByTestId("codehost-kind-gitlab")).toBeNull();
+    fireEvent.click(screen.getByTestId("codehost-gl-allow-api"));
+    fireEvent.click(screen.getByTestId("codehost-gl-save"));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(e.id, { allowApi: true }));
+  });
   it("reads a code-host entry from the server, and drops a site or prefixes on a login entry", () => {
     expect(normalizeVaultEntry({ ...code("gh"), url: "https://github.com/login", grantPrefixes: ["dev", 3], excludePrefixes: ["x"] }))
       .toMatchObject({ kind: "code_host", host: "github.com", access: "read", grantPrefixes: ["dev"], excludePrefixes: ["x"] });
     expect(normalizeVaultEntry({ ...code("gh"), url: "https://github.com/login" })!.url).toBeUndefined();
     expect(normalizeVaultEntry({ ...entry("site"), grantPrefixes: ["dev"] })).toMatchObject({ kind: "login", grantPrefixes: [] });
     expect(normalizeVaultEntry({ ...code("gh"), host: "bad host" })).toMatchObject({ kind: "login" });
+  });
+});
+
+// #1704 [automapal-orcie-fe-2]: several tokens on one code host, each for a repository path; the owner's "allow anyway" for sudo.
+describe("Passwords: repository paths and allow-anyway (#1704)", () => {
+  const code = (service: string, over: Partial<VaultEntryView> = {}) =>
+    entry(service, { kind: "code_host", host: "github.com", access: "read", account: "x-access-token", ...over });
+  const PAT = ["github", "pat", "UnitCanary0123456789abcdef"].join("_");
+  const SUDO: VaultAgent[] = [...AGENTS, { id: "a_root", name: "Root", external: false, sudo: true }];
+
+  it("adds a token with a repository path, and refuses a bad path here without sending", async () => {
+    const create = vi.fn(async (v: { service: string; host: string; repoScope?: string }) => code(v.service, { host: v.host, ...(v.repoScope ? { repoScope: v.repoScope } : {}) }));
+    page(fakeApi([], { vaultCreateCodeHost: create }));
+    fireEvent.click(await screen.findByTestId("vault-add-codehost"));
+    expect(screen.getByTestId("codehost-new-repo-scope-hint")).toHaveTextContent("matches the most of it");
+    fireEvent.change(screen.getByTestId("codehost-service"), { target: { value: "gh-acme" } });
+    fireEvent.change(screen.getByTestId("codehost-new-repo-scope"), { target: { value: "acme/../x" } });
+    fireEvent.change(screen.getByTestId("codehost-new-secret"), { target: { value: PAT } });
+    fireEvent.click(screen.getByTestId("codehost-new-save"));
+    expect(screen.getByTestId("codehost-new-problem")).toHaveTextContent("names separated by /");
+    expect(create).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByTestId("codehost-new-repo-scope"), { target: { value: " acme/tools " } });
+    fireEvent.change(screen.getByTestId("codehost-new-secret"), { target: { value: PAT } });
+    fireEvent.click(screen.getByTestId("codehost-new-save"));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ service: "gh-acme", host: "github.com", account: "", secret: PAT, access: "read", repoScope: "acme/tools" }));
+    fireEvent.click(await screen.findByTestId("vault-open-gh-acme"));
+    expect(screen.getByTestId("vault-repo-gh-acme")).toHaveTextContent("Used for repositories under acme/tools.");
+  });
+  it("shows the path, GitLab's checked path and the allow-anyway; a token with no path is the catch-all", async () => {
+    page(fakeApi([code("gl", { host: "gitlab.com", repoScope: "group/sub", checkedPath: "group/sub", allowUnscoped: true }), code("gh")]));
+    fireEvent.click(await screen.findByTestId("vault-open-gl"));
+    expect(screen.getByTestId("vault-repo-gl")).toHaveTextContent("Used for repositories under group/sub.");
+    expect(screen.getByTestId("vault-checked-path-gl")).toHaveTextContent("GitLab says this token belongs to group/sub.");
+    expect(screen.getByTestId("vault-unscoped-gl")).toHaveTextContent("allowed this token for agents with sudo");
+    fireEvent.click(screen.getByTestId("vault-open-gh"));
+    expect(screen.getByTestId("vault-repo-gh")).toHaveTextContent("Used for any repository no other token");
+    expect(screen.queryByTestId("vault-checked-path-gh")).toBeNull();
+    expect(screen.queryByTestId("vault-unscoped-gh")).toBeNull();
+  });
+  it("edits the path alone, and clears it with an empty field", async () => {
+    const e = code("gh", { repoScope: "acme" });
+    const api = fakeApi([e]);
+    page(api);
+    fireEvent.click(await screen.findByTestId("vault-open-gh"));
+    fireEvent.click(screen.getByTestId("vault-edit-gh"));
+    expect(screen.getByTestId("codehost-gh-repo-scope")).toHaveValue("acme");
+    fireEvent.change(screen.getByTestId("codehost-gh-repo-scope"), { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("codehost-gh-save"));
+    await waitFor(() => expect(api.vaultUpdate).toHaveBeenCalledWith(e.id, { repoScope: "" }));
+  });
+  it("sends the owner's allow-anyway as full state: ticked, kept when already on, and off by default", async () => {
+    const e = code("gh");
+    const setGrants = vi.fn(async (_id: string, ids: string[], p: object) => ({ ...e, grantedTo: ids, ...p }));
+    page(fakeApi([e], { vaultSetGrants: setGrants }), { agents: SUDO });
+    fireEvent.click(await screen.findByTestId("vault-open-gh"));
+    fireEvent.click(screen.getByTestId("vault-share-gh"));
+    expect(screen.getByTestId("codehost-unscoped-gh")).not.toBeChecked();
+    expect(screen.getByTestId("codehost-unscoped-warn-gh")).toHaveTextContent("can read the token");
+    fireEvent.click(screen.getByTestId("vault-grant-gh-Root"));
+    fireEvent.click(screen.getByTestId("codehost-unscoped-gh"));
+    fireEvent.click(screen.getByTestId("vault-share-save-gh"));
+    await waitFor(() => expect(setGrants).toHaveBeenCalledWith(e.id, ["a_root"], { grantPrefixes: [], excludePrefixes: [], allowUnscoped: true }));
+  });
+  it("keeps an allow-anyway already on when the share is saved again, and hides the box with no agent with sudo", async () => {
+    const on = code("on", { allowUnscoped: true }), off = code("off");
+    const setGrants = vi.fn(async (id: string, ids: string[]) => ({ ...(id === on.id ? on : off), grantedTo: ids }));
+    page(fakeApi([on, off], { vaultSetGrants: setGrants }));
+    fireEvent.click(await screen.findByTestId("vault-open-off"));
+    fireEvent.click(screen.getByTestId("vault-share-off"));
+    expect(screen.queryByTestId("codehost-unscoped-off")).toBeNull();
+    fireEvent.click(screen.getByTestId("vault-share-cancel-off"));
+    fireEvent.click(await screen.findByTestId("vault-open-on"));
+    fireEvent.click(screen.getByTestId("vault-share-on"));
+    expect(screen.getByTestId("codehost-unscoped-on")).toBeChecked();
+    fireEvent.click(screen.getByTestId("vault-share-save-on"));
+    await waitFor(() => expect(setGrants).toHaveBeenCalledWith(on.id, [], { grantPrefixes: [], excludePrefixes: [], allowUnscoped: true }));
+  });
+  it("reads the new fields for code-host entries only, and drops a path that isn't one", () => {
+    expect(normalizeVaultEntry({ ...code("gl"), repoScope: "Group/Sub", checkedPath: "group/sub", allowUnscoped: true })).toMatchObject({ repoScope: "Group/Sub", checkedPath: "group/sub", allowUnscoped: true });
+    const bad = normalizeVaultEntry({ ...code("gl"), repoScope: "a/../b", checkedPath: 7, allowUnscoped: "yes" });
+    expect(bad).not.toHaveProperty("repoScope"); expect(bad).not.toHaveProperty("checkedPath"); expect(bad).not.toHaveProperty("allowUnscoped");
+    const login = normalizeVaultEntry({ ...entry("mail"), repoScope: "acme", checkedPath: "acme", allowUnscoped: true });
+    expect(login).not.toHaveProperty("repoScope"); expect(login).not.toHaveProperty("allowUnscoped");
+  });
+  it("sends the path and the allow-anyway from the api client, and refuses a bad path before sending", async () => {
+    const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "Content-Type": "application/json" } });
+    const fetchMock = vi.fn(async (u: string) => u === "/api/session" ? json({ personId: "owner", displayName: "O", role: "owner", secondFactorPassed: true, csrfToken: "t" }) : json(code("gh", { repoScope: "acme" })));
+    const api = new Api({ fetch: fetchMock as unknown as typeof fetch });
+    await api.session();
+    fetchMock.mockClear();
+    await api.vaultCreateCodeHost({ service: "gh", host: "github.com", account: "", secret: PAT, access: "read", repoScope: "acme" });
+    await api.vaultUpdate("v_gh00000000", { repoScope: "" });
+    await api.vaultSetGrants("v_gh00000000", [], { grantPrefixes: [], excludePrefixes: [], allowUnscoped: false });
+    const bodies = fetchMock.mock.calls.map((c) => JSON.parse(((c as unknown[])[1] as RequestInit).body as string));
+    expect(bodies[0]).toMatchObject({ kind: "code_host", repoScope: "acme" });
+    expect(bodies[1]).toEqual({ repoScope: "" });
+    expect(bodies[2]).toEqual({ agentIds: [], grantPrefixes: [], excludePrefixes: [], allowUnscoped: false });
+    await expect(api.vaultUpdate("v_gh00000000", { repoScope: "a/../b" })).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+  it("has the Chinese words for every new line", () => {
+    for (const k of ["passwords.field.repoScope", "passwords.repoScope.hint", "passwords.err.repoScope", "passwords.repoScope.line", "passwords.repoScope.any", "passwords.checkedPath.line", "passwords.unscoped.label", "passwords.unscoped.warn", "passwords.unscoped.line"])
+      expect((zh as unknown as Record<string, string>)[k], k).toMatch(/[\u4e00-\u9fff]/);
   });
 });

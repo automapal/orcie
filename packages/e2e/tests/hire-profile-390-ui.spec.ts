@@ -33,8 +33,8 @@ for (const [width, height] of [[390, 844], [1280, 800]] as const) {
     await page.goto("/");
     await page.getByTestId("hire-top").click();
     await expect(page.getByTestId("hire-form")).toBeVisible();
-    await page.waitForTimeout(500);
-    if (width < 700) expect(await audit(page, "[data-testid=hire-plan]")).toEqual([]);
+    // Polled, not one look after a fixed wait: under three niced shards the layout can settle later (#232).
+    if (width < 700) await expect.poll(() => audit(page, "[data-testid=hire-plan]")).toEqual([]);
     await page.screenshot({ path: test.info().outputPath(`hire-${width}.png`), fullPage: true });
     const plan = page.getByTestId("hire-plan");
     await plan.evaluate((e) => { e.scrollTop = e.scrollHeight; });
@@ -46,9 +46,8 @@ for (const [width, height] of [[390, 844], [1280, 800]] as const) {
     await page.keyboard.press("Escape");
     await page.getByTestId("edit-profile").click();
     await expect(page.getByTestId("profile-form")).toBeVisible();
-    await page.waitForTimeout(500);
     if (width < 700) {
-      expect(await audit(page, "[data-testid=profile-form]")).toEqual([]);
+      await expect.poll(() => audit(page, "[data-testid=profile-form]")).toEqual([]);
       // Save is in reach at the top of a long form, and the title has a way back.
       await expect(page.getByTestId("profile-save")).toBeInViewport();
       await expect(page.getByTestId("profile-form").getByTestId("back")).toBeVisible();

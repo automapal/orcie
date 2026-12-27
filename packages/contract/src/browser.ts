@@ -9,6 +9,10 @@
 // POST /api/agents/:id/browser/release {note?} -> BrowserView. Control goes back to the agent; `note` (at most
 //                                                BROWSER_LIMITS.noteMax, plain text) reaches the agent with the hand-back.
 //                                                Audited browser.release (without the note's text).
+// POST /api/agents/:id/browser/decline   {}  -> BrowserView. #955: the owner dismisses a pending help request. Help is no longer
+//                                                pending and the agent keeps control; its request_browser_help is told the owner
+//                                                declined (never that the work is done). Nothing pending: the view, unchanged.
+//                                                Audited browser.decline. [automapal-orcie-fe-4]
 // POST /api/agents/:id/browser/type {text, submit?} -> {ok: true}. Types into the focused field; only while the owner holds
 //                                                control (409 `not_holding`). For a phone, where the live view has no keyboard.
 // POST /api/agents/:id/browser/restart  {}    -> BrowserView. Restarts Chromium (the profile stays); control returns to the agent.

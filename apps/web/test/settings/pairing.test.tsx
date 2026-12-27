@@ -124,6 +124,12 @@ describe("code panel", () => {
     await waitFor(() => expect(a.api.cancelPairingCode).toHaveBeenCalledWith("c_1"));
     await waitFor(() => expect(a.onClose).toHaveBeenCalled());
   });
+  it("#399 [automapal-orcie-fe-4]: Escape on an ended code closes the panel, as Close does", async () => {
+    const a = panel("expired");
+    fireEvent.keyDown(await screen.findByTestId("pair-code-close"), { key: "Escape" });
+    expect(a.onClose).toHaveBeenCalledTimes(1);
+    expect(a.api.cancelPairingCode).not.toHaveBeenCalled();
+  });
 });
 
 describe("paste panel", () => {

@@ -332,14 +332,16 @@ export function createHostSessions(d: HostSessionsDeps): HostSessions {
  * call asks Orcie first, and a non-zero exit blocks it. On the host these are a guard against mistakes, not a wall: the agent runs
  * as the owner and could edit the file.
  */
-export function hostSettings(o: { node: string; preHook: string; postHook: string }): Record<string, unknown> {
+export function hostSettings(o: { node: string; nodeArgs?: readonly string[]; preHook: string; postHook: string }): Record<string, unknown> {
   const clean = "/usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u LD_PRELOAD -u LD_LIBRARY_PATH -u DYLD_INSERT_LIBRARIES";
   const q = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`;
+  // #643: in the single executable `node` is the binary, which runs a script given as `__hook <file>` (tools/sea-launcher.cjs).
+  const run = [o.node, ...(o.nodeArgs ?? [])].map(q).join(" ");
   return {
     env: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
     hooks: {
-      PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `${clean} ${q(o.node)} ${q(o.preHook)} || exit 2`, timeout: 30 }] }],
-      PostToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `${clean} ${q(o.node)} ${q(o.postHook)}`, timeout: 10 }] }],
+      PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `${clean} ${run} ${q(o.preHook)} || exit 2`, timeout: 30 }] }],
+      PostToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `${clean} ${run} ${q(o.postHook)}`, timeout: 10 }] }],
     },
   };
 }

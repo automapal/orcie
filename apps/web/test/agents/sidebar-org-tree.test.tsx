@@ -60,6 +60,10 @@ describe("Sidebar: Agents as the org tree", () => {
     expect(screen.queryByTestId("org-hidden-unread")).toBeNull();
     fireEvent.click(screen.getAllByTestId("org-toggle")[0]!);
     expect(screen.getByTestId("org-hidden-unread")).toBeTruthy();
+    // The dot is aria-hidden, so the toggle's name says it too (a11y pass #232); open again, it no longer does.
+    expect(screen.getAllByTestId("org-toggle")[0]).toHaveAttribute("aria-label", "Show the 2 agents under Lead, 2 unread under it");
+    fireEvent.click(screen.getAllByTestId("org-toggle")[0]!);
+    expect(screen.getAllByTestId("org-toggle")[0]).toHaveAttribute("aria-label", "Hide the 2 agents under Lead");
   });
 
   it("search still finds an agent under a folded manager, at the top of the narrowed list", () => {

@@ -7,6 +7,9 @@ export async function copyText(text: string, doc: Document = document): Promise<
   if (clip && typeof clip.writeText === "function") {
     try { await clip.writeText(text); return; } catch { /* fall through to the older way */ }
   }
+  // #167: the fallback selects a hidden textarea, which takes focus; give it back to the Copy button afterwards (on plain
+  // http, such as the home-network address, this is the only path, and focus fell to <body>). [automapal-orcie-frontend]
+  const was = doc.activeElement as HTMLElement | null;
   const area = doc.createElement("textarea");
   area.value = text;
   area.setAttribute("readonly", "");
@@ -21,5 +24,6 @@ export async function copyText(text: string, doc: Document = document): Promise<
     if (!ok) throw new Error("copy refused");
   } finally {
     area.remove();
+    if (was && was !== doc.body && was.isConnected && typeof was.focus === "function") was.focus({ preventScroll: true });
   }
 }

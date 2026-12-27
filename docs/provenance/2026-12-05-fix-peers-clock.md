@@ -1,1 +1,1 @@
-- 2026-12-05, `automapal-backend-dev`: `endCode` in `packages/server/src/adapters/sqlite-peers.ts` takes the injected clock (callers in `peer-link.ts`), test `packages/server/test/peers-store-clock.test.ts`. From QA's finding on PR #48. New code.
+- 2026-12-05, `automapal-backend-dev`: `endCode` in `packages/server/src/adapters/sqlite-peers.ts` takes the injected clock (callers in `peer-link.ts`), test `packages/server/test/peers/peers-store-clock.test.ts`. From QA's finding on PR #48. New code.

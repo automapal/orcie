@@ -25,8 +25,8 @@ const r = await build({
   minify: false, sourcemap: "linked", sourcesContent: true, legalComments: "eof", logLevel: "warning", metafile: true,
   // Some bundled CommonJS may call require(); in ESM that needs one made for the file.
   banner: { js: 'import { createRequire as __orcieCreateRequire } from "node:module"; const require = __orcieCreateRequire(import.meta.url);' },
-  // The contract and relay are resolved from their TypeScript source, not a built copy that could be stale.
-  alias: { "@orcie/contract": join(repo, "packages/contract/src/index.ts"), "@orcie/relay": join(repo, "packages/relay/src/index.ts") },
+  // The contract, relay and plugin SDK are resolved from their TypeScript source, not a built copy that could be stale.
+  alias: { "@orcie/contract": join(repo, "packages/contract/src/index.ts"), "@orcie/relay": join(repo, "packages/relay/src/index.ts"), "@orcie/plugin-sdk": join(repo, "packages/plugin-sdk/src/index.ts") },
 });
 // Source maps: esbuild names each source relative to the map, which from a build folder outside the repo climbs to / and back
 // down through the builder's own path (the commander's Mac run on fbf528f1). Rewrite each one to where the file sits in the repo,

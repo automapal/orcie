@@ -6,12 +6,12 @@
  * Params are plain words and numbers, never markup: `agent` (an agent's name), `model`, `provider` (a provider id), `service` (a
  * vault entry's name, owner DM only), `from` (the model or provider before), `count`, `limit`, `day` (YYYY-MM-DD, UTC), `kind`
  * ("tokens" | "actions"), `id` (a request or task id), `title` (quoted, agent-written), `room`, `org`, `host` (an org label),
- * `status` (an HTTP status), `name` (a person's or guest's name), `names` (a comma-separated list, with `more` for the rest).
+ * `status` (an HTTP status), `at` (a time, "14:05 UTC"), `name` (a person's or guest's name), `names` (a comma-separated list, with `more` for the rest).
  */
 export const NOTICE_REASONS = [
   // Turns that could not run or failed
   "turn.provider_unavailable", "turn.provider_signed_out", "turn.no_provider_signed_in", "turn.model_not_supported", "turn.codex_model_not_supported",
-  "turn.container_down", "turn.provider_limit", "turn.local_unreachable", "turn.host_folder_shared", "turn.host_not_claude", "turn.images_building", "turn.failed", "turn.no_answer",
+  "turn.container_down", "turn.provider_limit", "turn.provider_limit_until", "turn.local_unreachable", "turn.host_folder_shared", "turn.host_not_claude", "turn.images_building", "turn.failed", "turn.no_answer",
   "turn.stopped_vault", "turn.restart_gave_up", "turn.model_reset",
   "turn.connector_rate_limited", "turn.connector_login_expired", "turn.connector_bad_reply", "turn.connector_timeout", "turn.connector_egress_refused",
   "turn.connector_unreachable", "turn.connector_service_error", "turn.connector_service_error_status", "turn.connector_redirect",
@@ -21,12 +21,12 @@ export const NOTICE_REASONS = [
   "guest.tools_refused", "vault.granted_secret_hidden", "vault.ungranted_secret_hidden",
   // The owner's DM with an agent
   "agent.model_reset", "agent.model_retired", "agent.model_other_provider", "agent.switched_provider", "agent.switch_failed", "agent.switch_failed_kept",
-  "agent.web_browser_default_on", "browser.no_capacity", "browser.wrong_profile", "browser.start_failed",
+  "agent.web_browser_default_on", "browser.no_capacity", "agent.disk_nearly_full", "browser.wrong_profile", "browser.start_failed",
   "request.expired", "request.dismissed", "task.held_for_approval", "task.blocked",
   "member.dm_limit", "member.dm_limit_owner",
   // Rooms, shared rooms (mirrors) and guests
   "room.agent_joined", "room.agent_left", "room.name_clash", "room.shared_from", "room.shared_with_org", "room.removed_by_host",
-  "room.agent_removed_by_host", "room.pairing_cut", "room.ended_by_host", "room.guest_joined", "room.guest_left", "room.guest_slow", "room.not_delivered",
+  "room.agent_removed_by_host", "room.pairing_cut", "room.ended_by_host", "room.guest_joined", "room.guest_left", "room.guest_slow", "room.not_delivered", "room.org_joined",
   "guest.cannot_answer", "guest.owner_cannot_answer",
 ] as const;
 export type NoticeReason = (typeof NOTICE_REASONS)[number];

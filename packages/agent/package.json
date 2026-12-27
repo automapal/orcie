@@ -12,5 +12,12 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/main.js"
   },
-  "main": "dist/main.js"
+  "main": "dist/main.js",
+  "exports": {
+    ".": "./dist/main.js",
+    "./claude": "./src/claude.ts",
+    "./service": "./src/service.ts",
+    "./tools": "./src/tools.ts",
+    "./host-block": "./src/host-block.ts"
+  }
 }

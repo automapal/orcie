@@ -55,7 +55,8 @@ export const PROVIDERS: Readonly<Record<string, ProviderInfo>> = {
   // gpt-5.6-luna (not gpt-6-sol, the CLI default). The server narrows this list to what the signed-in account offers (D68).
   // D123 (owner, 2026-12-15): the picker lists every model the ChatGPT account offers (accountList), as for OpenRouter; only the
   // ones in `supported` can be hired or switched to, the rest say "not supported yet" (their request shape isn't checked).
-  openai: { name: "OpenAI", models: ["gpt-6-luna", "gpt-5.6-luna"], retired: ["gpt-5.5", "gpt-6-sol"], accountList: true, supported: ["gpt-6-luna", "gpt-5.6-luna"] },
+  // gpt-6.3-astra (#236): in the Codex 0.180.0 catalog (minimal_client_version 0.177.0), code-mode only like the luna models.
+  openai: { name: "OpenAI", models: ["gpt-6-luna", "gpt-5.6-luna", "gpt-6.3-astra"], retired: ["gpt-5.5", "gpt-6-sol"], accountList: true, supported: ["gpt-6-luna", "gpt-5.6-luna", "gpt-6.3-astra"] },
   // D103: runs the Gemini CLI, signed in with the owner's Google account ("Login with Google"). Models the pinned CLI (0.73.0) knows;
   // narrowed to what the account offers when that is known.
   // D112: Claude Code against OpenRouter's Anthropic-compatible API, signed in with the owner's OpenRouter key. OpenRouter's own ids;
@@ -248,6 +249,9 @@ export const normalizeAccountLabel = (s: string): string | undefined => {
  *   such as LiteLLM in front and register the bridge's address, see docs/local-models/openai-bridge.md); 409 `label_taken`, 400 `bad_label`.
  *   There is no Codex-runner or built-in OpenAI translation path for local models: an OpenAI-only server is used through the owner's bridge.
  * POST /api/providers/local/accounts/:accountId/check -> 200 {account}: probe again (models and `toolsOk` refreshed); the same refusals.
+ * PATCH /api/providers/local/accounts/:accountId {label?, key?} (at least one) -> 200 {account}: edit. `key` "" removes the key, any other
+ *   string replaces it; a key change is probed first (the same refusals) and nothing is stored if the probe fails. The address can't be
+ *   changed: remove the endpoint and add it again. 404 `account_unknown`, 409 `label_taken`, 400 `bad_label`, 400 `bad_request`.
  * GET /api/providers/local/accounts -> LocalEndpointsView; DELETE .../:accountId -> 204 (as #474). The key and the address are never
  *   sent to a container: the agent only knows the server's tunnel.
  * Address rules: https anywhere; plain http only to a private, loopback or `.local` address; link-local and metadata addresses
@@ -255,7 +259,8 @@ export const normalizeAccountLabel = (s: string): string | undefined => {
  * Only POST /v1/messages goes upstream, and its model must equal the hired model. No silent fallback: an endpoint that is down fails
  *   the turn with "Local model <label> can't be reached" (Needs-you, status `local_unreachable`), never on another provider.
  * Usage: local calls count tokens and are priced at 0.
- * Audited (id, label only; never the key or the address's credentials): provider.local_added, provider.local_checked, provider.account_removed.
+ * Audited (id, label only; never the key or the address's credentials): provider.local_added, provider.local_checked,
+ *   provider.local_edited (adds "key" when the key changed), provider.account_removed.
  */
 export interface LocalEndpoint extends ProviderAccount {
   readonly baseUrl: string;
@@ -267,4 +272,5 @@ export interface LocalEndpoint extends ProviderAccount {
 }
 export interface LocalEndpointsView { readonly accounts: readonly LocalEndpoint[] }
 export interface AddLocalEndpointBody { readonly label: string; readonly baseUrl: string; readonly key?: string }
+export interface EditLocalEndpointBody { readonly label?: string; readonly key?: string }
 export type LocalEndpointRefusal = "local_unreachable" | "local_not_anthropic_api" | "local_openai_only" | "local_bad_url";

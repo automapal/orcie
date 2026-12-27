@@ -31,7 +31,8 @@ export function trapTab(e: KeyboardEvent<HTMLElement>): void {
 export type ReturnFocusTo = RefObject<HTMLElement | null>;
 
 /** A control a keyboard or screen-reader user can be put back on: still in the page, shown, enabled, not inside a dialog. */
-function canFocus(el: HTMLElement | null | undefined): el is HTMLElement {
+/** Connected, enabled, shown and not behind an open modal: somewhere focus can go back to. */
+export function canFocus(el: HTMLElement | null | undefined): el is HTMLElement {
   return !!el && el.isConnected && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0 && !el.closest("[aria-modal=true]");
 }
 
@@ -65,7 +66,10 @@ export function useReturnFocus(options: { active?: boolean; fallback?: () => HTM
       // A tick after React removes the dialog. A strict-mode remount sets mounted back to true and cancels this.
       timer.current = setTimeout(() => {
         timer.current = undefined;
+        // The page can be gone by then (a test environment torn down after the last unmount): nothing to put focus on.
+        // [automapal-orcie-fe-4]
         if (mounted.current) return;
+        if (typeof document === "undefined") { back.current = null; return; }
         const at = document.activeElement;
         if (at && at !== document.body && at !== document.documentElement) { back.current = null; return; }
         const pick = fallbackRef.current?.();

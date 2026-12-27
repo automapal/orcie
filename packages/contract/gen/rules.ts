@@ -23,6 +23,7 @@ export type TooManyAttemptsError = "too_many_attempts";
 export type TwoFactorRefusalError = "bad_code" | "not_enrolled" | "already_enrolled" | "2fa_key_unavailable" | "2fa_required";
 export type VaultEntryViewKind = "login" | "code_host";
 export type VaultEntryViewAccess = "read" | "write";
+export type VaultEntryViewSudoCheck = "ok" | "pending" | "personal" | "scopes" | "inactive" | "rejected" | "unreachable" | "unverified" | "certificate" | "no_https" | "proxy" | "redirect" | "not_gitlab";
 export type VaultEntryCreateKind = "login" | "code_host";
 export type VaultEntryCreateAccess = "read" | "write";
 export type VaultEntryUpdateAccess = "read" | "write";
@@ -591,6 +592,9 @@ export const RULES = {
         "en",
         "zh-CN"
       ]
+    },
+    "scopedOwner": {
+      "kind": "bool"
     }
   },
   "orcie.v1.SessionFeatures": {
@@ -765,6 +769,41 @@ export const RULES = {
     },
     "lastUsedBy": {
       "kind": "string"
+    },
+    "allowApi": {
+      "kind": "bool"
+    },
+    "sudoCheck": {
+      "kind": "string",
+      "allowed": [
+        "ok",
+        "pending",
+        "personal",
+        "scopes",
+        "inactive",
+        "rejected",
+        "unreachable",
+        "unverified",
+        "certificate",
+        "no_https",
+        "proxy",
+        "redirect",
+        "not_gitlab"
+      ]
+    },
+    "repoScope": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"
+    },
+    "checkedPath": {
+      "kind": "string"
+    },
+    "allowUnscoped": {
+      "kind": "bool"
+    },
+    "unscopedAgents": {
+      "kind": "string",
+      "repeated": true
     }
   },
   "orcie.v1.VaultList": {
@@ -801,7 +840,7 @@ export const RULES = {
     },
     "host": {
       "kind": "string",
-      "pattern": "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$"
+      "pattern": "^((?![0-9.]+(:|$))[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+|((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9]))(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$"
     },
     "access": {
       "kind": "string",
@@ -809,6 +848,13 @@ export const RULES = {
         "read",
         "write"
       ]
+    },
+    "allowApi": {
+      "kind": "bool"
+    },
+    "repoScope": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"
     }
   },
   "orcie.v1.VaultEntryUpdate": {
@@ -828,6 +874,13 @@ export const RULES = {
         "read",
         "write"
       ]
+    },
+    "allowApi": {
+      "kind": "bool"
+    },
+    "repoScope": {
+      "kind": "string",
+      "pattern": "^$|^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"
     }
   },
   "orcie.v1.VaultGrants": {
@@ -842,6 +895,9 @@ export const RULES = {
     "excludePrefixes": {
       "kind": "string",
       "repeated": true
+    },
+    "allowUnscoped": {
+      "kind": "bool"
     }
   },
   "orcie.v1.VaultRefusal": {

@@ -105,10 +105,11 @@ describe("Claude banner (owner only) and Home step", () => {
   it("shows on Home while Claude is signed out; Sign in opens the card on Settings; saving clears it with no reload", async () => {
     const state = { v: false };
     render(<App api={appApi(state)} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
-    expect(await screen.findByTestId("claude-banner")).toHaveTextContent("Claude isn't signed in, so your agents can't answer.");
+    expect(await screen.findByTestId("claude-banner")).toHaveTextContent("Sign in to an AI provider to start."); // D148: no provider named
     expect(screen.getByTestId("get-started").querySelector('[data-step="provider"]')).toHaveAttribute("data-done", "false");
     fireEvent.click(screen.getByTestId("claude-banner-signin"));
-    expect(window.location.pathname).toBe("/settings/providers"); // D122: the AI providers section
+    expect(window.location.pathname).toBe("/settings/providers"); // D122: the AI providers section; D148: the list, not Claude's card
+    fireEvent.click(await screen.findByTestId("claude-signin-open"));
     fireEvent.change(await screen.findByTestId("claude-token"), { target: { value: TOKEN } });
     fireEvent.click(screen.getByTestId("claude-token-save"));
     expect(await screen.findByTestId("provider-signout-claude")).toBeInTheDocument();
@@ -148,8 +149,25 @@ describe("Claude banner (owner only) and Home step", () => {
     const fake = { id: "fake", label: "Fake", signedIn: true };
     const agent = { id: "echo", name: "echo", kind: "container", providerId: "fake", dmId: "dm-echo", profile: {}, org: {} };
     render(<App api={appApi({ v: false }, "owner", { others: [fake], agents: [agent] })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
-    expect(await screen.findByTestId("claude-banner")).toHaveTextContent("Claude isn't signed in, so your agents can't answer.");
+    expect(await screen.findByTestId("claude-banner")).toHaveTextContent("Sign in to an AI provider to start.");
     expect(screen.getByTestId("get-started").querySelector('[data-step="provider"]')).toHaveAttribute("data-done", "false");
+  });
+  it("D148 audit: a fresh install's HR (stored on Claude only as a placeholder) never makes the banner name Claude [automapal-orcie-be]", async () => {
+    const hr = { id: "hr", name: "HR", kind: "container", role: "hr", providerId: "claude", dmId: "dm-hr", profile: {}, org: {} };
+    const deepseekOut = { id: "deepseek", label: "DeepSeek", signedIn: false };
+    const r = render(<App api={appApi({ v: false }, "owner", { others: [deepseekOut], agents: [hr] })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
+    const b = await screen.findByTestId("claude-banner");
+    expect(b).toHaveTextContent("Sign in to an AI provider to start.");
+    expect(b.textContent).not.toMatch(/Claude/);
+    expect(b).toHaveAttribute("data-provider", "none");
+    fireEvent.click(screen.getByTestId("claude-banner-signin"));
+    expect(window.location.pathname).toBe("/settings/providers");
+    expect(screen.queryByTestId("claude-token")).toBeNull(); // the provider list, not Claude's token field
+    r.unmount(); window.history.replaceState({}, "", "/");
+    // A worker the owner hired on Claude still names Claude: that provider was the owner's choice.
+    const ada = { id: "ada", name: "ada", kind: "container", providerId: "claude", dmId: "dm-ada", profile: {}, org: {} };
+    render(<App api={appApi({ v: false }, "owner", { agents: [hr, ada] })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
+    expect(await screen.findByTestId("claude-banner")).toHaveTextContent("Claude isn't signed in, so ada can't answer.");
   });
   it("two-step set-up started from the card comes back to the card", async () => {
     window.history.replaceState({}, "", "/settings?open=claude");

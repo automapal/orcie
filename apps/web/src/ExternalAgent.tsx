@@ -10,6 +10,7 @@ import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 import { FULL, formatDate } from "./i18n/dates";
 import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
+import { focusedTestid, useFocusAfter } from "./focusAfter";
 
 export interface DenyChoice { readonly id: string; readonly name: string }
 
@@ -45,9 +46,12 @@ export function TokenPanel({ name, token, endpoint, onClose, returnFocusTo }: { 
         <p className="ext-warn"><b>{tr("ext.token.copyNow")}</b> {tr("ext.token.warn", { name })}</p>
         <div className="ext-token-row">
           <code className="ext-token" data-testid="external-token">{token}</code>
-          <button type="button" data-testid="external-token-copy" onClick={() => void copy()}>{tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
+          {/* #450 [automapal-orcie-fe-4]: Copy says whose token it copies, and a failed copy is its description. */}
+          <button type="button" data-testid="external-token-copy" aria-label={copied === "yes" ? undefined : tr("ext.token.copyFor", { name })} aria-describedby={copied === "no" ? "ext-token-copy-failed" : undefined} onClick={() => void copy()}>{tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
         </div>
-        {copied === "no" ? <p className="error" role="alert">{tr("ext.token.copyFailed")}</p> : null}
+        {copied === "no" ? <p className="error" role="alert" id="ext-token-copy-failed" data-testid="external-token-copy-error">{tr("ext.token.copyFailed")}</p> : null}
+        {/* #222 [automapal-orcie-frontend]: the button's new label alone is not announced. On purpose there is no Escape here: the token shows once. */}
+        <p className="sr-only" role="status" data-testid="external-token-copy-status">{copied === "yes" ? tr("common.copied") : ""}</p>
         {base ? (
           <>
             <p>{tr(isLoopback(base) ? "ext.token.howLocal" : "ext.token.howRemote")}</p>
@@ -79,8 +83,12 @@ export function AddExternalDialog({ agents, onCreate, onClose, onCreated }: {
   const [name, setName] = useState("");
   const [deny, setDeny] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  // #450 [automapal-orcie-fe-4]: a second Add (or Enter) before the first is back sends nothing, even before the re-render.
+  const busyRef = useRef(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [made, setMade] = useState<{ token: string; endpoint: string | null; agentName: string; dmId?: string } | undefined>(undefined);
+  // #295 [automapal-orcie-fe-3]: Add is disabled while it runs, so after a refusal focus goes back to it.
+  const focusAfter = useFocusAfter();
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { input.current?.focus(); }, []);
   useEffect(() => {
@@ -92,21 +100,25 @@ export function AddExternalDialog({ agents, onCreate, onClose, onCreated }: {
   const ok = NAME.test(name) && name.trim() !== "";
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!ok || busy) return;
+    if (!ok || busyRef.current) return;
+    busyRef.current = true;
+    const from = focusedTestid() ?? "external-submit";
     setBusy(true); setError(undefined);
     try { setMade(await onCreate(name.trim(), [...deny])); }
-    catch (err) { setError(externalErrorText(err)); }
-    finally { setBusy(false); }
+    catch (err) { setError(externalErrorText(err)); focusAfter({ testid: from }); }
+    finally { busyRef.current = false; setBusy(false); }
   }
   if (made) return <TokenPanel name={made.agentName} token={made.token} endpoint={made.endpoint} onClose={() => { const d = made.dmId; setMade(undefined); onClose(); onCreated?.(d); }} />;
   const toggle = (id: string) => setDeny((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   return (
     <div className="modal-backdrop" data-testid="external-dialog">
-      <form className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="ext-title" onSubmit={(e) => void submit(e)}>
+      {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
+      <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="ext-title">
+      <form className="modal-form" onSubmit={(e) => void submit(e)}>
         <h2 id="ext-title">{tr("ext.add.title")}</h2>
         <p>{tr("ext.add.lead")}</p>
         <label>{tr("ext.add.name")}
-          <input ref={input} data-testid="external-name" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} autoComplete="off" spellCheck={false} />
+          <input ref={input} data-testid="external-name" aria-describedby={error ? "ext-add-error" : undefined} value={name} maxLength={40} onChange={(e) => setName(e.target.value)} autoComplete="off" spellCheck={false} />
         </label>
         {agents.length > 0 ? (
           <fieldset className="ext-deny" data-testid="external-deny">
@@ -124,12 +136,15 @@ export function AddExternalDialog({ agents, onCreate, onClose, onCreated }: {
             </ul>
           </fieldset>
         ) : null}
-        {error ? <p className="error" role="alert" data-testid="external-error">{error}</p> : null}
+        {error ? <p className="error" role="alert" id="ext-add-error" data-testid="external-error">{error}</p> : null}
+        {/* #450 [automapal-orcie-fe-4]: while it runs, Add and Cancel stay focusable (aria-disabled) and a status line says so. */}
+        <p className="sr-only" role="status" data-testid="external-add-status">{busy ? tr("ext.add.addingName", { name: name.trim() }) : ""}</p>
         <div className="modal-actions">
-          <button type="button" onClick={onClose} disabled={busy}>{tr("common.cancel")}</button>
-          <button type="submit" className="primary" data-testid="external-submit" disabled={!ok || busy}>{tr(busy ? "ext.add.adding" : "ext.add.submit")}</button>
+          <button type="button" data-testid="external-cancel" onClick={() => { if (!busyRef.current) onClose(); }} aria-disabled={busy || undefined}>{tr("common.cancel")}</button>
+          <button type="submit" className="primary" data-testid="external-submit" disabled={!ok} aria-disabled={busy || undefined} aria-describedby={error ? "ext-add-error" : undefined}>{tr(busy ? "ext.add.adding" : "ext.add.submit")}</button>
         </div>
       </form>
+      </div>
     </div>
   );
 }
@@ -154,10 +169,13 @@ export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusT
   const [error, setError] = useState<string | undefined>(undefined);
   const [copied, setCopied] = useState<"yes" | "no" | undefined>(undefined);
   const done = useRef<HTMLButtonElement>(null);
-  const make = async () => {
+  const base = endpoint ? (endpoint.endsWith(EXTERNAL_BASE) ? endpoint : `${endpoint.replace(/\/$/, "")}${EXTERNAL_BASE}`) : undefined;
+  // #222 [automapal-orcie-frontend]: New code hides itself, so focus goes to the new command's Copy (or to Done if it failed).
+  const focusAfter = useFocusAfter();
+  const make = async (again = false) => {
     setError(undefined); setCopied(undefined); setSt(undefined);
-    try { const r = await issue(); setMade({ code: r.code, expiresAt: Date.parse(r.expiresAt) }); setNow(Date.now()); }
-    catch (e) { setMade(undefined); setError(externalErrorText(e)); }
+    try { const r = await issue(); setMade({ code: r.code, expiresAt: Date.parse(r.expiresAt) }); setNow(Date.now()); if (again) focusAfter({ testid: base ? "link-copy" : "link-done" }); }
+    catch (e) { setMade(undefined); setError(externalErrorText(e)); if (again) focusAfter({ testid: "link-done" }); }
   };
   useEffect(() => { void make(); /* once, when the panel opens */ // eslint-disable-line react-hooks/exhaustive-deps
   }, []);
@@ -175,7 +193,6 @@ export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusT
   const left = made ? Math.max(0, Math.ceil((made.expiresAt - now) / 1000)) : 0;
   const expired = made !== undefined && left === 0 && !linked;
   const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
-  const base = endpoint ? (endpoint.endsWith(EXTERNAL_BASE) ? endpoint : `${endpoint.replace(/\/$/, "")}${EXTERNAL_BASE}`) : undefined;
   const command = made && base ? `orcie-external link --cli ${cli} --code ${made.code} --url ${base}` : undefined;
   async function copy() {
     if (!command) return;
@@ -185,14 +202,18 @@ export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusT
   async function copyMcp() {
     try { await copyText(MCP_COMMAND); setMcpCopied("yes"); } catch { setMcpCopied("no"); }
   }
+  // #222: Escape closes it like Done (the code stays valid until it ends; nothing shown here is lost). One quiet live line says
+  // waiting, linked or expired; the ticking clock is outside it, or it would be read out every second.
+  const said = linked ? tr("ext.link.linked", { name }) : expired ? tr("ext.link.expired") : made && command ? tr("ext.link.waitingSr") : "";
+  const copiedSaid = copied === "yes" || mcpCopied === "yes" ? tr("common.copied") : "";
   return (
     <div className="modal-backdrop" data-testid="external-link-panel">
-      <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="ext-link-title">
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ext-link-title" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); onClose(); return; } trapTab(e); }}>
         <h2 id="ext-link-title">{tr("ext.link.title", { name })}</h2>
         {error ? <p className="error" role="alert" data-testid="link-error">{error}</p> : null}
         {!base && !error ? <p className="muted" data-testid="external-no-listener">{tr("ext.token.noListener", { name, host: "ORCIE_EXTERNAL_HOST", port: "ORCIE_EXTERNAL_PORT" })}</p> : null}
         {linked ? (
-          <p role="status" data-testid="link-status">{tr("ext.link.linked", { name })} <span data-testid="link-last-seen">{tr("ext.link.lastSeen", { when: formatDate(st!.lastSeenAt ?? st!.linkedAt!, FULL) })}</span></p>
+          <p data-testid="link-status">{tr("ext.link.linked", { name })} <span data-testid="link-last-seen">{tr("ext.link.lastSeen", { when: formatDate(st!.lastSeenAt ?? st!.linkedAt!, FULL) })}</span></p>
         ) : made && !expired && command ? (
           <>
             <p>{tr("ext.link.how")}</p>
@@ -204,14 +225,15 @@ export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusT
             </label>
             <div className="ext-token-row">
               <code className="ext-token" data-testid="link-command">{command}</code>
-              <button type="button" data-testid="link-copy" onClick={() => void copy()}>{tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
+              {/* #450 [automapal-orcie-fe-4]: the two Copy buttons say which command they copy; a failed copy is its description. */}
+              <button type="button" data-testid="link-copy" aria-label={copied === "yes" ? undefined : tr("ext.link.copyCommand", { name })} aria-describedby={copied === "no" ? "ext-link-copy-failed" : undefined} onClick={() => void copy()}>{tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
             </div>
-            {copied === "no" ? <p className="error" role="alert">{tr("ext.token.copyFailed")}</p> : null}
+            {copied === "no" ? <p className="error" role="alert" id="ext-link-copy-failed" data-testid="link-copy-error">{tr("ext.token.copyFailed")}</p> : null}
             <p className="muted">{tr("ext.link.once")}</p>
-            <p role="status" data-testid="link-status">{tr("ext.link.waiting")} <span data-testid="link-countdown" aria-label={tr("ext.link.left")}>{clock}</span></p>
+            <p data-testid="link-status">{tr("ext.link.waiting")} <span data-testid="link-countdown">{clock}</span></p>
           </>
         ) : expired ? (
-          <p role="status" data-testid="link-status">{tr("ext.link.expired")}</p>
+          <p data-testid="link-status">{tr("ext.link.expired")}</p>
         ) : null}
         {base && !error ? (
           <section className="ext-mcp" data-testid="link-mcp" aria-labelledby="ext-mcp-title">
@@ -219,13 +241,15 @@ export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusT
             <p className="muted">{tr("ext.link.mcpHow", { name })}</p>
             <div className="ext-token-row">
               <code className="ext-token" data-testid="link-mcp-command">{MCP_COMMAND}</code>
-              <button type="button" data-testid="link-mcp-copy" onClick={() => void copyMcp()}>{tr(mcpCopied === "yes" ? "common.copied" : "common.copy")}</button>
+              <button type="button" data-testid="link-mcp-copy" aria-label={mcpCopied === "yes" ? undefined : tr("ext.link.copyMcp")} aria-describedby={mcpCopied === "no" ? "ext-mcp-copy-failed" : undefined} onClick={() => void copyMcp()}>{tr(mcpCopied === "yes" ? "common.copied" : "common.copy")}</button>
             </div>
-            {mcpCopied === "no" ? <p className="error" role="alert">{tr("ext.token.copyFailed")}</p> : null}
+            {mcpCopied === "no" ? <p className="error" role="alert" id="ext-mcp-copy-failed" data-testid="link-mcp-copy-error">{tr("ext.token.copyFailed")}</p> : null}
           </section>
         ) : null}
+        <p className="sr-only" role="status" data-testid="link-announce">{said}</p>
+        <p className="sr-only" role="status" data-testid="link-copy-status">{copiedSaid}</p>
         <div className="modal-actions">
-          {expired || linked ? <button type="button" data-testid="link-new" onClick={() => void make()}>{tr("ext.link.new")}</button> : null}
+          {expired || linked ? <button type="button" data-testid="link-new" onClick={() => void make(true)}>{tr("ext.link.new")}</button> : null}
           <button ref={done} type="button" className="primary" data-testid="link-done" onClick={onClose}>{tr("ext.link.done")}</button>
         </div>
       </div>
@@ -244,8 +268,12 @@ export function DenyDialog({ name, agents, load, save, onClose, returnFocusTo }:
   useReturnFocus({ fallback: () => returnFocusTo?.current });
   const [deny, setDeny] = useState<ReadonlySet<string> | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  // #450 [automapal-orcie-fe-4]: a second Save before the first is back sends nothing.
+  const busyRef = useRef(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [saved, setSaved] = useState(false);
+  // #295 [automapal-orcie-fe-3]: Save is disabled while it runs, so focus goes back to it after.
+  const focusAfter = useFocusAfter();
   useEffect(() => {
     let live = true;
     load().then((ids) => { if (live) setDeny(new Set(ids)); }, (e) => { if (live) setError(externalErrorText(e)); });
@@ -258,19 +286,23 @@ export function DenyDialog({ name, agents, load, save, onClose, returnFocusTo }:
   }, [busy, onClose]);
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!deny || busy) return;
+    if (!deny || busyRef.current) return;
+    busyRef.current = true;
+    const from = focusedTestid() ?? "deny-save";
     setBusy(true); setError(undefined); setSaved(false);
     try { setDeny(new Set(await save([...deny]))); setSaved(true); }
     catch (err) { setError(externalErrorText(err)); }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); focusAfter({ testid: from }); }
   }
   const toggle = (id: string) => { setSaved(false); setDeny((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }); };
   return (
     <div className="modal-backdrop" data-testid="deny-dialog">
-      <form className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="deny-title" onSubmit={(e) => void submit(e)}>
+      {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
+      <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="deny-title">
+      <form className="modal-form" onSubmit={(e) => void submit(e)}>
         <h2 id="deny-title">{tr("ext.deny.title", { name })}</h2>
         <p className="muted">{tr("ext.deny.hint", { name })}</p>
-        {deny === undefined && !error ? <p className="muted">{tr("common.loading")}</p> : null}
+        {deny === undefined && !error ? <p className="muted" role="status" data-testid="deny-loading">{tr("common.loading")}</p> : null}
         {deny !== undefined ? (
           agents.length === 0 ? <p className="muted">{tr("ext.deny.none")}</p> : (
             <ul className="ext-deny-list">
@@ -285,13 +317,16 @@ export function DenyDialog({ name, agents, load, save, onClose, returnFocusTo }:
             </ul>
           )
         ) : null}
-        {error ? <p className="error" role="alert" data-testid="deny-error">{error}</p> : null}
+        {error ? <p className="error" role="alert" id="deny-error" data-testid="deny-error">{error}</p> : null}
         {saved ? <p role="status" data-testid="deny-saved">{tr("ext.deny.saved")}</p> : null}
+        {/* #450 [automapal-orcie-fe-4]: while it saves, Save and Close stay focusable (aria-disabled) and a status line says so. */}
+        <p className="sr-only" role="status" data-testid="deny-status">{busy ? tr("ext.deny.savingFor", { name }) : ""}</p>
         <div className="modal-actions">
-          <button type="button" data-testid="deny-close" onClick={onClose} disabled={busy}>{tr("ext.deny.close")}</button>
-          <button type="submit" className="primary" data-testid="deny-save" disabled={deny === undefined || busy}>{tr(busy ? "ext.deny.saving" : "ext.deny.save")}</button>
+          <button type="button" data-testid="deny-close" onClick={() => { if (!busyRef.current) onClose(); }} aria-disabled={busy || undefined}>{tr("ext.deny.close")}</button>
+          <button type="submit" className="primary" data-testid="deny-save" disabled={deny === undefined} aria-disabled={busy || undefined} aria-describedby={error ? "deny-error" : undefined}>{tr(busy ? "ext.deny.saving" : "ext.deny.save")}</button>
         </div>
       </form>
+      </div>
     </div>
   );
 }

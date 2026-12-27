@@ -86,7 +86,10 @@ async function serveModel(base, l) {
 let fakeUrl = "";
 
 before(async () => {
-  docker("build", "-f", "packages/agent/Dockerfile", "-t", "orcie-agent:hookci-base", ROOT);
+  // tools/local-ci-docker.sh loads the base image from its cache and names its key (#3846); built here only when it isn't that one.
+  const baseKey = process.env.ORCIE_HOOKCI_BASE_KEY;
+  if (!baseKey || tryDocker("image", "inspect", "--format", '{{index .Config.Labels "orcie.local-ci.key"}}', "orcie-agent:hookci-base") !== baseKey)
+    docker("build", "-f", "packages/agent/Dockerfile", "-t", "orcie-agent:hookci-base", ROOT);
   docker("build", "-f", join(HERE, "Dockerfile.test"), "-t", "orcie-agent:hookci", HERE);
   docker("network", "create", NET);
   const uid = String(process.getuid()), gid = String(process.getgid());

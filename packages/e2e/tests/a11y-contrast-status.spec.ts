@@ -13,6 +13,9 @@ for (const scheme of ["dark", "light"] as const) {
   test(`status text and doctor marks have at least 4.5:1 contrast (${scheme})`, async ({ page }) => {
     await signInAsOwner(page.request);
     await page.emulateMedia({ colorScheme: scheme });
+    // The green "All checks passed" line shows only when every check passes, so this run's checks are given rather than
+    // read from the test machine: a nearly full disk there failed its Disk check and hid the line. [automapal-orcie-be]
+    await page.route("**/api/doctor", (r) => r.fulfill({ json: { checks: CHECKS.filter((c) => c.level === "ok") } }));
     await page.goto("/settings/system");
     const summary = page.getByTestId("doctor-summary");
     await expect(summary).toBeVisible();

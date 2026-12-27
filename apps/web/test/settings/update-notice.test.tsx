@@ -54,7 +54,15 @@ describe("App after an update", () => {
   it("offers a reload when the server runs a newer build, above the page and in the sidebar footer", async () => {
     const api = fakeApi({ version: vi.fn(async () => ({ version: "0.0.54", build: "2222222" })) });
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} />);
+    const live = await screen.findByTestId("update-available-live"); // board #232: a status there before the notice
+    expect(live).toHaveAttribute("role", "status");
     expect(await screen.findByTestId("update-available")).toHaveTextContent("Orcie was updated to 0.0.54");
+    expect(screen.getByTestId("update-available-live")).toBe(live);
+    // Only the words are live; the Reload button is outside the status (#4719, covers #1071's case).
+    expect(screen.getByTestId("update-available")).not.toHaveAttribute("role");
+    expect(live.contains(screen.getByTestId("update-available-text"))).toBe(true);
+    expect(live).toHaveTextContent("Orcie was updated to 0.0.54");
+    expect(screen.getByTestId("update-reload").closest("[role=status]")).toBeNull();
     expect(screen.getByTestId("update-reload")).toHaveTextContent("Reload");
     expect(screen.getByTestId("update-line")).toHaveTextContent("Update ready: reload");
   });
@@ -63,6 +71,7 @@ describe("App after an update", () => {
     const { unmount } = render(<App api={fakeApi({ version: same })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} />);
     await screen.findByText("echo"); await waitFor(() => expect(same).toHaveBeenCalled());
     expect(screen.queryByTestId("update-available")).toBeNull(); expect(screen.queryByTestId("update-line")).toBeNull();
+    expect(screen.getByTestId("update-available-live").textContent).toBe(""); // there, but says nothing
     unmount();
     const member = vi.fn(async () => ({ version: "0.0.54", build: "2222222" }));
     render(<App api={fakeApi({ version: member })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} />);

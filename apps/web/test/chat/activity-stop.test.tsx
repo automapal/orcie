@@ -5,7 +5,7 @@ import { ActivityRow, type WorkingAgent } from "../../src/ActivityRow";
 
 const ada: WorkingAgent = { agentId: "ada", name: "ada", calls: [] };
 const bo: WorkingAgent = { agentId: "bo", name: "bo", calls: [{ id: "c1", tool: "web_search", summary: "x", startedAt: new Date().toISOString(), done: false }] };
-const stopOf = (name: string) => within(screen.getByText(name, { selector: ".who" }).closest("details")!).getByTestId("activity-stop");
+const stopOf = (name: string) => within(screen.getByText(name, { selector: ".who" }).closest(".activity-agent") as HTMLElement).getByTestId("activity-stop");
 
 describe("ActivityRow: Stop per agent (#208)", () => {
   it("no Stop without onStop (a member's view)", () => {
@@ -23,11 +23,12 @@ describe("ActivityRow: Stop per agent (#208)", () => {
     expect(onStop).toHaveBeenCalledWith("bo");
     expect(confirm).not.toHaveBeenCalled();
     expect(stopOf("bo")).toHaveTextContent("Stopping…");
-    expect(stopOf("bo")).toBeDisabled();
+    // #390 [automapal-orcie-fe-3]: busy is aria-disabled (focus stays on it), not disabled.
+    expect(stopOf("bo")).toHaveAttribute("aria-disabled", "true");
     expect(stopOf("ada")).toHaveTextContent(/^Stop$/);
     expect(stopOf("ada")).toBeEnabled();
     // The transcript starts open (DSH-like); clicking Stop doesn't toggle it.
-    expect(screen.getByText("bo", { selector: ".who" }).closest("details")).toHaveAttribute("open");
+    expect(within(screen.getByText("bo", { selector: ".who" }).closest(".activity-agent") as HTMLElement).getByTestId("activity-toggle")).toHaveAttribute("aria-expanded", "true");
     // bo has stopped and left the row; its next turn gets a fresh Stop.
     rerender(<ActivityRow working={[ada]} onStop={onStop} />);
     await act(async () => {});

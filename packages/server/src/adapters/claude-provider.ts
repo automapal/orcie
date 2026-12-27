@@ -2,11 +2,12 @@ import { RESTRICTED_UNSUPPORTED } from "../domain/turns.js";
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 import { findOnPath } from "./platform.js";
+import { PROBE_LABEL, probeName } from "./docker-probe.js";
 import { CONNECTOR_PROVIDERS, safeHost } from "../domain/activity.js";
-import { anthropicRules, createModelLimiter, proxyModelCall, type ModelLimiter, type ModelRules } from "./model-proxy.js";
+import { anthropicRules, createModelLimiter, createProviderCooldown, proxyModelCall, type ModelLimiter, type ModelRules, type ProviderCooldown } from "./model-proxy.js";
 import { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
 import { accountCredentials, type AccountOf } from "../domain/provider-accounts.js";
-import { ProviderTurnError, type AiProvider, type ContainerRuntime, type CredentialStore, type FileIO, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
+import { ProviderTurnError, type AiProvider, type CodeHostAnswer, type ContainerRuntime, type CredentialStore, type FileIO, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
 
 /** A tool_use id as the CLI makes them; anything else from the container is dropped. */
 const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -33,12 +34,53 @@ export function claudeProviderKeys(credentials: CredentialStore) {
     kind: () => undefined,
   };
 }
-const TOKEN_PATTERN = /sk-ant-[A-Za-z0-9_-]{20,}/;
+/** Terminal escape sequences (CSI, OSC, charset selection such as ESC ( B, other two-byte ESC) a TTY program such as the Claude CLI may put in its output. */
+const ANSI = String.raw`(?:\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[(-+][ -~]|\x1b[@-Z\\-_])`;
+/**
+ * #191: a token the terminal wrapped (a line break, maybe styling, then the rest of it on a line of its own). A continuation is a
+ * whole line of token characters only, so prose on the next line ("Store this token…") is never taken for part of the token.
+ */
+const WRAP = String.raw`(?:${ANSI}*[ \t]*\r*\n[ \t]*${ANSI}*[A-Za-z0-9_-]+(?=${ANSI}*[ \t]*(?:\r|\n|$)))*`;
+/**
+ * #191 QA-1 [automapal-orcie-be-3]: what is shown or logged still has its styling, so the redaction lets an escape sequence sit
+ * anywhere in the token, its "sk-ant-" included; extractToken drops styling first, so a token it takes is never shown in the clear.
+ */
+const STYLED = (chars: string) => [...chars].map((c, i) => `${i ? `${ANSI}*` : ""}${c}`).join("");
+const STYLED_WRAP = String.raw`(?:${ANSI}*[ \t]*\r*\n[ \t]*(?:${ANSI}*[A-Za-z0-9_-])+(?=${ANSI}*[ \t]*(?:\r|\n|$)))*`;
+const REDACT = new RegExp(String.raw`${STYLED("sk-ant-")}(?:${ANSI}*[A-Za-z0-9_-]){20,}${STYLED_WRAP}`, "g");
 
-/** Output with every token-shaped string hidden, for anything that is shown or logged. */
-export const redactTokens = (text: string): string => text.replace(new RegExp(TOKEN_PATTERN.source, "g"), "sk-ant-…(hidden)");
-/** Pulls the long-lived subscription token out of the CLI's sign-in output. */
-export const extractToken = (output: string): string | undefined => TOKEN_PATTERN.exec(output)?.[0];
+/** Output with every token-shaped string hidden, a wrapped one with all its lines, for anything that is shown or logged. */
+export const redactTokens = (text: string): string => text.replace(REDACT, "sk-ant-…(hidden)");
+/** #1019: words the sign-in tool prints on a line of their own after the token; never taken for a wrapped piece of it. */
+const CLI_WORDS = new Set(["Done", "Success"]);
+/**
+ * Pulls the long-lived subscription token out of the CLI's sign-in output: styling dropped, a wrapped token joined. Only a whole
+ * subscription token (the contract's check) counts; anything else is undefined, so the owner is asked to paste it instead (#191).
+ */
+export const extractToken = (output: string): string | undefined => {
+  const m = new RegExp(String.raw`sk-ant-[A-Za-z0-9_-]+${WRAP}`).exec(output.replace(new RegExp(ANSI, "g"), ""));
+  if (!m) return undefined;
+  const t = normalizeClaudeToken(m[0]);
+  // #1019 [automapal-orcie-be]: a word the CLI prints on the line after a whole token ("Done") is the tool talking, not the token's
+  // last piece. Only those exact words: any other short line (say "abcdef") may be a real wrapped tail and stays part of the token.
+  const lines = m[0].split("\n"), last = lines[lines.length - 1]!.trim(), before = normalizeClaudeToken(lines.slice(0, -1).join(""));
+  if (lines.length > 1 && CLI_WORDS.has(last) && isClaudeToken(before)) return before;
+  return isClaudeToken(t) ? t : undefined;
+};
+/** True while the end of streamed output may still be (part of) a token: hold it back from the terminal until it is known. */
+const ANSI_ALL = new RegExp(ANSI, "g");
+/** An escape sequence cut off at the end of a chunk; the rest of it comes in the next one. */
+const ANSI_CUT = /\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?|[(-+])?$/;
+/**
+ * #1019 [automapal-orcie-be]: the tail from "sk-ant" is held, across as many chunks as it takes, while it may still be or grow a
+ * token: the token's own line, then only whole lines of token characters (a wrapped token), then a line not yet ended. It is let
+ * go once a line rules that out (prose, a blank line), so redacting it then hides the same text as redacting the whole output.
+ */
+const mayContinueToken = (tail: string): boolean => {
+  const lines = tail.replace(ANSI_ALL, "").replace(ANSI_CUT, "").replace(/\r/g, "").split("\n").map((l) => l.replace(/^[ \t]+|[ \t]+$/g, ""));
+  if (!/^sk-ant[A-Za-z0-9_-]*$/.test(lines[0]!)) return false;
+  return lines.every((l, i) => i === 0 || (i === lines.length - 1 ? /^[A-Za-z0-9_-]*$/ : /^[A-Za-z0-9_-]+$/).test(l));
+};
 
 type Line = { type: string; [k: string]: unknown };
 
@@ -57,7 +99,9 @@ export interface ClaudeProviderOptions {
   /** Fallback when the sign-in tool's output holds no recognisable token (or the tool is missing): asks the owner to paste it. */
   askToken?(): Promise<string | undefined>;
   /** D46: every model call an agent makes through the server, and every refusal (no headers, ever). */
-  modelAudit?(agentId: string, detail: string): void;
+  modelAudit?(agentId: string, detail: string, repeatKey?: string): void;
+  /** #1007 follow-up [automapal-orcie-be-2]: the cooldown to use, shared with the host tunnel (main.ts); absent: one of its own. */
+  cooldown?: ProviderCooldown;
   /** One structured line per upstream model call, for the server log. */
   modelLog?(line: string): void;
   /** D46: the provider's API host; a test points it at a fake. */
@@ -67,13 +111,16 @@ export interface ClaudeProviderOptions {
 /**
  * Where `claude setup-token` runs: the host's `claude` when there is one, else (a server install has no npm and no Claude Code on
  * its PATH) the agent image, which has it: `docker run --rm -it --entrypoint claude <image> setup-token`. Nothing is mounted and no
- * credential is passed in. Undefined: neither, so the owner is asked to paste a token.
+ * credential is passed in. `--log-driver=none`: the printed token must not reach the daemon's log driver (journald, syslog…), which
+ * keeps it after --rm (#191). Undefined: neither, so the owner is asked to paste a token.
  * Both programs are given as absolute paths (`claudeBin`, `dockerBin`): under `sudo` the PATH is root's secure_path, which has
  * neither Orcie's private Node nor the user's ~/.local/bin (#213). Without one, the bare name is used.
  */
 export function signInCommand(o: { claudeBin?: string; dockerBin?: string; image?: string }): { cmd: string; args: string[] } | undefined {
   if (o.claudeBin) return { cmd: o.claudeBin, args: ["setup-token"] };
-  if (o.image) return { cmd: o.dockerBin ?? "docker", args: ["run", "--rm", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint", "claude", o.image, "setup-token"] };
+  // #1469: named and labelled like a probe, so a run that fails to start is swept at startup instead of staying behind as a
+  // Created container with a random name (the last `docker run` of Orcie's without a name).
+  if (o.image) return { cmd: o.dockerBin ?? "docker", args: ["run", "--rm", "--name", probeName(), "--label", PROBE_LABEL, "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--log-driver=none", "--entrypoint", "claude", o.image, "setup-token"] };
   return undefined;
 }
 
@@ -103,26 +150,30 @@ export function locateBin(name: string, o: { env: NodeJS.ProcessEnv; nodeDir: st
 
 const runCliSignIn = (c: { cmd: string; args: string[] } = { cmd: "claude", args: ["setup-token"] }) => new Promise<string>((resolve, reject) => {
   const child = spawn(c.cmd, c.args, { stdio: ["inherit", "pipe", "inherit"] });
-  let out = ""; let pending = "";
+  let out = ""; let pending = ""; let cut = "";
   // #191: the owner sees the tool's output, but never the token itself: it goes to the provider store, not the terminal or a service log.
   const echo = (text: string) => { process.stdout.write(redactTokens(text)); };
   child.stdout.on("data", (d: Buffer) => {
-    const s = d.toString(); out += s; pending += s;
+    const raw = d.toString(); out += raw;
+    // #191 QA-1 [automapal-orcie-be-3]: styling is dropped before the hold below looks for "sk-ant", so an escape sequence inside the
+    // token (or its "sk-ant") can't slip it past the hold; one cut off at the end of a chunk waits for the rest of it.
+    let s = cut + raw; const c = ANSI_CUT.exec(s); cut = c ? c[0] : ""; if (cut) s = s.slice(0, -cut.length);
+    pending += s.replace(ANSI_ALL, "");
     // Show text at once (a prompt has no newline), but hold back anything that may be, or become, a token.
     const at = pending.lastIndexOf("sk-ant");
     let keep = "";
-    if (at >= 0) { const run = /^sk-ant[A-Za-z0-9_-]*/.exec(pending.slice(at))![0]; if (at + run.length === pending.length) { keep = pending.slice(at); pending = pending.slice(0, at); } }
+    if (at >= 0) { if (mayContinueToken(pending.slice(at))) { keep = pending.slice(at); pending = pending.slice(0, at); } }
     else for (let k = 5; k >= 1; k--) if (pending.endsWith("sk-ant".slice(0, k))) { keep = pending.slice(-k); pending = pending.slice(0, -k); break; }
     if (pending) echo(pending);
     pending = keep;
   });
   child.on("error", reject);
-  child.on("close", (code) => { if (pending) echo(pending); pending = ""; return code === 0 ? resolve(out) : reject(new Error(`claude sign-in exited with code ${code}`)); });
+  child.on("close", (code) => { pending += cut.replace(ANSI_ALL, ""); cut = ""; if (pending) echo(pending); pending = ""; return code === 0 ? resolve(out) : reject(new Error(`claude sign-in exited with code ${code}`)); });
 });
 
 export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
   const doFetch = opts.fetch ?? fetch;
-  const limiter = createModelLimiter(); // per agent, across all its turns
+  const limiter = createModelLimiter(), cooldown = opts.cooldown ?? createProviderCooldown(); // #1007: one cooldown per account after a 429
   return {
     id: CLAUDE_PROVIDER_ID,
     async signIn() {
@@ -142,7 +193,7 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
     async checkLogin(): Promise<LoginState> {
       return opts.credentials.get("provider", CLAUDE_PROVIDER_ID) ? "ok" : "missing";
     },
-    runTurn: (input) => runContainerTurn({ providerId: CLAUDE_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
+    runTurn: (input) => runContainerTurn({ providerId: CLAUDE_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter, cooldown, cooldownKey: opts.accountOf?.(input.agentId) ?? "",
       credential: () => accountCredentials(opts.credentials, opts.accountOf?.(input.agentId)).get("provider", CLAUDE_PROVIDER_ID), rules: anthropicRules(opts.modelUpstream), ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
   };
 }
@@ -158,6 +209,8 @@ export interface ContainerTurnDeps {
   fetch: typeof fetch;
   /** Per agent, across all its turns. */
   limiter: ModelLimiter;
+  /** #1007: the provider's cooldown after a 429 (shared by its agents) and this agent's key in it (its account). */
+  cooldown?: ProviderCooldown; cooldownKey?: string;
   /** The stored credential, per model call; may refresh it first (ChatGPT sign-in). */
   credential(): string | undefined | Promise<string | undefined>;
   rules: ModelRules;
@@ -165,7 +218,7 @@ export interface ContainerTurnDeps {
   upstreamFetch?: typeof fetch;
   /** #558: set for a local agent: when its endpoint cannot be reached the turn fails with this label, and nothing else is tried. */
   localLabel?: string;
-  modelAudit?(agentId: string, detail: string): void;
+  modelAudit?(agentId: string, detail: string, repeatKey?: string): void;
   modelLog?(line: string): void;
   /** D61: how long the /turn stream may go without a byte (tests shorten it). */
   idleMs?: number;
@@ -233,6 +286,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
       // D46: a model call runs beside the stream too; it is cut when its CLI gives up or the turn ends.
       const modelCalls = new Map<string, AbortController>();
       let lastUpstream = 0; // the provider's last answer in this turn: a 429 before the turn fails makes it a usage limit
+      let resumeAt: number | undefined; // #1007: when that limit resets, if the provider or the cooldown said
       const runModel = (l: Line) => {
         const id = String(l["id"]);
         if (modelCalls.has(id)) return;
@@ -247,7 +301,8 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           ...(t.modelAudit ? { audit: t.modelAudit } : {}),
           ...(t.modelLog ? { log: t.modelLog } : {}),
           ...(input.restricted === true ? { maxTokens: RESTRICTED_MAX_TOKENS } : {}),
-          onUpstreamStatus: (status) => { lastUpstream = status; },
+          onUpstreamStatus: (status, at) => { lastUpstream = status; resumeAt = status === 429 ? at : undefined; },
+          ...(t.cooldown ? { cooldown: t.cooldown, cooldownKey: t.cooldownKey ?? "" } : {}),
           ...(t.upstreamFetch ? { upstreamFetch: t.upstreamFetch } : {}),
           onUnreachable: () => { unreachable = true; },
         }, { id, provider: String(l["provider"]), method: String(l["method"]), path: String(l["path"]), headers: l["headers"], length: l["length"] }, signal)
@@ -286,11 +341,13 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         void t.fetch(`${base}/decideresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ id, allow: d.allow === true, ...(d.reason ? { reason: d.reason.slice(0, 300) } : {}) }) }).catch(() => undefined);
       };
       // D66: git's credential helper in the container asks for a code-host credential. Answered only for this turn's agent, on
-      // its own container's port with the agent token; a refusal (no codeHost, not granted, excluded) is an empty answer.
-      const answerCredential = (id: string, host: string) => {
-        let c: { username: string; password: string } | undefined;
-        try { c = input.codeHost?.(host); } catch { c = undefined; }
-        void t.fetch(`${base}/credentialresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(c ? { id, username: c.username, password: c.password } : { id }) }).catch(() => undefined);
+      // its own container's port with the agent token; a refusal (no codeHost, not granted, excluded) is an empty answer, with the
+      // refusal's code when there is one (#1017), which git's helper shows so the turn can say why.
+      const answerCredential = (id: string, host: string, path: string | undefined) => {
+        let c: CodeHostAnswer;
+        try { c = input.codeHost?.(host, path); } catch { c = undefined; }
+        const body = c && "password" in c ? { id, username: c.username, password: c.password } : c ? { id, refused: c.refused, ...(c.entries?.length ? { entries: c.entries } : {}) } : { id };
+        void t.fetch(`${base}/credentialresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
       };
       const decoder = new TextDecoder(); let buf = "";
       const handle = function* (raw: string): Generator<TurnEvent> {
@@ -337,12 +394,12 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         else if (l.type === "model_request" && typeof l["id"] === "string" && typeof l["path"] === "string" && typeof l["method"] === "string") runModel(l);
         else if (l.type === "model_cancel" && typeof l["id"] === "string") modelCalls.get(l["id"])?.abort();
         else if (l.type === "decide" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["tool"] === "string" && l["tool"].length <= 200) answerDecision(l["id"], l["tool"], l["input"]);
-        else if (l.type === "credential" && typeof l["id"] === "string" && /^[a-f0-9]{24}$/.test(l["id"]) && typeof l["host"] === "string" && l["host"].length <= 253) answerCredential(l["id"], l["host"]);
+        else if (l.type === "credential" && typeof l["id"] === "string" && /^[a-f0-9]{24}$/.test(l["id"]) && typeof l["host"] === "string" && l["host"].length <= 253) answerCredential(l["id"], l["host"], typeof l["path"] === "string" && l["path"].length <= 1024 ? l["path"] : undefined); // #1704: path when git sent one
         else if (l.type === "toolcall" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["name"] === "string" && l["name"].length <= 64) runCall(l["id"], l["name"], l["args"]);
         else if (l.type === "error") {
           const msg = typeof l["message"] === "string" ? l["message"] : "turn failed";
           throw l["code"] === "model_not_found" || l["code"] === "stopped_vault" ? new ProviderTurnError(msg, l["code"])
-            : lastUpstream === 429 ? new ProviderTurnError(msg, "provider_limit") : new Error(msg);
+            : lastUpstream === 429 ? new ProviderTurnError(msg, "provider_limit", undefined, resumeAt) : new Error(msg);
         }
       };
       // D61: each read races the idle limit; a stream with nothing for idleMs is cancelled here (not left to the fetch's abort).

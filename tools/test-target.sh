@@ -1,7 +1,7 @@
 #!/bin/sh
 # #680 slice 1 [automapal-orcie-be-2]: run one test target (a vitest project of the root vitest.config.mts) on its own,
 # with a fixed worker cap so a target's time doesn't depend on how many cores the machine has free.
-#   tools/test-target.sh packages/server         every project of a package folder (server/peers, server/listeners, server/units)
+#   tools/test-target.sh packages/server         every project of a package folder (server/<folder> for each GROUP_FOLDERS entry of packages/server/test/test-groups.ts, and server/units)
 #   tools/test-target.sh apps/web/test/chat      one test folder's project (web/chat), for a package split into folders
 #   tools/test-target.sh server/units [args]     one project by name; extra args go to vitest (a file filter, -t, ...)
 #   tools/test-target.sh server/units --related F...   only its tests whose imports reach the files F (vitest related)
@@ -15,11 +15,20 @@ vitest=node_modules/.bin/vitest
 [ -x "$vitest" ] || { echo "test-target: $vitest is missing; run npm ci first" >&2; exit 2; }
 [ $# -ge 1 ] || { sed -n '4,9p' "$0" | sed 's/^# //' >&2; exit 2; }
 
-projects() { "$vitest" list --filesOnly --json 2>/dev/null | node -e '
+# The project names, read once (in this shell: a `projects | grep` pipeline runs projects in a subshell, whose exit
+# wouldn't stop the script). When vitest can't load the config (the stray-js guard refusing a stale src/*.js, a syntax
+# error), show its error and stop: before, its stderr was dropped and every target read "has no project".
+err=$(mktemp "${TMPDIR:-/tmp}/test-target.XXXXXX")
+if ! json=$("$vitest" list --filesOnly --json 2>"$err"); then
+  echo "test-target: vitest could not load vitest.config.mts:" >&2; cat "$err" >&2; rm -f "$err"; exit 2
+fi
+rm -f "$err"
+listed=$(printf '%s' "$json" | node -e '
   let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
     const names = new Set(JSON.parse(s).map((t) => t.projectName));
     for (const n of [...names].sort()) console.log(n);
-  });'; }
+  });')
+projects() { printf '%s\n' "$listed"; }
 
 target=$1; shift
 if [ "$target" = "--list" ]; then projects; exit 0; fi

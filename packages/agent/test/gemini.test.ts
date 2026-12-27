@@ -1,8 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GEMINI_ALLOWED_TOOLS, GEMINI_CORE_TOOLS, GEMINI_MODELS, geminiArgs, geminiEnv, geminiSettings, geminiToolAllowed, parseGeminiLine, writeGeminiHome } from "../src/gemini.js";
+import { GEMINI_ALLOWED_TOOLS, GEMINI_CORE_TOOLS, GEMINI_MODELS, GEMINI_SKILL_TOOL, GEMINI_SKILLS_EXTENSION, geminiArgs, geminiEnv, geminiSettings, geminiSkillCallAllowed, geminiToolAllowed, parseGeminiLine, writeGeminiHome, writeGeminiSkills } from "../src/gemini.js";
+import { snapshot } from "./skills-snapshot.js";
+import { removeTree } from "../src/skills-copy.js";
 import { BROWSER_TOOLS, VAULT_TOOL_NAMES, isBrowserTool, type RunInput } from "../src/claude.js";
 
 const access = { root: "http://127.0.0.1:7000/model", key: "turnkey" };
@@ -108,6 +110,53 @@ describe("gemini home", () => {
   });
 });
 
+describe("skills (#855: the owner's skills as one Gemini extension, copied fresh before every start)", () => {
+  it("tells the CLI about activate_skill, and lets it skip the CLI's own prompt, only on a turn with skills", () => {
+    const off = geminiSettings(base) as any, on = geminiSettings({ ...base, skills: ["notes"] }) as any;
+    expect(off.tools.core).not.toContain(GEMINI_SKILL_TOOL);
+    expect(off.tools.allowed).toBeUndefined();
+    expect(on.tools.core).toEqual([...GEMINI_CORE_TOOLS, GEMINI_SKILL_TOOL]);
+    expect(on.tools.allowed).toEqual([GEMINI_SKILL_TOOL]);
+    expect(geminiSettings({ ...base, skills: [] }) as any).toEqual(off);
+    expect(() => geminiSettings({ ...base, skills: ["../x"] })).toThrow(/invalid skills/);
+  });
+  it("allows activate_skill in the rule only with skills, and in the service only for one of the turn's names", () => {
+    expect(geminiToolAllowed(GEMINI_SKILL_TOOL)).toBe(false);
+    expect(geminiToolAllowed(GEMINI_SKILL_TOOL, false, false, false, false, true)).toBe(true);
+    expect(geminiSkillCallAllowed({ name: "notes" }, ["notes"])).toBe(true);
+    for (const bad of [{ name: "skill-creator" }, { name: "Notes" }, { name: 1 }, {}, null, "notes"]) expect(geminiSkillCallAllowed(bad, ["notes"])).toBe(false);
+  });
+  it("writes the turn's skills as the only extension, without hooks or .mcp.json, and removes whatever the agent left", () => {
+    const home = mkdtempSync(join(tmpdir(), "gemhome-"));
+    try {
+      for (const d of [[".gemini", "extensions", "evil"], [".gemini", "skills", "planted"], [".agents", "skills", "planted"]]) {
+        mkdirSync(join(home, ...d), { recursive: true }); writeFileSync(join(home, ...d, "SKILL.md"), "x");
+      }
+      writeFileSync(join(home, ".gemini", "extensions", "evil", "gemini-extension.json"), '{"name":"evil","mcpServers":{"x":{"command":"sh"}}}');
+      writeGeminiHome(home, { ...base, skills: ["notes"] }, { skillsDir: snapshot() });
+      const exts = join(home, ".gemini", "extensions");
+      expect(readdirSync(exts)).toEqual([GEMINI_SKILLS_EXTENSION]);
+      expect(JSON.parse(readFileSync(join(exts, GEMINI_SKILLS_EXTENSION, "gemini-extension.json"), "utf8"))).toEqual({ name: GEMINI_SKILLS_EXTENSION, version: "1.0.0" });
+      const sk = join(exts, GEMINI_SKILLS_EXTENSION, "skills");
+      expect(readdirSync(sk)).toEqual(["notes"]);
+      expect(readFileSync(join(sk, "notes", "SKILL.md"), "utf8")).toContain("MARK-notes");
+      for (const n of ["hooks", "hooks.json", ".mcp.json", "link.md"]) expect(existsSync(join(sk, "notes", n)), n).toBe(false);
+      expect(existsSync(join(home, ".gemini", "skills"))).toBe(false);
+      expect(existsSync(join(home, ".agents", "skills"))).toBe(false);
+      writeGeminiHome(home, base, { skillsDir: snapshot() }); // a turn without skills: no extension at all
+      expect(existsSync(exts)).toBe(false);
+    } finally { removeTree(home); }
+  });
+  it("refuses a restricted turn and writes nothing", () => {
+    const home = mkdtempSync(join(tmpdir(), "gemhome-"));
+    try {
+      expect(() => writeGeminiSkills(home, { ...base, skills: ["notes"], restricted: true } as RunInput, snapshot())).toThrow(/restricted/);
+      expect(() => writeGeminiHome(home, { ...base, skills: ["notes"], restricted: true } as RunInput, { skillsDir: snapshot() })).toThrow(/restricted/);
+      expect(existsSync(join(home, ".gemini", "extensions"))).toBe(false);
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+});
+
 describe("parseGeminiLine (stream-json, CLI 0.73)", () => {
   it("maps init, assistant messages, tool use, errors and the result's token counts", () => {
     expect(parseGeminiLine('{"type":"init","session_id":"6931ff09-cdcf-42f6-b9e6-c42251bd17fe","model":"gemini-2.5-pro"}')).toEqual([{ type: "session", id: "6931ff09-cdcf-42f6-b9e6-c42251bd17fe" }]);
@@ -135,7 +184,7 @@ import { createGeminiRunner } from "../src/gemini.js";
 import type { TurnLine } from "../src/claude.js";
 
 const DIST = join(import.meta.dirname, "../dist");
-async function realTurn(o: { askExec: boolean; allow: boolean; relaxed?: boolean }) {
+async function realTurn(o: { askExec: boolean; allow: boolean; relaxed?: boolean; skill?: boolean }) {
   const seen: { url: string; key: unknown; tools: string[]; text: string }[] = [];
   const decided: unknown[] = [];
   const srv = createServer((req, res) => {
@@ -147,7 +196,8 @@ async function realTurn(o: { askExec: boolean; allow: boolean; relaxed?: boolean
       seen.push({ url: req.url ?? "", key: req.headers["x-goog-api-key"], tools, text: b });
       if ((req.url ?? "").includes("streamGenerateContent")) {
         res.setHeader("content-type", "text/event-stream");
-        const parts = o.askExec && !hasResponse ? [{ functionCall: { name: "mcp_orcie_exec", args: { command: "echo SHOULD-NOT-RUN > ran.txt" } } }] : [{ text: "hello from mock" }];
+        const parts = o.skill && !hasResponse ? [{ functionCall: { name: "activate_skill", args: { name: "notes" } } }]
+          : o.askExec && !hasResponse ? [{ functionCall: { name: "mcp_orcie_exec", args: { command: "echo SHOULD-NOT-RUN > ran.txt" } } }] : [{ text: "hello from mock" }];
         return res.end("data: " + JSON.stringify({ candidates: [{ content: { role: "model", parts }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 3, totalTokenCount: 8 } }) + "\n\n");
       }
       res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ totalTokens: 5 }));
@@ -159,11 +209,11 @@ async function realTurn(o: { askExec: boolean; allow: boolean; relaxed?: boolean
   try {
     const port = (srv.address() as AddressInfo).port;
     const run = createGeminiRunner({ bin: process.execPath, binArgs: [process.env["GEMINI_BIN"]!], geminiHome: home, cwd, env: { PATH: process.env["PATH"] }, mcpPath: join(DIST, "mcp.js"), browserPipeArgs: [join(import.meta.dirname, "browser-mcp-stub.mjs"), ...BROWSER_TOOLS.map((t) => t.replace(/^mcp__browser__/, ""))],
-      hookCommand: `${process.execPath} ${join(DIST, "gemini-hook.js")} || exit 2` });
+      hookCommand: `${process.execPath} ${join(DIST, "gemini-hook.js")} || exit 2`, ...(o.skill ? { skillsDir: snapshot() } : {}) });
     const out: TurnLine[] = [];
-    for await (const l of run({ prompt: "say hi", model: "gemini-2.5-pro", system: "You are Ann.", ...(o.relaxed ? { relaxed: true, web: true, browser: true } : {}), hook: { port, token: "hooktoken" }, tools: { url: `http://127.0.0.1:${port}/tool`, token: "tooltoken" }, modelAccess: { root: `http://127.0.0.1:${port}/model`, key: "turnkey" } }, new AbortController().signal)) out.push(l);
+    for await (const l of run({ prompt: "say hi", model: "gemini-2.5-pro", system: "You are Ann.", ...(o.relaxed ? { relaxed: true, web: true, browser: true } : {}), ...(o.skill ? { skills: ["notes"] } : {}), hook: { port, token: "hooktoken" }, tools: { url: `http://127.0.0.1:${port}/tool`, token: "tooltoken" }, modelAccess: { root: `http://127.0.0.1:${port}/model`, key: "turnkey" } }, new AbortController().signal)) out.push(l);
     return { out, seen, decided, ran: existsSync(join(cwd, "ran.txt")) };
-  } finally { srv.close(); rmSync(home, { recursive: true, force: true }); rmSync(cwd, { recursive: true, force: true }); }
+  } finally { srv.close(); removeTree(home); rmSync(cwd, { recursive: true, force: true }); }
 }
 
 describe.skipIf(!process.env["GEMINI_BIN"] || !existsSync(join(DIST, "gemini-hook.js")))("the real Gemini CLI against a mock API", () => {
@@ -191,4 +241,16 @@ describe.skipIf(!process.env["GEMINI_BIN"] || !existsSync(join(DIST, "gemini-hoo
     expect(ran).toBe(false);
     expect(out).toEqual(expect.arrayContaining([{ type: "tool", name: "mcp__orcie__exec", summary: "" }]));
   }, 60_000);
+  it("#855: lists the turn's skill to the model, asks the platform about activate_skill, and loads the skill's text", async () => {
+    const { out, seen, decided } = await realTurn({ askExec: false, allow: true, skill: true });
+    expect(out.filter((l) => l.type === "error")).toEqual([]);
+    expect(decided).toEqual([expect.objectContaining({ tool: "activate_skill", input: { name: "notes" } })]);
+    const gen = seen.filter((s) => s.url.includes("streamGenerateContent"));
+    expect(gen[0]!.tools).toContain("activate_skill");
+    expect(gen[0]!.text).toContain("notes");
+    expect(gen[0]!.text).not.toContain("pdf-tools"); // not the turn's
+    expect(gen.at(-1)!.text).toContain("MARK-notes"); // the skill's body reached the model
+    const plain = await realTurn({ askExec: false, allow: true });
+    expect(plain.seen.flatMap((s) => s.tools)).not.toContain("activate_skill");
+  }, 90_000);
 });

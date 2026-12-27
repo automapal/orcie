@@ -42,6 +42,11 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/auth/password", access: "public" },
   { method: "POST", pattern: "/api/members/:id/password-reset", access: "owner" },
   { method: "PATCH", pattern: "/api/me", access: "session" },
+  /** #1444: the person's own notification channels and whether each is on; PUT turns one on or off ({on: boolean}). */
+  { method: "GET", pattern: "/api/me/notifications", access: "session" },
+  { method: "PUT", pattern: "/api/me/notifications/:id", access: "session" },
+  { method: "POST", pattern: "/api/me/notifications/:id/link", access: "session" },
+  { method: "DELETE", pattern: "/api/me/notifications/:id/link", access: "session" },
   { method: "PUT", pattern: "/api/me/password", access: "session" },
   { method: "PUT", pattern: "/api/owner/password", access: "owner" },
   { method: "POST", pattern: "/api/owner/password/reset", access: "local" },
@@ -72,6 +77,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** #388: the switch for the cloud address (Settings). Owner; home network only. */
   { method: "PUT", pattern: "/api/cloud/access", access: "owner" },
   { method: "DELETE", pattern: "/api/cloud", access: "owner" },
+  /** D84 step 3: the owner saw the one-time "Linked to {full email}" notice (GET /api/session's cloud.linkNotice). Owner. */
+  { method: "POST", pattern: "/api/cloud/link-notice/seen", access: "owner" },
   /** Link the owner's Google account: starts the flow for this session only; unlink removes it. Owner, 2FA. */
   { method: "GET", pattern: "/api/auth/google/link", access: "owner" },
   { method: "POST", pattern: "/api/auth/google/link/complete", access: "owner" },
@@ -162,6 +169,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/providers/:id/accounts", access: "owner" }, // #474
   { method: "POST", pattern: "/api/providers/local/accounts", access: "owner" }, // #558
   { method: "POST", pattern: "/api/providers/local/accounts/:accountId/check", access: "owner" },
+  { method: "PATCH", pattern: "/api/providers/local/accounts/:accountId", access: "owner" }, // #558 edit label/key
   { method: "PATCH", pattern: "/api/providers/:id/accounts/:accountId", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id/accounts/:accountId", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id", access: "owner" },
@@ -255,6 +263,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/agents/:id/browser", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/browser/take", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/browser/release", access: "owner" },
+  { method: "POST", pattern: "/api/agents/:id/browser/decline", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/browser/type", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/browser/restart", access: "owner" },
   { method: "GET", pattern: "/api/agents/:id/browser/screenshot", access: "owner" },
@@ -287,7 +296,17 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/local/mcp", access: "owner" }, // #642 slice 2
   { method: "PUT", pattern: "/api/agents/:id/mcp-connectors", access: "owner" },
   { method: "POST", pattern: "/api/mcp-connectors/:name/refresh", access: "owner" },
+  { method: "POST", pattern: "/api/mcp-connectors", access: "owner" }, // #1364 slice 3: add a connector by URL (workspace source)
+  { method: "PATCH", pattern: "/api/mcp-connectors/:name", access: "owner" },
+  { method: "GET", pattern: "/api/mcp-connectors/:name/labels", access: "owner" }, // #1364: every tool's label and who set it [automapal-orcie-be-4]
+  { method: "PUT", pattern: "/api/mcp-connectors/:name/tools/:tool/label", access: "owner" }, // #1364 slice 1: the owner's read/write label for a tool
+  { method: "POST", pattern: "/api/mcp-connectors/openapi/parse", access: "owner" }, // #1364 slice 5 [automapal-orcie-be-4]: read a spec, store nothing
+  { method: "GET", pattern: "/api/settings/mcp-allow-private", access: "owner" }, // #1364: {allow}; PUT {allow}, second step, audited
+  { method: "PUT", pattern: "/api/settings/mcp-allow-private", access: "owner" },
   { method: "DELETE", pattern: "/api/local/mcp/:server", access: "owner" }, // #642: forget a connector; 204, removes every agent's ticks
+  { method: "POST", pattern: "/api/mcp-oauth/start", access: "owner" }, // #1364 slice 4: {authorizeUrl}; second step
+  { method: "GET", pattern: "/api/mcp-oauth/callback", access: "public" }, // the authorization server's redirect: parks the code, 302
+  { method: "POST", pattern: "/api/mcp-oauth/complete", access: "owner" }, // {state}: the owner's session finishes the sign-in
   { method: "DELETE", pattern: "/api/agents/:id/report", access: "owner" }, // D124: clear the agent's report; 204, audited
   { method: "POST", pattern: "/api/agents/:id/pause", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/resume", access: "owner" },
@@ -328,4 +347,25 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/imports/:id/apply", access: "owner" },
   { method: "DELETE", pattern: "/api/imports/:id", access: "owner" },
   { method: "GET", pattern: "/api/files/:id", access: "viewer" },
+  // #1440 slice 5: the plugin host's owner actions (docs/design/plugin-host.md §7); a co-owner may; a member gets the unknown-route 404 and a scoped owner 403 full_owner_only, both audited owner.refused (lead #6439).
+  // The routes as plugins-settings-ui.md §8 lists them (lead #6501). Every change but disable needs two-step passed (403 needs_2fa).
+  { method: "GET", pattern: "/api/plugins", access: "owner" },
+  // Before packages/:pendingId: a pendingId is 22 characters, so "audit" is never one, while a plugin may be called "packages".
+  { method: "GET", pattern: "/api/plugins/:id/audit", access: "owner" },
+  /** Multipart `file` and optional `sig`; answers {pendingId, manifest, badge, update?}. Nothing is applied until approve. */
+  { method: "POST", pattern: "/api/plugins/packages", access: "owner" },
+  { method: "GET", pattern: "/api/plugins/packages/:pendingId", access: "owner" },
+  { method: "DELETE", pattern: "/api/plugins/packages/:pendingId", access: "owner" },
+  /** Body {pendingId, grants?, secrets?, acceptUnsigned?}; 410 expired when pendingId isn't the upload waiting. */
+  { method: "POST", pattern: "/api/plugins/:id/approve", access: "owner" },
+  { method: "POST", pattern: "/api/plugins/:id/enable", access: "owner" },
+  { method: "POST", pattern: "/api/plugins/:id/disable", access: "owner" },
+  { method: "DELETE", pattern: "/api/plugins/:id", access: "owner" },
+  { method: "PUT", pattern: "/api/plugins/:id/secrets/:name", access: "owner" },
+  { method: "DELETE", pattern: "/api/plugins/:id/secrets/:name", access: "owner" },
+  /** #1538 [automapal-orcie-be-4] (plugin-store.md §5.2): body exactly {on: boolean}; answers {autoUpdate}. Two-step required. */
+  { method: "PUT", pattern: "/api/plugins/store/auto-update", access: "owner" },
+  /** #1538 [automapal-orcie-be-4] (plugin-store.md §5): body {version?} or none; answers an upload's {pendingId, manifest, badge,
+   *  update?} plus store {version, seq}. Two-step required; approve as for an upload, which marks the install source "store". */
+  { method: "POST", pattern: "/api/plugins/store/:id/install", access: "owner" },
 ];

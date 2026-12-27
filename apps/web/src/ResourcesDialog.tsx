@@ -2,7 +2,7 @@
 // from the earlier Orcie "Resources and model" dialog (model picker, sliders with a number box beside each, whole CPUs and
 // whole GB, bounds from the container engine): plain JSX and CSS classes only.
 import { ModelSelect } from "./ModelSelect";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ApiError, type LocalEndpointModels } from "./api";
 import { endpointOptions, pickEndpoint } from "./localModels";
 import { DISK_HEADROOM_GB, DISK_SIZES_GB, type ProviderAccount, type ResourceHostView } from "./contract";
@@ -11,6 +11,7 @@ import { rich } from "./i18n/rich";
 import { signedInFirst } from "./providerOrder";
 import { t, useT, type TKey } from "./i18n";
 import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
+import { focusedTestid, useFocusAfter } from "./focusAfter";
 
 const PRESET_NAMES = new Set(["Small", "Medium", "Large"]);
 
@@ -95,6 +96,18 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   const [diskBusy, setDiskBusy] = useState(false);
   const [diskError, setDiskError] = useState<string | undefined>(undefined);
   const anyBusy = busy || diskBusy;
+  // #255 [automapal-orcie-frontend]: Save and Change the disk stay focusable while they work (aria-disabled; the ref stops a
+  // second press before React re-renders), each refusal has an id and describes the button that was pressed, and an always-mounted
+  // status line says what is happening.
+  const working = useRef(false);
+  const ids = useId();
+  const invalidId = `${ids}-invalid`, errorId = `${ids}-error`, diskErrorId = `${ids}-disk-error`;
+  // #455 [automapal-orcie-fe-4]: a title id of its own (two dialogs no longer share "res-title"); each CPU and memory control is
+  // described by its range (after the invalid line, when shown), and the memory slider says its unit.
+  const titleId = `${ids}-title`, cpuRange = `${ids}-cpu-range`, memRange = `${ids}-mem-range`;
+  const described = (ok: boolean, range: string) => (ok ? range : `${invalidId} ${range}`);
+  // #295 [automapal-orcie-fe-3]: the fields are disabled while a change is saved, so after a refusal focus goes back to the one used.
+  const focusAfter = useFocusAfter();
   useEffect(() => {
     let live = true;
     load().then((r) => {
@@ -121,7 +134,9 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
 
   const minGb = host ? host.memoryMinMb / 1024 : 1, maxGb = host ? host.memoryMaxMb / 1024 : 1;
   // Without the limits only the model (or provider) can change; CPU and memory stay as they are.
-  const valid = !host ? loaded : Number.isInteger(cpus) && Number.isInteger(gb) && cpus >= host.cpusMin && cpus <= host.cpusMax && gb >= minGb && gb <= maxGb;
+  const cpusOk = !host || (Number.isInteger(cpus) && cpus >= host.cpusMin && cpus <= host.cpusMax);
+  const gbOk = !host || (Number.isInteger(gb) && gb >= minGb && gb <= maxGb);
+  const valid = !host ? loaded : cpusOk && gbOk;
   // D100: another provider goes with one of its own models, together; the agent's memory and work carry over.
   const canMove = !switching && providers.some((p) => p.id !== ownProvider && p.signedIn);
   const moving = canMove && provider !== undefined && provider !== ownProvider;
@@ -156,34 +171,53 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
     if (p) setModel(p.defaultModel);
   }
   const changed = Object.keys(change).length > 0 && !(moving && !("providerId" in change));
+  // #232 [automapal-orcie-fe-4]: the disk sizes are one radio group, so one Tab stop (the chosen size); the arrow keys move to the
+  // next size that fits, wrapping, and pick it.
+  function diskKey(e: ReactKeyboardEvent<HTMLDivElement>) {
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (step === 0) return;
+    e.preventDefault();
+    const radios = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    const at = radios.indexOf(document.activeElement as HTMLButtonElement);
+    for (let i = 1; i < radios.length; i++) {
+      const next = radios[(at + step * i + radios.length * i) % radios.length]!;
+      if (next.disabled) continue;
+      next.focus(); next.click();
+      return;
+    }
+  }
   const shrinking = disk !== undefined && current.diskGb !== undefined && disk < current.diskGb;
   const tooSmall = (gb: number) => current.diskUsedGb !== undefined && current.diskUsedGb + DISK_HEADROOM_GB > gb;
   async function saveDisk() {
-    if (disk === undefined || disk === current.diskGb || anyBusy) return;
-    setDiskBusy(true); setDiskError(undefined);
-    try { await onSave({ diskGb: disk }); onClose(); }
-    catch (err) { setDiskError(resourcesErrorText(err)); setDiskBusy(false); }
+    if (disk === undefined || disk === current.diskGb || anyBusy || working.current) return;
+    const from = focusedTestid() ?? "resources-disk-save";
+    working.current = true; setDiskBusy(true); setDiskError(undefined);
+    try { await onSave({ diskGb: disk }); working.current = false; onClose(); }
+    catch (err) { working.current = false; setDiskError(resourcesErrorText(err)); setDiskBusy(false); focusAfter({ testid: from }); }
   }
   const shownUnsupported: readonly string[] = moving ? (target?.unsupported ?? []) : ownUnsupported;
   const modelChoices: readonly string[] = moving || shownModels.includes(current.model) ? shownModels : [current.model, ...shownModels];
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!valid || !changed || anyBusy) return;
-    setBusy(true); setError(undefined);
-    try { await onSave(change); onClose(); }
-    catch (err) { setError(resourcesErrorText(err)); setBusy(false); }
+    if (!valid || !changed || anyBusy || working.current) return;
+    const from = focusedTestid() ?? "resources-save";
+    working.current = true; setBusy(true); setError(undefined);
+    try { await onSave(change); working.current = false; onClose(); }
+    catch (err) { working.current = false; setError(resourcesErrorText(err)); setBusy(false); focusAfter({ testid: from }); }
   }
 
   return (
     <div className="modal-backdrop" data-testid="resources-dialog">
-      <form className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="res-title" onSubmit={(e) => void submit(e)}>
-        <h2 id="res-title">{tr("res.title", { name })}</h2>
+      {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
+      <div className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby={titleId} aria-busy={anyBusy || undefined}>
+      <form className="modal-form" onSubmit={(e) => void submit(e)}>
+        <h2 id={titleId}>{tr("res.title", { name })}</h2>
         <p>{tr("res.intro", { name })}</p>
         {switching ? <p className="res-note" data-testid="resources-provider-switching">{tr("res.switching", { name, to: providers.find((p) => p.id === switching.providerId)?.name ?? switching.providerId, stage: tr(switching.stage === "waiting" ? "res.stage.waiting" : "res.stage.restarting") })}</p> : null}
         {providerName && !canMove ? <p className="res-note" data-testid="resources-provider">{tr("res.provider", { name: providerName })}</p> : null}
         {loadError ? <p className="error" role="alert" data-testid="resources-load-error">{tr(loaded ? "res.loadErrorModel" : "res.loadError")}</p> : null}
-        {!loaded && !loadError ? <p className="admin-note">{tr("res.reading")}</p> : null}
+        {!loaded && !loadError ? <p className="admin-note" role="status" data-testid="resources-reading">{tr("res.reading")}</p> : null}
         {loaded ? (
           <>
             {canMove ? (
@@ -228,31 +262,31 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
               </div>
             ) : null}
             <label className="res-row">
-              <span className="res-label">{tr("res.cpu")} <span className="res-range">{tr("res.range", { min: host.cpusMin, max: host.cpusMax })}</span></span>
+              <span className="res-label">{tr("res.cpu")} <span className="res-range" id={cpuRange}>{tr("res.range", { min: host.cpusMin, max: host.cpusMax })}</span></span>
               <span className="res-pair">
-                <input type="range" data-testid="resources-cpus-range" min={host.cpusMin} max={host.cpusMax} step={1} value={cpus} aria-label={tr("res.cpu")}
+                <input type="range" data-testid="resources-cpus-range" min={host.cpusMin} max={host.cpusMax} step={1} value={cpus} aria-label={tr("res.cpu")} aria-describedby={cpuRange}
                   onChange={(e) => setCpus(Number(e.target.value))} disabled={busy || moving} />
-                <input type="number" className="res-num" data-testid="resources-cpus" min={host.cpusMin} max={host.cpusMax} step={1} value={cpus} aria-label={tr("res.cpuNumber")}
+                <input type="number" className="res-num" data-testid="resources-cpus" min={host.cpusMin} max={host.cpusMax} step={1} value={cpus} aria-label={tr("res.cpuNumber")} aria-invalid={!cpusOk} aria-describedby={described(cpusOk, cpuRange)}
                   onChange={(e) => setCpus(Number(e.target.value))} disabled={busy || moving} />
               </span>
             </label>
             <label className="res-row">
-              <span className="res-label">{tr("res.memory")} <span className="res-range">{tr("res.range", { min: minGb, max: maxGb })}</span></span>
+              <span className="res-label">{tr("res.memory")} <span className="res-range" id={memRange}>{tr("res.range", { min: minGb, max: maxGb })}</span></span>
               <span className="res-pair">
-                <input type="range" data-testid="resources-memory-range" min={minGb} max={maxGb} step={1} value={gb} aria-label={tr("res.memoryGb")}
+                <input type="range" data-testid="resources-memory-range" min={minGb} max={maxGb} step={1} value={gb} aria-label={tr("res.memoryGb")} aria-valuetext={tr("res.gb", { gb })} aria-describedby={memRange}
                   onChange={(e) => setGb(Number(e.target.value))} disabled={busy || moving} />
-                <input type="number" className="res-num" data-testid="resources-memory" min={minGb} max={maxGb} step={1} value={gb} aria-label={tr("res.memoryNumber")}
+                <input type="number" className="res-num" data-testid="resources-memory" min={minGb} max={maxGb} step={1} value={gb} aria-label={tr("res.memoryNumber")} aria-invalid={!gbOk} aria-describedby={described(gbOk, memRange)}
                   onChange={(e) => setGb(Number(e.target.value))} disabled={busy || moving} />
               </span>
             </label>
             <p className="res-note" data-testid="resources-host">{tr("res.host", { cpus: host.cpus, mem: Math.round(host.memoryMb / 102.4) / 10, max: maxGb })}</p>
               </>
             ) : null}
-            {host && !valid ? <p className="error" data-testid="resources-invalid">{tr("res.invalid")}</p> : null}
+            {host && !valid ? <p className="error" id={invalidId} data-testid="resources-invalid">{tr("res.invalid")}</p> : null}
           </>
         ) : null}
         {current.diskGb !== undefined && disk !== undefined ? (
-          <fieldset className="res-disk" data-testid="resources-disk" disabled={anyBusy}>
+          <fieldset className="res-disk" data-testid="resources-disk">
             <legend className="res-label">{tr("res.disk")}</legend>
             {current.diskUsedGb !== undefined ? (
               <div className="res-disk-use">
@@ -262,26 +296,30 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
                 <span data-testid="resources-disk-used">{tr("res.diskUsed", { used: current.diskUsedGb, total: current.diskGb })}</span>
               </div>
             ) : <p className="res-note" data-testid="resources-disk-used">{tr("res.diskNoUse", { total: current.diskGb, name })}</p>}
-            <div className="res-presets" role="radiogroup" aria-label={tr("res.diskSize")}>
+            <div className="res-presets" role="radiogroup" aria-label={tr("res.diskSize")} onKeyDown={diskKey}>
               {DISK_SIZES_GB.map((gb) => (
-                <button key={gb} type="button" role="radio" className="chip" data-testid={`resources-disk-${gb}`} aria-checked={disk === gb}
+                <button key={gb} type="button" role="radio" className="chip" data-testid={`resources-disk-${gb}`} aria-checked={disk === gb} tabIndex={disk === gb ? 0 : -1}
                   disabled={anyBusy || (gb < current.diskGb! && tooSmall(gb))} title={gb < current.diskGb! && tooSmall(gb) ? tr("res.diskNoFit") : undefined}
                   onClick={() => { setDisk(gb); setDiskError(undefined); }}>{tr("res.gb", { gb })}{gb === current.diskGb ? tr("res.now") : ""}</button>
               ))}
             </div>
             {current.browserDiskGb !== undefined ? <p className="res-note" data-testid="resources-browser-disk">{tr("res.browserDisk", { gb: current.browserDiskGb, claude: offClaude ? tr("res.browserDiskClaude") : "" })}</p> : null}
             {shrinking ? <p className="res-note" data-testid="resources-disk-shrink">{tr("res.shrink", { name })}</p> : null}
-            {diskError ? <p className="error" role="alert" data-testid="resources-disk-error">{diskError}</p> : null}
-            <button type="button" data-testid="resources-disk-save" disabled={anyBusy || disk === current.diskGb} onClick={() => void saveDisk()}>
+            {diskError ? <p className="error" role="alert" id={diskErrorId} data-testid="resources-disk-error">{diskError}</p> : null}
+            <button type="button" data-testid="resources-disk-save" disabled={!diskBusy && (anyBusy || disk === current.diskGb)} aria-disabled={diskBusy || undefined}
+              aria-describedby={diskError ? diskErrorId : undefined} onClick={() => void saveDisk()}>
               {diskBusy ? tr(shrinking ? "res.resizingLong" : "res.resizing") : tr("res.changeDisk", { gb: disk })}</button>
           </fieldset>
         ) : null}
-        {error ? <p className="error" role="alert" data-testid="resources-error">{error}</p> : null}
+        {error ? <p className="error" role="alert" id={errorId} data-testid="resources-error">{error}</p> : null}
         <div className="modal-actions">
           <button type="button" data-testid="resources-cancel" onClick={onClose} disabled={anyBusy}>{tr("common.cancel")}</button>
-          <button type="submit" className="primary" data-testid="resources-save" disabled={!valid || !changed || anyBusy}>{busy ? tr("res.saving") : tr("res.save")}</button>
+          <button type="submit" className="primary" data-testid="resources-save" disabled={!busy && (!valid || !changed || anyBusy)} aria-disabled={busy || undefined}
+            aria-describedby={[host && !valid ? invalidId : "", error ? errorId : ""].filter(Boolean).join(" ") || undefined}>{busy ? tr("res.saving") : tr("res.save")}</button>
         </div>
+        <p className="sr-only" role="status" data-testid="resources-status">{busy ? tr("res.saving") : diskBusy ? tr(shrinking ? "res.resizingLong" : "res.resizing") : ""}</p>
       </form>
+      </div>
     </div>
   );
 }

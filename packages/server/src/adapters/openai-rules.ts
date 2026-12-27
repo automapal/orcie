@@ -30,9 +30,11 @@ export const OPENAI_ITEM_TYPES: readonly string[] = ["message", "function_call",
  * these namespaces and tools, each with its type; anything else in the item is refused. `exec` runs JavaScript in a V8
  * isolate with no file system, network, Node or console; every tool it calls (apply_patch, MCP tools) goes through the
  * PreToolUse hook like a direct call, and so do the collaboration tools, which the hook refuses (measured).
+ * 0.180 (#236, lead #239) adds functions.list_agent_models (every 6-series model) and functions.send_message_to_user_async
+ * (gpt-6.3-astra): both are direct-only (exec's JS is not given them) and a refusing hook blocks both (measured, codex.test.ts).
  */
 export const OPENAI_CODE_MODE_TOOLS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  functions: { exec: "custom", wait: "function", request_user_input: "function", request_user_input_async: "function" },
+  functions: { exec: "custom", wait: "function", request_user_input: "function", request_user_input_async: "function", list_agent_models: "function", send_message_to_user_async: "function" },
   clock: { sleep: "function" },
   collaboration: { followup_task: "function", interrupt_agent: "function", list_agents: "function", send_message: "function", spawn_agent: "function", wait_agent: "function" },
 };

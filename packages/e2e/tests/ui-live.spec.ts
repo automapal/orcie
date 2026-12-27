@@ -73,7 +73,10 @@ for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone"
     await page.emulateMedia({ colorScheme: null });
     // Owner: space between the working bar and the message box below it (it sat flush, which looked cramped).
     const gap = await page.getByTestId("activity-row").evaluate((el) => {
-      const next = el.nextElementSibling ?? el.parentElement!.nextElementSibling!;
+      // [automapal-orcie-fe-2] skip out-of-flow siblings: the typing status (#337) is an sr-only (absolute) live region
+      // kept mounted after the bar's live wrapper, and it takes no space, so the box below is the next sibling that is in the flow.
+      const inFlow = (n: Element | null) => { while (n && /^(absolute|fixed)$/.test(getComputedStyle(n).position)) n = n.nextElementSibling; return n; };
+      const next = (inFlow(el.nextElementSibling) ?? inFlow(el.parentElement!.nextElementSibling))!;
       return next.getBoundingClientRect().top - el.getBoundingClientRect().bottom;
     });
     expect(gap, "gap below the working bar").toBeGreaterThanOrEqual(8);

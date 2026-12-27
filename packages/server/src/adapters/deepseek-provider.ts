@@ -2,7 +2,7 @@
 // model calls come through the server (D46), which checks them with deepseekRules and adds the owner's DeepSeek key. The key is stored
 // like the other provider credentials and never enters a container. Same rules as OpenRouter (D112): the turn is `limited`.
 
-import { createModelLimiter, DEEPSEEK_KEY, deepseekRules } from "./model-proxy.js";
+import { createModelLimiter, createProviderCooldown, DEEPSEEK_KEY, deepseekRules } from "./model-proxy.js";
 import { runContainerTurn } from "./claude-provider.js";
 import { accountCredentials, type AccountOf } from "../domain/provider-accounts.js";
 import type { AiProvider, ContainerRuntime, CredentialStore, LoginState } from "../ports.js";
@@ -20,7 +20,7 @@ export interface DeepSeekProviderOptions {
   accountOf?: AccountOf;
   agentToken(agentId: string): string | undefined;
   fetch?: typeof fetch;
-  modelAudit?(agentId: string, detail: string): void;
+  modelAudit?(agentId: string, detail: string, repeatKey?: string): void;
   modelLog?(line: string): void;
   /** Only for tests: a fake DeepSeek host. */
   modelUpstream?: string;
@@ -28,13 +28,13 @@ export interface DeepSeekProviderOptions {
 
 export function createDeepSeekProvider(opts: DeepSeekProviderOptions): AiProvider {
   const doFetch = opts.fetch ?? fetch;
-  const limiter = createModelLimiter();
+  const limiter = createModelLimiter(), cooldown = createProviderCooldown(); // #1007: one cooldown per account after a 429
   const rules = deepseekRules(opts.modelUpstream);
   return {
     id: DEEPSEEK_PROVIDER_ID,
     async signIn() { throw new Error("add your DeepSeek key in Settings → AI providers, or with `orcie provider signin deepseek`"); },
     async checkLogin(): Promise<LoginState> { return opts.credentials.get("provider", DEEPSEEK_PROVIDER_ID) ? "ok" : "missing"; },
-    runTurn: (input) => runContainerTurn({ providerId: DEEPSEEK_PROVIDER_ID, agentRuntime: "dsh", runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
+    runTurn: (input) => runContainerTurn({ providerId: DEEPSEEK_PROVIDER_ID, agentRuntime: "dsh", runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter, cooldown, cooldownKey: opts.accountOf?.(input.agentId) ?? "",
       credential: () => accountCredentials(opts.credentials, opts.accountOf?.(input.agentId)).get("provider", DEEPSEEK_PROVIDER_ID), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
   };
 }

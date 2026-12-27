@@ -5,7 +5,7 @@
 // Claude (D59): the owner runs `claude setup-token` on any computer with Claude Code and pastes the token it prints into a
 // masked field (SecretInput). The token goes to the server once, by fetch, and is cleared from the field and from memory on
 // send, Cancel, Escape and leaving; it is never put in the address, browser storage or the page's text.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { copyText } from "./copyText";
 import { ApiError, SignedOutError, isOpenAISignInUrl, type Api, type DeviceSignIn, type ProviderInfo, type ProviderSetupState, type ProviderSetupStatus } from "./api";
 import { PROVIDERS, PROVIDER_ACCOUNT_LABEL_MAX, isClaudeToken, normalizeClaudeToken } from "./contract";
@@ -13,8 +13,10 @@ import { ProviderAccounts } from "./ProviderAccounts";
 import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
 import { DeepSeekKey } from "./DeepSeekKey";
+import { onEscape } from "./busy";
 import { LocalModelCard } from "./LocalModelCard";
 import { ProviderSetup } from "./ProviderSetup";
+import { useFocusAfter } from "./focusAfter";
 import { ProviderIcon } from "./Icons";
 import { t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
@@ -55,13 +57,33 @@ export function providerSignInErrorText(e: unknown, name: string, id?: string): 
 
 const timeOf = (ms: number) => formatDate(ms, { hour: "2-digit", minute: "2-digit" });
 
+/** #304 [automapal-orcie-fe-2]: Escape on a confirm card closes it (the handler itself ignores it while busy). */
+// [automapal-orcie-fe] Also on the sign-in cards, so Esc from any control in one (Copy, the link, Cancel) closes it, not only
+// from its field; an Esc the field already handled (default prevented) isn't acted on twice. [automapal-orcie-be-2] The one in busy.ts.
+export { onEscape };
+
+/**
+ * #304 [automapal-orcie-fe-2]: a busy flag that keeps the pressed button focusable (`aria-disabled`, not `disabled`, so focus
+ * is not dropped to the page while the request runs) and turns a second press into nothing.
+ */
+export function useBusy(): { busy: boolean; start: () => boolean; end: () => void; isBusy: () => boolean } {
+  const ref = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const start = useCallback(() => { if (ref.current) return false; ref.current = true; setBusy(true); return true; }, []);
+  const end = useCallback(() => { ref.current = false; setBusy(false); }, []);
+  const isBusy = useCallback(() => ref.current, []);
+  return { busy, start, end, isBusy };
+}
+
 export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }: { api: Api; provider: ProviderInfo; onSignedIn: () => void; onSignedOut: () => void; /** #474: makes a new account with this label. */ label?: string }) {
   const tr = useT();
   const [flow, setFlow] = useState<DeviceSignIn | undefined>(undefined);
   const [shown, setShown] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, start: startBusy, end: endBusy } = useBusy();
+  const focusAfter = useFocusAfter();
   const [error, setError] = useState<string | undefined>(undefined);
+  const errorId = useId(); // #243 [automapal-orcie-frontend]: Sign in / Start over are described by the error line
   const [waitingElsewhere, setWaitingElsewhere] = useState(false);
   const live = useRef<string | undefined>(undefined); // the running flow's id, for the cancel on leaving
   const name = nameOf(provider);
@@ -98,31 +120,37 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
     return () => { stop = true; if (timer) clearTimeout(timer); };
   }, [api, provider.id, flow, name, end, onSignedIn, onSignedOut]);
 
-  async function start() {
-    setBusy(true); setError(undefined); setWaitingElsewhere(false);
-    try { const f = await api.startProviderSignIn(provider.id, label); live.current = f.id; setShown(false); setCopied(false); setFlow(f); }
+  async function start(already = false) {
+    if (!already && !startBusy()) return;
+    setError(undefined); setWaitingElsewhere(false);
+    try {
+      const f = await api.startProviderSignIn(provider.id, label); live.current = f.id; setShown(false); setCopied(false); setFlow(f);
+      // #304 [automapal-orcie-fe-2]: the button is gone; focus goes to the first step.
+      if (isOpenAISignInUrl(f.verificationUrl)) focusAfter({ testid: `provider-signin-go-${provider.id}` });
+    }
     catch (e) {
-      if (e instanceof ApiError && e.code === "signin_in_progress") setWaitingElsewhere(true);
+      if (e instanceof ApiError && e.code === "signin_in_progress") { setWaitingElsewhere(true); focusAfter({ testid: `provider-signin-restart-${provider.id}` }); }
       else fail(e);
     }
-    finally { setBusy(false); }
+    finally { endBusy(); }
   }
   async function cancel() {
     const id = flow?.id;
     end();
+    focusAfter({ testid: `provider-signin-${provider.id}` });
     if (id) { try { await api.cancelProviderSignIn(provider.id, id); } catch (e) { if (e instanceof SignedOutError) onSignedOut(); } }
   }
   // After a reload the page no longer has the flow id: cancel this session's own waiting sign-in, then start a new one.
   async function startOver() {
-    setBusy(true); setError(undefined);
+    if (!startBusy()) return;
+    setError(undefined);
     try { await api.cancelProviderSignIn(provider.id); }
     catch (e) {
-      setBusy(false);
-      if (e instanceof ApiError && e.status === 404) { setError(t("settings.providers.chatgpt.elsewhere")); setWaitingElsewhere(false); return; }
+      endBusy();
+      if (e instanceof ApiError && e.status === 404) { setError(t("settings.providers.chatgpt.elsewhere")); setWaitingElsewhere(false); focusAfter({ testid: `provider-signin-${provider.id}` }); return; }
       fail(e); return;
     }
-    setBusy(false);
-    await start();
+    await start(true);
   }
   async function copy() {
     if (!flow) return;
@@ -139,10 +167,11 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
 
   if (flow && isOpenAISignInUrl(flow.verificationUrl)) {
     return (
-      <div className="provider-signin openai-signin" data-testid={`provider-signin-flow-${provider.id}`}>
+      <div className="provider-signin openai-signin" data-testid={`provider-signin-flow-${provider.id}`} onKeyDown={onEscape(() => void cancel())}>
         <p className="provider-step-lead">{tr("settings.providers.chatgpt.lead", { time: timeOf(flow.expiresAt) })}</p>
         <p className="provider-code-row">
-          <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`} aria-label={shown ? undefined : tr("settings.providers.chatgpt.codeHidden")}>{shown ? flow.userCode : "••••-•••••"}</code>
+          <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`}>{shown ? flow.userCode
+            : <><span aria-hidden="true">••••-•••••</span><span className="sr-only">{tr("settings.providers.chatgpt.codeHidden")}</span></>}</code>
           <button type="button" className="link" data-testid={`provider-signin-show-${provider.id}`} onClick={() => setShown((s) => !s)}>{tr(shown ? "settings.providers.chatgpt.hideCode" : "settings.providers.chatgpt.showCode")}</button>
         </p>
         <div className="row"><button type="button" className="primary" data-testid={`provider-signin-go-${provider.id}`} onClick={go}>{tr("settings.providers.chatgpt.go")}</button></div>
@@ -152,7 +181,9 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
           <li>{rich(tr("settings.providers.chatgpt.step3"), { state: <strong>{tr("settings.providers.state.signedIn")}</strong> })}</li>
         </ol>
         <p className="admin-sub">{rich(tr("settings.providers.chatgpt.otherDevice"), { link: <a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer" data-testid={`provider-signin-link-${provider.id}`}>{flow.verificationUrl.replace(/^https:\/\//, "")}</a> })}{" "}
-          <button type="button" className="link" data-testid={`provider-signin-copy-${provider.id}`} onClick={() => void copy()}>{tr(copied ? "common.copied" : "settings.providers.chatgpt.copyCode")}</button></p>
+          <button type="button" className="link" data-testid={`provider-signin-copy-${provider.id}`} onClick={() => void copy()}>{tr(copied ? "common.copied" : "settings.providers.chatgpt.copyCode")}</button>
+          {/* #232 [automapal-orcie-fe]: a live region says the code was copied; a button label change is not announced. */}
+          <span className="sr-only" role="status" data-testid={`provider-signin-copied-${provider.id}`}>{copied ? tr("common.copied") : ""}</span></p>
         <p className="admin-sub" role="status" data-testid={`provider-signin-waiting-${provider.id}`}>{tr("settings.providers.chatgpt.waiting")}</p>
         <button type="button" data-testid={`provider-signin-cancel-${provider.id}`} onClick={() => void cancel()}>{tr("settings.providers.cancel")}</button>
       </div>
@@ -162,11 +193,11 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
     <div className="provider-signin">
       {waitingElsewhere ? (
         <p className="admin-sub" data-testid={`provider-signin-pending-${provider.id}`}>{tr("settings.providers.chatgpt.pending")}{" "}
-          <button type="button" className="link" data-testid={`provider-signin-restart-${provider.id}`} disabled={busy} onClick={() => void startOver()}>{tr("settings.providers.chatgpt.startOver")}</button></p>
+          <button type="button" className="link" data-testid={`provider-signin-restart-${provider.id}`} aria-disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => void startOver()}>{tr("settings.providers.chatgpt.startOver")}</button></p>
       ) : (
-        <button type="button" className="primary" data-testid={`provider-signin-${provider.id}`} disabled={busy} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.chatgpt.signIn")}</button>
+        <button type="button" className="primary" data-testid={`provider-signin-${provider.id}`} aria-disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.chatgpt.signIn")}</button>
       )}
-      {error ? <p className="error" role="alert" data-testid={`provider-signin-error-${provider.id}`}>{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid={`provider-signin-error-${provider.id}`}>{error}</p> : null}
       <p className="admin-sub">{tr("settings.providers.chatgpt.privacy")}</p>
     </div>
   );
@@ -183,7 +214,8 @@ function CopyCommand({ cmd, testId }: { cmd: string; testId: string }) {
     <span className="so-cmd"><code data-testid={`${testId}-cmd`}>{cmd}</code>
       <button type="button" className="so-copy" data-testid={`${testId}-copy`}
         onClick={() => { copyText(cmd).then(() => setCopied("yes"), () => setCopied("no")).finally(() => setTimeout(() => setCopied(""), 2000)); }}>
-        {tr(copied === "yes" ? "common.copied" : "common.copy")}</button></span>
+        {tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
+      <span className="sr-only" role="status" data-testid={`${testId}-copied`}>{copied === "yes" ? tr("common.copied") : ""}</span></span>
   );
 }
 
@@ -198,22 +230,28 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
   useEffect(() => { if (startOpen) { setOpen(true); onOpened?.(); } }, [startOpen, onOpened]);
   const field = useRef<HTMLInputElement>(null);
   const [filled, setFilled] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, start: startBusy, end: endBusy, isBusy } = useBusy();
+  const focusAfter = useFocusAfter();
   const [error, setError] = useState<string | undefined>(undefined);
+  const errorId = useId(); // Next-1: the field is described by the error line
   const wipe = useCallback(() => { clearSecret(field); setFilled(false); }, []);
-  const close = useCallback(() => { wipe(); setOpen(false); setError(undefined); }, [wipe]);
+  // #304 [automapal-orcie-fe-2]: closing gives focus back to the button that opened the card.
+  const close = useCallback(() => { if (isBusy()) return; wipe(); setOpen(false); setError(undefined); focusAfter({ testid: "claude-signin-open" }); }, [wipe, isBusy, focusAfter]);
 
   async function send() {
+    if (isBusy()) return;
     const pasted = field.current?.value ?? "";
     wipe(); // cleared on send, whatever the answer
     setError(undefined);
-    if (!isClaudeToken(normalizeClaudeToken(pasted))) { setError(notAToken()); return; }
-    setBusy(true);
+    // The emptied field turns Sign in off: focus goes back to the field, next to the error.
+    if (!isClaudeToken(normalizeClaudeToken(pasted))) { setError(notAToken()); focusAfter({ testid: "claude-token" }); return; }
+    startBusy();
     try { await (label === undefined ? api.saveClaudeToken(pasted) : api.saveClaudeToken(pasted, label)); setOpen(false); onSignedIn(); }
     catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
       setError(providerSignInErrorText(e, "Claude", "claude"));
-    } finally { setBusy(false); }
+      focusAfter({ testid: "claude-token" });
+    } finally { endBusy(); }
   }
 
   if (!open) {
@@ -225,7 +263,7 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
     );
   }
   return (
-    <div className="provider-signin claude-signin" data-testid="claude-signin-card">
+    <div className="provider-signin claude-signin" data-testid="claude-signin-card" onKeyDown={onEscape(close)}>
       {/* #213: a server install has no npm; lead with the CLI, which uses the Claude tool in Orcie's agent image. */}
       <p data-testid="claude-step-server">{rich(tr("settings.providers.claude.server"), { cmd: <CopyCommand cmd={CLAUDE_SERVER_COMMAND} testId="claude-server" /> })}</p>
       <p data-testid="claude-step-elsewhere">{tr("settings.providers.claude.elsewhere")}</p>
@@ -234,12 +272,12 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
         <li data-testid="claude-step-token">{rich(tr("settings.providers.claude.run"), { cmd: <CopyCommand cmd={CLAUDE_TOKEN_COMMAND} testId="claude-setup-token" /> })}</li>
         <li>{rich(tr("settings.providers.claude.paste"), { prefix: <code>{CLAUDE_TOKEN_PREFIX}</code> })}</li>
       </ol>
-      <SecretInput testId="claude-token" label={tr("settings.providers.claude.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} autoFocus />
+      <SecretInput testId="claude-token" label={tr("settings.providers.claude.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} errorId={errorId} autoFocus />
       <div className="row">
-        <button type="button" className="primary" data-testid="claude-token-save" disabled={busy || !filled} onClick={() => void send()}>{tr(busy ? "settings.providers.signingIn" : "settings.providers.signIn")}</button>
-        <button type="button" data-testid="claude-token-cancel" disabled={busy} onClick={close}>{tr("settings.providers.cancel")}</button>
+        <button type="button" className="primary" data-testid="claude-token-save" disabled={!filled && !busy} aria-disabled={busy} onClick={() => void send()}>{tr(busy ? "settings.providers.signingIn" : "settings.providers.signIn")}</button>
+        <button type="button" data-testid="claude-token-cancel" aria-disabled={busy} onClick={close}>{tr("settings.providers.cancel")}</button>
       </div>
-      {error ? <p className="error" role="alert" data-testid="claude-signin-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid="claude-signin-error">{error}</p> : null}
       <p className="admin-sub">{tr("settings.providers.claude.privacy")}</p>
     </div>
   );
@@ -261,51 +299,61 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut, label }: { api: Api
   const [url, setUrl] = useState<string | undefined>(undefined);
   const field = useRef<HTMLInputElement>(null);
   const [filled, setFilled] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, start: startBusy, end: endBusy, isBusy } = useBusy();
+  const focusAfter = useFocusAfter();
   const [error, setError] = useState<string | undefined>(undefined);
+  const errorId = useId(); // Next-1: the field is described by the error line
   const wipe = useCallback(() => { clearSecret(field); setFilled(false); }, []);
-  const failed = (e: unknown) => {
-    if (e instanceof SignedOutError) { onSignedOut(); return; }
+  /** True when the error ends the flow (back to Start). */
+  const failed = (e: unknown): boolean => {
+    if (e instanceof SignedOutError) { onSignedOut(); return false; }
     const key = e instanceof ApiError && e.code ? GEMINI_ERRORS[e.code] : undefined;
     setError(key ? t(key) : providerSignInErrorText(e, "Gemini", "gemini"));
-    if (e instanceof ApiError && (e.code === "no_flow" || e.code === "exchange_failed")) setUrl(undefined);
+    if (e instanceof ApiError && (e.code === "no_flow" || e.code === "exchange_failed")) { setUrl(undefined); return true; }
+    return false;
   };
   async function start() {
-    setBusy(true); setError(undefined);
-    try { setUrl(await api.geminiSignInStart(label)); } catch (e) { failed(e); } finally { setBusy(false); }
+    if (!startBusy()) return;
+    setError(undefined);
+    // #304 [automapal-orcie-fe-2]: Start is replaced by the steps; focus goes to the first one (the link).
+    try { setUrl(await api.geminiSignInStart(label)); focusAfter({ testid: "gemini-signin-open" }); } catch (e) { failed(e); } finally { endBusy(); }
   }
   async function finish() {
+    if (isBusy()) return;
     const code = field.current?.value ?? "";
     wipe(); setError(undefined);
     if (code.trim() === "") return;
-    setBusy(true);
-    try { await (label === undefined ? api.geminiSignInFinish(code) : api.geminiSignInFinish(code, label)); setUrl(undefined); onSignedIn(); } catch (e) { failed(e); } finally { setBusy(false); }
+    startBusy();
+    try { await (label === undefined ? api.geminiSignInFinish(code) : api.geminiSignInFinish(code, label)); setUrl(undefined); onSignedIn(); }
+    catch (e) { focusAfter({ testid: failed(e) ? "gemini-signin-start" : "gemini-code" }); } finally { endBusy(); }
   }
   async function cancel() {
+    if (isBusy()) return;
     wipe(); setUrl(undefined); setError(undefined);
+    focusAfter({ testid: "gemini-signin-start" });
     try { await api.geminiSignInCancel(); } catch (e) { if (e instanceof SignedOutError) onSignedOut(); }
   }
   if (!url) {
     return (
       <div className="provider-signin gemini-signin">
-        <div className="row"><button type="button" className="primary" data-testid="gemini-signin-start" disabled={busy} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.gemini.start")}</button></div>
+        <div className="row"><button type="button" className="primary" data-testid="gemini-signin-start" aria-disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.gemini.start")}</button></div>
         <p className="admin-sub" data-testid="provider-hint-gemini">{cliHint(tr, "orcie provider signin gemini")}</p>
-        {error ? <p className="error" role="alert" data-testid="gemini-signin-error">{error}</p> : null}
+        {error ? <p className="error" role="alert" id={errorId} data-testid="gemini-signin-error">{error}</p> : null}
       </div>
     );
   }
   return (
-    <div className="provider-signin gemini-signin" data-testid="gemini-signin-card">
+    <div className="provider-signin gemini-signin" data-testid="gemini-signin-card" onKeyDown={onEscape(() => void cancel())}>
       <ol>
         <li>{rich(tr("settings.providers.gemini.step1"), { link: <a href={url} target="_blank" rel="noopener noreferrer" data-testid="gemini-signin-open">{tr("settings.providers.gemini.openLink")}</a> })}</li>
         <li>{tr("settings.providers.gemini.step2")}</li>
       </ol>
-      <SecretInput testId="gemini-code" label={tr("settings.providers.gemini.label")} inputRef={field} onFilled={setFilled} onEscape={() => void cancel()} disabled={busy} invalid={error !== undefined} />
+      <SecretInput testId="gemini-code" label={tr("settings.providers.gemini.label")} inputRef={field} onFilled={setFilled} onEscape={() => void cancel()} disabled={busy} invalid={error !== undefined} errorId={errorId} />
       <div className="row">
-        <button type="button" className="primary" data-testid="gemini-code-save" disabled={busy || !filled} onClick={() => void finish()}>{tr(busy ? "settings.providers.signingIn" : "settings.providers.signIn")}</button>
-        <button type="button" data-testid="gemini-signin-cancel" disabled={busy} onClick={() => void cancel()}>{tr("settings.providers.cancel")}</button>
+        <button type="button" className="primary" data-testid="gemini-code-save" disabled={!filled && !busy} aria-disabled={busy} onClick={() => void finish()}>{tr(busy ? "settings.providers.signingIn" : "settings.providers.signIn")}</button>
+        <button type="button" data-testid="gemini-signin-cancel" aria-disabled={busy} onClick={() => void cancel()}>{tr("settings.providers.cancel")}</button>
       </div>
-      {error ? <p className="error" role="alert" data-testid="gemini-signin-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid="gemini-signin-error">{error}</p> : null}
       <p className="admin-sub">{tr("settings.providers.gemini.privacy")}</p>
     </div>
   );
@@ -319,7 +367,7 @@ export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, c
     setSetupStates((prev) => prev[id] === state ? prev : { ...prev, [id]: state });
   }, []);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
+  const { busy, start: startBusy, end: endBusy, isBusy } = useBusy();
   const [rev, setRev] = useState(0);
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: t("settings.providers.readFailed") }); }, [onSignedOut]);
   // Only the newest list counts: a slow answer to an earlier load (e.g. the one after signing in) must not land after the one
@@ -333,21 +381,35 @@ export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, c
 
   // Signing out stops every agent on that provider until the owner signs in again, so it asks first (commander, QA on #115).
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
+  // #304 [automapal-orcie-fe-2]: the card stays open (its buttons off) until the answer, then closes with focus on the note.
   async function signOut(p: ProviderInfo) {
-    setConfirming(undefined);
-    setBusy(true); setNote(undefined);
+    if (!startBusy()) return;
+    setNote(undefined);
     try { await api.signOutProvider(p.id); setNote({ ok: true, text: t("settings.providers.noteSignedOut", { name: nameOf(p) }) }); await load(); onChanged?.(); }
     catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: providerSignInErrorText(e, nameOf(p), p.id) }); }
-    finally { setBusy(false); }
+    finally { endBusy(); setConfirming(undefined); focusAfter({ testid: "providers-note" }); }
   }
-  const signedIn = useCallback((p: ProviderInfo) => { setNote({ ok: true, text: t("settings.providers.noteSignedIn", { name: nameOf(p) }) }); void load(); onChanged?.(); }, [load, onChanged]);
-  const setupDone = useCallback((p: ProviderInfo) => { setNote({ ok: true, text: t("settings.providers.setup.readyNote", { name: nameOf(p) }) }); void load(); onChanged?.(); }, [load, onChanged]);
+  const askSignOut = (p: ProviderInfo) => { if (isBusy()) return; setNote(undefined); setConfirming(p.id); focusAfter({ testid: `provider-signout-cancel-${p.id}` }); };
+  const keepSignedIn = (p: ProviderInfo) => { if (isBusy()) return; setConfirming(undefined); focusAfter({ testid: `provider-signout-${p.id}` }); };
+  const signedIn = useCallback((p: ProviderInfo) => { setNote({ ok: true, text: t("settings.providers.noteSignedIn", { name: nameOf(p) }) }); focusAfter({ testid: "providers-note" }); void load(); onChanged?.(); }, [load, onChanged]); // eslint-disable-line react-hooks/exhaustive-deps
+  // #269 [automapal-orcie-fe-3]: a setup the owner started ends with its block gone (the sign-in takes its place), so focus fell
+  // to the page; it goes to the "ready" note once the new list is shown. Declared before useFocusAfter (same commit).
+  const afterSetup = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const id = afterSetup.current;
+    const p = providers?.find((x) => x.id === id);
+    if (id === undefined || (p && (p.notSetUp || p.setup !== undefined))) return;
+    afterSetup.current = undefined;
+    focusAfter({ testid: "providers-note" });
+  }, [providers]); // eslint-disable-line react-hooks/exhaustive-deps
+  const focusAfter = useFocusAfter();
+  const setupDone = useCallback((p: ProviderInfo, pressed: boolean) => { if (pressed) afterSetup.current = p.id; setNote({ ok: true, text: t("settings.providers.setup.readyNote", { name: nameOf(p) }) }); void load(); onChanged?.(); }, [load, onChanged]);
 
   return (
     <div className="providers-section" data-testid="providers-section">
       <h2>{tr("settings.providers.title")}</h2>
-      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="providers-note">{note.text}</p> : null}
-      {providers === undefined ? <p>{tr("settings.providers.loading")}</p> : (
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} data-testid="providers-note">{note.text}</p> : null}
+      {providers === undefined ? <p role="status" data-testid="providers-loading">{tr("settings.providers.loading")}</p> : (
         <ul className="provider-list">
           {providers.map((p) => {
             const active = setupStates[p.id];
@@ -362,20 +424,21 @@ export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, c
                     {setup === "building" ? tr("settings.providers.state.settingUp") : setup === "failed" ? tr("settings.providers.state.setupFailed") : p.notSetUp ? tr("settings.providers.state.notSetUp") : p.signedIn ? (p.kind === "chatgpt" ? tr("settings.providers.state.chatgpt") : p.kind === "google" ? tr("settings.providers.state.google") : tr("settings.providers.state.signedIn")) : tr("settings.providers.state.notSignedIn")}
                   </span>
                 </div>
-                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini" || p.id === "deepseek") && confirming !== p.id ? <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>{tr("settings.providers.signOut")}</button> : null}
+                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini" || p.id === "deepseek") && confirming !== p.id ? <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} aria-disabled={busy} onClick={() => askSignOut(p)}>{tr("settings.providers.signOut")}</button> : null}
               </div>
               {p.signedIn && confirming === p.id ? (
-                <div className="provider-confirm" role="alertdialog" aria-label={tr("settings.providers.signOutAsk", { name: nameOf(p) })} data-testid={`provider-signout-ask-${p.id}`}>
-                  <p><strong>{tr("settings.providers.signOutAsk", { name: nameOf(p) })}</strong> {tr("settings.providers.signOutWarn", { name: nameOf(p) })}</p>
+                <div className="provider-confirm" role="alertdialog" aria-labelledby={`provider-signout-ask-text-${p.id}`} aria-describedby={`provider-signout-text-${p.id}`} data-testid={`provider-signout-ask-${p.id}`} onKeyDown={onEscape(() => keepSignedIn(p))}>
+                  {/* #243 [automapal-orcie-frontend]: named by the question, described by the warning only (it read the question twice). */}
+                  <p><strong id={`provider-signout-ask-text-${p.id}`}>{tr("settings.providers.signOutAsk", { name: nameOf(p) })}</strong> <span id={`provider-signout-text-${p.id}`}>{tr("settings.providers.signOutWarn", { name: nameOf(p) })}</span></p>
                   <div className="row">
-                    <button type="button" className="danger" data-testid={`provider-signout-confirm-${p.id}`} disabled={busy} autoFocus onClick={() => void signOut(p)}>{tr("settings.providers.signOut")}</button>
-                    <button type="button" data-testid={`provider-signout-cancel-${p.id}`} disabled={busy} onClick={() => setConfirming(undefined)}>{tr("settings.providers.cancel")}</button>
+                    <button type="button" className="danger" data-testid={`provider-signout-confirm-${p.id}`} aria-disabled={busy} onClick={() => void signOut(p)}>{tr("settings.providers.signOut")}</button>
+                    <button type="button" data-testid={`provider-signout-cancel-${p.id}`} aria-disabled={busy} onClick={() => keepSignedIn(p)}>{tr("settings.providers.cancel")}</button>
                   </div>
                 </div>
               ) : null}
               {p.signedIn && !p.notSetUp && p.setup === undefined && ACCOUNT_PROVIDERS.has(p.id) ? <ProviderAccounts api={api} provider={p} name={nameOf(p)} rev={rev} onSignedOut={onSignedOut} onChanged={() => { void load(); onChanged?.(); }} note={setNote} /> : null}
               {p.id === "local" && !p.notSetUp && p.setup === undefined ? <LocalModelCard api={api} rev={rev} onSignedOut={onSignedOut} onChanged={() => { void load(); onChanged?.(); }} note={setNote} /> : null}
-              {p.notSetUp || p.setup !== undefined ? <ProviderSetup api={api} provider={p} name={nameOf(p)} live={providerSetup?.[p.id]} onDone={() => setupDone(p)} onSignedOut={onSignedOut} onState={reportSetup} /> : null}
+              {p.notSetUp || p.setup !== undefined ? <ProviderSetup api={api} provider={p} name={nameOf(p)} live={providerSetup?.[p.id]} onDone={(pressed) => setupDone(p, pressed)} onSignedOut={onSignedOut} onState={reportSetup} /> : null}
               {p.id === "claude" && !p.signedIn && !p.notSetUp && p.setup === undefined ? <ClaudeTokenSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} startOpen={claudeOpen} onOpened={onClaudeOpened} /> : null}
               {p.id === "gemini" && !p.signedIn && !p.notSetUp && p.setup === undefined ? <GeminiSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
               {p.id === "deepseek" && !p.signedIn && !p.notSetUp && p.setup === undefined ? <DeepSeekKey api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
