@@ -245,8 +245,10 @@ A plugin updates by itself only when **all** of these hold:
 The server then does what an owner's click would: `upload`, then `approve` with the plugin's current grants (the same ticks) and no new
 secret values, since no new slot exists. The swap, rollback and `start_failed` handling are the existing update path. The approve is
 done by the server under the owner's standing choice, so it needs no session; the audit line says `plugin.updated <id> <version>
-verified store auto`. If any condition fails, nothing is installed and the row shows "Update available" (or the held update when
-`moreGrants` is true). Downgrades and major versions are never automatic.
+verified store auto`. If any condition fails, nothing is installed and the row shows "Update available". When the upload answers
+`moreGrants: true`, the server cancels it (nothing is held) and remembers the version (§5.1); the owner applies it from the row's
+**Update** button. Only the highest eligible version is tried: a lower one within the current grants isn't installed in its place.
+Downgrades and major versions are never automatic.
 
 ## 6. Search, categories and the badge
 

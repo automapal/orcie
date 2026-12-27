@@ -132,8 +132,16 @@ export async function runAutoUpdates(o: RunAutoUpdates): Promise<AutoUpdateOutco
     }
     // §5.2 rule 6: more grants is never automatic. Cancel the upload so nothing is held; the row offers the update to the owner.
     // The index hint undercounted, so remember the version: later runs skip it without downloading it again (#501).
-    if (!update || update.moreGrants) {
+    // No `update` means the host doesn't hold the installed version: that says nothing about grants, so cancel and retry next run.
+    if (!update) {
       await o.host.cancel(pendingId);
+      failed("not_installed");
+      continue;
+    }
+    if (update.moreGrants) {
+      // Remember the version only once the upload is really gone; a failed cancel leaves it pending (owner_reviewing next run).
+      const c = await o.host.cancel(pendingId);
+      if (!c.ok) { failed(c.code); continue; }
       o.settings.markMoreGrants(r.id, version);
       out.push({ id: r.id, outcome: "skipped", reason: "more_grants" });
       continue;
