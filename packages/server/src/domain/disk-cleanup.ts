@@ -29,7 +29,10 @@ export const PROTECTED_DIRS = [
 ] as const;
 /** A folder of this name is memory wherever it is. node_modules is skipped too (big, and not ours to judge). */
 export const PROTECTED_NAMES = ["memory", "node_modules"] as const;
-/** At most this many checkouts are looked at per agent (each costs two git calls). */
+/**
+ * At most this many checkouts are looked at per agent (each costs git calls). Outputs are still matched against every checkout
+ * found, so an output in one past the limit is credited to it, not to an outer one, and is kept (no facts: not checked).
+ */
 export const MAX_REPOS = 200;
 
 const under = (p: string, dir: string) => p === dir || p.startsWith(dir + "/");
@@ -61,14 +64,14 @@ export function findArgv(): string[] {
     "-o", "-type", "d", "(", ...or(OUTPUT_NAMES.map((n) => ["-name", n])), ")", "-print0"];
 }
 
-/** Splits find's answer: checkout roots (the folder holding `.git`) and output folders. Unsafe paths are dropped. */
+/** Splits find's answer: every checkout root (the folder holding `.git`) and output folder. Unsafe paths are dropped. */
 export function parseFind(stdout: string): { repos: string[]; outputs: string[] } {
   const repos: string[] = [], outputs: string[] = [];
   for (const p of stdout.split("\0")) {
     if (!cleanPath(p)) continue;
     if (base(p) === ".git") { const r = parent(p); if (cleanPath(r)) repos.push(r); } else outputs.push(p);
   }
-  return { repos: repos.slice(0, MAX_REPOS), outputs };
+  return { repos, outputs };
 }
 
 /** The checkout an output folder belongs to: the deepest one holding it. */
@@ -98,7 +101,7 @@ export function pickDeletes(found: { repos: readonly string[]; outputs: readonly
     const repo = repoOf(p, found.repos);
     if (!repo) continue; // outside a checkout: it may be the only copy
     const f = facts.get(repo);
-    if (!f || f.dirty) continue; // uncommitted work: the checkout is left alone
+    if (!f || f.dirty) continue; // not checked (past MAX_REPOS), or uncommitted work: the checkout is left alone
     if (!f.ignored.has(p)) continue; // tracked (or not ignored): deleting it would be a change
     if (f.tracked?.some((t) => under(t, p))) continue; // a committed file inside an ignored folder (git add -f)
     if (found.repos.some((r) => under(r, p))) continue; // a checkout inside it
@@ -116,7 +119,7 @@ export async function cleanAgentDisk(exec: Exec): Promise<string[]> {
   // find exits 1 when a folder can't be read; what it did print still stands. Anything else (timeout 124): caches only.
   const found = f.code === 0 || f.code === 1 ? parseFind(f.stdout) : { repos: [], outputs: [] };
   const facts = new Map<string, RepoFacts>();
-  for (const repo of found.repos) {
+  for (const repo of found.repos.slice(0, MAX_REPOS)) {
     const mine = found.outputs.filter((p) => repoOf(p, found.repos) === repo && !isProtected(p));
     if (mine.length === 0) continue;
     const st = await exec(["timeout", "60", "git", "-C", repo, "status", "--porcelain"]).catch(() => undefined);

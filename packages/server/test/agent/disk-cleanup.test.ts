@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  CACHE_DIRS, CLEANUP_EVERY_MS, EMPTY_STATE, cleanAgentDisk, createDiskCleanup, diskPercent, parseState, pickDeletes,
+  CACHE_DIRS, CLEANUP_EVERY_MS, EMPTY_STATE, MAX_REPOS, cleanAgentDisk, createDiskCleanup, diskPercent, parseFind, parseState, pickDeletes,
   type CleanupState, type DiskCleanupDeps,
 } from "../../src/domain/disk-cleanup.js";
 
@@ -136,6 +136,28 @@ describe("pickDeletes (pure)", () => {
     const repos = ["/data/r"], outputs = ["/data/r/../x/dist", "/data/r/a\nb", "/etc/dist"];
     const facts = new Map([["/data/r", { dirty: false, ignored: new Set(outputs) }]]);
     expect(pickDeletes({ repos, outputs }, facts)).toEqual([...CACHE_DIRS]);
+  });
+
+  it("an output in a checkout past MAX_REPOS is kept, not credited to the clean outer checkout that ignores its folder", () => {
+    const many = Array.from({ length: MAX_REPOS }, (_, i) => `/data/r${i}`);
+    const found = parseFind([...many, "/data/a", "/data/a/sub"].map((r) => r + "/.git").concat("/data/a/sub/dist", "/data/a/dist").join("\0"));
+    expect(found.repos).toHaveLength(MAX_REPOS + 2); // every checkout is kept for matching
+    // Only the outer /data/a was checked (clean, and it ignores sub/ and so sub/dist); /data/a/sub was not.
+    const facts = new Map([["/data/a", { dirty: false, ignored: new Set(["/data/a/sub/dist", "/data/a/dist"]) }]]);
+    expect(pickDeletes(found, facts)).toEqual([...CACHE_DIRS, "/data/a/dist"]);
+  });
+
+  it("cleanAgentDisk runs git in at most MAX_REPOS checkouts", async () => {
+    const repos = Array.from({ length: MAX_REPOS + 5 }, (_, i) => `/data/r${i}`);
+    const gitIn = new Set<string>();
+    const fake = async (argv: readonly string[]) => {
+      if (argv.includes("find")) return { code: 0, stdout: repos.flatMap((r) => [r + "/.git", r + "/dist"]).join("\0"), stderr: "" };
+      if (argv.includes("git")) { gitIn.add(argv[argv.indexOf("-C") + 1]!); return { code: 0, stdout: "", stderr: "" }; }
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const removed = await cleanAgentDisk(fake);
+    expect(gitIn.size).toBe(MAX_REPOS);
+    expect(removed).toEqual([...CACHE_DIRS]); // check-ignore printed nothing: nothing ignored, nothing goes
   });
 });
 
