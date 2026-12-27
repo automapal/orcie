@@ -2,9 +2,10 @@
 
 Author: automapal-orcie-fe-2. [简体中文](install-plugin.zh-CN.md)
 
-This guide is for workspace owners. It shows how to install a plugin, how to read what it asks for before you approve it,
-and how to look after it in **Settings → Plugins**: set its secrets, update it, and remove it. To build a plugin of your own,
-see [Write your first plugin](first-plugin.md).
+This guide is for workspace owners. It shows how to install a plugin, from the plugin store or from a file, how to read what
+it asks for before you approve it, and how to look after it in **Settings → Plugins**: set its secrets, update it, and remove
+it. To build a plugin of your own, see [Write your first plugin](first-plugin.md). To put one in the store, see
+[Publish a plugin to the store](publish-plugin.md).
 
 The screenshots show **Acme Chat**, a made-up notification plugin. It connects to `api.acme.example`, keeps a bot token for
 that host, and has one URL slot, **Alerts webhook URL**.
@@ -16,13 +17,74 @@ that host, and has one URL slot, **Alerts webhook URL**.
   Set it up, then come back here."
 - The server needs **Docker**. Each plugin runs in its own locked-down container. Without Docker, the page says "Plugins need
   Docker. Install or start Docker on this server, and installed plugins will start."
-- You need the plugin's `.orcieplugin` file, and its `.sig` file if it has one. Get both from someone you trust.
+- To install from a file, you need the plugin's `.orcieplugin` file, and its `.sig` file if it has one. Get both from someone
+  you trust. To install from the store, you need nothing else: see [Install from the store](#install-from-the-store).
+
+## Install from the store
+
+In **Settings → Plugins**, scroll down to the two tabs, **Installed** and **Browse**. **Browse** shows **Browse plugins**:
+"Plugins from the Orcie plugin store. Installing one opens the same approval card as a file: nothing runs until you approve
+it."
+
+> **Still being built:** this server doesn't serve the store yet, so **Browse** says "This server doesn't offer the plugin
+> store." Automatic updates aren't built yet either. The rest of this section describes the tab as it will work.
+> [automapal-orcie-fe-2]
+
+### Find a plugin
+
+Type in **Search plugins** to filter by name, id, author or summary. Under **Category**, choose **All**, **Notifications**,
+**Sign-in** or **Web hooks**. If nothing fits, the list says "No plugins match."
+
+Each row shows:
+
+- the plugin's name, id and badge. **Verified**: "Orcie reviewed this version's code and grants." **Unverified**: "Signed by
+  its author. Orcie hasn't reviewed this version." See [Counter-signing](publish-plugin.md#5-counter-signing) for how a
+  version becomes Verified.
+- "by Acme", "As the author states it." Orcie doesn't check the name.
+- a short summary and its categories.
+- **It will ask to:**, a short list such as "Send notifications", "Connect to api.acme.example (HTTPS only)", "Keep a secret
+  (ACME_TOKEN)" or "Keep a web address you enter (ALERTS_URL)". This is a preview. "The approval card lists exactly what the
+  package asks for."
+- "Version 1.0.0" and the package size.
+
+### Install it
+
+Choose **Install** on the row. The row says "Checking the package…" while the server downloads the package and checks it,
+just as it checks a file you upload. Then the page goes back to **Installed** and opens the approval card. Go on with
+[Read the approval card](#2-read-the-approval-card).
+
+If the server refuses the package, the row says why, for example:
+
+- "This plugin isn't in the store any more."
+- "The plugin store can't be reached. Try again later."
+- "The downloaded package doesn't match the store's record, so it wasn't installed."
+- "The download went to a host the store doesn't allow, so it was stopped."
+- "No version of this plugin works with this Orcie version."
+
+### Update from the store
+
+A plugin you installed shows "Installed (version 1.0.0)". When the store has a newer version, the row also says "Update
+available: version 1.1.0" and has an **Update** button. Choose it, and the page goes back to **Installed** and opens the
+update card for that plugin. From there it works as in [Update a plugin](#5-update-a-plugin).
+
+### When the store can't be reached
+
+Above the list, "Checked …" says when the server last read the store. Choose **Check the store again** to read it now.
+If that fails, you see one of these:
+
+- "The store couldn't be checked just now. This is the list from the last check."
+- "This list is out of date because the store couldn't be reached. You can still install from it; automatic updates are
+  paused."
+- "The plugin store can't be reached, and this server has no saved copy of it. Try again later." There is no list, and you
+  can't install from the store until it is back.
 
 ## 1. Install it
 
+To install from the store instead, see [Install from the store](#install-from-the-store).
+
 1. Open **Settings → Plugins**. The page starts with the plugins that give agents tools ("Plugins give agents tools…", **Add
    a plugin by address**). Its "No plugins yet." is about those only. Scroll down to **Installed plugins** and **Install a
-   plugin**, and choose **Install a plugin**.
+   plugin**, on the **Installed** tab, and choose **Install a plugin**.
 2. Under **Plugin file (.orcieplugin)**, choose the package. If you have a `.sig` file, choose it under **Signature file
    (.sig), if you have one**.
 3. Choose **Check**.
@@ -180,5 +242,6 @@ and can't sign in with it again.
 Choose **Remove Acme Chat** to remove it, or **Cancel**. You can't undo this. To use it again, install it again and type its
 secrets again.
 
-<!-- [automapal-orcie-fe-2] UI wording from apps/web/src/i18n/en.json on main, and from PR #1529 where marked. Screenshots: main at
+<!-- [automapal-orcie-fe-2] UI wording from apps/web/src/i18n/en.json on main, from PR #1529 where marked, and from PR #1548
+for "Install from the store". Screenshots: main at
 1280 px wide, taken on a local server with a signed test package. -->
