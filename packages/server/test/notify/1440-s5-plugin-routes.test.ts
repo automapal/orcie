@@ -609,3 +609,14 @@ describe("#1440 slice 5: an enabled plugin with no status from a supervisor show
   it("a supervisor that has no status for it yet: starting", async () => { expect(await approved({ status: () => undefined })).toBe("starting"); });
   it("a supervisor that says running: running", async () => { expect(await approved({ status: () => ({ state: "running" }) })).toBe("running"); });
 });
+
+describe("#1440 slice 5: a URL slot (no hosts, #1521) lists with an empty hosts array (commander #6730)", () => {
+  it("the row's slot has hosts [] rather than undefined", async () => {
+    const t = host();
+    const v = await t.h.upload(pkg({ net: [], secrets: [{ name: "WEBHOOK_URL", label: "Webhook URL", url: true }] }));
+    if (!v.ok) throw new Error(v.code);
+    const r = await t.h.approve("acme-chat", { pendingId: v.value.pendingId, acceptUnsigned: true }, "owner");
+    if (!r.ok) throw new Error(r.code);
+    expect(t.h.list().plugins[0]!.slots).toEqual([{ name: "WEBHOOK_URL", label: "Webhook URL", hosts: [], set: false }]);
+  });
+});

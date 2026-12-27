@@ -1698,11 +1698,12 @@ export class Api {
     if (!p) throw new ApiError(500, "bad_answer");
     return p;
   }
-  /** Approve an update (POST /api/plugins/:id/approve): the current grants, plus any new ones the owner kept ticked. An unsigned
-   *  upload needs `acceptUnsigned`, the same tick as an unsigned install, or the server refuses it (unsigned_not_accepted). */
-  async approvePluginUpdate(id: string, pendingId: string, grants: PluginGrants, acceptUnsigned = false): Promise<PluginRow | undefined> {
+  /** Approve an update (POST /api/plugins/:id/approve): the current grants, plus any new ones the owner kept ticked, and the values
+   *  typed for newly granted secrets (#1518). An unsigned upload needs `acceptUnsigned`, the same tick as an unsigned install, or
+   *  the server refuses it (unsigned_not_accepted). */
+  async approvePluginUpdate(id: string, pendingId: string, grants: PluginGrants, secrets: Readonly<Record<string, string>> = {}, acceptUnsigned = false): Promise<PluginRow | undefined> {
     return pluginRowOf(await this.call<unknown>("POST", `${Api.pluginPath(id)}/approve`,
-      { pendingId, grants, secrets: {}, ...(acceptUnsigned ? { acceptUnsigned: true } : {}) }));
+      { pendingId, grants, secrets, ...(acceptUnsigned ? { acceptUnsigned: true } : {}) }));
   }
   /** Drop an upload (DELETE /api/plugins/packages/:pendingId). */
   async cancelPluginPackage(pendingId: string): Promise<void> {
@@ -3300,9 +3301,11 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
   const hooks = uniq(list(p.hooks).flatMap((h) => (typeof h.path === "string" && PLUGIN_HOOK_PATH.test(h.path) ? [{ path: h.path }] : [])).slice(0, PLUGIN_LIMITS.portsPerKind), (h) => h.path);
   const ports: PluginPorts = { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}) };
   const net = uniq((Array.isArray(m.net) ? (m.net as unknown[]) : []).flatMap((h) => { const x = host(h); return x ? [x] : []; }), (h) => h).slice(0, PLUGIN_LIMITS.netHosts);
-  // A slot whose hosts aren't all in `net` is malformed (§2), so it isn't offered.
+  // A slot whose hosts aren't all in `net` is malformed (§2), so it isn't offered. A §2 URL slot [automapal-orcie-be] is exactly
+  // `"url": true` with no `hosts`: the owner's URL gives the host.
   const secrets = uniq(list(m.secrets).flatMap((x): PluginSecretSlot[] => {
     const label = str(x.label, PLUGIN_LIMITS.labelChars);
+    if ("url" in x) return x.url === true && !("hosts" in x) && typeof x.name === "string" && PLUGIN_SECRET_NAME.test(x.name) && label ? [{ name: x.name, label, url: true }] : [];
     const hosts = Array.isArray(x.hosts) ? (x.hosts as unknown[]).filter((h): h is string => typeof h === "string") : [];
     return typeof x.name === "string" && PLUGIN_SECRET_NAME.test(x.name) && label && hosts.length > 0 && hosts.every((h) => net.includes(h)) ? [{ name: x.name, label, hosts: uniq(hosts, (h) => h) }] : [];
   }), (x) => x.name).slice(0, PLUGIN_LIMITS.secrets);

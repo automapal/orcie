@@ -167,7 +167,8 @@ code. For a `register {port: "signin", id, label}`, the host builds an adapter t
 - `signin.complete {query}` returns `{sub, email?, name?}`. `query` is the callback's query string. The plugin turns it into an
   identity, normally with `fetch` calls to its IdP. Core then does everything else: it checks `state`, the replay set, people linking
   (refused unless the owner granted `people: ["link"]`), 2FA, the session and cookies. A plugin never sets a cookie and never sees one.
-  It gets the `personRef` back in a `signin.linked` notification, so it can fill its address book.
+  It gets `signin.linked {id, sub, personRef}` back, a notification with the `sub` it returned and the person core linked it to, so it
+  can fill its address book. Several sign-ins can be in flight at once, so the `sub` is what tells them apart.
 
 **Hooks.** `POST /plugins/<id>/hook/<path>` is mounted through `route-registry.ts`, with the manifest's `maxBody` (64 KB by default,
 1 MB at most). The host sends `hook.request {path, headers, body}` with the body as base64, and the plugin returns `{status, body?}`.
@@ -217,7 +218,8 @@ Every outbound request is the host's `fetch`, made by the server on the plugin's
   request's host is in that slot's `hosts`. Otherwise the request is refused and audited. This is the same idea as `vault-egress.ts`.
   A placeholder anywhere in the URL is refused, except that an owner-set URL slot (§2) is used as the whole URL,
   `url: "{{secret:WEBHOOK_URL}}"`, and nowhere else: not in a header, not in the body, and not inside a longer URL. Its value is
-  redacted from the response like any other secret.
+  redacted from the response like any other secret, and so are its path and query on their own. A 3xx reply to it comes back without
+  its `Location` header. It counts toward the same 60 calls a minute.
   The host scans the response and replaces any exact copy of a secret with `[secret]` before returning it, so an endpoint that echoes
   the request can't hand the value back. **This catches exact copies only.** A granted host that returns the secret encoded (base64,
   URL- or JSON-escaped, hex, hashed), split across fields, or changed in any way gets through. Redaction stops a careless echo, not a

@@ -50,6 +50,17 @@ export function unionGrants(a: PluginGrants, b: PluginGrants, keep: (key: string
   };
 }
 
+/** #1518: the values typed for secrets this update newly grants: ticked, not already a slot (a slot keeps its value), not empty. */
+export function newSecretValues(names: readonly string[], slots: readonly { name: string }[], ticked: ReadonlySet<string>, read: (name: string) => string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of names) {
+    if (!ticked.has(`secret:${name}`) || slots.some((s) => s.name === name)) continue;
+    const v = read(name);
+    if (v !== "") out[name] = v;
+  }
+  return out;
+}
+
 const list = (hosts: string[]): ReactNode => hosts.map((h, i) => <span key={h}>{i ? ", " : ""}<code>{h}</code></span>);
 
 /** Each grant as one line in the §3 words, with its `data-grant` key. `noNet` adds "No internet access" when there is no host. */
@@ -109,6 +120,9 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   useEffect(() => { if (wantFirst.current && firstRef.current) { wantFirst.current = false; firstRef.current.focus(); } });
   const first = (el: HTMLElement | null) => { firstRef.current = el; };
   const fileRef = useRef<HTMLInputElement>(null), sigRef = useRef<HTMLInputElement>(null);
+  // #1518: a newly granted secret's value lives only in its uncontrolled password field, read once at confirm and cleared at once,
+  // as on the approve card (PluginApproveForm), so it never reaches React state, an attribute, the URL or storage.
+  const secretFields = useRef(new Map<string, HTMLInputElement>());
 
   // ---- Remove (§5) ----
   const removeKey = `${row.id}/remove`;
@@ -205,8 +219,10 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
     if (!markBusy(updateKey, true)) return;
     const extra = pkg.update?.newGrants;
     const grants = extra ? unionGrants(row.grants, extra, (k) => ticked.has(k)) : row.grants;
+    const secrets = newSecretValues(extra?.secrets ?? [], row.slots, ticked, (name) => secretFields.current.get(name)?.value ?? "");
+    for (const f of secretFields.current.values()) f.value = "";
     try {
-      const next = await api.approvePluginUpdate(row.id, pkg.pendingId, grants, unsigned);
+      const next = await api.approvePluginUpdate(row.id, pkg.pendingId, grants, secrets, unsigned);
       markBusy(updateKey, false);
       setCard(undefined); toRow("plugins-update");
       onUpdating({ id: row.id, name: row.name, from: row.version, to: pkg.version }, next);
@@ -297,13 +313,29 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
               </ul>
               <fieldset className="plugins-grants">
                 <legend>{tr("plugins.update.newGrants")}</legend>
-                {grantLines(row.id, pkg.update!.newGrants, slotsInfo, tr, false).map((l) => (
-                  <label key={l.key} className="plugins-grant-line">
-                    <input type="checkbox" data-testid="plugins-grant" data-grant={l.key} checked={ticked.has(l.key)}
-                      onChange={(e) => { const on = e.currentTarget.checked; setTicked((s) => { const n = new Set(s); if (on) n.add(l.key); else n.delete(l.key); return n; }); }} />
-                    <span>{l.text} <span className="plugins-badge new">{tr("plugins.grant.new")}</span></span>
-                  </label>
-                ))}
+                {grantLines(row.id, pkg.update!.newGrants, slotsInfo, tr, false).map((l) => {
+                  const name = l.key.startsWith("secret:") ? l.key.slice("secret:".length) : undefined;
+                  const field = name !== undefined && ticked.has(l.key) && !row.slots.some((s) => s.name === name);
+                  const hintId = `${rowId}-update-secret-${name}`;
+                  return (
+                    <div key={l.key} className="plugins-grant-item">
+                      <label className="plugins-grant-line">
+                        <input type="checkbox" data-testid="plugins-grant" data-grant={l.key} checked={ticked.has(l.key)}
+                          onChange={(e) => { const on = e.currentTarget.checked; setTicked((s) => { const n = new Set(s); if (on) n.add(l.key); else n.delete(l.key); return n; }); }} />
+                        <span>{l.text} <span className="plugins-badge new">{tr("plugins.grant.new")}</span></span>
+                      </label>
+                      {field ? (
+                        <label className="vault-field plugins-update-secret">
+                          {rich(tr("plugins.secret.value"), { label: slotsInfo.find((s) => s.name === name)?.label ?? name })}
+                          <input type="password" autoComplete="off" spellCheck={false} data-testid="plugins-secret-input" data-secret={name}
+                            aria-describedby={hintId}
+                            ref={(el) => { if (el) secretFields.current.set(name, el); else secretFields.current.delete(name); }} />
+                          <span className="field-hint" id={hintId}>{tr("plugins.update.secretLater")}</span>
+                        </label>
+                      ) : null}
+                    </div>
+                  );
+                })}
               </fieldset>
             </> : (
               <p tabIndex={-1} ref={first}>{rich(tr("plugins.update.confirm"), { name: row.name, from: <code>{row.version}</code>, to: <code>{pkg.version}</code> })}</p>

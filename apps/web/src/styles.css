@@ -1740,7 +1740,7 @@ select:disabled { opacity: .55; cursor: default; }
 .plugins-grants { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 6px; }
 .plugins-grants legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
 .plugins-grants ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.plugins-grants li { display: grid; gap: 4px; min-width: 0; }
+.plugins-grants li, .plugins-grant-item { display: grid; gap: 4px; min-width: 0; }
 .plugins-grants .admin-sub, .plugins-grants .vault-field { margin: 0 0 0 24px; }
 .plugins-approve .plugins-badge { margin-left: 6px; vertical-align: middle; }
 .plugins-approve label.check { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
