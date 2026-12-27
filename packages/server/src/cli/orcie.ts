@@ -14,7 +14,7 @@ import { Writable } from "node:stream";
 import { createClaudeProvider, locateBin, claudeSignInPlan, signInImage } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
-import { readSettings, imageContextOf, imagesFor, browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, SETUP_HELP, uninstall, up, validPort, passthroughEnv, imageRegistryOf, type Deps } from "./ops.js";
+import { readSettings, imageContextOf, imagesFor, browserProfileCommand, diskCleanupCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, SETUP_HELP, uninstall, up, validPort, passthroughEnv, imageRegistryOf, type Deps } from "./ops.js";
 import { createPrivateKey } from "node:crypto";
 import { openSqliteCloud, readCloudName } from "../adapters/sqlite-cloud.js";
 import { loadPeerIdentity } from "../adapters/peer-identity.js";
@@ -349,6 +349,7 @@ const run = async (): Promise<number> => {
     case "owner-password": return ownerPasswordCommand(deps, rest);
     case "images": return imagesCommand(deps, rest);
     case "browser-profile": return browserProfileCommand(deps, rest);
+    case "disk-cleanup": return diskCleanupCommand(deps, rest);
     // #1538: the plugin author tools (plugin-store.md §4.1). They touch no Orcie data: only the author key and a plugin folder.
     case "plugin": return runPluginCli(rest, {
       // the launchers cd to the install folder first, and pass on where the command was typed
@@ -393,7 +394,7 @@ const run = async (): Promise<number> => {
     }
     case "uninstall": if (flag("--server")) return serverUninstall(serverIo(), serverFlags()); return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor [--report] | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | lan on [--port=N] [--wait]|off|status|link | owner-password reset | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|signin deepseek|remove claude|openai|openrouter|deepseek | images [list|prune] | plugin keygen|pack|publish | uninstall | reset [--offline]");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | disk-cleanup [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor [--report] | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | lan on [--port=N] [--wait]|off|status|link | owner-password reset | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|signin deepseek|remove claude|openai|openrouter|deepseek | images [list|prune] | plugin keygen|pack|publish | uninstall | reset [--offline]");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };

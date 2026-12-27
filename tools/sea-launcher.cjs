@@ -20,7 +20,7 @@
 
 /** The wrapper's commands (the `orcie` script and bin/orcie.cjs; a test checks the three lists agree). */
 const COMMANDS = ["setup", "up", "wait", "down", "update", "upgrade", "restart", "status", "logs", "doctor", "recreate", "autostart", "watch",
-  "signin", "connect", "disconnect", "2fa-reset", "2fa", "provider", "public", "lan", "owner-password", "images", "browser-profile", "plugin", "uninstall", "reset"];
+  "signin", "connect", "disconnect", "2fa-reset", "2fa", "provider", "public", "lan", "owner-password", "images", "browser-profile", "disk-cleanup", "plugin", "uninstall", "reset"];
 /** The bundles in the binary: the scripts of packages/server/dist that are run, not imported. */
 const ENTRIES = ["main", "cli/orcie", "cli/update-check", "cli/login-start", "cli/signin", "cli/connect", "cli/twofa-enroll", "cli/twofa-setup-code", "cli/twofa-reset"];
 
@@ -142,7 +142,7 @@ function ownedByOther(st, uid) { return uid !== -1 && st.uid !== uid && st.uid !
 
 /**
  * [automapal-orcie-be-3] #191 QA-1 part 2: why extractWeb refuses dir, given the folder p on its path that openToOthers flagged (its
- * stat st), and what to do. chmod can't fix another user's folder (sudo on macOS keeps HOME=/Users/<name>): run as that user, or point
+ * stat st), and what to do. chmod can't fix another user's folder (sudo on macOS keeps the user's HOME): run as that user, or point
  * the cache elsewhere, XDG_CACHE_HOME on Linux, sudo -H on macOS (whose cache folder is always under HOME).
  */
 function unsafeFolder(p, dir, st, uid, platform) {

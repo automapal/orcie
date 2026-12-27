@@ -144,7 +144,7 @@ describe.each(["en", "zh-CN"] as const)("#1538 Settings → Plugins → Browse (
     expect(within(row!).getByTestId("plugins-store-install")).toHaveAccessibleDescription(new RegExp(t("plugins.install.err.digest_mismatch").slice(0, 10)));
     answer = () => json({ code: "needs_2fa" }, 403);
     fireEvent.click(within(row!).getByTestId("plugins-store-install"));
-    await waitFor(() => expect(within(screen.getByTestId("plugins-store")).getByTestId("plugins-needs2fa")).toBeTruthy());
+    await waitFor(() => expect(within(screen.getByTestId("plugins-store")).getByTestId("plugins-store-needs2fa")).toBeTruthy());
     expect(within(row!).getByTestId("plugins-store-install")).toHaveAttribute("aria-disabled", "true");
   });
 

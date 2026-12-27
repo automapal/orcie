@@ -365,4 +365,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "DELETE", pattern: "/api/plugins/:id/secrets/:name", access: "owner" },
   /** #1538 [automapal-orcie-be-4] (plugin-store.md §5.2): body exactly {on: boolean}; answers {autoUpdate}. Two-step required. */
   { method: "PUT", pattern: "/api/plugins/store/auto-update", access: "owner" },
+  /** #1538 [automapal-orcie-be-4] (plugin-store.md §5): body {version?} or none; answers an upload's {pendingId, manifest, badge,
+   *  update?} plus store {version, seq}. Two-step required; approve as for an upload, which marks the install source "store". */
+  { method: "POST", pattern: "/api/plugins/store/:id/install", access: "owner" },
 ];

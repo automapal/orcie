@@ -194,22 +194,28 @@ index key as a CI secret, is an owner step (§9, choice 2).
    version whose `orcieApi` this server satisfies. Owner only, with two-step passed, like every other plugin change (plugin-host.md §7).
 3. The server downloads the `url` (§3.1) and checks its `size` and `sha256` against the index (`502 digest_mismatch` otherwise, audited).
    It then calls the same `upload(bytes, sig)` as `POST /api/plugins/packages`, with the index's `sig` as the `.sig` file. Every package
-   check, the badge, `author_changed`, `same_version`, `id_taken` and `update.moreGrants` work exactly as for a file.
+   check, the badge, `author_changed`, `same_version`, `id_taken` and `update.moreGrants` work exactly as for a file. If the package's
+   manifest is another `id` or `version` than the index entry, the pending upload is cancelled and it is `502 digest_mismatch` too
+   (audited). [automapal-orcie-be-4]
 4. The answer is the upload's answer, `{pendingId, manifest, badge, update?}`, plus `store: {version, seq}`. The web opens the existing
    approval card (plugins-settings-ui.md §3, step 3) with it. Nothing new is approved differently: unsigned packages never reach the
    store (CI refuses them), and an unverified one shows the same card as an unverified upload.
 5. On approve, the plugin's record in `state.json` gets `source: "store"`. That is all the store adds to the record, and §5.2 reads it.
 
 New refusal codes: `not_in_store` (404), `store_offline` (503), `digest_mismatch` (502), `store_host_refused` (502, a redirect left the
-allowlist), `api_mismatch` (400, no listed version fits this server).
+allowlist), `api_mismatch` (400, no listed version fits this server), `download_failed` (502, the download failed any other way: timeout,
+unreachable, bad status). [automapal-orcie-be-4]
 
 New audit lines, in the plugin-host.md §7 style (no URLs, only hosts):
 
 | Kind | Detail |
 |---|---|
 | `plugin.store.refreshed` | `seq <n>`, or `failed <code>` |
-| `plugin.store.download` | `<id> <version> <host> <status> <ms>` |
+| `plugin.store.download` | `<id> <version> <host> <status> <ms>`; a failed download has its code for `<status>` and `-` for an unknown host |
+| `plugin.refused` | `<id> digest_mismatch` when the package isn't the one the index lists |
+| `plugin.store.auto_update` | `on by <who>` or `off by <who>` (§5.2) |
 | `plugin.installed` / `plugin.updated` | as now, plus `store`; an auto-update also ends in `auto` |
+| `plugin.store.auto_update` | `on by <who>` or `off by <who>` (the Automatic updates switch, §5.2) |
 
 ### 5.1 The update check
 
