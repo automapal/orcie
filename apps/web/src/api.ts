@@ -1687,14 +1687,7 @@ export class Api {
   /** Upload a package to update an installed plugin (POST /api/plugins/packages, multipart `file` and `sig?`, §8). */
   async uploadPluginUpdate(file: Blob, sig?: Blob): Promise<PluginPackage> {
     if (file.size > PLUGIN_LIMITS.packageBytes) throw new ApiError(413, "too_big");
-    if (this.csrf === undefined) throw new Error("session not loaded");
-    const form = new FormData();
-    form.append("file", file);
-    if (sig) form.append("sig", sig);
-    const res = await this.doFetch("/api/plugins/packages", {
-      method: "POST", credentials: "same-origin", body: form, headers: { Accept: "application/json", "X-CSRF-Token": this.csrf },
-    });
-    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    const res = await this.postPluginPackage(file, sig);
     if (!res.ok) {
       const body = (await res.json().catch(() => undefined)) as Record<string, unknown> | undefined;
       const word = (v: unknown, re: RegExp) => (typeof v === "string" && re.test(v) ? v : undefined);
@@ -1738,6 +1731,18 @@ export class Api {
    */
   async uploadPlugin(file: Blob, sig?: Blob): Promise<PluginPending> {
     if (file.size > PLUGIN_LIMITS.packageBytes) throw new PluginRefusedError(413, "too_big_file");
+    const res = await this.postPluginPackage(file, sig);
+    if (!res.ok) throw await pluginRefusalOf(res);
+    const p = pluginPendingOf(await res.json());
+    if (!p) throw new Error("bad upload answer");
+    return p;
+  }
+  /**
+   * [automapal-orcie-fe-2] The one multipart POST /api/plugins/packages that install (`uploadPlugin`) and update
+   * (`uploadPluginUpdate`) share: `file` and the optional `sig`, the CSRF header, and sign-out on 401. Each caller reads
+   * the answer and maps a refusal its own way.
+   */
+  private async postPluginPackage(file: Blob, sig?: Blob): Promise<Response> {
     if (this.csrf === undefined) throw new Error("session not loaded");
     const body = new FormData();
     body.append("file", file);
@@ -1745,10 +1750,7 @@ export class Api {
     // No Content-Type: the browser sets the multipart boundary itself.
     const res = await this.doFetch("/api/plugins/packages", { method: "POST", credentials: "same-origin", body, headers: { Accept: "application/json", "X-CSRF-Token": this.csrf } });
     if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
-    if (!res.ok) throw await pluginRefusalOf(res);
-    const p = pluginPendingOf(await res.json());
-    if (!p) throw new Error("bad upload answer");
-    return p;
+    return res;
   }
   /** Approve an upload with what stayed ticked (POST /api/plugins/:id/approve). 410 once the `pendingId` has expired (30 min). */
   async approvePlugin(id: string, approval: PluginApproval): Promise<PluginRow | undefined> {
