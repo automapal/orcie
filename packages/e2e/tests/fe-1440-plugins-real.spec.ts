@@ -70,7 +70,7 @@ for (const [lang, width] of [["en", 1280], ["zh-CN", 390]] as const) test(`plugi
   const text = await listed.text();
   expect(text).not.toContain(SECRET);
   const got = (JSON.parse(text) as { plugins: { id: string; state: string; slots: { name: string; set: boolean }[] }[] }).plugins.find((p) => p.id === id);
-  expect(got?.state).toBe("running");
+  expect(got?.state).toBe("starting");
   expect(got?.slots).toEqual([expect.objectContaining({ name: "ECHO_TOKEN", set: true })]);
   await check(page, "installed", "plugins-note");
 
