@@ -175,8 +175,15 @@ tar czf hello-1.0.0.orcieplugin orcie-plugin.json main.js
 node check.mjs hello-1.0.0.orcieplugin
 ```
 
-你会看到 `ok: hello 1.0.0, 2 files, badge unsigned`。如果包被拒绝，`check.mjs` 会打印原因和每个问题，例如
-`ports.notify[0].id: …`。修正后重新打包。
+你会看到 `ok: hello 1.0.0, 2 files, badge unsigned`。如果包被拒绝，`check.mjs` 会先打印原因，再逐行打印每个问题。
+例如渠道 id 不合规时会输出：
+
+```text
+refused: manifest_invalid ports.notify[0].id must be a-z, 0-9 and single inner "-", starting with a letter
+  ports.notify[0].id: ports.notify[0].id must be a-z, 0-9 and single inner "-", starting with a letter
+```
+
+修正后重新打包。
 
 ## 6. 在 Orcie 中安装
 

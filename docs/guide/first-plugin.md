@@ -187,8 +187,15 @@ Then check it with the SDK. This runs the same checks Orcie runs when you instal
 node check.mjs hello-1.0.0.orcieplugin
 ```
 
-You should see `ok: hello 1.0.0, 2 files, badge unsigned`. If the package is refused, `check.mjs` prints the reason and each
-problem, such as `ports.notify[0].id: …`. Fix the problem and package it again.
+You should see `ok: hello 1.0.0, 2 files, badge unsigned`. If the package is refused, `check.mjs` prints the reason, then each
+problem on its own line. A bad channel id, for example, gives:
+
+```text
+refused: manifest_invalid ports.notify[0].id must be a-z, 0-9 and single inner "-", starting with a letter
+  ports.notify[0].id: ports.notify[0].id must be a-z, 0-9 and single inner "-", starting with a letter
+```
+
+Fix the problem and package it again.
 
 ## 6. Install it in Orcie
 
