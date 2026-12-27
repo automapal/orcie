@@ -1,123 +1,97 @@
-import { existsSync, readFileSync } from "node:fs";
+// #1440 step 3 slice 1 [automapal-orcie-fe-3]: Settings → Connectors, the installed plugins block (docs/design/plugins-settings-ui.md
+// §1, §2, §9) at 1280 and 390 px, en and zh-CN, keyboard only. /api/plugins is mocked: the routes are only proposed in §8. The
+// switch moves at once and says a failure, the sign-in-only confirm opens on Cancel and Escape closes it onto the switch, a
+// failing plugin's Start again starts it, the poll says the crash, nothing scrolls sideways, and axe (ORCIE_AXE) finds nothing.
+import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { signInAsOwner } from "./helpers";
-
-// #1440 step 3 slice 1 [automapal-orcie-fe-3]: Settings → Plugins, the installed plugins list (docs/design/plugins-settings-ui.md
-// §1, §2, §9), by keyboard, in English and 简体中文, at 1280 and 390. The §8 plugin routes are fed from here (the test server
-// has none yet), and the session says two-step sign-in is set up. Space on a switch turns a plugin on; the switch keeps focus
-// while the call runs; turning off a plugin people sign in with only asks first, with focus on Cancel and Escape closing it;
-// Start again on a failing plugin starts it, and the next read shows it running. If ORCIE_AXE names an axe.min.js file, each
-// step must also have 0 axe violations (WCAG 2.2 AA plus best practice).
+import { ownServer } from "./own-server";
 test.use({ bypassCSP: true });
-const AXE = process.env.ORCIE_AXE && existsSync(process.env.ORCIE_AXE) ? readFileSync(process.env.ORCIE_AXE, "utf8") : "";
-async function axeClean(page: Page, label: string) {
+const AXE = process.env.ORCIE_AXE ? readFileSync(process.env.ORCIE_AXE, "utf8") : "";
+const focusedId = (page: Page) => page.evaluate(() => { const e = document.activeElement as HTMLElement | null; return !e || e === document.body ? "BODY" : e.dataset.testid ?? e.tagName; });
+async function check(page: Page, label: string, focus?: string) {
+  if (focus) await expect.poll(() => focusedId(page), { message: `${label}: focus` }).toBe(focus);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label}: overflow`).toBeLessThanOrEqual(0);
   if (!AXE) return;
   await page.addScriptTag({ content: AXE });
   const v = await page.evaluate(async () => {
-    const w = window as unknown as { axe: { run: (c: object, o: object) => Promise<{ violations: { id: string; nodes: { target: string[] }[] }[] }> } };
-    const r = await w.axe.run({ exclude: [['[data-testid="open-needs"]']] }, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] } });
-    return r.violations.map((x) => `${x.id}: ${x.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+    const w = window as unknown as { axe: { run: (c: object, o: object) => Promise<{ violations: { id: string; nodes: { target: string[]; html: string }[] }[] }> } };
+    const r = await w.axe.run({ include: [['[data-testid="plugins-installed"]']] }, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] } });
+    return r.violations.map((x) => `${x.id}: ${x.nodes.map((n) => n.target.join(" ") + " " + n.html.slice(0, 120)).join(" | ")}`);
   });
-  expect(v, label).toEqual([]);
+  expect(v, `${label}: axe`).toEqual([]);
 }
-const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+const srv = ownServer("fe3-1440");
+test.beforeAll(async () => { await srv.setup(); });
+test.afterAll(async () => { await srv.teardown(); });
 
-type Row = { id: string; name: string; version: string; author: string; badge: string; state: string; signInOnly: number; exitCode?: number; grants: object; slots: string[] };
-const row = (id: string, name: string, state: string, over: Partial<Row> = {}): Row =>
-  ({ id, name, version: "1.2.0", author: "Example", badge: "verified", state, signInOnly: 0, grants: { ports: {}, net: [], secrets: [], people: [] }, slots: [], ...over });
+const grants = { ports: {}, net: [], secrets: [], people: [] };
+const row = (id: string, name: string, over: Record<string, unknown>) => ({ id, name, version: "1.2.0", author: "Example", badge: "verified", state: "off", signInOnly: 0, grants, slots: [], ...over });
 
-async function mockPlugins(page: Page) {
-  const state = {
-    plugins: [row("okta", "Okta sign-in", "running", { signInOnly: 2 }), row("ntfy", "ntfy", "off", { badge: "unsigned" }), row("crashy", "Crashy", "failing", { exitCode: 137 })],
-    calls: [] as string[],
-  };
-  await page.route(/\/api\/session$/, async (r: Route) => {
-    const res = await r.fetch();
-    await r.fulfill({ response: res, json: { ...(await res.json()), secondFactorEnrolled: true } });
-  });
-  await page.route(/\/api\/plugins$/, (r) => r.fulfill({ json: { docker: true, plugins: state.plugins } }));
-  await page.route(/\/api\/plugins\/[^/]+\/(enable|disable)$/, async (r) => {
-    const [, id, verb] = /\/api\/plugins\/([^/]+)\/(enable|disable)$/.exec(new URL(r.request().url()).pathname)!;
-    state.calls.push(`${verb} ${id}`);
-    await new Promise((res) => setTimeout(res, 600));
-    const p = state.plugins.find((x) => x.id === id)!;
-    // A start "finishes" on the next read: the server says starting now, running after.
+for (const lang of ["en", "zh-CN"]) for (const width of [1280, 390]) test(`installed plugins by keyboard at ${width} px, ${lang}`, async ({ page }) => {
+  test.setTimeout(90_000);
+  const tag = `${lang} ${width}`;
+  const plugins = [
+    row("okta", "Okta sign-in", { state: "running", signInOnly: 2 }),
+    row("ntfy", "ntfy", { badge: "unsigned" }),
+    row("pager", "Pager", { badge: "unverified", state: "failing", exitCode: 137 }),
+  ];
+  let enables = 0;
+  await page.route("**/api/plugins", (r: Route) => r.fulfill({ json: { docker: true, plugins } }));
+  await page.route(/\/api\/plugins\/[^/]+\/(enable|disable)$/, (r: Route) => {
+    const [, id, verb] = /\/api\/plugins\/([^/]+)\/(enable|disable)$/.exec(r.request().url())!;
+    const p = plugins.find((x) => x.id === id)!;
+    // The first turn-on fails, so the switch moves back and says so.
+    if (verb === "enable" && ++enables === 1) return r.fulfill({ status: 500, json: { error: "boom" } });
     p.state = verb === "enable" ? "starting" : "off";
-    const answer = { ...p };
-    if (verb === "enable") p.state = "running";
-    return r.fulfill({ json: answer });
+    return r.fulfill({ json: p });
   });
-  return state;
-}
+  const { cookies } = await srv.owner();
+  await page.addInitScript((l) => localStorage.setItem("orcie.locale", l), lang);
+  await page.context().addCookies(cookies);
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+  await page.goto(`${srv.base()}/settings/connectors`);
+  const block = page.getByTestId("plugins-installed");
+  await expect(block.getByTestId("plugins-row")).toHaveCount(3);
+  await expect(page.locator("html")).toHaveAttribute("lang", lang);
+  await check(page, `${tag} list`);
+  const sw = (id: string) => block.locator(`[data-testid="plugins-row"][data-plugin="${id}"]`).getByTestId("plugins-switch");
+  await expect(block.getByRole("switch")).toHaveCount(3);
+  await expect(sw("okta")).toBeChecked();
 
-for (const loc of ["en", "zh-CN"] as const) for (const [width, height] of [[1280, 800], [390, 844]] as const) {
-  test(`Settings → Plugins list by keyboard in ${loc} at ${width}`, async ({ page }) => {
-    await signInAsOwner(page.request);
-    await page.addInitScript((l) => { try { localStorage.setItem("orcie.locale", l); } catch { /* none */ } }, loc);
-    await page.setViewportSize({ width, height });
-    const state = await mockPlugins(page);
-    await page.goto("/settings/connectors");
-    const rowOf = (id: string) => page.locator(`[data-testid="plugins-row"][data-plugin="${id}"]`);
-    const stateOf = (id: string) => rowOf(id).getByTestId("plugins-state");
-    await expect(page.getByTestId("plugins-row")).toHaveCount(3);
-    await expect(stateOf("okta")).toHaveAttribute("data-state", "running");
-    await expect(page.getByTestId("plugins-needs2fa")).toHaveCount(0);
-    await axeClean(page, "list");
-    expect(await sideways(page), "list").toBe(0);
+  // Turn ntfy on: the first call fails, the switch moves back and the alert is tied to it; the second starts it.
+  await sw("ntfy").focus(); await page.keyboard.press("Space");
+  await expect(page.getByTestId("plugins-note")).toBeVisible();
+  await expect(sw("ntfy")).not.toBeChecked();
+  await check(page, `${tag} turn on refused`, "plugins-switch");
+  const noteId = await page.getByTestId("plugins-note").getAttribute("id");
+  expect(await sw("ntfy").getAttribute("aria-describedby")).toContain(noteId);
+  await page.keyboard.press("Space");
+  await expect(sw("ntfy")).toBeChecked();
+  await expect(page.getByTestId("plugins-note")).toHaveCount(0);
 
-    // Space on ntfy's switch: it moves at once, says Starting, keeps focus while busy; a second Space is dropped.
-    const ntfy = rowOf("ntfy").getByTestId("plugins-switch");
-    await ntfy.focus();
-    await page.keyboard.press("Space");
-    await expect(ntfy).toBeChecked();
-    await expect(ntfy).toHaveAttribute("aria-disabled", "true");
-    await expect(stateOf("ntfy")).toHaveAttribute("data-state", "starting");
-    await expect(ntfy).toBeFocused();
-    await page.keyboard.press("Space");
-    await expect(ntfy).not.toHaveAttribute("aria-disabled", "true");
-    await expect(ntfy).toBeChecked();
-    await expect(ntfy).toBeFocused();
-    expect(state.calls).toEqual(["enable ntfy"]);
+  // Okta is the only sign-in for two people: the confirm opens on Cancel, Escape closes it onto the switch, Turn off turns it off.
+  await sw("okta").focus(); await page.keyboard.press("Space");
+  await expect(page.getByTestId("plugins-disable-confirm")).toBeVisible();
+  await check(page, `${tag} confirm`, "plugins-disable-no");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("plugins-disable-confirm")).toHaveCount(0);
+  await check(page, `${tag} confirm escape`, "plugins-switch");
+  await expect(sw("okta")).toBeChecked();
+  await page.keyboard.press("Space");
+  await page.getByTestId("plugins-disable-yes").focus(); await page.keyboard.press("Enter");
+  await expect(sw("okta")).not.toBeChecked();
+  await check(page, `${tag} turned off`, "plugins-switch");
 
-    // Okta: two people sign in with it only, so turning it off asks; focus on Cancel; Escape closes with focus back.
-    const okta = rowOf("okta").getByTestId("plugins-switch");
-    await okta.focus();
-    await page.keyboard.press("Space");
-    const card = rowOf("okta").getByTestId("plugins-disable-confirm");
-    await expect(card).toBeVisible();
-    await expect(card).toContainText("2");
-    await expect(rowOf("okta").getByTestId("plugins-disable-no")).toBeFocused();
-    await expect(okta).toBeChecked();
-    await axeClean(page, "confirm");
-    expect(await sideways(page), "confirm").toBe(0);
-    await page.keyboard.press("Escape");
-    await expect(card).toHaveCount(0);
-    await expect(okta).toBeFocused();
-    expect(state.calls).toEqual(["enable ntfy"]);
-    // Again, and Turn off: it's off, and focus is back on its switch.
-    await page.keyboard.press("Space");
-    await expect(rowOf("okta").getByTestId("plugins-disable-no")).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(rowOf("okta").getByTestId("plugins-disable-yes")).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(stateOf("okta")).toHaveAttribute("data-state", "off");
-    await expect(okta).not.toBeChecked();
-    await expect(okta).toBeFocused();
-    expect(state.calls).toEqual(["enable ntfy", "disable okta"]);
+  // Pager is failing: Start again starts it and focus goes on to its switch.
+  await block.getByTestId("plugins-restart").focus(); await page.keyboard.press("Enter");
+  await expect(block.getByTestId("plugins-restart")).toHaveCount(0);
+  await check(page, `${tag} started again`, "plugins-switch");
+  expect(await focusedId(page)).toBe("plugins-switch");
+  expect(await page.evaluate(() => (document.activeElement as HTMLElement).closest("[data-plugin]")?.getAttribute("data-plugin"))).toBe("pager");
 
-    // Crashy is failing: Start again starts it (Starting, focus to its switch), and the next read (5 s) shows it running.
-    await expect(stateOf("crashy")).toHaveAttribute("data-state", "failing");
-    await expect(stateOf("crashy")).toContainText("137");
-    await rowOf("crashy").getByTestId("plugins-restart").focus();
-    await page.keyboard.press("Enter");
-    await expect(stateOf("crashy")).toHaveAttribute("data-state", "starting");
-    await expect(rowOf("crashy").getByTestId("plugins-restart")).toHaveCount(0);
-    await expect(rowOf("crashy").getByTestId("plugins-switch")).toBeFocused();
-    await expect(rowOf("crashy").getByTestId("plugins-switch")).toBeChecked();
-    expect(state.calls).toEqual(["enable ntfy", "disable okta", "enable crashy"]);
-    await expect(stateOf("crashy")).toHaveAttribute("data-state", "running", { timeout: 8000 });
-    await expect(page.getByTestId("plugins-live")).not.toBeEmpty();
-    await axeClean(page, "after");
-    expect(await sideways(page), "after").toBe(0);
-  });
-}
+  // The next read says ntfy crashed in the polite live region.
+  plugins[1]!.state = "failing";
+  await expect(page.getByTestId("plugins-live")).not.toBeEmpty({ timeout: 12_000 });
+  await expect(block.getByTestId("plugins-restart")).toHaveCount(1);
+  await check(page, `${tag} crash said`);
+});

@@ -25,6 +25,8 @@ function server(answer: (c: Call) => Response | undefined = () => undefined) {
     if (u === "/api/agents") return json({ agents: [] });
     if (u === "/api/local/mcp") return json({ servers: [], connectors: rows });
     if (u.startsWith("/api/vault")) return json(vault);
+    // #1440: the installed plugins block below the list reads /api/plugins on its own; these tests look at the connectors calls only.
+    if (u.startsWith("/api/plugins")) return json({ error: "missing" }, 404);
     const c: Call = { method, url: u, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}), csrf: new Headers(init?.headers).get("x-csrf-token") };
     calls.push(c);
     const a = answer(c);
