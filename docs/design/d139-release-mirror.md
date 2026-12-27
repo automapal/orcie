@@ -16,8 +16,10 @@ answers single-range requests.
 /releases/<X.Y.Z>/SHA256SUMS.sig         ed25519 over SHA256SUMS, by the release key
 ```
 
-#643 step 5: releases no longer carry the package (`orcie-<X.Y.Z>.tar.gz`) or Node. Releases published before that keep
-their tarball, its list entries and `/releases/node/v<A.B.C>/` on the mirror, so their own install.sh still works. [automapal-orcie-be-4]
+#643 step 5: releases no longer carry Node, and install.sh no longer fetches the package (`orcie-<X.Y.Z>.tar.gz`). #1207: the
+package and its `.sha256` are still published and listed in SHA256SUMS, because an install.sh from 0.1.302 or older refuses a
+release whose list doesn't name it before it looks for the binary (0.1.303, published without it, couldn't be reached by them).
+Releases published before step 5 keep `/releases/node/v<A.B.C>/` on the mirror, so their own install.sh still works. [automapal-orcie-be-4]
 
 `/releases/install.sh` is the newest release's installer, so a China install can start without GitHub:
 `curl -fsSL https://orcie.automapal.com/releases/install.sh | ORCIE_MIRROR=automapal sh`.
