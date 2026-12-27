@@ -234,11 +234,83 @@ A signed package gets the **Unverified** badge, or **Verified** when the owner t
 **Unsigned**. To sign with an ed25519 key, use `signPackage` and `encodeSignatureFile` from `@orcie/plugin-sdk`, and give
 owners the `.sig` file with the package. See [packages/plugin-sdk/README.md](../../packages/plugin-sdk/README.md#signatures).
 
+## Ask for a secret (optional)
+
+<!-- [automapal-orcie-fe-2] Follows docs/design/plugin-host.md §2, §5 and §6 and `PluginSecretSlot` in packages/contract/src/plugins.ts. -->
+
+A plugin never holds a secret. It names a **slot** in `secrets`, and the owner fills that slot in when they install the
+plugin. In a `fetch` call the plugin writes the placeholder `{{secret:NAME}}`, and Orcie puts the value in on its way
+out. There are two kinds of slot.
+
+**A token for a known host.** Give the slot a `name`, a `label` the owner sees, and the `hosts` it may be sent to. Every
+host in `hosts` must also be in `net`:
+
+```json
+{
+  "net": ["api.example.com"],
+  "secrets": [{ "name": "API_TOKEN", "label": "API token", "hosts": ["api.example.com"] }]
+}
+```
+
+Then put the placeholder in a header (or the body):
+
+```js
+await call("fetch", {
+  url: "https://api.example.com/v1/notices",
+  method: "POST",
+  headers: { authorization: "Bearer {{secret:API_TOKEN}}", "content-type": "application/json" },
+  body: JSON.stringify({ title, text }),
+});
+```
+
+Orcie fills `{{secret:API_TOKEN}}` in only when the request goes to a host in that slot's `hosts`. A request to any other
+host is refused and audited. A placeholder in the URL is refused.
+
+**A URL the owner chooses.** Some services give each user their own address, such as a webhook URL. Then the URL itself
+is the secret. Mark the slot `"url": true` and give it no `hosts`. The official
+[webhook-notify](https://github.com/automapal/orcie-plugins/tree/main/plugins/webhook-notify) plugin works this way:
+
+```json
+{
+  "net": [],
+  "secrets": [{ "name": "WEBHOOK_URL", "label": "Webhook URL", "url": true }]
+}
+```
+
+```js
+const WEBHOOK = "{{secret:WEBHOOK_URL}}";
+// ...
+res = await call("fetch", { url: WEBHOOK, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+```
+
+- The fetch `url` must be exactly `"{{secret:NAME}}"`. You can't add a path or query to it, and a URL slot can't be used
+  in a header or body.
+- The owner types an `https:` URL when they approve the plugin. It must use port 443 and have no user name, password or
+  `#` part. IP addresses, names without a dot and `localhost` are refused, and Orcie checks for private addresses at
+  approval and again on every request.
+- The approval card shows only the host, such as "Sends notices to **hooks.example.com** (from the URL you entered)".
+  The host doesn't go in `net`, so leave `net` empty if you need nothing else.
+- If the owner later enters a URL on a new host, they must approve the plugin again. A new URL on the same host needs no
+  new approval.
+- Redirects are not followed. A 3xx answer comes back to your plugin without its `Location` header, so tell the owner
+  to enter the final URL. webhook-notify refuses with `webhook_redirected`.
+
+> **Note:** URL slots pass the install checks today, but Orcie sends to them only once
+> [#1520](https://github.com/automapal/orcie/pull/1520) is on main.
+
+**Rules for every slot.**
+- A slot `name` is capital letters, digits and `_`, starting with a letter, up to 64 characters (`^[A-Z][A-Z0-9_]{0,63}$`).
+- A plugin can have up to 16 slots, and up to 4 of them can be URL slots.
+- A slot with both `"url": true` and `hosts` is refused, and so is any `url` value other than `true`.
+- If the response contains an exact copy of a secret, Orcie replaces it with `[secret]` before your plugin sees it. Only
+  exact copies are caught, so never echo a secret back in another form.
+- A slot the owner hasn't filled in yet answers `secret_not_set`. Refuse the notice with a short code and let Orcie
+  show it.
+
 ## What's next
 
-- **Reach a real service.** Add its host to `net` and its token to `secrets`, then send the notice there in `notify.send`.
-  The plugin calls for `fetch` and `kv` (storage) are in the API but answer `not_implemented` for now. They come in a later
-  release.
+- **Reach a real service.** Add its host to `net` and a slot to `secrets` (see [Ask for a secret](#ask-for-a-secret-optional)),
+  then send the notice there with `fetch` in `notify.send`. Use `kv` to store small values between runs.
 - **Read the protocol.** [docs/design/plugin-host.md](../design/plugin-host.md) has every method, limit and error code.
 
 The example can't drift from Orcie without a test failing. `packages/plugin-sdk/test/guide-example.test.ts` checks and signs

@@ -218,10 +218,76 @@ refused: manifest_invalid ports.notify[0].id must be a-z, 0-9 and single inner "
 `@orcie/plugin-sdk` 中的 `signPackage` 和 `encodeSignatureFile`，并把 `.sig` 文件和包一起交给所有者。详见
 [packages/plugin-sdk/README.md](../../packages/plugin-sdk/README.md#signatures)。
 
+## 请求密钥（可选）
+
+<!-- [automapal-orcie-fe-2] 依据 docs/design/plugin-host.md §2、§5、§6 和 packages/contract/src/plugins.ts 中的 `PluginSecretSlot`。 -->
+
+插件从不持有密钥。它在 `secrets` 中声明一个**槽位**，由所有者在安装插件时填写。插件在 `fetch` 调用中写占位符
+`{{secret:NAME}}`，Orcie 在请求发出时填入真实的值。槽位有两种。
+
+**发往已知主机的令牌。** 给槽位一个 `name`、一个所有者看到的 `label`，以及它可以发往的 `hosts`。`hosts` 中的每个主机也必须在
+`net` 中：
+
+```json
+{
+  "net": ["api.example.com"],
+  "secrets": [{ "name": "API_TOKEN", "label": "API token", "hosts": ["api.example.com"] }]
+}
+```
+
+然后把占位符写在请求头（或请求体）中：
+
+```js
+await call("fetch", {
+  url: "https://api.example.com/v1/notices",
+  method: "POST",
+  headers: { authorization: "Bearer {{secret:API_TOKEN}}", "content-type": "application/json" },
+  body: JSON.stringify({ title, text }),
+});
+```
+
+只有请求发往该槽位 `hosts` 中的主机时，Orcie 才会填入 `{{secret:API_TOKEN}}`。发往其他主机的请求会被拒绝并记入审计。写在 URL
+中的占位符会被拒绝。
+
+**所有者自选的 URL。** 有些服务给每个用户一个专属地址，例如 Webhook URL。这时 URL 本身就是密钥。把槽位标为 `"url": true`，并且不写
+`hosts`。官方的 [webhook-notify](https://github.com/automapal/orcie-plugins/tree/main/plugins/webhook-notify) 插件就是这样做的：
+
+```json
+{
+  "net": [],
+  "secrets": [{ "name": "WEBHOOK_URL", "label": "Webhook URL", "url": true }]
+}
+```
+
+```js
+const WEBHOOK = "{{secret:WEBHOOK_URL}}";
+// ...
+res = await call("fetch", { url: WEBHOOK, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+```
+
+- fetch 的 `url` 必须正好是 `"{{secret:NAME}}"`。不能在后面加路径或查询参数，URL 槽位也不能用在请求头或请求体中。
+- 所有者在批准插件时填写一个 `https:` URL。它必须使用 443 端口，不能带用户名、密码或 `#` 部分。IP 地址、不含点的名称和
+  `localhost` 会被拒绝；Orcie 在批准时和每次请求时都会检查私有地址。
+- 批准卡片只显示主机，例如“Sends notices to **hooks.example.com** (from the URL you entered)”。这个主机不加入 `net`，所以如果不需要别的主机，
+  `net` 留空即可。
+- 如果所有者之后填了一个新主机上的 URL，需要重新批准插件。同一主机上的新 URL 不需要重新批准。
+- 不会跟随重定向。3xx 应答会去掉 `Location` 头后交回给插件，所以请让所有者填写最终的 URL。webhook-notify 会以
+  `webhook_redirected` 拒绝。
+
+> **注意：** URL 槽位现在可以通过安装检查，但要等 [#1520](https://github.com/automapal/orcie/pull/1520) 合并到 main 之后，Orcie
+> 才会向它发送请求。
+
+**所有槽位的规则。**
+- 槽位 `name` 由大写字母、数字和 `_` 组成，以字母开头，最多 64 个字符（`^[A-Z][A-Z0-9_]{0,63}$`）。
+- 一个插件最多 16 个槽位，其中最多 4 个 URL 槽位。
+- 同时有 `"url": true` 和 `hosts` 的槽位会被拒绝，`url` 为 `true` 以外的任何值也会被拒绝。
+- 如果应答中包含密钥的原样副本，Orcie 会在插件看到之前把它替换为 `[secret]`。只能识别原样副本，所以不要以其他形式回显密钥。
+- 所有者尚未填写的槽位会回答 `secret_not_set`。请用一个简短的代码拒绝这条通知，让 Orcie 显示出来。
+
 ## 下一步
 
-- **连接真实的服务。** 把它的主机加到 `net`，把令牌加到 `secrets`，然后在 `notify.send` 中把通知发过去。插件调用 `fetch` 和
-  `kv`（存储）已在 API 中，但目前会回答 `not_implemented`，将在以后的版本中提供。
+- **连接真实的服务。** 把它的主机加到 `net`，在 `secrets` 中加一个槽位（见[请求密钥](#请求密钥可选)），然后在 `notify.send` 中用
+  `fetch` 把通知发过去。用 `kv` 在多次运行之间保存少量数据。
 - **阅读协议。** [docs/design/plugin-host.md](../design/plugin-host.md) 列出了所有方法、限制和错误代码。
 
 示例与 Orcie 不一致时一定会有测试失败：`packages/plugin-sdk/test/guide-example.test.ts` 检查并签名这个包，
