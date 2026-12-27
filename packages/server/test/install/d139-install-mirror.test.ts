@@ -1,11 +1,11 @@
 // D139(b): install.sh through the Orcie mirror, and tools/sign-release.sh that signs what the mirror serves. Runs the real
-// scripts (a copy with a test key pinned) against a local mirror folder: a fake release, a fake Node build, and a PATH that
-// holds only the tools named per case. Author: automapal-backend-dev.
+// scripts (a copy with a test key pinned) against a local mirror folder: a fake release (#643 step 5: its single binary, the
+// release now), and a PATH that holds only the tools named per case. Author: automapal-backend-dev.
 import * as cp from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 // Every child here has a bound (a call's own timeout wins). spawnSync blocks the worker, so the describe's 60 s can't end a
@@ -16,11 +16,10 @@ const spawnSync = ((c: string, a: readonly string[], o: cp.SpawnSyncOptions = {}
 const execFileSync = ((f: string, a?: readonly string[] | cp.ExecFileSyncOptions, o?: cp.ExecFileSyncOptions) =>
   Array.isArray(a) ? cp.execFileSync(f, a, { ...BOUND, ...o }) : cp.execFileSync(f, { ...BOUND, ...(a as cp.ExecFileSyncOptions | undefined) })) as typeof cp.execFileSync;
 const repo = join(__dirname, "../../../..");
-const NODE_VERSION = /^NODE_VERSION="\$\{ORCIE_NODE_VERSION:-([0-9.]+)\}"/m.exec(readFileSync(join(repo, "scripts/install.sh"), "utf8"))![1]!;
 const plat = process.platform === "darwin" ? "darwin" : "linux";
 const narch = process.arch === "arm64" ? "arm64" : "x64";
-const NODE_NAME = `node-v${NODE_VERSION}-${plat}-${narch}`;
 const V = "0.9.1";
+const BIN = `orcie-${V}-${plat}-${narch}`;
 const tmps: string[] = [];
 afterEach(() => { for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); tmps.push(d); return d; };
@@ -56,24 +55,12 @@ function scripts(pub: string | undefined, floor?: string, fp = pub ? fpOf(pub) :
   return d;
 }
 
-/** The mirror folder: a release tarball (RELEASE + orcie), a Node build that only answers -v, and Node's SHASUMS256.txt. */
+/** The mirror folder: this machine's single binary (a stand-in that prints "orcie") and LATEST. #643 step 5: no tarball, no Node. */
 function mirror() {
-  const m = tmp("orcie-mirror-"), work = tmp("orcie-build-");
-  const rel = join(work, `orcie-${V}`);
-  mkdirSync(rel); writeFileSync(join(rel, "RELEASE"), `${V}\n`); writeFileSync(join(rel, "orcie"), "#!/bin/sh\necho orcie\n"); chmodSync(join(rel, "orcie"), 0o755);
-  mkdirSync(join(m, V)); execFileSync("tar", ["-czf", join(m, V, `orcie-${V}.tar.gz`), "-C", work, `orcie-${V}`]);
-  const nd = join(work, NODE_NAME, "bin");
-  mkdirSync(nd, { recursive: true }); writeFileSync(join(nd, "node"), `#!/bin/sh\necho v${NODE_VERSION}\n`); chmodSync(join(nd, "node"), 0o755);
-  mkdirSync(join(m, "node", `v${NODE_VERSION}`), { recursive: true });
-  const nodeTar = join(m, "node", `v${NODE_VERSION}`, `${NODE_NAME}.tar.gz`);
-  execFileSync("tar", ["-czf", nodeTar, "-C", work, NODE_NAME]);
-  const sums = join(work, "SHASUMS256.txt");
-  writeFileSync(sums, ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"].map((p) => {
-    const n = `node-v${NODE_VERSION}-${p}.tar.gz`;
-    return `${n === `${NODE_NAME}.tar.gz` ? sha(nodeTar) : "0".repeat(64)}  ${n}`;
-  }).join("\n") + "\n");
+  const m = tmp("orcie-mirror-");
+  mkdirSync(join(m, V)); writeFileSync(join(m, V, BIN), `#!/bin/sh\n[ "$1" = --release ] && { printf '%s\\n%s\\n' "${V}" 0123456789abcdef0123456789abcdef01234567; exit 0; }\necho orcie\n`); chmodSync(join(m, V, BIN), 0o755);
   writeFileSync(join(m, "LATEST"), `${V}\n`);
-  return { m, sums, nodeTar };
+  return { m, bin: join(m, V, BIN) };
 }
 
 /** A PATH holding only these tools (and node or openssl when asked), so a case decides what the machine has. */
@@ -93,36 +80,37 @@ function install(sc: string, m: string, o: { tools?: string[]; env?: Record<stri
   return { ...r, out: `${r.stdout}${r.stderr}`, installed: existsSync(join(home, "bin", "orcie")), home };
 }
 
-const sign = (sc: string, m: string, key: string, sums: string) => spawnSync("sh", [join(sc, "tools/sign-release.sh"), V, join(m, V), key, sums], { encoding: "utf8" });
+const sign = (sc: string, m: string, key: string) => spawnSync("sh", [join(sc, "tools/sign-release.sh"), V, join(m, V), key], { encoding: "utf8" });
 
 describe("D139(b): sign-release.sh", { timeout: 60_000 }, () => {
-  it("signs SHA256SUMS (the release and the four Node tarballs) only with the pinned key, and checks it like install.sh will", () => {
+  it("signs SHA256SUMS (the release's single binaries) only with the pinned key, and checks it like install.sh will", () => {
     const k = keypair(tmp("orcie-k-"), "release"), other = keypair(tmp("orcie-k-"), "other");
-    const { m, sums } = mirror();
+    const { m, bin } = mirror();
     const sc = scripts(k.pub);
-    const r = sign(sc, m, k.key, sums);
+    const r = sign(sc, m, k.key);
     expect(r.status, r.stderr).toBe(0);
-    const lines = readFileSync(join(m, V, "SHA256SUMS"), "utf8").trim().split("\n");
-    expect(lines[0]).toBe(`${sha(join(m, V, `orcie-${V}.tar.gz`))}  orcie-${V}.tar.gz`);
-    expect(lines.slice(1).map((l) => l.split("  ")[1])).toEqual(["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"].map((p) => `node-v${NODE_VERSION}-${p}.tar.gz`));
+    expect(readFileSync(join(m, V, "SHA256SUMS"), "utf8")).toBe(`${sha(bin)}  ${BIN}\n`);
     expect(readFileSync(join(m, V, "SHA256SUMS.sig")).length).toBe(64);
-    // #643: a single binary in the folder is listed too (after Node's four); none there, none listed (above).
-    writeFileSync(join(m, V, `orcie-${V}-linux-arm64`), "binary");
-    expect(sign(sc, m, k.key, sums).status).toBe(0);
-    expect(readFileSync(join(m, V, "SHA256SUMS"), "utf8").trim().split("\n").slice(5)).toEqual([`${sha(join(m, V, `orcie-${V}-linux-arm64`))}  orcie-${V}-linux-arm64`]);
-    rmSync(join(m, V, `orcie-${V}-linux-arm64`));
-    // Another key, no pinned key, or a Node list missing a platform: nothing signed.
+    // #643 step 5 [automapal-orcie-be-4]: every binary in the folder is listed (in platform order); a tarball there is not.
+    const other2 = `orcie-${V}-${plat === "linux" && narch === "x64" ? "darwin-arm64" : "linux-x64"}`;
+    writeFileSync(join(m, V, other2), "binary"); writeFileSync(join(m, V, `orcie-${V}.tar.gz`), "package");
+    expect(sign(sc, m, k.key).status).toBe(0);
+    const names = readFileSync(join(m, V, "SHA256SUMS"), "utf8").trim().split("\n").map((l) => l.split("  ")[1]);
+    expect([...names].sort()).toEqual([BIN, other2].sort());
+    rmSync(join(m, V, other2)); rmSync(join(m, V, `orcie-${V}.tar.gz`));
+    // Another key, no pinned key, a wrong fingerprint, or no binary at all: nothing signed.
     rmSync(join(m, V, "SHA256SUMS")); rmSync(join(m, V, "SHA256SUMS.sig"));
-    expect(sign(sc, m, other.key, sums).stderr).toContain("isn't the release key pinned");
-    expect(sign(scripts(undefined), m, k.key, sums).stderr).toContain("pins no release key yet");
-    // A fingerprint that isn't the pinned key's (stale, or not filled in): nothing signed.
-    expect(sign(scripts(k.pub, undefined, fpOf(other.pub)), m, k.key, sums).stderr).toContain("isn't the pinned key's fingerprint");
-    expect(sign(scripts(k.pub, undefined, ""), m, k.key, sums).stderr).toContain("isn't the pinned key's fingerprint");
-    const short = join(dirname(sums), "short.txt");
-    writeFileSync(short, readFileSync(sums, "utf8").split("\n").slice(0, 2).join("\n") + "\n");
-    expect(sign(sc, m, k.key, short).stderr).toContain("darwin-x64");
+    expect(sign(sc, m, other.key).stderr).toContain("isn't the release key pinned");
+    expect(sign(scripts(undefined), m, k.key).stderr).toContain("pins no release key yet");
+    expect(sign(scripts(k.pub, undefined, fpOf(other.pub)), m, k.key).stderr).toContain("isn't the pinned key's fingerprint");
+    expect(sign(scripts(k.pub, undefined, ""), m, k.key).stderr).toContain("isn't the pinned key's fingerprint");
+    rmSync(bin);
+    const none = sign(sc, m, k.key);
+    expect([none.status, none.stderr]).toEqual([1, `no single binary orcie-${V}-<platform>-<arch> in ${join(m, V)}; nothing signed\n`]);
     expect(existsSync(join(m, V, "SHA256SUMS"))).toBe(false);
     expect(existsSync(join(m, V, "SHA256SUMS.sig"))).toBe(false);
+    // The old 4-argument form (with Node's SHASUMS256.txt) is refused, not half-used.
+    expect(spawnSync("sh", [join(sc, "tools/sign-release.sh"), V, join(m, V), k.key, "SHASUMS256.txt"], { encoding: "utf8" }).status).toBe(2);
   });
 });
 
@@ -134,18 +122,19 @@ describe("D139(b): install.sh through the mirror", { timeout: 60_000 }, () => {
     const k = keypair(tmp("orcie-k-"), "release");
     const mm = mirror();
     const sc = scripts(k.pub);
-    expect(sign(sc, mm.m, k.key, mm.sums).status).toBe(0);
+    expect(sign(sc, mm.m, k.key).status).toBe(0);
     return { ...mm, k, sc };
   }
 
-  it("GitHub unreachable: falls back to the mirror, checks the signature, installs the release and Node from the signed list", () => {
+  it("GitHub unreachable: falls back to the mirror, checks the signature, installs the single binary from the signed list", () => {
     const { m, sc } = signedMirror();
-    const r = install(sc, m); // no node on PATH: Node comes from the mirror too
+    const r = install(sc, m); // no node on PATH, and none is fetched (#643 step 5)
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("GitHub can't be reached from here; using the Orcie mirror");
     expect(r.installed).toBe(true);
-    expect(existsSync(join(r.home, "install", "releases", V, "RELEASE"))).toBe(true);
-    expect(readFileSync(join(r.home, "bin", "orcie"), "utf8")).toContain(join(r.home, "install", "node", "bin"));
+    expect(readFileSync(join(r.home, "install", "releases", V, "RELEASE"), "utf8")).toBe(`${V}\n0123456789abcdef0123456789abcdef01234567\n`); // version, then commit (#4857) [automapal-orcie-be-4]
+    expect(execFileSync(join(r.home, "bin", "orcie"), { encoding: "utf8" })).toBe("orcie\n");
+    expect(existsSync(join(r.home, "install", "node"))).toBe(false);
   });
 
   it("ORCIE_MIRROR=automapal uses it straight away, and with --version too; any other value is refused", () => {
@@ -164,18 +153,18 @@ describe("D139(b): install.sh through the mirror", { timeout: 60_000 }, () => {
     expect(r.out).not.toContain("using the Orcie mirror");
   });
 
-  it("refuses, installing nothing: a changed tarball, a changed or re-signed list, a missing signature, and no pinned key", () => {
+  it("refuses, installing nothing: a changed binary, a changed or re-signed list, a missing signature, and no pinned key", () => {
     const fresh = () => signedMirror();
     let x = fresh();
-    writeFileSync(join(x.m, V, `orcie-${V}.tar.gz`), "tampered");
+    writeFileSync(x.bin, "tampered");
     let r = install(x.sc, x.m);
     expect([r.installed, r.out]).toEqual([false, expect.stringContaining("didn't match its checksum")]);
 
-    // A mirror that swaps the tarball and fixes the list to match: the signature no longer holds.
+    // A mirror that swaps the binary and fixes the list to match: the signature no longer holds.
     x = fresh();
-    writeFileSync(join(x.m, V, `orcie-${V}.tar.gz`), "tampered");
+    writeFileSync(x.bin, "tampered");
     const list = readFileSync(join(x.m, V, "SHA256SUMS"), "utf8").split("\n");
-    list[0] = `${sha(join(x.m, V, `orcie-${V}.tar.gz`))}  orcie-${V}.tar.gz`;
+    list[0] = `${sha(x.bin)}  ${BIN}`;
     writeFileSync(join(x.m, V, "SHA256SUMS"), list.join("\n"));
     r = install(x.sc, x.m);
     expect([r.installed, r.out]).toEqual([false, expect.stringContaining("isn't signed by the Orcie release key")]);
@@ -186,13 +175,13 @@ describe("D139(b): install.sh through the mirror", { timeout: 60_000 }, () => {
     execFileSync("openssl", ["pkeyutl", "-sign", "-inkey", theirs.key, "-rawin", "-in", join(x.m, V, "SHA256SUMS"), "-out", join(x.m, V, "SHA256SUMS.sig")]);
     expect(install(x.sc, x.m).out).toContain("isn't signed by the Orcie release key");
 
-    // Another release's list, really signed, served under this version (a version swap): it names no orcie-<V>.tar.gz.
+    // Another release's list, really signed, served under this version (a version swap): it names no orcie-<V>-<plat>-<arch>.
     x = fresh();
-    const swapped = readFileSync(join(x.m, V, "SHA256SUMS"), "utf8").replace(`orcie-${V}.tar.gz`, "orcie-0.9.0.tar.gz");
+    const swapped = readFileSync(join(x.m, V, "SHA256SUMS"), "utf8").replace(BIN, `orcie-0.9.0-${plat}-${narch}`);
     writeFileSync(join(x.m, V, "SHA256SUMS"), swapped);
     execFileSync("openssl", ["pkeyutl", "-sign", "-inkey", x.k.key, "-rawin", "-in", join(x.m, V, "SHA256SUMS"), "-out", join(x.m, V, "SHA256SUMS.sig")]);
     r = install(x.sc, x.m);
-    expect([r.installed, r.out]).toEqual([false, expect.stringContaining(`doesn't name orcie-${V}.tar.gz`)]);
+    expect([r.installed, r.out]).toEqual([false, expect.stringContaining(`doesn't name ${BIN}`)]);
 
     x = fresh();
     rmSync(join(x.m, V, "SHA256SUMS.sig"));
@@ -203,15 +192,15 @@ describe("D139(b): install.sh through the mirror", { timeout: 60_000 }, () => {
     expect([r.installed, r.out]).toEqual([false, expect.stringContaining("no release key pinned yet")]);
   });
 
-  it("Node from the mirror must match the signed list (a SHASUMS256.txt beside it is never read); another Node version is refused", () => {
-    let x = signedMirror();
-    writeFileSync(x.nodeTar, "tampered");
-    writeFileSync(join(dirname(x.nodeTar), "SHASUMS256.txt"), `${sha(x.nodeTar)}  ${NODE_NAME}.tar.gz\n`);
-    let r = install(x.sc, x.m);
-    expect([r.installed, r.out]).toEqual([false, expect.stringContaining("the Node.js download didn't match its checksum")]);
-    x = signedMirror();
-    r = install(x.sc, x.m, { env: { ORCIE_NODE_VERSION: "26.0.0" } });
-    expect([r.installed, r.out]).toEqual([false, expect.stringContaining("doesn't name node-v26.0.0")]);
+  // #643 step 5 [automapal-orcie-be-4]: install.sh fetches no Node, so its version (and a mirror's node/ folder) change nothing.
+  it("ORCIE_NODE_VERSION changes nothing, and a node/ folder on the mirror is never read", () => {
+    const x = signedMirror();
+    mkdirSync(join(x.m, "node", "v26.0.0"), { recursive: true });
+    const r = install(x.sc, x.m, { env: { ORCIE_NODE_VERSION: "26.0.0" } });
+    expect(r.status, r.out).toBe(0);
+    expect(r.installed).toBe(true);
+    expect(r.out).not.toContain("node-v");
+    expect(existsSync(join(r.home, "install", "node"))).toBe(false);
   });
 
   it("no curl and no wget: says so, instead of exiting without a word", () => {
@@ -232,7 +221,7 @@ describe("D139(b): install.sh through the mirror", { timeout: 60_000 }, () => {
   const signed = () => {
     const k = keypair(tmp("orcie-k-"), "release");
     const mm = mirror();
-    expect(sign(scripts(k.pub), mm.m, k.key, mm.sums).status).toBe(0);
+    expect(sign(scripts(k.pub), mm.m, k.key).status).toBe(0);
     return { k, mm };
   };
   const ranV = (r: { installed: boolean; home: string }) => r.installed && readFileSync(join(r.home, "bin", "orcie"), "utf8").includes(`/releases/${V}/orcie`);
@@ -330,72 +319,63 @@ describe("D139(b): the release key's fingerprint, for people to compare (lead on
 });
 
 // D139(b): release-brew's mirror step, tools/publish-mirror.sh, end to end: a test key from a file (on the release Mac it comes
-// from the keychain), Node from a local "nodejs.org", a local mirror folder; then install.sh installs from what it published.
+// from the keychain), a local mirror folder; then install.sh installs from what it published. #643 step 5: the release's
+// assets are its single binaries (no tarball, no Node).
 describe("D139(b): publish-mirror.sh", { timeout: 60_000 }, () => {
   function release(sc: string) {
-    const { m } = mirror(); // its orcie tarball stands for the release's
-    const assets = tmp("orcie-assets-"), dist = tmp("orcie-nodedist-"), nd = join(dist, `v${NODE_VERSION}`);
-    copyFileSync(join(m, V, `orcie-${V}.tar.gz`), join(assets, `orcie-${V}.tar.gz`));
-    writeFileSync(join(assets, `orcie-${V}.tar.gz.sha256`), `${sha(join(assets, `orcie-${V}.tar.gz`))}  orcie-${V}.tar.gz\n`);
-    mkdirSync(nd);
-    const local = join(m, "node", `v${NODE_VERSION}`, `${NODE_NAME}.tar.gz`);
-    const names = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"].map((p) => `node-v${NODE_VERSION}-${p}.tar.gz`);
-    for (const n of names) copyFileSync(local, join(nd, n));
-    writeFileSync(join(nd, "SHASUMS256.txt"), names.map((n) => `${sha(join(nd, n))}  ${n}`).join("\n") + "\n");
+    const assets = tmp("orcie-assets-");
+    writeFileSync(join(assets, BIN), `#!/bin/sh\n[ "$1" = --release ] && { printf '%s\\n%s\\n' "${V}" 0123456789abcdef0123456789abcdef01234567; exit 0; }\necho binary\n`); chmodSync(join(assets, BIN), 0o755);
+    writeFileSync(join(assets, `${BIN}.sha256`), `${sha(join(assets, BIN))}  ${BIN}\n`);
     const installer = join(assets, "install.sh");
     writeFileSync(installer, readFileSync(join(sc, "scripts/install.sh"), "utf8").replace(/^RELEASE_FLOOR=""$/m, `RELEASE_FLOOR="${V}"`));
-    return { assets, dist, nd, installer };
+    return { assets, installer };
   }
   const publish = (sc: string, r: ReturnType<typeof release>, env: Record<string, string>) =>
-    spawnSync("sh", [join(sc, "tools/publish-mirror.sh"), V, r.assets, r.installer], { encoding: "utf8", env: { PATH: process.env.PATH!, ORCIE_NODE_DIST: `file://${r.dist}`, ...env } });
+    spawnSync("sh", [join(sc, "tools/publish-mirror.sh"), V, r.assets, r.installer], { encoding: "utf8", env: { PATH: process.env.PATH!, ...env } });
 
-  it("signs and uploads the layout the cloud serves, and install.sh installs from it", () => {
+  it("signs and uploads the layout the cloud serves (the binaries only), and install.sh installs from it", () => {
     const k = keypair(tmp("orcie-k-"), "release"), sc = scripts(k.pub), r = release(sc), dest = tmp("orcie-dest-");
     const scratch = tmp("orcie-scratch-");
+    writeFileSync(join(r.assets, `orcie-${V}.tar.gz`), "package"); // a stray tarball in the folder is not published
     const p = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: dest, TMPDIR: scratch });
     expect(p.status, p.stderr).toBe(0);
     expect(execFileSync("ls", ["-A", scratch], { encoding: "utf8" })).toBe(""); // the 0600 key copy went with its temp folder
-    expect(p.stdout).toBe(`orcie ${V} is on the mirror (signed; Node v${NODE_VERSION}).\n`);
+    expect(p.stdout).toBe(`orcie ${V} is on the mirror (signed; 1 single binaries).\n`);
     expect(readFileSync(join(dest, "LATEST"), "utf8")).toBe(`${V}\n`);
     expect(readFileSync(join(dest, "install.sh"), "utf8")).toContain(`RELEASE_FLOOR="${V}"`);
-    for (const f of [`orcie-${V}.tar.gz`, `orcie-${V}.tar.gz.sha256`, "SHA256SUMS", "SHA256SUMS.sig"]) expect(existsSync(join(dest, V, f)), f).toBe(true);
-    expect(existsSync(join(dest, "node", `v${NODE_VERSION}`, `${NODE_NAME}.tar.gz`))).toBe(true);
+    expect(execFileSync("ls", ["-A", join(dest, V)], { encoding: "utf8" }).trim().split("\n").sort()).toEqual([BIN, `${BIN}.sha256`, "SHA256SUMS", "SHA256SUMS.sig"].sort());
+    expect(readFileSync(join(dest, V, "SHA256SUMS"), "utf8")).toBe(`${sha(join(r.assets, BIN))}  ${BIN}\n`);
+    expect(existsSync(join(dest, "node"))).toBe(false);
     // The private key is nowhere in the output or the mirror.
     const pem = readFileSync(k.key, "utf8").split("\n")[1]!;
     expect(`${p.stdout}${p.stderr}`).not.toContain(pem);
     expect(spawnSync("grep", ["-rl", "PRIVATE KEY", dest], { encoding: "utf8" }).status).toBe(1); // no file holds it
     const inst = install(sc, dest, { tools: ["openssl"] });
     expect(inst.installed, inst.out).toBe(true);
-  });
-  // #643 follow-up (lead on fe3/643-download-page@70c9dae0): the single binaries reach the mirror, listed in the signed
-  // SHA256SUMS, so install.sh there installs one; a binary that doesn't match its .sha256 stops the run. Author: automapal-orcie-fe-3.
-  it("#643: stages each single binary with its .sha256, lists it in the signed SHA256SUMS, and install.sh installs it from the mirror", () => {
-    const k = keypair(tmp("orcie-k-"), "release"), sc = scripts(k.pub), r = release(sc), dest = tmp("orcie-dest-");
-    const bin = `orcie-${V}-${plat}-${narch}`;
-    // It names its commit as a release binary does (`--release`), which install.sh writes into RELEASE (#4857). [automapal-orcie-be-4]
-    writeFileSync(join(r.assets, bin), `#!/bin/sh\n[ "$1" = --release ] && { printf '%s\\n%s\\n' "${V}" 0123456789abcdef0123456789abcdef01234567; exit 0; }\necho binary\n`);
-    writeFileSync(join(r.assets, `${bin}.sha256`), `${sha(join(r.assets, bin))}  ${bin}\n`);
-    const p = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: dest });
-    expect(p.status, p.stderr).toBe(0);
-    for (const f of [bin, `${bin}.sha256`]) expect(existsSync(join(dest, V, f)), f).toBe(true);
-    expect(readFileSync(join(dest, V, "SHA256SUMS"), "utf8").split("\n")).toContain(`${sha(join(r.assets, bin))}  ${bin}`);
-    const inst = install(sc, dest, { tools: ["openssl"] });
-    expect(inst.installed, inst.out).toBe(true);
     expect(inst.out).toContain(`Using the single binary for ${plat}-${narch}.`);
     expect(execFileSync(join(inst.home, "bin", "orcie"), { encoding: "utf8" })).toBe("binary\n");
-    // A binary that isn't what its .sha256 says, or has none: nothing is uploaded.
-    const d1 = tmp("orcie-dest-");
-    writeFileSync(join(r.assets, bin), "#!/bin/sh\necho changed\n");
-    const bad = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: d1 });
-    expect(bad.status).not.toBe(0); expect(bad.stderr).toContain(`${bin} didn't match its .sha256`);
-    expect(execFileSync("ls", ["-A", d1], { encoding: "utf8" })).toBe("");
-    rmSync(join(r.assets, `${bin}.sha256`));
-    const d2 = tmp("orcie-dest-");
-    const none = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: d2 });
-    expect(none.status).not.toBe(0); expect(none.stderr).toContain(`${bin}.sha256`);
-    expect(execFileSync("ls", ["-A", d2], { encoding: "utf8" })).toBe("");
   });
-  it("without ORCIE_MIRROR_DEST it uploads nothing and says so; with another key or a Node build that isn't nodejs.org's, nothing is uploaded", () => {
+  // #643 follow-up (lead on fe3/643-download-page@70c9dae0): a binary that doesn't match its .sha256 stops the run.
+  // Author: automapal-orcie-fe-3. #643 step 5 [automapal-orcie-be-4]: so does a folder with no binary at all.
+  it("#643: a binary that doesn't match its .sha256, has none, or isn't there: nothing is uploaded", () => {
+    const k = keypair(tmp("orcie-k-"), "release"), sc = scripts(k.pub), r = release(sc);
+    const d1 = tmp("orcie-dest-");
+    writeFileSync(join(r.assets, BIN), "#!/bin/sh\necho changed\n");
+    const bad = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: d1 });
+    expect(bad.status).not.toBe(0); expect(bad.stderr).toContain(`${BIN} didn't match its .sha256`);
+    expect(execFileSync("ls", ["-A", d1], { encoding: "utf8" })).toBe("");
+    rmSync(join(r.assets, `${BIN}.sha256`));
+    const d2 = tmp("orcie-dest-");
+    const nosum = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: d2 });
+    expect(nosum.status).not.toBe(0); expect(nosum.stderr).toContain(`${BIN}.sha256`);
+    expect(execFileSync("ls", ["-A", d2], { encoding: "utf8" })).toBe("");
+    rmSync(join(r.assets, BIN));
+    const d3 = tmp("orcie-dest-");
+    const none = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: d3 });
+    expect([none.status, none.stderr]).toEqual([1, `no single binary orcie-${V}-<platform>-<arch> in ${r.assets}; nothing uploaded\n`]);
+    expect(execFileSync("ls", ["-A", d3], { encoding: "utf8" })).toBe("");
+  });
+  it("without ORCIE_MIRROR_DEST it uploads nothing and says so; with another key, nothing is uploaded", () => {
     const k = keypair(tmp("orcie-k-"), "release"), other = keypair(tmp("orcie-k-"), "other"), sc = scripts(k.pub), r = release(sc);
     const none = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key });
     expect([none.status, none.stdout]).toEqual([0, `note: ORCIE_MIRROR_DEST is not set; orcie ${V} is not on the mirror.\n`]);
@@ -403,11 +383,6 @@ describe("D139(b): publish-mirror.sh", { timeout: 60_000 }, () => {
     const wrong = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: other.key, ORCIE_MIRROR_DEST: d1 });
     expect(wrong.status).not.toBe(0); expect(wrong.stderr).toContain("isn't the release key pinned");
     expect(execFileSync("ls", ["-A", d1], { encoding: "utf8" })).toBe("");
-    const d2 = tmp("orcie-dest-");
-    writeFileSync(join(r.nd, `node-v${NODE_VERSION}-darwin-arm64.tar.gz`), "not node");
-    const bad = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: d2 });
-    expect(bad.status).not.toBe(0); expect(bad.stderr).toContain("didn't match Node's checksum");
-    expect(execFileSync("ls", ["-A", d2], { encoding: "utf8" })).toBe("");
   });
   it("to a host:folder it uploads with rsync, which (as on macOS) makes no missing parent folder itself and has no --chmod", () => {
     const k = keypair(tmp("orcie-k-"), "release"), sc = scripts(k.pub), r = release(sc), root = tmp("orcie-host-"), bin = tmp("orcie-bin-"), calls = join(bin, "calls");
@@ -419,19 +394,19 @@ d="${root}/\${last#*:}"; case "$d" in */) d="\${d%/}" ;; esac
 [ -d "$(dirname "$d")" ] || { echo "mkdir failed: No such file or directory" >&2; exit 11; }
 case "$src" in */) mkdir -p "$d"; cp -Rp "$src." "$d/" ;; *) cp -p "$src" "$d" ;; esac # -p: rsync -a keeps the modes
 `); chmodSync(join(bin, "rsync"), 0o755);
-    const p = spawnSync("sh", [join(sc, "tools/publish-mirror.sh"), V, r.assets, r.installer], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH!}`, ORCIE_NODE_DIST: `file://${r.dist}`, ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: "mirror-host:/srv/rel" } });
+    const p = spawnSync("sh", [join(sc, "tools/publish-mirror.sh"), V, r.assets, r.installer], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH!}`, ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: "mirror-host:/srv/rel" } });
     mkdirSync(join(root, "srv"), { recursive: true }); // (the first run above had no /srv: it must fail, not half-publish LATEST)
     expect(p.status).not.toBe(0); expect(existsSync(join(root, "srv/rel/LATEST"))).toBe(false);
     mkdirSync(join(root, "srv/rel"));
-    const q = spawnSync("sh", [join(sc, "tools/publish-mirror.sh"), V, r.assets, r.installer], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH!}`, ORCIE_NODE_DIST: `file://${r.dist}`, ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: "mirror-host:/srv/rel" } });
+    const q = spawnSync("sh", [join(sc, "tools/publish-mirror.sh"), V, r.assets, r.installer], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH!}`, ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: "mirror-host:/srv/rel" } });
     expect(q.status, q.stderr).toBe(0);
-    expect(existsSync(join(root, "srv/rel/node", `v${NODE_VERSION}`, `${NODE_NAME}.tar.gz`))).toBe(true);
+    expect(existsSync(join(root, "srv/rel", V, BIN))).toBe(true);
     expect(readFileSync(join(root, "srv/rel/LATEST"), "utf8")).toBe(`${V}\n`);
     const lines = readFileSync(calls, "utf8").trim().split("\n");
     expect(lines.at(-1)).toContain("mirror-host:/srv/rel/LATEST"); // LATEST last
     // The modes come from the staged tree (rsync -a keeps them): world-readable files and folders on the mirror.
     expect(statSync(join(root, "srv/rel/LATEST")).mode & 0o777).toBe(0o644);
-    expect(statSync(join(root, "srv/rel/node", `v${NODE_VERSION}`)).mode & 0o777).toBe(0o755);
+    expect(statSync(join(root, "srv/rel", V)).mode & 0o777).toBe(0o755);
     const inst = install(sc, join(root, "srv/rel"), { tools: ["openssl"] });
     expect(inst.installed, inst.out).toBe(true);
   });

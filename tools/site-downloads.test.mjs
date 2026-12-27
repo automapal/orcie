@@ -7,7 +7,7 @@ import { END, INSTALL, MACHINES, NPM, START, filesOf, latest, render, splice } f
 const REL = "https://github.com/automapal/orcie-releases/releases/download/v1.2.3/";
 const sum = (c) => c.repeat(64);
 const release = (names) => ({ tag_name: "v1.2.3", assets: names.flatMap((n) => [n, `${n}.sha256`]).map((name) => ({ name, browser_download_url: REL + name })) });
-const ALL = ["orcie-1.2.3.tar.gz", ...MACHINES.map((m) => `orcie-1.2.3-${m.id}`)];
+const ALL = MACHINES.map((m) => `orcie-1.2.3-${m.id}`);
 const SUMS = Object.fromEntries(ALL.map((n, i) => [n, sum("abcdef0123"[i])]));
 
 test("the binary names are the ones scripts/install.sh downloads", () => {
@@ -20,29 +20,37 @@ test("the binary names are the ones scripts/install.sh downloads", () => {
   assert.deepEqual(MACHINES.map((m) => m.id), ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"]);
 });
 
-test("a full release: a button and a sha256 for each Linux server and the package, and no Mac row (owner #1172)", () => {
+test("a full release: a button and a sha256 for each Linux server, and no Mac row (owner #1172)", () => {
   const html = render(filesOf(release(ALL), SUMS));
   for (const n of ALL.filter((n) => !n.includes("darwin"))) {
     assert.ok(html.includes(`href="${REL}${n}" download`), n);
     assert.ok(html.includes(`<code>${SUMS[n]}</code>`), `${n} sha256`);
   }
-  assert.equal((html.match(/class="btn dl-btn"/g) ?? []).length, 3);
+  assert.equal((html.match(/class="btn dl-btn"/g) ?? []).length, 2);
   assert.doesNotMatch(html, /darwin|macOS|Mac\b|Windows/);
   assert.ok(html.includes(`<code>${INSTALL}</code>`));
   assert.equal(INSTALL, "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh\nsudo orcie setup");
   assert.ok(html.includes(`<code>${NPM}</code>`)); // owner 12-24: the npm way is on the page too
   assert.equal(NPM, "npm install -g @automapal/orcie\norcie setup");
   assert.ok(html.startsWith(START) && html.endsWith(END));
+  assert.doesNotMatch(html, /tar\.gz|[Pp]ackage/); // #643 step 5: no package row [automapal-orcie-be-4]
   assert.doesNotMatch(html, /<script|\son[a-z]+=|javascript:/i);
   assert.doesNotMatch(html, /No single binary/);
 });
 
-test("a release without binaries (like 0.1.238): no buttons for them, the package and the one-liner still there", () => {
-  const html = render(filesOf(release(["orcie-1.2.3.tar.gz"]), SUMS));
-  assert.equal((html.match(/class="btn dl-btn"/g) ?? []).length, 1);
-  assert.equal((html.match(/No single binary in 1\.2\.3 yet/g) ?? []).length, 2);
+test("a release without binaries: no buttons, each Linux row points to npm, the one-liner still there", () => {
+  const html = render(filesOf(release([]), SUMS));
+  assert.equal((html.match(/class="btn dl-btn"/g) ?? []).length, 0);
+  assert.equal((html.match(/No single binary in 1\.2\.3: install with npm above\./g) ?? []).length, 2);
   for (const m of MACHINES) assert.equal(html.includes(m.label), m.id.startsWith("linux-"), m.label);
   assert.ok(html.includes(`<code>${INSTALL}</code>`));
+  assert.doesNotMatch(html, /[Pp]ackage/);
+});
+
+test("a release that still has a package (before #643 step 5) gets no package row", () => {
+  const html = render(filesOf(release(["orcie-1.2.3.tar.gz", ...ALL]), { ...SUMS, "orcie-1.2.3.tar.gz": sum("9") }));
+  assert.doesNotMatch(html, /tar\.gz|[Pp]ackage/);
+  assert.equal((html.match(/class="btn dl-btn"/g) ?? []).length, 2);
 });
 
 test("a file without a valid sha256, or not on the release repo, is never offered", () => {
@@ -51,13 +59,12 @@ test("a file without a valid sha256, or not on the release repo, is never offere
   r.assets.find((a) => a.name === "orcie-1.2.3-darwin-x64").browser_download_url = "https://evil.example/x";
   const f = filesOf(r, bad);
   assert.deepEqual(f.binaries.filter((b) => b.file).map((b) => b.id), ["linux-arm64"]);
-  assert.ok(f.package);
   assert.throws(() => filesOf({ tag_name: "nightly", assets: [] }, {}), /not a release tag/);
 });
 
 test("labels and URLs are escaped", () => {
   const r = release(ALL);
-  r.assets[0].browser_download_url = `${REL}orcie-1.2.3.tar.gz?a="><b>`;
+  r.assets.find((a) => a.name === "orcie-1.2.3-linux-x64").browser_download_url = `${REL}orcie-1.2.3-linux-x64?a="><b>`;
   const html = render(filesOf(r, SUMS));
   assert.ok(html.includes("?a=&quot;&gt;&lt;b&gt;"));
   assert.doesNotMatch(html, /"><b>/);
