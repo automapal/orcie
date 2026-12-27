@@ -165,6 +165,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
 export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/plugins", // #1440: no secret values in it
   "POST /api/plugins/:id/disable", // #1440: the kill switch, like pausing
+  "GET /api/plugins/packages/:pendingId", // #1440: Review reads the manifest again; no secret values in it
   "PUT /api/cloud/access",
   "POST /api/cloud/link-notice/seen",
   "GET /api/lan",

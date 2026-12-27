@@ -354,4 +354,6 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/plugins/:id/disable", access: "owner" },
   { method: "POST", pattern: "/api/plugins/:id/update", access: "owner" },
   { method: "DELETE", pattern: "/api/plugins/:id", access: "owner" },
+  /** Review an unapproved upload (plugins-settings-ui.md §11 item 8): {pendingId, manifest, badge, update?}, or 410 {code:"expired"} after 30 minutes, when the server drops it. */
+  { method: "GET", pattern: "/api/plugins/packages/:pendingId", access: "owner" },
 ];

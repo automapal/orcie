@@ -8442,6 +8442,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const r = await plugins.remove(id!);
           return r.ok ? send(res, r.status, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
         }
+        case "GET /api/plugins/packages/:pendingId": {
+          const r = await plugins.review(hit.params["pendingId"] ?? "");
+          return r.ok ? send(res, r.status, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
+        }
         case "GET /api/lan": {
           const st = lanManager?.status();
           // D144: how the HTTPS name is coming along (setup and `orcie lan status` show it).

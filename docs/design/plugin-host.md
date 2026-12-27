@@ -208,6 +208,7 @@ counts, never bodies, secrets, notice text or identity claims.
 |---|---|
 | `plugin.installed` / `plugin.updated` / `plugin.removed` | `<id> <version>` plus `verified`, `unverified` or `unsigned`; a held update ends in `held` |
 | `plugin.approved` | `<id> <version>`, and the grants as a short list (`net: open.feishu.cn; secrets: 1; ports: signin, notify, hooks`) |
+| `plugin.expired` | `<id> <version>` plus `verified`, `unverified` or `unsigned`, when an upload waited 30 minutes unapproved and was dropped; ends in `row dropped` when nothing was installed before it [automapal-orcie-be-2] |
 | `plugin.enabled` / `plugin.disabled` | `<id> by owner` or `<id> by co-owner <person id>` |
 | `plugin.started` / `plugin.crashed` / `plugin.failing` | `<id>`, plus the exit code (crashes) |
 | `plugin.fetch` | `<id> <METHOD> <host> <status> <ms>` (no path or query, since they can carry ids) |

@@ -1,7 +1,7 @@
 // #1440 slice 5: the owner's plugin routes (install, approve, enable, disable, update, remove) and their audit lines
 // (docs/design/plugin-host.md §7, §10 item 5). A member gets the unknown-route 404, a scoped owner 403; both leave an `owner.refused` line. [automapal-orcie-be-2]
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -66,10 +66,10 @@ const upload = (who: Who, path: string, bytes: Uint8Array, sig?: string) => fetc
 const auditOf = async (owner: Who, kind: string) => ((await j(await call(owner, "GET", `/api/audit?kind=${kind}&limit=200`))).entries as Array<{ kind: string; detail: string }>)
   .filter((e) => e.kind.startsWith(kind)).map((e) => `${e.kind} ${e.detail}`).reverse();
 
-async function world(hooks?: PluginHooks) {
+async function world(hooks?: PluginHooks, clock?: { now(): Date }) {
   dir = mkdtempSync(join(tmpdir(), "orcie-1440s5-"));
   keyDir = mkdtempSync(join(tmpdir(), "orcie-1440s5-key-"));
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), ...(hooks ? { pluginHooks: hooks } : {}) });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), ...(hooks ? { pluginHooks: hooks } : {}), ...(clock ? { clock } : {}) });
   const owner = await ownerSession(srv.url, dir, false);
   const token = readFileSync(join(dir, "service-token"), "utf8").trim();
   const person = async (email: string) => {
@@ -109,12 +109,12 @@ async function scopedOwner(owner: Who): Promise<Who> {
 const ROUTES: Array<[string, string, unknown?]> = [
   ["GET", "/api/plugins"], ["POST", "/api/plugins", {}], ["POST", "/api/plugins/acme-chat/approve", { version: "1.0.0" }],
   ["POST", "/api/plugins/acme-chat/enable", {}], ["POST", "/api/plugins/acme-chat/disable", {}], ["POST", "/api/plugins/acme-chat/update", {}],
-  ["DELETE", "/api/plugins/acme-chat"],
+  ["DELETE", "/api/plugins/acme-chat"], ["GET", "/api/plugins/packages/abc"],
 ];
-const PATTERNS = ["GET /api/plugins", "POST /api/plugins", "POST /api/plugins/:id/approve", "POST /api/plugins/:id/enable", "POST /api/plugins/:id/disable", "POST /api/plugins/:id/update", "DELETE /api/plugins/:id"];
+const PATTERNS = ["GET /api/plugins", "POST /api/plugins", "POST /api/plugins/:id/approve", "POST /api/plugins/:id/enable", "POST /api/plugins/:id/disable", "POST /api/plugins/:id/update", "DELETE /api/plugins/:id", "GET /api/plugins/packages/:pendingId"];
 
 describe("#1440 slice 5: only a full owner reaches the plugin routes (§10 item 5)", () => {
-  it("a member and a pending person get exactly the unknown-route answer on all seven routes, each audited as owner.refused", async () => {
+  it("a member and a pending person get exactly the unknown-route answer on all eight routes, each audited as owner.refused", async () => {
     const w = await world();
     const mia = await w.person("mia@example.com");
     expect((await call(w.owner, "POST", `/api/people/${mia.id}/approve`, { role: "member", canSend: true, rooms: [] })).status).toBe(200);
@@ -348,5 +348,89 @@ describe("#1440 slice 5: Remove forgets the channels' choices (§7)", () => {
     expect((await host.remove("acme-chat")).status).toBe(200);
     expect(calls).toEqual(["unregister acme-chat--dm", "forget acme-chat--dm", "unregister acme-chat--team", "forget acme-chat--team"]);
     expect(host.list()).toEqual([]);
+  });
+});
+
+describe("#1440 Review: GET /api/plugins/packages/:pendingId (plugins-settings-ui.md §11 item 8, lead #432)", () => {
+  const T0 = Date.parse("2026-12-27T10:00:00Z");
+  const domain = () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-1440rv-"));
+    const log: string[] = [];
+    let t = T0;
+    const store = openPluginStore(dir, "w1", () => Buffer.alloc(32, 7));
+    const host = createPluginHost({
+      store, audit: { record: (e: AuditEvent) => { log.push(`${e.kind} ${e.detail}`); }, recent: () => [] } as never,
+      notifier: { unregister: () => true } as never, prefs: { forgetChannel: () => {} } as never, now: () => new Date(t),
+    });
+    return { store, host, log, at: (ms: number) => { t = T0 + ms; } };
+  };
+
+  it("answers the upload's shape before 30 minutes; after, 410 expired, and the unapproved row and its package are gone", async () => {
+    const { store, host, log, at } = domain();
+    const ins = await host.install(pkg());
+    if (!ins.ok) throw new Error(ins.code);
+    const pendingId = ins.value.pending!.pendingId!;
+    expect(pendingId).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(host.list()[0]!.pending!.pendingId).toBe(pendingId); // the row carries it (§2)
+    at(29 * 60_000 + 59_000);
+    const seen = await host.review(pendingId);
+    expect(seen).toEqual({ ok: true, status: 200, value: { pendingId, manifest: manifest(), badge: "unsigned" } });
+    expect(await host.review("nope")).toMatchObject({ ok: false, status: 404, code: "not_found" });
+    const file = store.packagePath("acme-chat", "1.0.0");
+    expect(existsSync(file)).toBe(true);
+
+    at(30 * 60_000);
+    expect(await host.review(pendingId)).toEqual({ ok: false, status: 410, code: "expired" });
+    expect(host.list()).toEqual([]);
+    expect(existsSync(file)).toBe(false);
+    expect(log.filter((l) => l.startsWith("plugin.expired"))).toEqual(["plugin.expired acme-chat 1.0.0 unsigned row dropped"]);
+    // Gone, so a second call is an unknown id and the same id can be installed again.
+    expect(await host.review(pendingId)).toMatchObject({ status: 404 });
+    expect((await host.install(pkg())).status).toBe(201);
+  });
+
+  it("a held update: shows what it adds over the installed version; at expiry only the pending upload goes, and approve answers 410", async () => {
+    const { store, host, log, at } = domain();
+    const ins = await host.install(pkg());
+    if (!ins.ok) throw new Error(ins.code);
+    expect((await host.approve("acme-chat", { version: "1.0.0", digest: ins.value.pending!.digest, acceptUnsigned: true })).status).toBe(200);
+    expect(host.list()[0]!.current!.pendingId).toBeUndefined();
+    const held = await host.update("acme-chat", pkg({ version: "1.1.0", net: ["api.acme.example", "files.acme.example"] }), undefined, { downgrade: false });
+    if (!held.ok) throw new Error(held.code);
+    const pendingId = held.value.pending!.pendingId!;
+    expect(pendingId).not.toBe(ins.value.pending!.pendingId);
+    const seen = await host.review(pendingId);
+    expect(seen).toMatchObject({ ok: true, status: 200, value: {
+      pendingId, badge: "unsigned", manifest: { version: "1.1.0" },
+      update: { from: "1.0.0", moreGrants: true, newGrants: { ports: {}, net: ["files.acme.example"], secrets: [], people: [] } },
+    } });
+
+    at(31 * 60_000);
+    expect(await host.approve("acme-chat", { version: "1.1.0", digest: held.value.pending!.digest, acceptUnsigned: true })).toEqual({ ok: false, status: 410, code: "expired" });
+    const row = host.list()[0]!;
+    expect(row.current!.version).toBe("1.0.0");
+    expect(row.pending).toBeUndefined();
+    expect(existsSync(store.packagePath("acme-chat", "1.1.0"))).toBe(false);
+    expect(existsSync(store.packagePath("acme-chat", "1.0.0"))).toBe(true);
+    expect(log.filter((l) => l.startsWith("plugin.expired"))).toEqual(["plugin.expired acme-chat 1.1.0 unsigned"]);
+    expect(await host.review(pendingId)).toMatchObject({ status: 404 });
+  });
+
+  it("over HTTP: the owner gets 200 then 410 {code:expired}; the row is gone from the list and the expiry is audited", async () => {
+    let t = Date.now();
+    const w = await world(undefined, { now: () => new Date(t) });
+    const ins = await upload(w.owner, "/api/plugins", pkg());
+    expect(ins.status).toBe(201);
+    const pendingId = (await j(ins)).pending.pendingId as string;
+    const ok = await call(w.owner, "GET", `/api/plugins/packages/${pendingId}`);
+    expect(ok.status).toBe(200);
+    expect(await j(ok)).toEqual({ pendingId, manifest: manifest(), badge: "unsigned" });
+    expect((await call(w.owner, "GET", "/api/plugins/packages/nope")).status).toBe(404);
+    t += 30 * 60_000;
+    const gone = await call(w.owner, "GET", `/api/plugins/packages/${pendingId}`);
+    expect(gone.status).toBe(410);
+    expect(await j(gone)).toEqual({ error: "expired", code: "expired" });
+    expect((await j(await call(w.owner, "GET", "/api/plugins"))).plugins).toEqual([]);
+    expect((await auditOf(w.owner, "plugin.")).filter((l) => l.startsWith("plugin.expired"))).toEqual(["plugin.expired acme-chat 1.0.0 unsigned row dropped"]);
   });
 });

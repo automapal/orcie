@@ -17,6 +17,9 @@ export interface PluginVersion {
   readonly manifest: PluginManifest;
   /** What the owner approved; absent until then. */
   readonly grants?: PluginGrants;
+  /** A pending upload's id for Review and its upload time (ISO); it expires 30 minutes later (plugins-settings-ui.md §8, §11 item 8). */
+  readonly pendingId?: string;
+  readonly uploadedAt?: string;
 }
 export interface PluginRecord {
   readonly id: string;
@@ -38,6 +41,8 @@ export interface PluginStore {
   /** Writes one version's package (and its `.sig`); returns the package's path. */
   savePackage(id: string, version: string, bytes: Uint8Array, signature?: Uint8Array): string;
   packagePath(id: string, version: string): string;
+  /** Deletes one version's package and its `.sig` (an expired pending upload). */
+  dropPackage(id: string, version: string): void;
   setSecret(id: string, name: string, value: string): void;
   /** The plaintext, for the host's fetch (slice 3). Never sent to a client. */
   secret(id: string, name: string): string | undefined;
@@ -83,6 +88,10 @@ export function openPluginStore(dataDir: string, workspaceId: string, key: () =>
       if (signature) writeAtomic(`${p}.sig`, signature);
       else rmSync(`${p}.sig`, { force: true });
       return p;
+    },
+    dropPackage(id, version) {
+      const p = join(dirOf(id), `${version}.orcieplugin`);
+      rmSync(p, { force: true }); rmSync(`${p}.sig`, { force: true });
     },
     setSecret(id, name, value) {
       (sealed[id] ??= {})[name] = sealSecret(key(), VAULT_NS(id), name, value);
