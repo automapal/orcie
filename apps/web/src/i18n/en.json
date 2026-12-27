@@ -3720,6 +3720,7 @@
  "plugins.kind.fetch": "Request",
  "plugins.kind.refused": "Refused",
  "plugins.kind.secret.set": "Secret set",
+ "plugins.kind.secret.held": "New host held for approval",
  "plugins.kind.hook": "Web request",
  "plugins.kind.signin": "Sign-in",
  "plugins.kind.link": "Account link",

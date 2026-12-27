@@ -140,7 +140,7 @@ describe("#1440 s4 pluginAuditOf", () => {
 
 describe("#1440 s4 strings", () => {
   const KINDS = ["plugin.installed", "plugin.updated", "plugin.removed", "plugin.approved", "plugin.enabled", "plugin.disabled", "plugin.started",
-    "plugin.crashed", "plugin.failing", "plugin.fetch", "plugin.refused", "plugin.secret.set", "plugin.hook", "plugin.signin", "plugin.link",
+    "plugin.crashed", "plugin.failing", "plugin.fetch", "plugin.refused", "plugin.secret.set", "plugin.secret.held", "plugin.hook", "plugin.signin", "plugin.link",
     "plugin.forget", "notify.sent", "notify.failed", "notify.limited"];
   it("every §7 kind has words in en and zh-CN, keyed without the plugin. prefix", () => {
     for (const k of KINDS) {
@@ -150,6 +150,10 @@ describe("#1440 s4 strings", () => {
       expect(pluginKindWords(k, (x) => t(x, undefined, "zh-CN"))).toBe(ZH[key]);
     }
     expect(pluginKindWords("toString", (x) => t(x))).toBe("toString");
+  });
+  it("#1550 item 7 [automapal-orcie-fe-4]: plugin.secret.held reads in words, not as the raw kind", () => {
+    expect(pluginKindWords("plugin.secret.held", (x) => t(x))).toBe("New host held for approval");
+    expect(pluginKindWords("plugin.secret.held", (x) => t(x, undefined, "zh-CN"))).toBe("新主机待批准");
   });
   it("match §7 and never say connector", () => {
     expect(t("plugins.activity.loadFailed", undefined, "zh-CN")).toBe("无法加载活动记录。请重试。");

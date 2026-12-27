@@ -195,7 +195,8 @@ the rows, says:
 
 > "The new host hooks.new.example needs your approval. The old URL stays in use until then."
 
-The note is shown only once. After you reload the page it is gone, and the block still shows the old host.
+The note is shown only once. After you reload the page it is gone, and the block still shows the old host. The plugin's
+**Activity** keeps a **New host held for approval** line. [automapal-orcie-fe-4]
 
 This way, a changed URL can't quietly send your notices to a host you never approved.
 

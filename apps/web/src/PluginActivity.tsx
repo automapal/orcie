@@ -15,6 +15,7 @@ const KIND_KEYS: Readonly<Record<string, TKey>> = {
   "plugin.approved": "plugins.kind.approved", "plugin.enabled": "plugins.kind.enabled", "plugin.disabled": "plugins.kind.disabled",
   "plugin.started": "plugins.kind.started", "plugin.crashed": "plugins.kind.crashed", "plugin.failing": "plugins.kind.failing",
   "plugin.fetch": "plugins.kind.fetch", "plugin.refused": "plugins.kind.refused", "plugin.secret.set": "plugins.kind.secret.set",
+  "plugin.secret.held": "plugins.kind.secret.held", // #1550 item 7 [automapal-orcie-fe-4]
   "plugin.hook": "plugins.kind.hook", "plugin.signin": "plugins.kind.signin", "plugin.link": "plugins.kind.link",
   "plugin.forget": "plugins.kind.forget", "notify.sent": "plugins.kind.notify.sent", "notify.failed": "plugins.kind.notify.failed",
   "notify.limited": "plugins.kind.notify.limited",

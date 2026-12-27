@@ -3662,6 +3662,7 @@
  "plugins.kind.fetch": "请求",
  "plugins.kind.refused": "已拒绝",
  "plugins.kind.secret.set": "已设置密钥",
+ "plugins.kind.secret.held": "新主机待批准",
  "plugins.kind.hook": "网络请求",
  "plugins.kind.signin": "登录",
  "plugins.kind.link": "账号关联",
