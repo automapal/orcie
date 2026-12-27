@@ -42,8 +42,8 @@ function server(answer: (c: Call) => Response | undefined = () => undefined) {
 }
 
 const T = {
-  en: { add: "Add endpoint", added: "nb is added. Tools: 2.", private: "private network", badUrl: "Use an https:// address", taken: "already uses this name", edit: "Edit", saved: "docs is saved." },
-  "zh-CN": { add: "添加端点", added: "已添加 nb。工具：2。", private: "私有网络", badUrl: "请使用 https:// 地址", taken: "已经在用这个名称", edit: "编辑", saved: "已保存 docs。" },
+  en: { add: "Add a plugin by address", added: "nb is added. Tools: 2.", private: "private network", badUrl: "Use an https:// address", taken: "already uses this name", edit: "Edit", saved: "docs is saved." },
+  "zh-CN": { add: "按地址添加插件", added: "已添加 nb。工具：2。", private: "私有网络", badUrl: "请使用 https:// 地址", taken: "已经在用这个名称", edit: "编辑", saved: "已保存 docs。" },
 } as const;
 
 const narrow = () => vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(max-width: 900px)", media: q, addEventListener: vi.fn(), removeEventListener: vi.fn() }));

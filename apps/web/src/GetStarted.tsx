@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { t, useT, type TKey, type TVars } from "./i18n";
 import { rich } from "./i18n/rich";
 // First-run path on the home screen (web-ui-parity U12), after `orcie setup`. Each step is checked off from live
@@ -95,6 +95,30 @@ export function GetStarted({ state, actions, onBack, health, tips = { needs: tru
   const titleRef = useRef<HTMLHeadingElement>(null);
   const phoneOpen = onBack !== undefined;
   useEffect(() => { if (phoneOpen) titleRef.current?.focus(); }, [phoneOpen]);
+  // #435 [automapal-orcie-fe-4]: a step checked off from live state is said in a status line that is in the page from the
+  // start; its button goes away, so focus that was on it moves to the next step's button (the title once all are done).
+  const uid = useId();
+  const listRef = useRef<HTMLOListElement>(null);
+  const [said, setSaid] = useState("");
+  const doneIds = steps.filter((s) => s.done).map((s) => s.id).join(" ");
+  const prevDone = useRef(doneIds);
+  const focusedStep = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const before = new Set(prevDone.current.split(" ").filter(Boolean));
+    prevDone.current = doneIds;
+    const fresh = steps.filter((s) => s.done && !before.has(s.id));
+    if (fresh.length === 0) return;
+    const titles = fresh.map((s) => s.title).join(", ");
+    setSaid(next ? tr("gs.doneSaid", { title: titles, done, total: steps.length }) : tr("gs.allDoneSaid", { title: titles }));
+    // Only a step that was just checked off loses its button; focus on another step's button stays tracked (#437).
+    const lost = focusedStep.current;
+    if (lost === undefined || !fresh.some((s) => s.id === lost)) return;
+    focusedStep.current = undefined;
+    if (document.activeElement === document.body || document.activeElement === null) {
+      const to = listRef.current?.querySelector<HTMLElement>(".gs-action.primary") ?? titleRef.current;
+      to?.focus();
+    }
+  });
   return (
     <section className="get-started" data-testid="get-started" aria-label={tr("gs.aria")}>
       {/* #473 [automapal-orcie-fe-4]: Back beside the title, not in it, so the heading's name is only the title (as #470). */}
@@ -104,17 +128,20 @@ export function GetStarted({ state, actions, onBack, health, tips = { needs: tru
       </p>
       {/* Item 4: the doctor's problems, if any, before the steps (they usually block them). */}
       {health}
-      <ol className="gs-steps">
+      <p className="sr-only" role="status" data-testid="gs-said">{said}</p>
+      <ol className="gs-steps" ref={listRef}>
         {steps.map((s) => (
           <li key={s.id} className={`gs-step${s.done ? " done" : ""}${s === next ? " next" : ""}`} data-testid="gs-step" data-step={s.id} data-done={s.done ? "true" : "false"}
             aria-current={s === next ? "step" : undefined /* [automapal-orcie-fe-3] the highlighted next step is announced as the current one */}>
             <span className="gs-check" aria-hidden="true">{s.done ? "✓" : ""}</span>
             <span className="gs-body">
-              <b>{s.title}</b>
+              <b id={`${uid}-${s.id}`}>{s.title}</b>
               <small>{s.detail}</small>
             </span>
             {!s.done && s.action ? (
-              <button type="button" className={s === next ? "gs-action primary" : "gs-action"} data-testid={`gs-${s.id}`} onClick={s.action.run}>{s.action.label}</button>
+              <button type="button" className={s === next ? "gs-action primary" : "gs-action"} data-testid={`gs-${s.id}`}
+                // #435: several steps can share a label ("Ask HR to hire", "Create a room"); the step's title tells them apart.
+                aria-describedby={`${uid}-${s.id}`} onFocus={() => { focusedStep.current = s.id; }} onBlur={(ev) => { if (ev.relatedTarget !== null && focusedStep.current === s.id) focusedStep.current = undefined; }} onClick={s.action.run}>{s.action.label}</button>
             ) : <span className="gs-state">{s.done ? tr("gs.stepDone") : ""}</span>}
           </li>
         ))}

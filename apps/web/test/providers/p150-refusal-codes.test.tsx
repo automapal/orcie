@@ -88,7 +88,7 @@ describe("#150 refusal codes: zh-CN", () => {
     render(<ConnectorsSection api={api} agentId="a1" name="Ada" />);
     const row = (await screen.findAllByTestId("connector"))[0]!;
     fireEvent.click(within(row).getByTestId("connector-refresh"));
-    expect(await within(row).findByTestId("connector-error")).toHaveTextContent("这个连接器现在指向另一个服务器。");
+    expect(await within(row).findByTestId("connector-error")).toHaveTextContent("这个插件现在指向另一个服务器。");
     expect(within(row).getByTestId("connector-map")).toBeTruthy();
   });
 
@@ -101,6 +101,6 @@ describe("#150 refusal codes: zh-CN", () => {
     render(<ConnectorsSection api={api} agentId="a1" name="Ada" />);
     const row = (await screen.findAllByTestId("connector"))[0]!;
     fireEvent.click(within(row).getByTestId("connector-refresh"));
-    expect(await within(row).findByTestId("connector-error")).toHaveTextContent("智能体的连接器辅助进程没有运行，也无法启动。请稍后再试。");
+    expect(await within(row).findByTestId("connector-error")).toHaveTextContent("智能体的插件辅助进程没有运行，也无法启动。请稍后再试。");
   });
 });
