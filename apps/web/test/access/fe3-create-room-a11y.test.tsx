@@ -1,5 +1,5 @@
 // Rooms list + Create room a11y [automapal-orcie-fe-3], in English and Chinese. The name field is described by the hint and
-// an error and is invalid while too long; a failed Create and a cancelled consent put focus back on Create; Cancel puts focus
+// an error and is invalid while too long; a failed Create puts focus on the name field (#276) and a cancelled consent back on Create; Cancel puts focus
 // back on what opened the form; an unread row says "unread" to a screen reader, not a bare number.
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
@@ -32,7 +32,8 @@ describe("Create room", () => {
       const error = await screen.findByTestId("form-error");
       expect(error.textContent).not.toBe("");
       expect(describedBy(name)).toEqual([error.textContent]);
-      await waitFor(() => expect(create).toHaveFocus());
+      // #276 [automapal-orcie-frontend]: focus goes to the name field, now invalid and described by the error (it was Create).
+      await waitFor(() => expect(name).toHaveFocus());
     });
   }
 

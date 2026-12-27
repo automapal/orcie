@@ -14,7 +14,7 @@ import { Writable } from "node:stream";
 import { createClaudeProvider, locateBin, claudeSignInPlan, signInImage } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
-import { readSettings, imagesFor, browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, SETUP_HELP, uninstall, up, validPort, passthroughEnv, type Deps } from "./ops.js";
+import { readSettings, imageContextOf, imagesFor, browserProfileCommand, diskCleanupCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, SETUP_HELP, uninstall, up, validPort, passthroughEnv, imageRegistryOf, type Deps } from "./ops.js";
 import { createPrivateKey } from "node:crypto";
 import { openSqliteCloud, readCloudName } from "../adapters/sqlite-cloud.js";
 import { loadPeerIdentity } from "../adapters/peer-identity.js";
@@ -28,9 +28,10 @@ import { disconnect, doctor, logs, recreate, restart } from "./fleet.js";
 import { doctorReport } from "./doctor-report.js";
 import { leaveStartFolder } from "./safe-cwd.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
-import { runningAsBinary, selfArgs } from "./self-spawn.js";
+import { binaryIsTestBuild, runningAsBinary, selfArgs } from "./self-spawn.js";
 import { rootMeansServer, serverSetup, serverStartRefusal, serverUninstall, unitPath, type ServerIo } from "./server-install.js";
 import { chmodSync, rmSync as rmSyncFs, realpathSync, statSync, writeFileSync } from "node:fs";
+import { runPluginCli } from "@orcie/plugin-sdk";
 import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
 import { childEnv, findOnPath, hostPlatform, launcherSpawn, openUrlCommand, spawnPlan, userSid } from "../adapters/platform.js";
 import { delimiter } from "node:path";
@@ -47,6 +48,7 @@ if (process.platform === "darwin") {
   const have = (process.env["PATH"] ?? "").split(delimiter);
   process.env["PATH"] = [...have, ...BREW_BIN_DIRS.filter((d) => !have.includes(d))].filter(Boolean).join(delimiter);
 }
+const testBuild = existsSync(join(root, "TEST-BUILD")) || binaryIsTestBuild();
 const workspaceId = process.env["ORCIE_WORKSPACE"] ?? "default";
 const mainDataDir = resolve(process.env["ORCIE_DATA_DIR"] ?? join(root, ".data/local"));
 // #192: a named stack has its own data folder (so its own Docker namespace, D48), port and peer port; nothing of the main one.
@@ -98,14 +100,6 @@ function buildIdOf(dir: string): string | undefined {
   } catch { return undefined; }
 }
 
-function imageRegistryOf(env: NodeJS.ProcessEnv, release: boolean): { imageRegistry?: string } {
-  const v = env.ORCIE_IMAGE_REGISTRY?.trim();
-  if (v === "off") return {};
-  if (v) return /^[a-z0-9.-]+(:[0-9]+)?(\/[a-z0-9._-]+)*$/.test(v) ? { imageRegistry: v.replace(/\/+$/, "") } : {};
-  const mirrored = Object.keys(env).some((k) => /^ORCIE_(NODE_IMAGE|NPM_REGISTRY|APT_MIRROR|PROTOC_BASE|FFMPEG_BASE|WHISPER_SRC_BASE|WHISPER_BASE)$/.test(k) && env[k]);
-  return release && !mirrored ? { imageRegistry: "ghcr.io/automapal" } : {};
-}
-
 const deps: Deps = {
   buildId: buildIdOf(root),
   // D139(c): ORCIE_NODE_IMAGE, ORCIE_NPM_REGISTRY, ORCIE_APT_MIRROR, ORCIE_PROTOC_BASE, ORCIE_FFMPEG_BASE, ORCIE_WHISPER_SRC_BASE,
@@ -113,8 +107,12 @@ const deps: Deps = {
   ...(stack ? { stack: { name: stack.name, port: stack.port, peerPort: stack.peerPort } } : {}),
   mirrors: mirrorsFromEnv(process.env),
   // Owner #581: a release pulls its prebuilt images; ORCIE_IMAGE_REGISTRY moves it, `off` (or any mirror setting) builds here.
-  ...imageRegistryOf(process.env, existsSync(join(root, "RELEASE")) && !existsSync(join(root, "TEST-BUILD"))),
-  root, prebuilt: existsSync(join(root, "RELEASE")), testBuild: existsSync(join(root, "TEST-BUILD")), dataDir, workspaceId, credentials, runtime,
+  // #643 step 5: a test build is a package with a TEST-BUILD file, or a single binary with a test-build asset.
+  ...imageRegistryOf(process.env, existsSync(join(root, "RELEASE")), testBuild),
+  // #643 [automapal-orcie-be-4]: the single binary's image build files (it has no checkout).
+  imageContext: imageContextOf(process.env, root),
+  ...(process.env["ORCIE_IMAGE_CONTEXT"] ? { imageContextSet: process.env["ORCIE_IMAGE_CONTEXT"] } : {}),
+  root, prebuilt: existsSync(join(root, "RELEASE")), testBuild, dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),
   cloudName: () => readCloudName(dataDir),
   cloudCert: () => readInstanceCert(),
@@ -351,6 +349,13 @@ const run = async (): Promise<number> => {
     case "owner-password": return ownerPasswordCommand(deps, rest);
     case "images": return imagesCommand(deps, rest);
     case "browser-profile": return browserProfileCommand(deps, rest);
+    case "disk-cleanup": return diskCleanupCommand(deps, rest);
+    // #1538: the plugin author tools (plugin-store.md §4.1). They touch no Orcie data: only the author key and a plugin folder.
+    case "plugin": return runPluginCli(rest, {
+      // the launchers cd to the install folder first, and pass on where the command was typed
+      home: homedir(), cwd: process.env["ORCIE_START_DIR"] || process.cwd(), out: (l) => console.log(l), err: (l) => console.error(l),
+      run: (c, a, cwd) => { const r = spawnSync(c, a, { cwd, stdio: "inherit" }); return { status: r.error ? null : r.status }; },
+    });
     // ORCIE_SERVER_KEY given: there is no key file of ours to offer.
     case "reset": {
       const binDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", dirname(process.execPath)];
@@ -389,7 +394,7 @@ const run = async (): Promise<number> => {
     }
     case "uninstall": if (flag("--server")) return serverUninstall(serverIo(), serverFlags()); return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor [--report] | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | lan on [--port=N] [--wait]|off|status|link | owner-password reset | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|signin deepseek|remove claude|openai|openrouter|deepseek | images [list|prune] | uninstall | reset [--offline]");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | disk-cleanup [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor [--report] | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | lan on [--port=N] [--wait]|off|status|link | owner-password reset | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|signin deepseek|remove claude|openai|openrouter|deepseek | images [list|prune] | plugin keygen|pack|publish | uninstall | reset [--offline]");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };

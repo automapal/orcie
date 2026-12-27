@@ -433,6 +433,7 @@ describe("orcie doctor", () => {
     await doctor(w.deps);
     const t = w.out.join("\n");
     expect(t).toContain("sudo apparmor_parser -r /etc/apparmor.d/orcie-browser");
+    expect(t).toContain("`sudo orcie setup --server` puts the file there"); // #190 [automapal-orcie-be-4]: plain setup never writes it
     expect(t).not.toMatch(/Colima; Docker Desktop and OrbStack/);
   });
 });

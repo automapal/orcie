@@ -157,7 +157,9 @@ describe("#642 Settings → Skills", () => {
     await api.session();
     const slow = Object.assign(Object.create(Object.getPrototypeOf(api) as object) as Api, api, { agents: async () => { await gate; return api.agents(); } });
     render(<SkillsSettingsSection api={slow} onSignedOut={() => undefined} />);
-    expect(await screen.findByTestId("skills-settings-loading")).toHaveAttribute("role", "status");
+    expect(await screen.findByTestId("skills-settings-loading")).toHaveTextContent("Loading…");
+    // [automapal-orcie-fe-3] #350: the status that says it is one that is always there, not the Loading line itself.
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Loading…"));
     release();
     expect(await rowOf("skills-settings-row", "review")).toBeTruthy();
     expect(screen.queryByTestId("skills-settings-loading")).toBeNull();

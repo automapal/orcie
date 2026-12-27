@@ -60,6 +60,25 @@ describe.each(["en", "zh-CN"] as const)("#311 agent connectors a11y (%s)", (loca
     expect(within(rowOf("gh")).getByTestId("connector-map")).toBeInTheDocument();
   });
 
+  // [automapal-orcie-be-2] The connector map uses the shared onEscape: an Escape an inner control already handled
+  // (defaultPrevented) leaves Change secrets open; a plain Escape still closes it.
+  it("an Escape already handled inside Change secrets does not close it", async () => {
+    act(() => setLocale(locale));
+    const api = fakeApi((m) => (m === "GET" ? json(listing) : undefined));
+    await api.session();
+    render(<ConnectorsSection api={api} agentId="a1" name="Ada" />);
+    await screen.findAllByTestId("connector");
+    press(within(rowOf("linear")).getByTestId("connector-remap"));
+    const entry = await waitFor(() => { const e = within(rowOf("linear")).getAllByTestId("connector-entry")[0]!; expect(document.activeElement).toBe(e); return e; });
+    const handled = (e: Event) => { if ((e as KeyboardEvent).key === "Escape") e.preventDefault(); };
+    entry.addEventListener("keydown", handled);
+    fireEvent.keyDown(entry, { key: "Escape" });
+    expect(within(rowOf("linear")).getByTestId("connector-map")).toBeInTheDocument();
+    entry.removeEventListener("keydown", handled);
+    fireEvent.keyDown(entry, { key: "Escape" });
+    await waitFor(() => expect(within(rowOf("linear")).queryByTestId("connector-map")).toBeNull());
+  });
+
   it("Refresh and Connect stay focused while they run, take one press, and Escape waits for the answer", async () => {
     act(() => setLocale(locale));
     let posts = 0; let wait = later();

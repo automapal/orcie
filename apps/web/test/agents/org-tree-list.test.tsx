@@ -10,7 +10,7 @@ import { PasswordsPage, type VaultAgent, type VaultRow } from "../../src/Passwor
 type A = { id: string; name: string; org?: { manager?: string; managerPerson?: string } };
 const ag = (id: string, name: string, manager = "", managerPerson?: string): A => ({ id, name, org: { manager, ...(managerPerson ? { managerPerson } : {}) } });
 const team = [ag("w", "Writer", "e"), ag("e", "Editor"), ag("a", "Analyst"), ag("c", "copy", "e"), ag("d", "Deep", "c")];
-const lines = (root: HTMLElement = document.body) => [...root.querySelectorAll<HTMLElement>(".org-tree-list > li")].map((li) => `${"  ".repeat(Number(li.dataset["depth"]))}${li.querySelector(".tree-item")!.textContent!.trim()}`);
+const lines = (root: HTMLElement = document.body) => [...root.querySelectorAll<HTMLElement>(".org-tree-list li")].map((li) => `${"  ".repeat(Number(li.dataset["depth"]))}${li.querySelector(".tree-item")!.textContent!.trim()}`);
 
 beforeEach(() => window.localStorage.clear());
 

@@ -87,8 +87,10 @@ for (const lang of ["en", "zh-CN"] as const) {
       expect(retry).toHaveTextContent(w.retry);
       retry.focus();
       fireEvent.click(retry);
-      expect(await screen.findByTestId("call-detail-loading")).toHaveAttribute("role", "status");
-      expect(screen.getByTestId("call-detail-loading")).toHaveTextContent(w.loading);
+      expect(await screen.findByTestId("call-detail-loading")).toHaveTextContent(w.loading);
+      // #237 [automapal-orcie-frontend]: Loading is read from the detail's one persistent status.
+      expect(screen.getByTestId("call-detail-status")).toHaveAttribute("role", "status");
+      expect(screen.getByTestId("call-detail-status")).toHaveTextContent(w.loading);
       expect(screen.getByTestId("call-detail")).toHaveFocus();
       act(() => release());
       expect(await screen.findByTestId("call-output")).toBeInTheDocument();

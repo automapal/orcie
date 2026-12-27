@@ -14,7 +14,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 type Row = {
   id: number; agent_id: string; conversation_id: string; kind: string; state: string; urgency: string; title: string; body: string | null;
   options: string | null; action: string | null; action_hash: string | null; tainted: number; created_at: string; expires_at: string | null;
-  snoozed_until: string | null; answer: string | null; answered_at: string | null; grant_expires_at: string | null; grant_used_at: string | null;
+  snoozed_until: string | null; answer: string | null; answered_at: string | null; answered_by?: string | null; grant_expires_at: string | null; grant_used_at: string | null;
   site: string | null; detail: string | null; download: string | null;
 };
 /** D122: what a password request's answer says (it is the server's, never the owner's typed text). */
@@ -43,6 +43,8 @@ export function openSqliteRequests(dataDir: string, workspaceId: string): Reques
   if (!(db.prepare("PRAGMA table_info(requests)").all() as Array<{ name: string }>).some((c) => c.name === "detail")) db.exec("ALTER TABLE requests ADD COLUMN detail TEXT");
   // #633: the big-download approval's facts (JSON), added in place.
   if (!(db.prepare("PRAGMA table_info(requests)").all() as Array<{ name: string }>).some((c) => c.name === "download")) db.exec("ALTER TABLE requests ADD COLUMN download TEXT");
+  // #1317: the D125 manager who answered (a person id), added in place; NULL when an owner answered.
+  if (!(db.prepare("PRAGMA table_info(requests)").all() as Array<{ name: string }>).some((c) => c.name === "answered_by")) db.exec("ALTER TABLE requests ADD COLUMN answered_by TEXT");
   const q = (sql: string) => db.prepare(sql);
   const view = (r: Row): RequestView => {
     const answer = r.answer ? (JSON.parse(r.answer) as RequestAnswer) : undefined;
@@ -55,6 +57,7 @@ export function openSqliteRequests(dataDir: string, workspaceId: string): Reques
       ...(r.kind === "approval" && r.download ? { download: JSON.parse(r.download) as RequestDownload } : {}), ...(r.tainted ? { tainted: true as const } : {}), createdAt: r.created_at,
       ...(r.expires_at !== null ? { expiresAt: r.expires_at } : {}), ...(r.state === "snoozed" && r.snoozed_until !== null ? { snoozedUntil: r.snoozed_until } : {}),
       ...(answer ? { answer } : {}), ...(r.answered_at !== null ? { answeredAt: r.answered_at } : {}),
+      ...(r.answered_by ? { answeredByMember: r.answered_by } : {}),
       ...(r.grant_expires_at !== null ? { grant: { used: r.grant_used_at !== null, expiresAt: r.grant_expires_at } } : {}),
     };
   };
@@ -122,14 +125,14 @@ export function openSqliteRequests(dataDir: string, workspaceId: string): Reques
       }
     },
     openCount() { return (q("SELECT COUNT(*) AS n FROM requests WHERE workspace_id=? AND state='open'").get(workspaceId) as { n: number }).n; },
-    answer(id, a, now) {
+    answer(id, a, now, byMember) {
       return tx(() => {
         const r = row(id);
         if (!r) return "not_found";
         if (r.state !== "open" && r.state !== "snoozed") return "already_answered";
         const approved = r.kind === "approval" && "option" in a && a.option === 0;
-        q("UPDATE requests SET state='answered', answer=?, answered_at=?, snoozed_until=NULL, grant_expires_at=? WHERE workspace_id=? AND id=?")
-          .run(JSON.stringify(a), iso(now), approved ? iso(new Date(now.getTime() + APPROVAL_TTL_MS)) : null, workspaceId, id);
+        q("UPDATE requests SET state='answered', answer=?, answered_at=?, answered_by=?, snoozed_until=NULL, grant_expires_at=? WHERE workspace_id=? AND id=?")
+          .run(JSON.stringify(a), iso(now), byMember ?? null, approved ? iso(new Date(now.getTime() + APPROVAL_TTL_MS)) : null, workspaceId, id);
         return view(row(id)!);
       });
     },

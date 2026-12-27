@@ -63,7 +63,7 @@ describe("D140 Audit log in zh-CN", () => {
     expect(await screen.findAllByTestId("audit-row")).toHaveLength(3);
     expect(auditWords("agent.laid_off")).toBe("Agent laid off");
     expect(auditWords("constructor")).toBe("constructor");
-    expect(detailWords("agent.profile_changed", "fields: role, org.team, web=true, toString")).toBe("Changed: role, team, web access on, toString");
+    expect(detailWords("agent.profile_changed", "fields: role, org.team, web=true, toString")).toBe("Changed: role, team, web access on, another setting"); // #402 [automapal-orcie-fe-3]
     expect(detailWords("agent.profile_changed", "fields: none")).toBe("Nothing changed");
     fireEvent.click(screen.getByTestId("audit-tab-calls"));
     expect(await screen.findByTestId("activity-state")).toHaveTextContent("refused: not allowed for this agent · 1.5 s");

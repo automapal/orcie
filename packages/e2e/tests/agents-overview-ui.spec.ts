@@ -26,7 +26,7 @@ test("Agents overview: open the page, switch a model, see the usage row", async 
     const text = (el as HTMLSelectElement).selectedOptions[0]?.text ?? "";
     return { text, textW: c.measureText(text).width, width: el.getBoundingClientRect().width, padL: parseFloat(s.paddingLeft), padR: parseFloat(s.paddingRight) };
   });
-  expect(fit.text).toBe("Opus 5.5: strongest, slowest");
+  expect(fit.text).toBe("Opus 5.6: strongest, slowest");
   expect(fit.width - fit.padL - fit.padR).toBeGreaterThanOrEqual(fit.textW + 24);
   await row.getByTestId(`overview-save-${agent.id}`).click();
   await expect(row.getByTestId(`overview-confirm-${agent.id}`)).toBeHidden();

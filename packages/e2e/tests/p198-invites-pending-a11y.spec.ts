@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { CSRF, signInAsOwner } from "./helpers";
+import { CSRF, raw, serviceToken, signInAsOwner } from "./helpers";
 
 // #198 C4 r2 a11y: the waiting unpaired invites in the RoomSharing panel (share-invite-pending rows). An axe-core run
 // (WCAG 2.0/2.1/2.2 A/AA + best-practice) over the open share dialog found 0 violations in en and zh-CN at 320, 390
@@ -8,6 +8,14 @@ import { CSRF, signInAsOwner } from "./helpers";
 
 const letters = (n = 6) => Array.from({ length: n }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
 const suffix = ".user.orcie.automapal.com";
+
+// Every invite to an unpaired Orcie counts against the workspace's daily send cap (ROOM_LIMITS.pendingTotal, 50 in 24 h),
+// and other specs send invites too, so a repeated or full run filled it and seedPending got 429 pending_full. Each test
+// starts a fresh 24 h window on the server's test clock instead of depending on what ran before. [automapal-orcie-be-2]
+test.beforeEach(async () => {
+  const r = await raw("POST", "/api/test/clock", { authorization: `Bearer ${serviceToken()}` }, JSON.stringify({ advanceMs: 24 * 60 * 60_000 + 60_000 }));
+  expect(r.status).toBe(200);
+});
 
 async function seedPending(page: Page): Promise<{ room: string; ids: [string, string] }> {
   const session = await signInAsOwner(page.request);
@@ -39,13 +47,17 @@ async function focused(page: Page): Promise<string> {
   });
 }
 
-/** Presses Tab until the control with this test id has focus. */
-async function tabTo(page: Page, testId: string, max = 120): Promise<void> {
+/** Presses Tab until the control with this test id has focus. The budget is the page's own count of focusable controls: the
+ *  sidebar lists every room, and rooms made earlier in the run (this spec's and others', there is no room delete) pushed Share
+ *  past a fixed 120 stops. [automapal-orcie-be-2] */
+async function tabTo(page: Page, testId: string): Promise<void> {
+  const max = await page.evaluate(() => document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])').length + 10);
   const path: string[] = [];
   for (let i = 0; i < max; i++) {
     await page.keyboard.press("Tab");
-    if ((await focused(page)) === testId) return;
-    path.push(await focused(page));
+    const at = await focused(page);
+    if (at === testId) return;
+    path.push(at);
   }
   throw new Error(`${testId} can't be reached with Tab; focus went: ${path.join(" → ")}`);
 }
@@ -111,7 +123,7 @@ for (const width of [320, 1280] as const) {
     await page.setViewportSize({ width, height: 800 });
     const { room, ids } = await seedPending(page);
     await page.goto(`/c/${room}`);
-    await expect(page.getByTestId("room-share")).toBeVisible();
+    await expect(page.getByTestId("room-share")).toBeEnabled();
     // No clicks and no .focus(): Tab reaches Share, Enter opens the dialog.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await tabTo(page, "room-share");
@@ -119,20 +131,25 @@ for (const width of [320, 1280] as const) {
     await page.keyboard.press("Enter");
     const menu = page.getByTestId("room-share-menu");
     await expect(menu).toBeVisible();
-    expect(await focused(page)).toBe("room-share");
+    // Focus is checked with toBeFocused, which waits: one read right after a key raced the re-render under load
+    // [automapal-orcie-be-3].
+    await expect(page.getByTestId("room-share")).toBeFocused();
     await expect(menu.getByRole("listitem")).toHaveCount(2);
     for (const id of ids) await expect(menu.getByRole("listitem").filter({ hasText: id })).toBeVisible();
     // The static pending rows are skipped in the Tab order; the next stop is the identifier field.
     await page.keyboard.press("Tab");
-    expect(await focused(page)).toBe("share-invite-identifier");
+    await expect(page.getByTestId("share-invite-identifier")).toBeFocused();
     await page.keyboard.press("Shift+Tab");
-    expect(await focused(page)).toBe("room-share");
+    await expect(page.getByTestId("room-share")).toBeFocused();
     await page.keyboard.press("Tab");
+    await expect(page.getByTestId("share-invite-identifier")).toBeFocused();
     await page.keyboard.type(`k${letters()}${suffix}`);
+    // Send is disabled until the field has text; Tab skips it until the typed text has rendered.
+    await expect(page.getByTestId("share-invite-send")).toBeEnabled();
     await page.keyboard.press("Tab");
-    expect(await focused(page)).toBe("share-invite-send");
+    await expect(page.getByTestId("share-invite-send")).toBeFocused();
     await page.keyboard.press("Shift+Tab");
-    expect(await focused(page)).toBe("share-invite-identifier");
+    await expect(page.getByTestId("share-invite-identifier")).toBeFocused();
     // Escape closes the dialog and puts focus back on Share.
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);

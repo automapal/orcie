@@ -14,12 +14,13 @@ function press(el: HTMLElement): void {
   el.focus();
   fireEvent.click(el);
 }
-/** Press a control that disables itself while it works. A browser drops focus from a disabled control to the page (focus
- * fixup); jsdom keeps it there, so this does what the browser does. */
+/** Press a control that is busy while it works. A natively disabled one loses focus to the page in a browser (focus fixup);
+ * jsdom keeps it there, so this does what the browser does. #406: Save and Keep as mine are only aria-disabled while busy,
+ * so they keep focus, as they do in a browser. */
 async function pressBusy(el: HTMLElement): Promise<void> {
   press(el);
-  await waitFor(() => expect(el).toBeDisabled());
-  el.blur();
+  await waitFor(() => expect(el.matches(":disabled") || el.getAttribute("aria-disabled") === "true").toBe(true));
+  if (el.matches(":disabled")) el.blur();
 }
 /** A server that answers after a moment, so the control is seen disabled while it waits. */
 const later = (fail?: Error) => new Promise<undefined>((ok, no) => setTimeout(() => (fail ? no(fail) : ok(undefined)), 30));

@@ -9,10 +9,12 @@ import type { MemberStatus } from "./member-access.js";
 export type PersonRole = SessionBodyRole;
 
 /** Generated from proto/orcie/v1/session.proto; see the comments there. */
-export type SessionBody = Omit<Wire<SessionBodyJson>, "role" | "personState" | "locale"> & {
+export type SessionBody = Omit<Wire<SessionBodyJson>, "role" | "personState" | "locale" | "scopedOwner"> & {
   /** D140: the language this person chose (PATCH /api/me); absent until they pick one. */
   readonly locale?: "en" | "zh-CN";
   readonly role: PersonRole; readonly personState: SessionBodyPersonState;
+  /** D153 (#484 follow-up): on a scoped owner's session only; absent for everyone else. */
+  readonly scopedOwner?: true;
   /** D78: on every member session (never on the owner's). `approved` with `secondFactorPassed: false` means: ask for the code. */
   readonly status?: MemberStatus;
   /** D78: seconds until a denied person may ask again (status denied). */

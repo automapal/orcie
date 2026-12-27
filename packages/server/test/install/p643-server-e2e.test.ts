@@ -74,11 +74,22 @@ describe("#643 step 3: the server e2e from the single binary", () => {
 
   it("--server makes the binaries as a release does, hosts them where install.sh looks, and runs the server e2e on them", () => {
     expect(LINUX).toMatch(/server=""; if \[ "\$\{1:-\}" = --server \]; then server=1; shift; fi\nimage="\$\{1:-ubuntu:24\.04\}"/);
-    expect(LINUX).toContain('ORCIE_NODE_DIST="file://$cache/node" tools/release-binaries.sh "$v"');
-    // install.sh's burl is $RELEASES/download/v$VERSION/orcie-$VERSION-$plat-$narch, with its .sha256 beside it.
-    expect(INSTALL).toContain('burl="$RELEASES/download/v$VERSION/$bname"');
-    expect(LINUX).toContain('cp "$4/orcie-$2-linux-$narch" "$4/orcie-$2-linux-$narch.sha256" "$1/download/v$2/"');
+    expect(LINUX).toContain('tools/release-binaries.sh "$v" "$(git rev-parse HEAD)" "$work/orcie-$v" "$work/bin-$v"');
+    // install.sh's url is $RELEASES/download/v$VERSION/orcie-$VERSION-$plat-$narch, with its .sha256 beside it.
+    expect(INSTALL).toContain('url="$RELEASES/download/v$VERSION/$bname"');
+    expect(LINUX).toContain('cp "$3/orcie-$2-linux-$narch" "$3/orcie-$2-linux-$narch.sha256" "$1/download/v$2/"');
+    // #643 step 5 [automapal-orcie-be-4]: the hosts carry the binaries only, as a release now does: no package, no Node mirror.
+    const srv = LINUX.slice(LINUX.indexOf('if [ -n "$server" ]; then'), LINUX.indexOf("exit 0\nfi\n"));
+    expect(srv).not.toContain("tar -czf");
+    expect(srv).not.toContain("nodejs.org");
+    expect(srv).not.toContain("ORCIE_NODE_DIST");
     for (const v of ["9.9.9", "9.9.10"]) expect(LINUX).toContain(v);
+    // Commander's #1207 debian:12 run [automapal-orcie-be-4]: the hosted binaries are checked against their .sha256 on this
+    // machine and on the box (and a copy into the box's temp folder), before install.sh runs, so a mismatch names where.
+    expect(srv).toContain('(cd "$work/rel/download/v$v" && sha256sum -c --quiet "orcie-$v-linux-$narch.sha256")');
+    expect(srv).toContain('(cd "/e2e/rel/download/v$v" && sha256sum -c --quiet "orcie-$v-linux-$NARCH.sha256")');
+    expect(srv.indexOf("on the host it did")).toBeLessThan(srv.indexOf("bash /e2e/server-install-e2e.sh 9.9.9"));
+    expect(srv.indexOf("disk full?")).toBeGreaterThan(srv.indexOf("on the host it did"));
     expect(LINUX).toMatch(/-e ORCIE_RELEASES=\/e2e\/rel -e ORCIE_INSTALLER=\/e2e\/install\.sh -e ORCIE_EXPECT_BINARY=1 -e ORCIE_UPGRADE_TO=9\.9\.10 \\\n\s+-e ORCIE_IMAGE_REGISTRY=localhost:5000 \\\n\s+"\$cid" bash \/e2e\/server-install-e2e\.sh 9\.9\.9\n/);
     expect(LINUX).toContain("cp scripts/install.sh tools/server-install-e2e.sh \"$work/\"");
     // The server block ends the run: the user install checks below are a separate run.
@@ -110,12 +121,41 @@ describe("#643 step 3: the server e2e from the single binary", () => {
     // Pushed, and the box's own copies dropped, so setup must pull (and check the label) rather than keep them.
     expect(block).toContain('docker push -q "$r" >/dev/null && docker rmi "$r" >/dev/null');
     expect(block).toMatch(/docker run -d --restart=always -p 127\.0\.0\.1:5000:5000 --name registry registry:2/);
+    // The box's dockerd keeps its images on volumes, not on the box's overlay root (overlay on overlay fails to mount), and
+    // the volume goes with the box. [automapal-orcie-be-4]
+    const box = /\n\s*cid="\$\(docker run -d --privileged [^\n]*"\$srvimg"\)"\n\s*trap '([^']*)' EXIT/.exec(block)!;
+    expect(box[0]).toContain(" -v /var/lib/docker ");
+    // A Docker on the containerd image store keeps its overlayfs snapshots under /var/lib/containerd. [automapal-orcie-be-4]
+    expect(box[0]).toContain(" -v /var/lib/containerd ");
+    expect(box[1]).toContain('docker rm -fv "$cid"');
     // ORCIE_IMAGE_REGISTRY for setup's shell and, through a drop-in (setup rewrites the env file), for the unit's `watch` after
     // the upgrade; localhost:5000 is a registry imageRegistryOf accepts.
     expect(block).toContain("-e ORCIE_IMAGE_REGISTRY=localhost:5000");
     expect(block).toContain('printf "[Service]\\nEnvironment=ORCIE_IMAGE_REGISTRY=localhost:5000\\n" > /etc/systemd/system/orcie.service.d/e2e-registry.conf');
-    const re = /if \(v\) return \/(.*)\/\.test\(v\)/.exec(read("packages/server/src/cli/orcie.ts"))![1]!;
+    const re = /if \(v\) return \/(.*)\/\.test\(v\)/.exec(read("packages/server/src/cli/ops.ts"))![1]!; // [automapal-orcie-be-2] imageRegistryOf moved to ops.ts
     expect(new RegExp(re).test("localhost:5000")).toBe(true);
     expect(block.indexOf("e2e-registry.conf")).toBeLessThan(block.indexOf("bash /e2e/server-install-e2e.sh"));
+  });
+});
+
+// #213 [automapal-orcie-be-2]: root with a bare PATH (cron, a unit, `env -i`: no /usr/sbin or /sbin) runs the real setup, a status,
+// a restart and the uninstall, so the e2e proves each finds useradd, runuser and the rest by itself.
+describe("#213: the server e2e runs root's commands with a bare PATH", () => {
+  it("bare() gives the installed command only PATH=/usr/bin:/bin and HOME, nothing of the caller's", () => {
+    const fn = /^bare\(\) \{ (.*) \/usr\/local\/bin\/orcie "\$@"; \}$/m.exec(E2E)?.[1];
+    expect(fn).toBe("env -i PATH=/usr/bin:/bin HOME=/root");
+    const r = cp.spawnSync("bash", ["-c", `bare() { ${fn} /usr/bin/env; }; bare`], { ...BOUND, env: { ...process.env, PATH: `/usr/sbin:/sbin:${process.env.PATH}`, LEAK: "1" } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim().split("\n").sort()).toEqual(["HOME=/root", "PATH=/usr/bin:/bin"]);
+  });
+  it("the first setup, a status, a restart and the uninstall go through bare()", () => {
+    for (const line of [
+      "bare setup --headless --server --yes </dev/null\nport=",
+      "bare status </dev/null >/root/orcie-bare.log 2>&1 ||",
+      "bare restart </dev/null >/root/orcie-bare.log 2>&1 ||",
+      "bare uninstall --server </dev/null;",
+    ]) expect(E2E).toContain(line);
+    // the restart must come back, or a bare-PATH restart that stopped the unit would pass
+    expect(E2E).toMatch(/bare restart [^\n]*\nwait_for health \|\|/);
   });
 });

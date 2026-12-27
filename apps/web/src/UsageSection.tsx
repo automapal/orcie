@@ -7,7 +7,6 @@ import { modelLabel } from "./ResourcesDialog";
 import { SignedOutError, type Api, type UsageLine, type UsageModel, type UsagePair, type UsageReport } from "./api";
 import { USAGE_RANGES, type ProviderAccount, type UsageRange } from "./contract";
 import { t, useT } from "./i18n";
-import { useFocusAfter } from "./focusAfter";
 
 // D140: every word is read from the catalogs when asked, so it follows the chosen language.
 export const USAGE_TEXT = {
@@ -95,14 +94,22 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState<string | undefined>(undefined);
   const [accountLabels, setAccountLabels] = useState<Readonly<Record<string, string>>>({});
-  // #226 [automapal-orcie-frontend]: ids from useId, and Retry hands focus to the chosen range once it is gone.
+  // #226 [automapal-orcie-frontend]: ids from useId, and Retry hands focus to the chosen range. The range is always shown, so
+  // Retry focuses it at once, before the loading render takes Retry away (waiting for that render raced: focus fell to the page).
   const id = useId();
-  const focusAfter = useFocusAfter();
   const [attempt, setAttempt] = useState(0);
+  // #278 [automapal-orcie-frontend]: an always-mounted status says what an answer holds once it comes (the loading line is
+  // removed then, and a quiet aria-busy change is not read), so a range change ends in words, not silence.
+  const [said, setSaid] = useState("");
   const load = useCallback((r: UsageRange) => {
     let live = true;
-    setLoading(true);
-    Promise.resolve().then(() => api.usage(r)).then((v) => { if (live) { setReport(v); setLoading(false); } }, (e) => {
+    setLoading(true); setSaid("");
+    Promise.resolve().then(() => api.usage(r)).then((v) => {
+      if (!live) return;
+      setReport(v); setLoading(false);
+      setSaid(v.people.length === 0 && v.agents.length === 0 ? USAGE_TEXT.empty
+        : t("settings.usage.shown", { range: USAGE_TEXT.ranges[r], people: String(v.people.length), agents: String(v.agents.length) }));
+    }, (e) => {
       if (!live) return;
       setLoading(false);
       if (e instanceof SignedOutError) onSignedOut(); else setReport(undefined);
@@ -160,9 +167,10 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
             data-testid={`usage-range-${r}`} onClick={() => pick(r)} onKeyDown={onRangeKey}>{USAGE_TEXT.ranges[r]}</button>
         ))}
       </div>
+      <p className="sr-only" role="status" data-testid="usage-result">{said}</p>
       {loading ? <p className="admin-sub" role="status" data-testid="usage-loading">{tr("settings.usage.loading")}</p> : null}
       {report === null ? null
-        : report === undefined ? (loading ? null : <p className="error" role="alert" data-testid="usage-error">{USAGE_TEXT.failed} <button type="button" className="link" data-testid="usage-retry" onClick={() => { focusAfter({ testid: `usage-range-${range}` }); setAttempt((n) => n + 1); }}>{tr("common.retry")}</button></p>)
+        : report === undefined ? (loading ? null : <p className="error" role="alert" data-testid="usage-error">{USAGE_TEXT.failed} <button type="button" className="link" data-testid="usage-retry" onClick={() => { radios.current[range]?.focus(); setAttempt((n) => n + 1); }}>{tr("common.retry")}</button></p>)
         : (
           <div className="usage-report" aria-busy={loading}>
             {report.since ? <p className="admin-sub" data-testid="usage-since">{USAGE_TEXT.since(report.since)}</p> : null}
@@ -188,9 +196,13 @@ function UsageTable({ title, testId, first, rows, open, prefix, setOpen, formula
   accountLabel?: ((r: UsageLine) => string | undefined) | undefined; setModels?: ReadonlyMap<string, string> | undefined;
 }) {
   const titleId = useId();
+  // #278 [automapal-orcie-frontend]: a name button says what it opens (its name stays the visible name) and controls the
+  // detail rows it shows.
+  const openHint = `${titleId}-open`;
   return (
     <div className="usage-block">
       <h3 id={titleId}>{title}</h3>
+      <span className="sr-only" id={openHint}>{t(first === USAGE_TEXT.person ? "settings.usage.openPerson" : "settings.usage.openAgent")}</span>
       <table className="usage-table" data-testid={testId} aria-labelledby={titleId}>
         <thead><tr>
           <th scope="col">{first}</th><th scope="col">{USAGE_TEXT.turns}</th>
@@ -199,14 +211,16 @@ function UsageTable({ title, testId, first, rows, open, prefix, setOpen, formula
           <th scope="col">{USAGE_TEXT.cost}</th>
         </tr></thead>
         <tbody>
-          {rows.map((r) => {
-            const id = prefix + r.key, isOpen = open === id;
+          {rows.map((r, ri) => {
+            const id = prefix + r.key, isOpen = open === id, pairs = isOpen ? detail(r.key) : [];
+            const rowId = (i: number) => `${titleId}-${ri}-${i}`; // indexes: a key may hold a space
             return (
               <Fragment key={r.key}>
                 <tr data-testid={`${testId}-row`}>
                   <th scope="row" data-label={first}>
                     <div className="usage-who">
-                      <button type="button" className="link usage-open" aria-expanded={isOpen} data-testid={`${testId}-open`} onClick={() => setOpen(isOpen ? undefined : id)}
+                      <button type="button" className="link usage-open" aria-expanded={isOpen} aria-describedby={openHint}
+                        aria-controls={isOpen && pairs.length > 0 ? pairs.flatMap((_, i) => [rowId(i), `${rowId(i)}-b`]).join(" ") : undefined} data-testid={`${testId}-open`} onClick={() => setOpen(isOpen ? undefined : id)}
                         onKeyDown={(e) => { if (e.key === "Escape" && isOpen) { e.preventDefault(); setOpen(undefined); } }}>{r.name}</button>
                       {(() => { const acct = accountLabel?.(r); return acct ? <span className="usage-account" data-testid="usage-account">{USAGE_TEXT.account(acct)}</span> : null; })()}
                       {setModels ? <RanModel line={r} set={setModels.get(r.key)} testId={`${testId}-ran`} /> : null}
@@ -218,16 +232,16 @@ function UsageTable({ title, testId, first, rows, open, prefix, setOpen, formula
                   <td data-label={USAGE_TEXT.priced}>{totalTokensText(r.pricedTokens, r.estTurns)}</td>
                   <td data-label={USAGE_TEXT.cost}>{costText(r)}</td>
                 </tr>
-                {isOpen ? detail(r.key).map((p) => (
+                {isOpen ? pairs.map((p, i) => (
                   <Fragment key={`${p.person}/${p.agent}`}>
-                    <tr className="usage-detail" data-testid={`${testId}-detail`}>
+                    <tr className="usage-detail" id={rowId(i)} data-testid={`${testId}-detail`}>
                       <th scope="row" data-label={first === USAGE_TEXT.person ? USAGE_TEXT.agent : USAGE_TEXT.person}>{detailName(p)}</th>
                       <td data-label={USAGE_TEXT.turns}>{p.turns}</td>
                       <td data-label={USAGE_TEXT.legacy}>{totalTokensText(p.legacyTokens, p.estTurns)}</td>
                       <td data-label={USAGE_TEXT.priced}>{totalTokensText(p.pricedTokens, p.estTurns)}</td>
                       <td data-label={USAGE_TEXT.cost}>{costText(p)}</td>
                     </tr>
-                    <tr className="usage-detail usage-buckets" data-testid={`${testId}-buckets`}>
+                    <tr className="usage-detail usage-buckets" id={`${rowId(i)}-b`} data-testid={`${testId}-buckets`}>
                       <td colSpan={5}>
                         <dl className="usage-bucket-list" aria-label={USAGE_TEXT.buckets(detailName(p))}>
                           <div><dt>{USAGE_TEXT.uncachedInput}</dt><dd>{compact(p.inputTokens)}</dd></div>

@@ -92,7 +92,9 @@ export function VerifyScreen({ api, onPassed, onSignedOut }: { api: Api; onPasse
           </>
         )}
         {error ? <p className="error" role="alert" id={errId} data-testid="twofa-error">{error}</p> : null}
-        <button type="submit" data-testid="twofa-submit" disabled={!ready || busy}>{busy ? tr("twofa.checking") : tr("twofa.continue")}</button>
+        <button type="submit" data-testid="twofa-submit" disabled={!ready} aria-disabled={busy || undefined}>{busy ? tr("twofa.checking") : tr("twofa.continue")}</button>
+        {/* #457 [automapal-orcie-fe-4]: the button's new text isn't announced; this line says the code is being checked. */}
+        <p className="sr-only" role="status" data-testid="twofa-status">{busy ? tr("twofa.checking") : ""}</p>
         <button type="button" className="link" data-testid="twofa-switch" onClick={() => { setUseRecovery((v) => !v); setError(undefined); }}>
           {useRecovery ? tr("twofa.verify.useApp") : tr("twofa.verify.useRecovery")}
         </button>
@@ -123,6 +125,10 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   const focusAfter = useFocusAfter();
   const errId = useId();
   const errorId = error ? errId : undefined;
+  // #457 [automapal-orcie-fe-4]: the setup-code field is described by the line saying where the code comes from (after the
+  // error, when shown), the recovery list is named by its title, and Continue's reason has an id of its own.
+  const setupWhyId = useId(), codesTitleId = useId(), doneWhyId = useId();
+  const secretId = useId(); // #337 [automapal-orcie-fe-2]: the secret as text describes the QR code
   const [setupCode, setSetupCode] = useState("");
   const needsSetupCode = api.publicAddress; // D85: on the public address first-time setup needs a code from the computer itself
   // QA: the recovery codes are shown once. While they are on screen and the box isn't ticked, closing or reloading the tab asks
@@ -153,7 +159,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
     finally { setBusy(false); }
   }
   async function start() {
-    if (needsSetupCode && setupCode.trim().length === 0) return;
+    if (busy || (needsSetupCode && setupCode.trim().length === 0)) return;
     const s = await run(() => api.twoFactorEnroll(setupCode), (err) =>
       err instanceof ApiError && err.status === 429 ? tooManySetupCodes(err.retryAfter) : twoFactorErrorText(err));
     setSetupCode("");
@@ -190,7 +196,11 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   return (
     <Frame embedded={embedded} cover={embedded && step === "codes"}>
       <div className="twofa-card">
-        <h1 ref={titleRef} tabIndex={-1} data-testid="twofa-title">{embedded && onCancel && step !== "codes" ? <button type="button" className="back" data-testid="back" onClick={onCancel} aria-label={tr("twofa.enroll.back")}>‹</button> : null}{tr("twofa.enroll.heading")}</h1>
+        {/* #465 [automapal-orcie-fe-4]: Back sits beside the heading, not in it, so the heading's name is only its title. */}
+        <div className="twofa-head">
+          {embedded && onCancel && step !== "codes" ? <button type="button" className="back" data-testid="back" onClick={onCancel} aria-label={tr("twofa.enroll.back")}>‹</button> : null}
+          <h1 ref={titleRef} tabIndex={-1} data-testid="twofa-title">{tr("twofa.enroll.heading")}</h1>
+        </div>
         <ol className="twofa-steps" aria-label={tr("twofa.enroll.steps")} data-testid="twofa-steps">
           {([tr("twofa.enroll.step.app"), tr("twofa.enroll.step.scan"), tr("twofa.enroll.step.save")] as const).map((label, i) => {
             const at = step === "start" ? 0 : step === "scan" ? 1 : 2;
@@ -203,33 +213,37 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
             <p>{tr("twofa.enroll.app")}</p>
             {needsSetupCode ? (
               <>
-                <p>{rich(tr("twofa.enroll.publicSetup"), { cmd: bothNodes(tr, "orcie 2fa setup-code") })}</p>
-                <input data-testid="twofa-setup-code" value={setupCode} onChange={(e) => setSetupCode(e.target.value.replace(/\s+/g, "").slice(0, 20))} autoComplete="off" autoCapitalize="characters" spellCheck={false} aria-label={tr("twofa.enroll.setupCodeLabel")} {...invalid(errorId)} />
+                <p id={setupWhyId} data-testid="twofa-setup-why">{rich(tr("twofa.enroll.publicSetup"), { cmd: bothNodes(tr, "orcie 2fa setup-code") })}</p>
+                <input data-testid="twofa-setup-code" value={setupCode} onChange={(e) => setSetupCode(e.target.value.replace(/\s+/g, "").slice(0, 20))} autoComplete="off" autoCapitalize="characters" spellCheck={false} aria-label={tr("twofa.enroll.setupCodeLabel")}
+                  {...invalid(errorId)} aria-describedby={errorId ? `${errorId} ${setupWhyId}` : setupWhyId} />
               </>
             ) : null}
             {error ? <p className="error" role="alert" id={errId} data-testid="twofa-error">{error}</p> : null}
-            <button type="button" data-testid="twofa-start" disabled={busy || (needsSetupCode && setupCode.length === 0)} onClick={() => void start()}>{busy ? tr("twofa.enroll.starting") : tr("twofa.enroll.start")}</button>
+            {/* #413 [automapal-orcie-fe-4]: busy buttons are aria-disabled, not disabled, so focus stays on them (a disabled
+                button drops it to the page); without a setup-code field, Start is where focus comes back and the error describes it. */}
+            <button type="button" data-testid="twofa-start" disabled={needsSetupCode && setupCode.length === 0} aria-disabled={busy || undefined}
+              aria-describedby={!needsSetupCode ? errorId : undefined} onClick={() => void start()}>{busy ? tr("twofa.enroll.starting") : tr("twofa.enroll.start")}</button>
             {onCancel && !required ? <button type="button" className="link" data-testid="twofa-cancel" onClick={onCancel}>{embedded ? tr("twofa.enroll.cancel") : tr("twofa.enroll.notNow")}</button> : null}
           </>
         ) : null}
         {step === "scan" && secret ? (
           <form onSubmit={(e) => void confirm(e)}>
             <p ref={scanRef} tabIndex={-1} data-testid="twofa-scan-lead">{tr("twofa.enroll.scanLead")}</p>
-            <QrCode text={secret.otpauthUri} label={tr("twofa.enroll.qrLabel")} />
+            <QrCode text={secret.otpauthUri} label={tr("twofa.enroll.qrLabel")} describedBy={secretId} />
             <details className="secret">
               <summary>{tr("twofa.enroll.cantScan")}</summary>
-              <code data-testid="twofa-secret" className="secret-text">{secret.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
+              <code data-testid="twofa-secret" className="secret-text" id={secretId}>{secret.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
             </details>
             <p>{tr("twofa.enroll.scanThen")}</p>
             <CodeInput value={code} onChange={setCode} autoFocus={false} errorId={errorId} />
             {error ? <p className="error" role="alert" id={errId} data-testid="twofa-error">{error}</p> : null}
-            <button type="submit" data-testid="twofa-confirm" disabled={code.length !== 6 || busy}>{busy ? tr("twofa.checking") : tr("twofa.enroll.turnOn")}</button>
+            <button type="submit" data-testid="twofa-confirm" disabled={code.length !== 6} aria-disabled={busy || undefined}>{busy ? tr("twofa.checking") : tr("twofa.enroll.turnOn")}</button>
           </form>
         ) : null}
         {step === "codes" ? (
           <>
-            <p ref={codesRef} tabIndex={-1} data-testid="twofa-codes-lead"><strong>{tr("twofa.codes.title")}</strong> {tr("twofa.codes.lead")}</p>
-            <ol className="recovery-codes" data-testid="recovery-codes">{codes.map((c, i) => <li key={i}><code>{c}</code></li>)}</ol>
+            <p ref={codesRef} tabIndex={-1} data-testid="twofa-codes-lead"><strong id={codesTitleId}>{tr("twofa.codes.title")}</strong> {tr("twofa.codes.lead")}</p>
+            <ol className="recovery-codes" data-testid="recovery-codes" aria-labelledby={codesTitleId}>{codes.map((c, i) => <li key={i}><code>{c}</code></li>)}</ol>
             <div className="row">
               <button type="button" data-testid="recovery-copy" onClick={() => void copy()}>{copied === "yes" ? tr("twofa.codes.copied") : tr("twofa.codes.copy")}</button>
               <button type="button" data-testid="recovery-download" onClick={download}>{tr("twofa.codes.download")}</button>
@@ -237,10 +251,11 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
             {/* [automapal-orcie-frontend] The button's new text isn't announced; a status line says whether the copy worked. */}
             <p className="hint" role="status" data-testid="recovery-copy-status">{copied === "yes" ? tr("twofa.codes.copiedStatus") : copied === "failed" ? tr("twofa.codes.copyFailed") : ""}</p>
             <label className="check"><input type="checkbox" data-testid="recovery-saved" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> {tr("twofa.codes.saved")}</label>
-            <button type="button" data-testid="twofa-done" disabled={!saved} onClick={onDone} aria-describedby={saved ? undefined : "twofa-done-why"}>{tr("twofa.continue")}</button>
-            {!saved ? <p className="hint" id="twofa-done-why" data-testid="twofa-done-why">{tr("twofa.codes.doneWhy")}</p> : null}
+            <button type="button" data-testid="twofa-done" disabled={!saved} onClick={onDone} aria-describedby={saved ? undefined : doneWhyId}>{tr("twofa.continue")}</button>
+            {!saved ? <p className="hint" id={doneWhyId} data-testid="twofa-done-why">{tr("twofa.codes.doneWhy")}</p> : null}
           </>
         ) : null}
+        <p className="sr-only" role="status" data-testid="twofa-status">{busy ? tr(step === "start" ? "twofa.enroll.starting" : "twofa.checking") : ""}</p>
       </div>
     </Frame>
   );

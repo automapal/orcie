@@ -57,14 +57,20 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
     setStopping(keep);
     setClosed(keep);
   }, [ids]);
-  if (working.length === 0) return null;
+  // #399 [automapal-orcie-fe-4]: a live region that mounts already holding its text is often not read (the region has to be in
+  // the page before what it announces). The region stays mounted and empty while no agent works (App keeps this component
+  // in the page), and the row goes in only after the first commit, so even a first turn is a change inside it.
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
+  if (working.length === 0 || !ready) return <div className="activity-live" data-testid="activity-live" aria-live="polite" />;
   function stop(agentId: string) {
     if (!onStop || stopping.has(agentId)) return;
     setStopping((old) => new Set(old).add(agentId));
     onStop(agentId).catch(() => setStopping((old) => { const next = new Set(old); next.delete(agentId); return next; }));
   }
   return (
-    <div className="activity" data-testid="activity-row" aria-live="polite">
+    <div className="activity-live" data-testid="activity-live" aria-live="polite">
+    <div className="activity" data-testid="activity-row">
       {working.map((w, i) => {
         const running = [...w.calls].reverse().find((c) => !c.done);
         const n = w.calls.length;
@@ -74,7 +80,10 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
         const listId = `${uid}-calls-${i}`;
         const line = (
           <>
-            <StatusDot status="working" />
+            {/* #390 [automapal-orcie-fe-3]: the line reads in order: who, what they are doing, then the count and the time. The
+                dot is decorative here (the words beside it say the agent is at work), and a space keeps what it is doing and
+                the count from running together ("thinking…2 tool calls"). */}
+            <StatusDot status="working" decorative />
             <span className="who">{w.name}</span>{" "}
             <span className="what">
               {running ? (
@@ -85,6 +94,7 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
                 </span>
               ) : <span className="shimmer">{tr("activityRow.thinking")}</span>}
             </span>
+            {n > 0 ? " " : null}
             {n > 0 ? (
               <span className="count" data-testid="activity-turn" title={tr("activityRow.showCalls")}>
                 {tr("activityRow.calls", { count: n })}{failed ? ` · ${tr("activityRow.failed", { count: failed })}` : ""}{total ? ` · ${total}` : ""}
@@ -102,8 +112,10 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
                 </button>
               ) : <div className="activity-toggle">{line}</div>}
               {onStop ? (
-                <button type="button" className="activity-stop" data-testid="activity-stop" disabled={stopping.has(w.agentId)}
-                  aria-label={`${tr("header.stop")} ${w.name}`} onClick={() => stop(w.agentId)}>
+                // #390: Stop names the agent it stops in both languages, and its name keeps the word shown ("Stopping… ada"). While
+                // the stop is on its way it is aria-disabled, not disabled, so focus stays on it instead of dropping to the page.
+                <button type="button" className="activity-stop" data-testid="activity-stop" aria-disabled={stopping.has(w.agentId) || undefined}
+                  aria-label={tr("activityRow.stopAgent", { verb: stopping.has(w.agentId) ? tr("header.stopping") : tr("header.stop"), name: w.name })} onClick={() => stop(w.agentId)}>
                   {stopping.has(w.agentId) ? tr("header.stopping") : tr("header.stop")}
                 </button>
               ) : null}
@@ -111,12 +123,14 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
             <div id={listId} hidden={!open}>
               {n > 0 ? (
                 <ol className="activity-calls">
-                  {w.calls.map((c) => {
+                  {w.calls.map((c, j) => {
+                    // #390: each call's "Input and output" is described by its own line, so it says which call it opens.
+                    const lineId = `${listId}-call-${j}`;
                     const detail = callDetailText(c, c.done && c.ok === false);
                     const took = c.done && c.endedAt ? duration(c.startedAt, c.endedAt) : "";
                     return (
                       <li key={c.id} data-testid="activity-call" className={c.done ? (c.ok === false ? "failed" : "done") : "running"}>
-                        <span className="activity-call-line">
+                        <span className="activity-call-line" id={lineId}>
                           <Icon name={activityToolIcon(c.tool)} />
                           <b className="activity-tool">{activityToolName(c.tool)}</b>
                           {detail ? <span className="call-detail"> {detail}</span> : null}
@@ -124,7 +138,7 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
                             {c.done ? (c.ok === false ? ` · ${outcomeWords("failed", c.reason, c.exitCode, c.signal)}` : ` · ${tr("activityRow.done")}`) : ` · ${runningFor(c, now)}`}{took ? ` · ${took}` : ""}
                           </span>
                         </span>
-                        {c.done ? <CallDetail id={c.id} tool={c.tool} hasDetail={c.hasDetail} tainted={c.tainted} /> : null}
+                        {c.done ? <CallDetail id={c.id} tool={c.tool} hasDetail={c.hasDetail} tainted={c.tainted} describedBy={lineId} /> : null}
                       </li>
                     );
                   })}
@@ -135,6 +149,7 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
           </div>
         );
       })}
+    </div>
     </div>
   );
 }

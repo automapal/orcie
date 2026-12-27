@@ -16,5 +16,6 @@
   ],
   "excludePrefixes": [
     "dev-intern"
-  ]
+  ],
+  "unscopedAgents": []
 }

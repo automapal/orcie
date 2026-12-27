@@ -1,9 +1,10 @@
 // The org chart page (web-ui-parity U3). Layout and wording adapted from the earlier Orcie web UI (D38): plain JSX,
 // CSS classes only (no inline styles, no innerHTML), so it stays within the CSP. The owner sets an agent's team,
 // manager and responsibilities with Edit on its card (PATCH /api/agents/:id {org}).
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useFocusOnOpen } from "./focusOnOpen";
-import { ApiError, type ManagerConfirmView } from "./api";
+import { ApiError, type ManagerConfirmView, type ScopeConfirmView } from "./api";
+import { ScopeConfirm, scopeConfirmOfError, scopeIds } from "./ScopeConfirm";
 import { Avatar } from "./Avatar";
 import { ORG_LIMITS, type AgentOrg } from "./contract";
 import { buildOrgTree, type OrgAgent, type OrgNode } from "./orgTree";
@@ -28,7 +29,8 @@ export interface OrgChartAgent extends OrgAgent {
 export interface OrgPerson { readonly id: string; readonly name: string }
 
 /** `confirmAgents`: D125, the ids the owner confirmed from a 409 `manager_confirm`. */
-type SaveOrg = (agentId: string, org: Partial<AgentOrg>, confirmAgents?: readonly string[]) => Promise<void>;
+// D153: `confirmScope` is the scope_confirm ids; a move may need both confirms (manager_confirm is asked first).
+type SaveOrg = (agentId: string, org: Partial<AgentOrg>, confirmAgents?: readonly string[], confirmScope?: readonly string[]) => Promise<void>;
 const PERSON = "person:";
 /** D125: who may report to a person: a worker agent that isn't HR, on this Mac, external, or kept out of shared rooms. */
 // Only a container agent: kind is the server's word for "external" or "host" (QA: a stray host field alone must not decide it).
@@ -83,12 +85,15 @@ function ConfirmManagers({ confirm, people, busy, onConfirm, onCancel }: {
   );
 }
 
-function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAgent; agents: readonly OrgChartAgent[]; people: readonly OrgPerson[]; onSave: SaveOrg; onDone: () => void }) {
+function OrgForm({ agent, agents, people, ownerNames, onSave, onDone }: { agent: OrgChartAgent; agents: readonly OrgChartAgent[]; people: readonly OrgPerson[];
+  ownerNames?: ReadonlyMap<string, string> | undefined; onSave: SaveOrg; onDone: () => void }) {
   const tr = useT();
   useReturnFocus();
   const mp = str(agent.org?.managerPerson);
   const was = { team: str(agent.org?.team), manager: mp ? `${PERSON}${mp}` : str(agent.org?.manager), responsibilities: str(agent.org?.responsibilities) };
-  const [confirm, setConfirm] = useState<{ view: ManagerConfirmView; change: Partial<AgentOrg> } | undefined>(undefined);
+  // D125 manager_confirm, then (D153) scope_confirm: `confirmAgents` keeps the first answer while the second is asked.
+  const [confirm, setConfirm] = useState<{ view: ManagerConfirmView; change: Partial<AgentOrg> }
+    | { scope: ScopeConfirmView; change: Partial<AgentOrg>; confirmAgents?: readonly string[] } | undefined>(undefined);
   const [team, setTeam] = useState(was.team);
   const [manager, setManager] = useState(was.manager);
   const [resp, setResp] = useState(was.responsibilities);
@@ -131,19 +136,25 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
     if (resp !== was.responsibilities) change.responsibilities = resp;
     if (Object.keys(change).length === 0) { onDone(); return; }
     setSaving(true); setError(undefined);
-    try { await onSave(agent.id, change); onDone(); } catch (err) {
+    await save(change);
+  }
+  /** Saves, or shows the confirm a 409 asks for (again, with the new list, if the chart changed in between). */
+  async function save(change: Partial<AgentOrg>, confirmAgents?: readonly string[], confirmScope?: readonly string[]) {
+    setSaving(true); setError(undefined);
+    try {
+      await (confirmScope ? onSave(agent.id, change, confirmAgents, confirmScope) : confirmAgents ? onSave(agent.id, change, confirmAgents) : onSave(agent.id, change));
+      onDone();
+    } catch (err) {
       if (err instanceof ApiError && err.code === "manager_confirm" && err.extra?.confirm) { setConfirm({ view: err.extra.confirm, change }); setSaving(false); focusAfter({ testid: "org-confirm-no" }); return; }
-      setError(orgErrorText(err)); setSaving(false); focusAfter({ testid: "org-save" });
+      const scope = scopeConfirmOfError(err);
+      if (scope) { setConfirm({ scope, change, ...(confirmAgents ? { confirmAgents } : {}) }); setSaving(false); focusAfter({ testid: "scope-confirm-no" }); return; }
+      setConfirm(undefined); setError(orgErrorText(err)); setSaving(false); focusAfter({ testid: "org-save" });
     }
   }
   async function confirmed() {
     if (!confirm || saving) return;
-    setSaving(true); setError(undefined);
-    try { await onSave(agent.id, confirm.change, confirm.view.agents.map((a) => a.id)); onDone(); } catch (err) {
-      // The chart changed in between: the server sends the new list to confirm.
-      if (err instanceof ApiError && err.code === "manager_confirm" && err.extra?.confirm) { setConfirm({ view: err.extra.confirm, change: confirm.change }); setSaving(false); focusAfter({ testid: "org-confirm-no" }); return; }
-      setConfirm(undefined); setError(orgErrorText(err)); setSaving(false); focusAfter({ testid: "org-save" });
-    }
+    if ("view" in confirm) await save(confirm.change, confirm.view.agents.map((a) => a.id));
+    else await save(confirm.change, confirm.confirmAgents, scopeIds(confirm.scope));
   }
   // A counter shows only near the limit, so an empty field is not a row of "0/60"s.
   const count = (n: number, max: number, id: string) => n >= max * 0.8 ? <small className={n > max ? "count over" : "count"} id={id}>{n}/{max}</small> : null;
@@ -188,7 +199,8 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
           {respCount}
         </div>
         {error ? <p className="error" role="alert" data-testid="org-error">{error}</p> : null}
-        {confirm ? <ConfirmManagers confirm={confirm.view} people={people} busy={saving} onConfirm={() => void confirmed()} onCancel={cancelConfirm} /> : null}
+        {confirm && "view" in confirm ? <ConfirmManagers confirm={confirm.view} people={people} busy={saving} onConfirm={() => void confirmed()} onCancel={cancelConfirm} /> : null}
+        {confirm && "scope" in confirm ? <ScopeConfirm view={confirm.scope} nameOf={(pid) => ownerNames?.get(pid)} busy={saving} onConfirm={() => void confirmed()} onCancel={cancelConfirm} /> : null}
         {confirm ? null : <div className="modal-actions">
           <button type="button" data-testid="org-cancel" onClick={onDone} disabled={saving}>{tr("common.cancel")}</button>
           <button type="submit" className="primary" data-testid="org-save" disabled={tooLong || saving || !changed} title={!changed ? tr("org.form.unchanged") : undefined}>{saving ? tr("org.saving") : tr("org.save")}</button>
@@ -225,16 +237,21 @@ function Node({ node, onOpen, onEdit, menuFor, parentTeam }: { node: OrgNode<Org
   const showTeam = node.team && node.team !== parentTeam;
   const sub = [a.profile?.role, showTeam ? tr("org.teamOf", { team: node.team }) : undefined].filter(Boolean).join(" · ");
   const resp = str(a.org?.responsibilities);
+  const noDm = !a.dmId && !a.person;
+  const nodeId = useId();
   return (
     <li>
       <span className="onode-card">
-        <button type="button" className="onode" data-testid="org-node" data-id={a.id} onClick={() => onOpen(a.dmId)}
-          title={resp || tr("org.openDm", { name: a.name })}>
+        {/* #279 nit [automapal-orcie-frontend]: an agent with no chat for you (a member's agent with no DM yet) says so and opens nothing. */}
+        <button type="button" className="onode" data-testid="org-node" data-id={a.id} onClick={() => { if (!noDm) onOpen(a.dmId); }}
+          aria-disabled={noDm || undefined} aria-describedby={noDm ? `${nodeId}-nodm` : undefined}
+          title={resp || (noDm ? tr("org.noDm", { name: a.name }) : tr("org.openDm", { name: a.name }))}>
           <Avatar name={a.name} size="sm" status={status} />
           <span className="onode-text">
             <b>{a.name}</b>
             {sub ? <small>{sub}</small> : null}
             {a.role === "hr" ? <span className="onode-tag" data-testid="org-tag">{tr("org.hr")}</span> : null}
+            {noDm ? <small id={`${nodeId}-nodm`} data-testid="org-nodm">{tr("org.noDm", { name: a.name })}</small> : null}
           </span>
         </button>
         {onEdit || menuFor ? (
@@ -251,14 +268,18 @@ function Node({ node, onOpen, onEdit, menuFor, parentTeam }: { node: OrgNode<Org
   );
 }
 
-export function OrgChart({ agents, people = [], onOpen, onBack, onSave, menuFor }: {
+export function OrgChart({ agents, people = [], ownerNames, onOpen, onBack, onSave, menuFor, member = false }: {
   agents: readonly OrgChartAgent[]; onOpen: (dmId: string) => void; onBack?: () => void;
   /** D125, owner only: approved members, offered as managers and shown on the chart over the agents they manage. */
   people?: readonly OrgPerson[];
+  /** D153, owner only: owners' names by person id, for who a scope_confirm says gains the agents. */
+  ownerNames?: ReadonlyMap<string, string> | undefined;
   /** Owner only: save an agent's org fields. Without it the chart is read-only. */
   onSave?: SaveOrg | undefined;
   /** Owner only: the agent menu (U4) on each card. */
   menuFor?: MenuFor | undefined;
+  /** #279 [automapal-orcie-frontend]: a member's chart, read-only: the agents that report to them (GET /api/org), worded for them. */
+  member?: boolean;
 }) {
   const titleRef = useFocusOnOpen(); // #463: the title takes focus when the page opens
   const tr = useT();
@@ -280,12 +301,12 @@ export function OrgChart({ agents, people = [], onOpen, onBack, onSave, menuFor 
       </h1>
       <p className={agents.length === 0 ? "admin-note" : "admin-sub page-lead"} data-testid="org-sub">
         {agents.length === 0
-          ? tr("org.none")
-          : onSave
+          ? tr(member ? "org.memberNone" : "org.none")
+          : member ? tr("org.memberLead") : onSave
             ? tr("org.leadOwner")
             : tr("org.lead")}
       </p>
-      {target && onSave ? <OrgForm key={target.id} agent={target} agents={agents} people={people} onSave={onSave} onDone={() => setEditing(undefined)} /> : null}
+      {target && onSave ? <OrgForm key={target.id} agent={target} agents={agents} people={people} ownerNames={ownerNames} onSave={onSave} onDone={() => setEditing(undefined)} /> : null}
       <div className="org">
         <ul>
           <li>

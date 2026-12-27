@@ -31,15 +31,16 @@ const accessOk = (v: unknown): v is "read" | "write" => v === "read" || v === "w
  * may be left out, and allowApi (#1017, a boolean) is for code-host entries only.
  */
 export function parseVaultCreate(raw: unknown): Parsed<VaultEntryInput> {
-  const b = closed(raw, ["service", "account", "secret", "url", "kind", "host", "access", "allowApi"]);
+  const b = closed(raw, ["service", "account", "secret", "url", "kind", "host", "access", "allowApi", "repoScope"]);
   if (!b || typeof b["service"] !== "string" || typeof b["secret"] !== "string") return { ok: false };
   if (b["kind"] === "code_host") {
     if (!isCodeHost(b["host"]) || b["url"] !== undefined || (b["access"] !== undefined && !accessOk(b["access"])) || (b["account"] !== undefined && typeof b["account"] !== "string")
-      || (b["allowApi"] !== undefined && typeof b["allowApi"] !== "boolean")) return { ok: false };
+      || (b["allowApi"] !== undefined && typeof b["allowApi"] !== "boolean") || (b["repoScope"] !== undefined && typeof b["repoScope"] !== "string")) return { ok: false };
     return { ok: true, value: { kind: "code_host", service: b["service"], secret: b["secret"], host: b["host"], account: (b["account"] as string | undefined) ?? "",
-      ...(b["access"] !== undefined ? { access: b["access"] as "read" | "write" } : {}), ...(b["allowApi"] !== undefined ? { allowApi: b["allowApi"] as boolean } : {}) } };
+      ...(b["access"] !== undefined ? { access: b["access"] as "read" | "write" } : {}), ...(b["allowApi"] !== undefined ? { allowApi: b["allowApi"] as boolean } : {}),
+      ...(b["repoScope"] !== undefined ? { repoScope: b["repoScope"] as string } : {}) } };
   }
-  if ((b["kind"] !== undefined && b["kind"] !== "login") || b["host"] !== undefined || b["access"] !== undefined || b["allowApi"] !== undefined) return { ok: false };
+  if ((b["kind"] !== undefined && b["kind"] !== "login") || b["host"] !== undefined || b["access"] !== undefined || b["allowApi"] !== undefined || b["repoScope"] !== undefined) return { ok: false };
   if (typeof b["account"] !== "string") return { ok: false };
   if (b["url"] === undefined || b["url"] === "") return { ok: false, code: "site_required" };
   if (!vaultUrlOk(b["url"])) return { ok: false };
@@ -48,9 +49,9 @@ export function parseVaultCreate(raw: unknown): Parsed<VaultEntryInput> {
 
 /** PATCH /api/vault/:id: any of {account, secret, url, access, allowApi}; access and allowApi (#1017) are for code-host entries. At least one field. D69: url "" (clearing the site) is site_required. */
 export function parseVaultUpdate(raw: unknown): Parsed<VaultEntryPatch> {
-  const b = closed(raw, ["account", "secret", "url", "access", "allowApi"]);
+  const b = closed(raw, ["account", "secret", "url", "access", "allowApi", "repoScope"]);
   if (!b || Object.keys(b).length === 0) return { ok: false };
-  for (const k of ["account", "secret", "url"] as const) if (b[k] !== undefined && typeof b[k] !== "string") return { ok: false };
+  for (const k of ["account", "secret", "url", "repoScope"] as const) if (b[k] !== undefined && typeof b[k] !== "string") return { ok: false };
   if (b["url"] === "") return { ok: false, code: "site_required" };
   if (typeof b["url"] === "string" && !vaultUrlOk(b["url"])) return { ok: false };
   if (b["access"] !== undefined && !accessOk(b["access"])) return { ok: false };
@@ -61,16 +62,19 @@ export function parseVaultUpdate(raw: unknown): Parsed<VaultEntryPatch> {
   if (b["account"] !== undefined) value.account = b["account"] as string;
   if (b["secret"] !== undefined) value.secret = b["secret"] as string;
   if (b["url"] !== undefined) value.url = b["url"] as string;
+  if (b["repoScope"] !== undefined) value.repoScope = b["repoScope"] as string;
   return { ok: true, value };
 }
 
 /** PUT /api/vault/:id/grants: {agentIds, grantPrefixes?, excludePrefixes?}, the full lists (D66: prefixes for code-host entries). */
 export function parseVaultGrants(raw: unknown): Parsed<{ agentIds: string[] } & VaultPrefixes> {
-  const b = closed(raw, ["agentIds", "grantPrefixes", "excludePrefixes"]);
+  const b = closed(raw, ["agentIds", "grantPrefixes", "excludePrefixes", "allowUnscoped"]);
   const ids = b?.["agentIds"];
   if (!Array.isArray(ids) || ids.length > 500 || ids.some((x) => typeof x !== "string")) return { ok: false };
   const list = (v: unknown): string[] | undefined => v === undefined ? [] : Array.isArray(v) && v.length <= 100 && v.every(isAgentPrefix) ? [...new Set(v.map((p: string) => p.trim()))] : undefined;
   const grantPrefixes = list(b!["grantPrefixes"]), excludePrefixes = list(b!["excludePrefixes"]);
   if (!grantPrefixes || !excludePrefixes) return { ok: false };
-  return { ok: true, value: { agentIds: [...new Set(ids as string[])], grantPrefixes, excludePrefixes } };
+  const unscoped = b!["allowUnscoped"];
+  if (unscoped !== undefined && typeof unscoped !== "boolean") return { ok: false };
+  return { ok: true, value: { agentIds: [...new Set(ids as string[])], grantPrefixes, excludePrefixes, ...(unscoped !== undefined ? { allowUnscoped: unscoped } : {}) } };
 }

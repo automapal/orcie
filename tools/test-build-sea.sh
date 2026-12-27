@@ -52,6 +52,14 @@ for a in --version -v version; do
   got=$("$bin" "$a" 2>&1); rc=$?
   [ "$rc" = 0 ] && [ "$got" = "$want" ] || no "'$a' gave '$got' (exit $rc), want '$want'"
 done
+# #4857 [automapal-orcie-be-4]: --release prints the RELEASE it was built with (install.sh writes it beside the binary); a
+# checkout's build has none, and says so.
+got=$("$bin" --release 2>&1); rc=$?
+if [ -f RELEASE ]; then
+  [ "$rc" = 0 ] && [ "$got" = "$(printf '%s\n%s' "$v" "$c")" ] || no "--release gave '$got' (exit $rc), want RELEASE's '$v' and '$c'"
+else
+  [ "$rc" = 1 ] && [ "$got" = "orcie: this binary carries no RELEASE (not a release build)" ] || no "--release with no RELEASE gave '$got' (exit $rc)"
+fi
 "$bin" --serve >"$t/arg.log" 2>&1; rc=$?
 [ "$rc" = 2 ] && grep -q "unknown command '--serve'" "$t/arg.log" || no "an unknown argument gave exit $rc: $(cat "$t/arg.log")"
 "$bin" __entry nope >"$t/arg.log" 2>&1; rc=$?

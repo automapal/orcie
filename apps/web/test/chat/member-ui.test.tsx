@@ -64,13 +64,14 @@ describe("a refused post", () => {
 });
 
 describe("a member in a room", () => {
-  it("sees no Hire, no create-room, no Org chart, and no hiring words in the empty list", async () => {
+  it("sees no Hire, no create-room, and no hiring words; does see the Org chart row (#279) in the empty list", async () => {
     mount(memberApi(async () => ({})));
     await screen.findByTestId("section-rooms");
     expect(screen.queryByTestId("hire-top")).toBeNull();
     expect(screen.queryByTestId("new-room")).toBeNull();
     expect(screen.queryByTestId("new-agent")).toBeNull();
-    expect(screen.queryByTestId("open-org")).toBeNull();
+    // #279 [automapal-orcie-frontend]: a member opens the org tree of the agents that report to them.
+    expect(screen.getByTestId("open-org")).toBeTruthy();
     expect(document.body.textContent).not.toContain("Hire one to get started");
   });
   it("sees the read-only note, not a composer, when the session says they can't post", async () => {

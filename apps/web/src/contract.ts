@@ -24,7 +24,7 @@ export { REQUEST_LIMITS } from "@orcie/contract";
 export type { UploadedFile, SearchHit, SearchBody } from "@orcie/contract";
 export { FILE_LIMITS, INLINE_IMAGE_TYPES, FILE_NAME_HEADER, SEARCH_LIMITS } from "@orcie/contract";
 export type { ResourceHostView, ResourcePreset } from "@orcie/contract";
-export { AGENT_MODELS, AGENT_LIMIT_BOUNDS, AGENT_LIMIT_DEFAULTS } from "@orcie/contract";
+export { AGENT_MODELS, CLAUDE_MODEL_VERSION, AGENT_LIMIT_BOUNDS, AGENT_LIMIT_DEFAULTS } from "@orcie/contract";
 export type { AgentLimitsView } from "@orcie/contract";
 export { EXTERNAL_BASE, EXTERNAL_LIMITS } from "@orcie/contract";
 export type { PeerView, PeerState, PeersView, PendingCodeView, CodeStateView, PairingCodeCreated, PeerRefusal, PairingCodeBody } from "@orcie/contract";
@@ -40,7 +40,7 @@ export { BROWSER_LIMITS, BROWSER_LIVE_REPLACED } from "@orcie/contract";
 export type { ProviderSetupErrorCode, ProviderSetupState, ProviderSetupStatus, ProviderSetupStepId } from "@orcie/contract";
 export { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS } from "@orcie/contract";
 export { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
-export { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, CODE_HOST_DEFAULT_ACCOUNT, CODE_HOST_GITLAB_ACCOUNT, GITLAB_SUDO_CHECKS, GITLAB_TOKEN_PATTERN, codeHostDefaultAccount, codeHostSecretOk, isAgentPrefix, isCodeHost } from "@orcie/contract";
+export { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, CODE_HOST_DEFAULT_ACCOUNT, CODE_HOST_GITLAB_ACCOUNT, GITLAB_SUDO_CHECKS, GITLAB_TOKEN_PATTERN, codeHostDefaultAccount, codeHostRepoPath, codeHostSecretOk, isAgentPrefix, isCodeHost } from "@orcie/contract";
 export type { CodeHostAccess, GitlabSudoCheck, VaultEntryView, VaultRefusal } from "@orcie/contract";
 export { DISK_SIZES_GB, DISK_HEADROOM_GB, DISK_ALMOST_FULL, diskAlmostFull } from "@orcie/contract";
 export type { TaskView, TaskState, TaskSource } from "@orcie/contract";
@@ -69,5 +69,14 @@ export type { SelfEditField, SelfEdit, ProfileVersion, Runbook, RunbookSummary, 
 export { SELF_EDIT_FIELDS, SELF_EDIT_FIELD_MAX, SELF_EDIT_LIMITS, RUNBOOK_LIMITS, RUNBOOK_NAME_RE, isRunbookName, isSelfEditField, runbookBytes, mayWriteSelf } from "@orcie/contract";
 export type { SkillSourceView, SkillView, SkillsDiffView, LocalSkillsView, SetAgentSkillsBody, AgentSkillsView } from "@orcie/contract"; // #642
 export type { McpServerView, McpToolView, McpConnectorView, AgentMcpPick, LocalMcpView, SetAgentMcpBody, AgentMcpView, RefreshMcpBody, RefreshMcpView } from "@orcie/contract"; // #642 slice 2
+export type { McpConnectorAuth, AddMcpConnectorBody, PatchMcpConnectorBody } from "@orcie/contract"; // #1364 slice 6a
+export type { McpOpenApiImport, AddMcpOpenApiConnectorBody, OpenApiParseBody, OpenApiOperationView, OpenApiParseView } from "@orcie/contract"; // #1364 slice 6
+export type { McpToolLabel, McpToolWho, AgentMcpTick, SetToolLabelBody, McpToolLabelsView } from "@orcie/contract"; // #1364 slice 1 labels and who [automapal-orcie-be-2]
+export { MCP_TOOL_LABELS } from "@orcie/contract";
+export type { StartMcpOAuthBody } from "@orcie/contract"; // #1364 slice 6 [automapal-orcie-fe-3]
 export { SKILL_REFUSED_CODES, MCP_SERVER_REFUSED_CODES, CONNECTOR_FAILED_CODES } from "@orcie/contract"; // #150: refusals shown in the code's own words
 export type { SkillRefusedCode, McpServerRefusedCode, ConnectorFailedCode } from "@orcie/contract";
+// #1440 step 3 slice 1 [automapal-orcie-fe-3]: Settings → Plugins, installed plugins (docs/design/plugins-settings-ui.md §8).
+export { PLUGIN_PEOPLE_GRANTS, type PluginBadge, type PluginGrants } from "@orcie/contract";
+// #1440 step 3 slice 2 [automapal-orcie-fe-4]: install and approve (plugins-settings-ui.md §3).
+export { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginManifest, type PluginPorts, type PluginSecretSlot } from "@orcie/contract";

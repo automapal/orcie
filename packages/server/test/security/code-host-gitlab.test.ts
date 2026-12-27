@@ -127,3 +127,110 @@ describe("a GitLab code-host token for an agent with sudo (#1017, D73 amendment)
     expect(gl.asked).toEqual([]);
   });
 });
+
+// [automapal-orcie-be-4] Owner #1674: the project-token path end to end on a custom host with no port, with tokens that carry
+// exactly read_repository + write_repository (no read_api). The fake GitLab answers like GitLab does: /personal_access_tokens/self
+// takes any scope, /user and /users/:id with a token need read_api or api, and a user page without a token is shown only when the
+// server's user pages are public (`publicUsers`).
+const GL = "gitlab.example.test";
+const PROJECT = "glpat-CanaryGitlabProjectToken_0123456789";
+const GROUP = "glpat-CanaryGitlabGroupToken_0123456789";
+const OWNER = "glpat-CanaryGitlabPersonalToken_0123456789";
+function realisticGitlab(publicUsers: boolean) {
+  const asked: { url: string; token: string | undefined }[] = [];
+  const users: Record<number, Record<string, unknown>> = {
+    51: { id: 51, username: "project_7_bot_a1b2c3", bot: true },
+    52: { id: 52, username: "group_3_bot_d4e5f6", bot: true },
+    53: { id: 53, username: "ada", bot: false },
+  };
+  const tokens: Record<string, { scopes: string[]; userId: number }> = {
+    [PROJECT]: { scopes: ["read_repository", "write_repository"], userId: 51 },
+    [GROUP]: { scopes: ["read_repository", "write_repository"], userId: 52 },
+    [OWNER]: { scopes: ["read_repository", "write_repository"], userId: 53 },
+  };
+  const fetch = async (url: string, init: RequestInit): Promise<Response> => {
+    const token = new Headers(init.headers).get("private-token") ?? undefined;
+    asked.push({ url, token });
+    const u = new URL(url);
+    if (u.host !== GL) throw new TypeError("fetch failed");
+    const t = token === undefined ? undefined : tokens[token];
+    if (token !== undefined && !t) return new Response("{}", { status: 401 });
+    const readsUsers = t ? t.scopes.some((x) => x === "read_api" || x === "api") : publicUsers;
+    if (u.pathname === "/api/v4/personal_access_tokens/self" && t) return Response.json({ id: 9, name: "orcie", active: true, revoked: false, scopes: t.scopes, user_id: t.userId, expires_at: "2027-12-31" });
+    if (u.pathname === "/api/v4/user" && t) return readsUsers ? Response.json(users[t.userId]) : new Response("{}", { status: 403 });
+    const m = /^\/api\/v4\/users\/(\d+)$/.exec(u.pathname);
+    if (m) return readsUsers && users[Number(m[1])] ? Response.json(users[Number(m[1])]) : new Response("{}", { status: t ? 403 : 404 });
+    return new Response("{}", { status: 404 });
+  };
+  return { fetch, asked };
+}
+
+describe("owner #1674: project and group tokens for gitlab.example.test, end to end", () => {
+  let dir: string; let keyDir: string; let srv: RunningServer; let gl: ReturnType<typeof realisticGitlab>;
+  const start = async (publicUsers: boolean) => {
+    gl = realisticGitlab(publicUsers);
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "server.key"), gitlabFetch: gl.fetch });
+  };
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-gl2-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-gl2-key-")); });
+  afterEach(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); rmSync(keyDir, { recursive: true, force: true }); });
+
+  type S = { cookie: string; csrf: string };
+  const call = (s: S, method: string, path: string, body?: unknown) =>
+    fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const service = () => readFileSync(join(dir, "service-token"), "utf8").trim();
+  const control = (path: string, body: unknown) => fetch(`${srv.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${service()}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const turns = async () => (await j(await fetch(`${srv.url}/api/test/turns`, { headers: { authorization: `Bearer ${service()}` } }))).turns as any[];
+  let n = 0;
+  /** git's helper asking the server for `host` in this agent's turn: the tool result git_credential gives the fake provider. */
+  async function gitCredential(s: S, a: { id: string; dmId: string }, host: string) {
+    const before = (await turns()).at(-1)?.seq ?? 0;
+    expect((await control("/api/test/script", { replies: [{ text: "done", tools: [{ name: "git_credential", args: { host } }] }] })).status).toBe(200);
+    expect((await call(s, "POST", `/api/conversations/${a.dmId}/messages`, { text: `go ${++n}`, clientMessageId: `gl2-${n}` })).status).toBeLessThan(300);
+    await srv.idle();
+    return (await turns()).find((x) => x.seq > before && x.agentId === a.id).toolResults[0] as { ok: boolean; out: string };
+  }
+  const hireSudo = async (s: S, name: string) => {
+    const r = await call(s, "POST", "/api/agents", { name, providerId: "fake" }); expect(r.status).toBe(201);
+    const a = await j(r); expect((await call(s, "PUT", `/api/agents/${a.id}/sudo`, { on: true })).status).toBe(200); return a;
+  };
+  const create = async (s: S, service: string, secret: string) => {
+    const r = await call(s, "POST", "/api/vault", { kind: "code_host", service, host: GL, secret, access: "write" });
+    expect(r.status).toBe(201); return j(r);
+  };
+  const grant = (s: S, id: string, agentIds: string[]) => call(s, "PUT", `/api/vault/${id}/grants`, { agentIds });
+
+  it("a project_<id>_bot and a group_<id>_bot token pass, go to an agent with sudo as oauth2 for that host only; a personal token is refused personal", async () => {
+    await start(true);
+    const s = await ownerSession(srv.url, dir, true);
+    const project = await create(s, "gl-project", PROJECT), group = await create(s, "gl-group", GROUP), personal = await create(s, "gl-personal", OWNER);
+    expect([project.account, group.account]).toEqual(["oauth2", "oauth2"]);
+    const p = await hireSudo(s, "dev-project"), g = await hireSudo(s, "dev-group");
+    expect((await grant(s, project.id, [p.id])).status).toBe(200);
+    expect((await grant(s, group.id, [g.id])).status).toBe(200);
+    const view = (await j(await call(s, "GET", "/api/vault"))).entries as any[];
+    expect(Object.fromEntries(view.map((e) => [e.service, e.sudoCheck]))).toEqual({ "gl-project": "ok", "gl-group": "ok", "gl-personal": "personal" });
+    for (const a of [p, g]) {
+      expect(await gitCredential(s, a, GL)).toEqual({ name: "git_credential", ok: true, out: "credential for oauth2" });
+      // Only the entry's own host: another host, a subdomain, or the same name on another port get nothing.
+      for (const other of ["gitlab.example.org", `api.${GL}`, `${GL}:8443`, "github.com"])
+        expect(await gitCredential(s, a, other)).toEqual({ name: "git_credential", ok: false, out: "no credential: not_granted" });
+    }
+    const r = await grant(s, personal.id, [p.id]);
+    expect([r.status, await j(r)]).toEqual([400, { error: "bad_request", code: "token_scope", reason: "personal" }]);
+    // The check asked only that GitLab's API, and a token went only with the token's own requests (never to another host).
+    expect(gl.asked.length).toBeGreaterThan(0);
+    expect(gl.asked.every((x) => x.url.startsWith(`https://${GL}/api/v4/`))).toBe(true);
+    const uses = ((await j(await call(s, "GET", "/api/audit?kind=codehost.use"))).entries as any[]).map((x) => x.detail);
+    expect(uses).toEqual(expect.arrayContaining([`${project.id} ${GL} given write (sudo)`, `${group.id} ${GL} given write (sudo)`, `gitlab.example.org refused not_granted`]));
+    expect(JSON.stringify([uses, view])).not.toMatch(/glpat-/);
+  });
+
+  it("on a GitLab whose user pages are not public, a token without read_api can't be shown to be a bot: refused unverified, never given", async () => {
+    await start(false);
+    const s = await ownerSession(srv.url, dir, true);
+    const project = await create(s, "gl-project", PROJECT), personal = await create(s, "gl-personal", OWNER);
+    const a = await hireSudo(s, "dev-root");
+    expect(await j(await grant(s, project.id, [a.id]))).toMatchObject({ code: "token_scope", reason: "unverified" });
+    expect(await j(await grant(s, personal.id, [a.id]))).toMatchObject({ code: "token_scope", reason: "unverified" });
+  });
+});

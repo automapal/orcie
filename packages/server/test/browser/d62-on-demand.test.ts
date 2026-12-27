@@ -1,4 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { request } from "node:http";
+import type { Duplex } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,6 +11,9 @@ import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 import { BrowserStartFailedError, WrongProfileError } from "../../src/adapters/docker-runtime.js";
 import { createAgentContainers } from "../../src/domain/agent-containers.js";
 import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { base32Decode, codeAt } from "../../src/domain/totp.js";
+import { keyPath } from "../../test-support/browser-auth.js";
+import type { BrowserLiveStream } from "../../src/ports.js";
 
 // D62 part 2, written first by QA against the design agreed in #automapal (backend, 2026-12-05):
 // - the sidecar starts per turn (not with the agent), shared by turns that arrive together (one start, one profile check);
@@ -35,6 +40,15 @@ class BrowserFake extends FakeRuntime {
   told: string[] = []; // D69: hold and unhold commands, in order
   holdBroken = false; // D69: the sidecar doesn't answer hold or unhold
   startError: ((agentId: string) => Error | undefined) | undefined;
+  /** The sidecar's control state, as its `state` answer gives it: who holds the browser and whether help is pending. */
+  ctl: { holder: "agent" | "human"; pending: boolean } = { holder: "agent", pending: false };
+  liveOpen = 0; // live view pipes open now
+  async browserLive(agentId: string): Promise<BrowserLiveStream | undefined> {
+    if (!this.sidecars.has(agentId)) return undefined;
+    this.liveOpen++;
+    let closed = false;
+    return { write() {}, onData(fn) { fn(Buffer.from("RFB 003.008\n")); }, onEnd() {}, close: () => { if (!closed) { closed = true; this.liveOpen--; } } };
+  }
   private gate: Promise<void> | undefined;
   private release: (() => void) | undefined;
   /** Holds every startBrowser until open() — to make two turns overlap on one start. */
@@ -60,15 +74,18 @@ class BrowserFake extends FakeRuntime {
       return this.holdBroken ? undefined : { held: command["cmd"] === "hold" };
     }
     if (command["cmd"] === "state" && this.stateDelayMs) await new Promise((r) => setTimeout(r, this.stateDelayMs));
-    return { running: true, url: "about:blank", title: "", holder: "agent" };
+    if (command["cmd"] === "take") this.ctl = { holder: "human", pending: false };
+    if (command["cmd"] === "release" || command["cmd"] === "cancel") this.ctl = { holder: "agent", pending: false };
+    return { running: true, url: "about:blank", title: "", control: { holder: this.ctl.holder, since: 1, pending: this.ctl.pending }, session: 1 };
   }
 }
 
 const ndjson = (...l: object[]) => new Response(l.map((x) => JSON.stringify(x) + "\n").join(""));
 let dir = ""; let srv: (RunningServer & { browserSweep?: () => Promise<void> }) | undefined;
-afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
+const socks: Duplex[] = []; // live views a failed test left open, so the server can stop
+afterEach(async () => { for (const k of socks.splice(0)) k.destroy(); await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
 
-async function stack(opts: { browserMax?: number; browserIdleMs?: number; browserReadyMs?: number; dataDir?: string; runtime?: BrowserFake; turnMs?: number } = {}) {
+async function stack(opts: { browserMax?: number; browserIdleMs?: number; browserReadyMs?: number; dataDir?: string; runtime?: BrowserFake; turnMs?: number; twoStep?: boolean } = {}) {
   dir = opts.dataDir ?? mkdtempSync(join(tmpdir(), "orcie-d62-"));
   const credentials = openFileCredentials(dir, "default"); credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
   const runtime = opts.runtime ?? new BrowserFake();
@@ -80,10 +97,20 @@ async function stack(opts: { browserMax?: number; browserIdleMs?: number; browse
   const turnFetch = (async (_u: unknown, init?: { body?: unknown }) => { try { bodies.push(JSON.parse(String(init?.body ?? "{}"))); } catch { /* not a turn */ } if (opts.turnMs) await new Promise((r) => setTimeout(r, opts.turnMs)); return ndjson({ type: "session", id: "s-1" }, { type: "text", text: "done" }); }) as unknown as typeof fetch;
   providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, fetch: turnFetch }));
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, browserAvailable: true, clock,
+    ...(opts.twoStep ? { serverKeyPath: keyPath() } : {}),
     ...({ browserMax: opts.browserMax ?? 10, browserIdleMs: opts.browserIdleMs ?? 10 * 60_000, browserReadyMs: opts.browserReadyMs ?? 20_000 } as object) });
   const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
-  const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-  const csrf = ((await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+  let cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  let csrf = ((await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+  if (opts.twoStep) {
+    // As test-support/browser-auth.ts's ownerSession, but the code is for this stack's clock (the 2FA check reads it), not Date.now().
+    const h = { "content-type": "application/json", cookie, "x-csrf-token": csrf };
+    const e = (await (await fetch(`${srv.url}/api/2fa/enroll`, { method: "POST", headers: h, body: "{}" })).json()) as { secret: string };
+    const conf = await fetch(`${srv.url}/api/2fa/confirm`, { method: "POST", headers: h, body: JSON.stringify({ code: codeAt(base32Decode(e.secret), Math.floor(now.getTime() / 30_000)) }) });
+    expect(conf.status, "2FA confirm").toBe(200);
+    cookie = (conf.headers.get("set-cookie") ?? "").split(";")[0] ?? cookie;
+    csrf = ((await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+  }
   const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const hire = async (name: string) => {
     const res = await call("POST", "/api/agents", { name, providerId: "claude", model: "sonnet" });
@@ -96,7 +123,16 @@ async function stack(opts: { browserMax?: number; browserIdleMs?: number; browse
   const agentView = async (id: string) => ((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; browserStatus?: string }> }).agents.find((a) => a.id === id);
   const messages = async (dmId: string) => ((await (await call("GET", `/api/conversations/${dmId}/messages`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
   const advance = (ms: number) => { now = new Date(now.getTime() + ms); };
-  return { runtime, call, hire, say, agentView, messages, advance, srv: srv!, dir, bodies };
+  /** Opens the owner's live view of an agent's browser (a WebSocket); resolves with the upgrade's status and the socket. */
+  const live = (agentId: string) => new Promise<{ status: number; sock?: Duplex }>((resolve) => {
+    const u = new URL(`${srv!.url}/api/agents/${agentId}/browser/live`);
+    const req = request(u, { headers: { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", "sec-websocket-protocol": "binary", origin: `http://${u.host}`, cookie } });
+    req.on("response", (res) => { res.resume(); resolve({ status: res.statusCode ?? 0 }); });
+    req.on("upgrade", (res, sock) => { sock.on("error", () => undefined); socks.push(sock); resolve({ status: res.statusCode ?? 0, sock }); });
+    req.on("error", () => resolve({ status: 0 }));
+    req.end();
+  });
+  return { runtime, call, hire, say, agentView, messages, advance, live, srv: srv!, dir, bodies };
 }
 
 describe("D62 part 2: the sidecar starts per turn and stops when idle", () => {
@@ -175,7 +211,62 @@ describe("D62 part 2: the sidecar starts per turn and stops when idle", () => {
     await sent; await s.srv.idle();
   });
 
-  it.todo("an open live view, the owner holding control, and an open help request each keep the sidecar up past the idle time (needs a 2FA-enrolled owner in the harness)");
+  // #635: busy(agentId) from the server (an open live view, the owner holding control, a help request) keeps the sidecar past
+  // browserIdleMs; once it ends, the next sweep past the idle time removes it. Each case is the only thing keeping it up.
+  describe("an open live view, the owner holding control, and an open help request each keep the sidecar up past the idle time", () => {
+    const IDLE = 10 * 60_000;
+    const started = async () => {
+      const s = await stack({ browserIdleMs: IDLE, twoStep: true });
+      const a = await s.hire("Kept");
+      await s.say(a.dmId); await s.srv.idle();
+      expect(s.runtime.sidecars.has(a.id), "the turn started the sidecar").toBe(true);
+      return { s, a };
+    };
+    const kept = async (s: Awaited<ReturnType<typeof stack>>, why: string) => {
+      s.advance(IDLE + 60_000); await s.srv.browserSweep!();
+      expect(s.runtime.removed, why).toEqual([]);
+    };
+    const goes = async (s: Awaited<ReturnType<typeof stack>>, id: string) => {
+      s.advance(IDLE + 60_000); await s.srv.browserSweep!();
+      expect(s.runtime.removed, "no longer busy: removed").toEqual([id]);
+    };
+
+    it("an open live view", async () => {
+      const { s, a } = await started();
+      const v = await s.live(a.id);
+      expect(v.status, "the live view opened").toBe(101);
+      expect(s.runtime.liveOpen).toBe(1);
+      await kept(s, "busy: the owner's live view is open");
+      v.sock!.destroy();
+      for (const end = Date.now() + 5_000; s.runtime.liveOpen > 0 && Date.now() < end;) await new Promise((r) => setTimeout(r, 10));
+      expect(s.runtime.liveOpen, "the server closed the view").toBe(0);
+      await goes(s, a.id);
+    });
+
+    it("the owner holding control", async () => {
+      const { s, a } = await started();
+      const t = await s.call("POST", `/api/agents/${a.id}/browser/take`, {});
+      expect(t.status, await t.clone().text()).toBe(200);
+      expect(((await t.json()) as { holder: string }).holder).toBe("owner");
+      await kept(s, "busy: the owner holds control");
+      const r = await s.call("POST", `/api/agents/${a.id}/browser/release`, {});
+      expect(r.status, await r.clone().text()).toBe(200);
+      await goes(s, a.id); // the hand-back counts as use (#635), so idle is counted from it
+    });
+
+    it("an open help request", async () => {
+      const { s, a } = await started();
+      s.runtime.ctl = { holder: "agent", pending: true }; // the agent asked for help (request_browser_help marks it in the sidecar)
+      const v = await s.call("GET", `/api/agents/${a.id}/browser`);
+      expect(v.status, await v.clone().text()).toBe(200);
+      expect(((await v.json()) as { helpPending: boolean }).helpPending).toBe(true);
+      await kept(s, "busy: a help request is open");
+      const d = await s.call("POST", `/api/agents/${a.id}/browser/decline`, {});
+      expect(d.status, await d.clone().text()).toBe(200);
+      expect(((await d.json()) as { helpPending: boolean }).helpPending).toBe(false);
+      await goes(s, a.id);
+    });
+  });
 
   it("at capacity, the longest-idle sidecar is removed first; the new agent gets its browser", async () => {
     const s = await stack({ browserMax: 2 });

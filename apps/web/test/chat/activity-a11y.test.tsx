@@ -62,6 +62,40 @@ describe.each(locales)("ActivityRow a11y ($locale)", ({ locale, stop }) => {
   });
 });
 
+// #399 [automapal-orcie-fe-4]: the live region is in the page, empty, before anything is said in it, so a screen reader reads
+// the row when it appears: while idle it stays mounted (no row), and even a first render puts the row in after the region.
+describe.each(locales)("ActivityRow live region ($locale)", ({ locale, thinking: words }) => {
+  it("stays mounted and empty while idle; the row goes into the same region", () => {
+    act(() => setLocale(locale));
+    const { rerender } = render(<ActivityRow working={[]} />);
+    const live = screen.getByTestId("activity-live");
+    expect(live).toHaveAttribute("aria-live", "polite");
+    expect(live).toBeEmptyDOMElement();
+    expect(screen.queryByTestId("activity-row")).toBeNull();
+    rerender(<ActivityRow working={[thinking]} />);
+    expect(screen.getByTestId("activity-live")).toBe(live);
+    expect(within(live).getByTestId("activity-row")).toHaveTextContent(words);
+    expect(screen.getByTestId("activity-row")).not.toHaveAttribute("aria-live");
+    rerender(<ActivityRow working={[]} />);
+    expect(screen.getByTestId("activity-live")).toBe(live);
+    expect(live).toBeEmptyDOMElement();
+  });
+  it("mounted with work already going, the region comes first and the text is put in after", () => {
+    act(() => setLocale(locale));
+    const host = document.createElement("div");
+    document.body.append(host);
+    const seen = new MutationObserver(() => undefined);
+    seen.observe(host, { childList: true, subtree: true });
+    render(<ActivityRow working={[searching]} />, { container: host });
+    const live = screen.getByTestId("activity-live");
+    const records = seen.takeRecords();
+    seen.disconnect();
+    expect(records.some((r) => r.target === live && [...r.addedNodes].some((n) => (n as HTMLElement).dataset?.testid === "activity-row"))).toBe(true);
+    expect(live).toHaveTextContent("bo");
+    host.remove();
+  });
+});
+
 describe("ActivityRow thinking text", () => {
   it.each(locales)("reads the thinking word in $locale", ({ locale, thinking: word }) => {
     act(() => setLocale(locale));

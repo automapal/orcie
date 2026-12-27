@@ -2,6 +2,6 @@
   "name": "orcie-agent-claude-code",
   "private": true,
   "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.335"
+    "@anthropic-ai/claude-code": "2.1.358"
   }
 }

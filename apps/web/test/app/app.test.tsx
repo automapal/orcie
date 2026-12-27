@@ -324,6 +324,34 @@ describe("App threads", () => {
     await waitFor(() => expect(screen.queryByTestId("thread-panel")).toBeNull());
     expect(opener).toHaveFocus();
   });
+  // #344 [automapal-orcie-fe-2]: at 900px and below the panel is drawn over the chat (styles.css), so the chat is inert while
+  // it is open: Tab can't reach the controls hidden under it. Wider, the two sit side by side and the chat stays live.
+  it("makes the covered chat inert while the thread is open at 900px and below", async () => {
+    const narrow = vi.fn((q: string) => ({ matches: q === "(max-width: 900px)", media: q, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    vi.stubGlobal("matchMedia", narrow);
+    try {
+      window.history.pushState({}, "", "/c/dm-echo");
+      const { container } = render(<App api={threadApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
+      await screen.findByText("parent text");
+      const chat = container.querySelector("main.chat")!;
+      expect(chat.hasAttribute("inert")).toBe(false);
+      fireEvent.click(screen.getByTestId("open-thread"));
+      await waitFor(() => expect(screen.getByTestId("thread-heading")).toHaveFocus());
+      expect(chat.hasAttribute("inert")).toBe(true);
+      fireEvent.click(screen.getByTestId("thread-close"));
+      await waitFor(() => expect(screen.queryByTestId("thread-panel")).toBeNull());
+      expect(chat.hasAttribute("inert")).toBe(false);
+      expect(screen.getByTestId("open-thread")).toHaveFocus();
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it("leaves the chat live beside an open thread on a wide screen", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const { container } = render(<App api={threadApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("parent text");
+    fireEvent.click(screen.getByTestId("open-thread"));
+    await waitFor(() => expect(screen.getByTestId("thread-heading")).toHaveFocus());
+    expect(container.querySelector("main.chat")!.hasAttribute("inert")).toBe(false);
+  });
   it("shows a live reply in the open thread and bumps the parent's count", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
     const esBefore = FakeES.last;

@@ -10,6 +10,8 @@ import { FingerprintPanel, PairingSection, PastePanel } from "../../src/Pairing"
 import { InviteSection } from "../../src/PeerInvites";
 import { InviteLinks } from "../../src/InviteLinks";
 import { setLocale } from "../../src/i18n";
+import { onEscape } from "../../src/busy";
+import { onEscape as providersOnEscape } from "../../src/Providers";
 
 afterEach(() => { cleanup(); act(() => setLocale("en")); localStorage.clear(); });
 
@@ -231,5 +233,38 @@ describe.each(["en", "zh-CN"] as const)("#305 Pairing + invites by keyboard (%s)
     press(screen.getByTestId("link-revoke-confirm"));
     await waitFor(() => expect(focused()).toBe("link-new"));
     expect(api.revokeInviteLink).toHaveBeenCalledTimes(1);
+  });
+});
+
+// [automapal-orcie-be-2] Lead #321: busy.ts's onEscape (Pairing's) skips an Escape already handled inside, as Providers' did.
+describe("onEscape", () => {
+  const key = (k: string, prevented = false) => {
+    const e = { key: k, defaultPrevented: prevented, preventDefault: vi.fn() };
+    return e as unknown as Parameters<ReturnType<typeof onEscape>>[0] & { preventDefault: ReturnType<typeof vi.fn> };
+  };
+  it("Escape closes once and is marked handled; an Escape already default-prevented, or another key, does nothing", () => {
+    const close = vi.fn();
+    const e = key("Escape");
+    onEscape(close)(e);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(e.preventDefault).toHaveBeenCalledTimes(1);
+    const handled = key("Escape", true);
+    onEscape(close)(handled);
+    onEscape(close)(key("Enter"));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(handled.preventDefault).not.toHaveBeenCalled();
+  });
+  it("Providers' onEscape is the same helper", () => { expect(providersOnEscape).toBe(onEscape); });
+  it("Pairing's Cut confirm stays open when an Escape inside it was already handled", async () => {
+    const api = { peersAvailable: vi.fn(async () => true), peers: vi.fn(async () => ({ peers: [peer()], codes: [] })), cutPeer: vi.fn() };
+    render(<PairingSection api={api as unknown as Api} onSignedOut={noop} pollMs={0} />);
+    press((await screen.findAllByTestId("pair-cut"))[0]!);
+    const ask = screen.getByTestId("pair-cut-ask");
+    const inner = ask.querySelector("button")!;
+    inner.addEventListener("keydown", (e) => e.preventDefault());
+    fireEvent.keyDown(inner, { key: "Escape" });
+    expect(screen.queryByTestId("pair-cut-ask")).not.toBeNull();
+    fireEvent.keyDown(ask, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("pair-cut-ask")).toBeNull());
   });
 });

@@ -23,7 +23,7 @@ export type TooManyAttemptsError = "too_many_attempts";
 export type TwoFactorRefusalError = "bad_code" | "not_enrolled" | "already_enrolled" | "2fa_key_unavailable" | "2fa_required";
 export type VaultEntryViewKind = "login" | "code_host";
 export type VaultEntryViewAccess = "read" | "write";
-export type VaultEntryViewSudoCheck = "ok" | "pending" | "personal" | "scopes" | "inactive" | "rejected" | "unreachable" | "unverified";
+export type VaultEntryViewSudoCheck = "ok" | "pending" | "personal" | "scopes" | "inactive" | "rejected" | "unreachable" | "unverified" | "certificate" | "no_https" | "proxy" | "redirect" | "not_gitlab";
 export type VaultEntryCreateKind = "login" | "code_host";
 export type VaultEntryCreateAccess = "read" | "write";
 export type VaultEntryUpdateAccess = "read" | "write";
@@ -592,6 +592,9 @@ export const RULES = {
         "en",
         "zh-CN"
       ]
+    },
+    "scopedOwner": {
+      "kind": "bool"
     }
   },
   "orcie.v1.SessionFeatures": {
@@ -780,8 +783,27 @@ export const RULES = {
         "inactive",
         "rejected",
         "unreachable",
-        "unverified"
+        "unverified",
+        "certificate",
+        "no_https",
+        "proxy",
+        "redirect",
+        "not_gitlab"
       ]
+    },
+    "repoScope": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"
+    },
+    "checkedPath": {
+      "kind": "string"
+    },
+    "allowUnscoped": {
+      "kind": "bool"
+    },
+    "unscopedAgents": {
+      "kind": "string",
+      "repeated": true
     }
   },
   "orcie.v1.VaultList": {
@@ -829,6 +851,10 @@ export const RULES = {
     },
     "allowApi": {
       "kind": "bool"
+    },
+    "repoScope": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"
     }
   },
   "orcie.v1.VaultEntryUpdate": {
@@ -851,6 +877,10 @@ export const RULES = {
     },
     "allowApi": {
       "kind": "bool"
+    },
+    "repoScope": {
+      "kind": "string",
+      "pattern": "^$|^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"
     }
   },
   "orcie.v1.VaultGrants": {
@@ -865,6 +895,9 @@ export const RULES = {
     "excludePrefixes": {
       "kind": "string",
       "repeated": true
+    },
+    "allowUnscoped": {
+      "kind": "bool"
     }
   },
   "orcie.v1.VaultRefusal": {

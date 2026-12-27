@@ -13,6 +13,8 @@ __pycache__/
 packages/*/src/**/*.js
 packages/*/src/**/*.d.ts
 packages/*/test/**/*.js
+# Plugin fixtures vendored verbatim are real JS, not tsc output.
+!packages/*/test/plugins/fixtures/**/*.js
 packages/*/test/**/*.d.ts
 *.tsbuildinfo
 core

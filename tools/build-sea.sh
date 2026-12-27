@@ -5,6 +5,7 @@
 #   ORCIE_SEA_WEB          the built web UI the binary carries (default apps/web/dist)
 #   ORCIE_SEA_NODE         the Node that makes the executable (default: the node running this script): 24, or 26 and newer
 #   ORCIE_SEA_TARGET       linux-x64, linux-arm64, darwin-arm64 or darwin-x64 (default: this host's)
+#   ORCIE_SEA_TEST_BUILD   1: a test build (a `test-build` asset), which may run fake mode; never for a release
 #   ORCIE_SEA_TARGET_NODE  for a target other than this host's: that platform's `node` binary, the same version as ORCIE_SEA_NODE
 #                          (from the nodejs.org tarball); the executable is a copy of it
 # The binary runs the server with no arguments (the usual ORCIE_* settings), prints `--version`, and runs `setup`, `up`, `status`,
@@ -17,8 +18,9 @@
 # packages/browser/seccomp/chromium.json are looked for there. Node 24's SEA runs only a CommonJS main and the scripts have
 # top-level awaits, so there the main is tools/sea-launcher.cjs, which imports a bundle from the assets as a data: URL. Node 26's
 # SEA main imports only builtins (a data: URL fails), but runs an ES module main: there the main is one bundle of the launcher and
-# every script. The web UI's files are assets (web/<file>, and web-index.json), which the binary writes to a cache folder once;
-# install.sh is one too (stamped with this version for a release), which `orcie upgrade` runs.
+# every script. The web UI's files are assets (web/<file>, and web-index.json), which the binary writes to a cache folder once,
+# as are the agent images' build files (image/<file>, and image-index.json); install.sh is one too (stamped with this version
+# for a release), which `orcie upgrade` runs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { echo "build-sea: $*" >&2; exit 1; }
@@ -109,6 +111,14 @@ else
 fi
 printf '%s\n' "$version" > "$work/version.txt"
 printf '%s\t%s\n' version.txt "$work/version.txt" >> "$assets"
+# A release's RELEASE ("<version>\n<commit>", full commit), which `--release` prints and install.sh writes beside the binary, so
+# its buildId is the package's. [automapal-orcie-be-4]
+if [ -f RELEASE ]; then printf '%s\n%s\n' "$v" "$c" > "$work/RELEASE"; printf '%s\t%s\n' RELEASE "$work/RELEASE" >> "$assets"; fi
+# #643 step 5: ORCIE_SEA_TEST_BUILD=1 (from tools/release-binaries.sh's ORCIE_TEST_BUILD=1, which only tools/linux-install-e2e.sh
+# sets) marks the binary a test build, the only kind that may run fake mode, as a TEST-BUILD file marks a package.
+if [ "${ORCIE_SEA_TEST_BUILD:-}" = 1 ]; then
+  printf 'test build\n' > "$work/test-build"; printf '%s\t%s\n' test-build "$work/test-build" >> "$assets"
+fi
 # The installer `orcie upgrade` runs; a release's is stamped with its version as scripts/package-release.sh stamps it, so an
 # upgrade never goes below it.
 if [ -f RELEASE ]; then
@@ -131,6 +141,18 @@ printf '%s\t%s\n' install.sh "$work/install.sh" >> "$assets"
   fs.writeFileSync(index, JSON.stringify({ hash: h.digest("hex").slice(0, 16), files }));
   fs.appendFileSync(assets, files.map((f) => "web/" + f + "\t" + path.resolve(web, f) + "\n").join("") + "web-index.json\t" + index + "\n");
 ' "$web" "$work/web-index.json" "$assets"
+# #643 [automapal-orcie-be-4]: the image build context (tools/sea-image-context.cjs: the Dockerfiles and what they COPY), each
+# file as image/<path>, and image-index.json (its files, those that are runnable, and a hash of them and their modes), which
+# the binary writes to a cache folder and builds the agent images from: a binary install has no checkout.
+"$node_bin" -e '
+  const fs = require("node:fs"), path = require("node:path");
+  const [index, assets] = process.argv.slice(1);
+  const { files, exec } = require(path.resolve("tools/sea-image-context.cjs")).imageContextFiles(".");
+  // the binary re-hashes its cached copy with the same function before it builds from it (#1188 QA note 1)
+  const hash = require(path.resolve("tools/sea-launcher.cjs")).imageHash(".", files, (f) => exec.includes(f));
+  fs.writeFileSync(index, JSON.stringify({ hash, files, exec }));
+  fs.appendFileSync(assets, files.map((f) => "image/" + f + "\t" + path.resolve(f) + "\n").join("") + "image-index.json\t" + index + "\n");
+' "$work/image-index.json" "$assets" || fail "the image build files could not be listed"
 "$node_bin" -e '
   const fs = require("node:fs");
   const [main, blob, assets, mode, out] = process.argv.slice(1);

@@ -40,6 +40,8 @@ export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api
   const [list, setList] = useState<readonly LocalEndpoint[] | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState<string | undefined>(undefined); // an endpoint id, or "add"
+  // [automapal-orcie-fe-3] Lead #373: what the busy row is doing, so only a check reads "Checking…" and the card's status says it.
+  const [doing, setDoing] = useState<"check" | "remove" | undefined>(undefined);
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   const [rowError, setRowError] = useState<{ id: string; err: LocalErr } | undefined>(undefined);
   const [adding, setAdding] = useState(false);
@@ -92,17 +94,20 @@ export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api
     finally { setBusy(undefined); }
   }
   async function check(e: LocalEndpoint) {
-    setBusy(e.id); setRowError(undefined); note(undefined);
+    if (busy !== undefined) return;
+    setBusy(e.id); setDoing("check"); setRowError(undefined); note(undefined);
     try { await api.checkLocalEndpoint(e.id); note({ ok: true, text: tr("local.noteChecked", { label: e.label }) }); await load(); onChanged(); }
     catch (err) { if (err instanceof SignedOutError) onSignedOut(); else setRowError({ id: e.id, err: refusal(err) }); }
-    finally { setBusy(undefined); }
+    finally { setBusy(undefined); setDoing(undefined); }
   }
   async function remove(e: LocalEndpoint) {
     if (busy !== undefined) return;
-    setConfirming(undefined); setBusy(e.id); note(undefined);
-    try { await api.signOutProviderAccount("local", e.id); note({ ok: true, text: tr("local.noteRemoved", { label: e.label }) }); back("local-add"); await load(); onChanged(); }
-    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else { setRowError({ id: e.id, err: plain(tr("settings.providers.accounts.failed")) }); back(`local-remove-${e.id}`); } }
-    finally { setBusy(undefined); }
+    // [automapal-orcie-fe-3] Lead #373: the ask stays open while the server removes, its Remove aria-disabled with focus on it, so focus
+    // doesn't fall to the page during the request; it closes on the answer.
+    setBusy(e.id); setDoing("remove"); note(undefined);
+    try { await api.signOutProviderAccount("local", e.id); setConfirming(undefined); note({ ok: true, text: tr("local.noteRemoved", { label: e.label }) }); back("local-add"); await load(); onChanged(); }
+    catch (err) { setConfirming(undefined); if (err instanceof SignedOutError) onSignedOut(); else { setRowError({ id: e.id, err: plain(tr("settings.providers.accounts.failed")) }); back(`local-remove-${e.id}`); } }
+    finally { setBusy(undefined); setDoing(undefined); }
   }
   function startEdit(e: LocalEndpoint) {
     note(undefined); setConfirming(undefined); setRowError(undefined); setEditError(undefined);
@@ -127,6 +132,8 @@ export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api
     finally { setBusy(undefined); }
   }
   const stop = () => { if (busy === "add") return; back("local-add"); setAdding(false); setAddError(undefined); setLabel(""); setUrl(""); setKey(""); };
+  const closeAsk = (id: string) => { if (busy === id) return; back(`local-remove-${id}`); setConfirming(undefined); };
+  const working = busy !== undefined && doing !== undefined ? list?.find((x) => x.id === busy) : undefined;
   const checked = (e: LocalEndpoint) => { const ms = Date.parse(e.lastCheck); return Number.isFinite(ms) ? tr("local.checkedAt", { when: formatDate(ms, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) }) : tr("local.neverChecked"); };
 
   return (
@@ -135,6 +142,8 @@ export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api
       <p className="admin-sub">{tr("local.intro")}</p>
       {failed ? <p className="error" role="alert">{tr("settings.providers.accounts.readFailed")}</p> : null}
       <p className={list === undefined && !failed ? "admin-sub" : "sr-only"} role="status" data-testid="local-loading">{list === undefined && !failed ? tr("common.loading") : ""}</p>
+      {/* [automapal-orcie-fe-3] Lead #373: Check again's name is its aria-label, so "Checking…" on it is never read; this says it. */}
+      <p className="sr-only" role="status" data-testid="local-status">{working ? tr(doing === "check" ? "local.checkingAria" : "local.removingAria", { label: working.label }) : ""}</p>
       {list !== undefined && list.length === 0 && !adding ? <p className="admin-sub" data-testid="local-empty">{tr("local.empty")}</p> : null}
       {list === undefined ? null : (
         <ul className="account-list">
@@ -151,7 +160,7 @@ export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api
                   {/* #858: aria-disabled, not disabled, on the button being checked, so keyboard focus stays on it while the server probes. */}
                   <button type="button" disabled={busy !== undefined && busy !== e.id} aria-disabled={busy === e.id || undefined} data-testid={`local-check-${e.id}`} aria-label={tr("local.checkAria", { label: e.label })}
                     onClick={() => { if (busy === undefined) void check(e); }}>
-                    {busy === e.id ? tr("local.checking") : tr("local.check")}</button>
+                    {busy === e.id && doing === "check" ? tr("local.checking") : tr("local.check")}</button>
                   {editing !== e.id ? <button type="button" disabled={busy !== undefined} data-testid={`local-edit-${e.id}`} aria-label={tr("local.editAria", { label: e.label })} onClick={() => startEdit(e)}>{tr("local.edit")}</button> : null}
                   {confirming !== e.id ? <button type="button" disabled={busy !== undefined} data-testid={`local-remove-${e.id}`} aria-label={tr("local.removeAria", { label: e.label })} onClick={() => { note(undefined); setConfirming(e.id); }}>{tr("local.remove")}</button> : null}
                 </div>
@@ -180,11 +189,11 @@ export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api
                 ) : null}
                 {confirming === e.id ? (
                   <div className="provider-confirm" role="alertdialog" aria-label={tr("local.removeAsk", { label: e.label })} data-testid={`local-remove-ask-${e.id}`}
-                    onKeyDown={(ev) => { if (ev.key === "Escape") { ev.preventDefault(); back(`local-remove-${e.id}`); setConfirming(undefined); } }}>
+                    onKeyDown={(ev) => { if (ev.key === "Escape") { ev.preventDefault(); closeAsk(e.id); } }}>
                     <p><strong>{tr("local.removeAsk", { label: e.label })}</strong> {tr("local.removeWarn")}</p>
                     <div className="row">
-                      <button type="button" className="danger" autoFocus disabled={busy !== undefined} data-testid={`local-remove-confirm-${e.id}`} onClick={() => void remove(e)}>{tr("local.remove")}</button>
-                      <button type="button" data-testid={`local-remove-cancel-${e.id}`} onClick={() => { back(`local-remove-${e.id}`); setConfirming(undefined); }}>{tr("settings.providers.cancel")}</button>
+                      <button type="button" className="danger" autoFocus disabled={busy !== undefined && busy !== e.id} aria-disabled={busy === e.id || undefined} data-testid={`local-remove-confirm-${e.id}`} onClick={() => void remove(e)}>{busy === e.id ? tr("local.removing") : tr("local.remove")}</button>
+                      <button type="button" aria-disabled={busy === e.id || undefined} data-testid={`local-remove-cancel-${e.id}`} onClick={() => closeAsk(e.id)}>{tr("settings.providers.cancel")}</button>
                     </div>
                   </div>
                 ) : null}

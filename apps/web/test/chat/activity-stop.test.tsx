@@ -23,7 +23,8 @@ describe("ActivityRow: Stop per agent (#208)", () => {
     expect(onStop).toHaveBeenCalledWith("bo");
     expect(confirm).not.toHaveBeenCalled();
     expect(stopOf("bo")).toHaveTextContent("Stopping…");
-    expect(stopOf("bo")).toBeDisabled();
+    // #390 [automapal-orcie-fe-3]: busy is aria-disabled (focus stays on it), not disabled.
+    expect(stopOf("bo")).toHaveAttribute("aria-disabled", "true");
     expect(stopOf("ada")).toHaveTextContent(/^Stop$/);
     expect(stopOf("ada")).toBeEnabled();
     // The transcript starts open (DSH-like); clicking Stop doesn't toggle it.

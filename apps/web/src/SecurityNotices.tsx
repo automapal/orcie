@@ -101,15 +101,19 @@ function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSigned
   // #212: a refused action leaves the card; focus, lost while its button was off, goes back to that button.
   const focusAfter = useFocusAfter();
   const back = (testid: string | undefined) => { if (testid) focusAfter({ testid, row: String(n.id), rowTestid: "notice", rowAttr: "id" }); };
+  // [automapal-orcie-fe-3] a11y pass: while busy the buttons stay focusable (aria-disabled, and a second press does nothing),
+  // so the keyboard stays on the one pressed instead of falling to the page.
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [failed, setFailed] = useState<string | undefined>(undefined);
   const gone = (e: unknown) => e instanceof ApiError && e.status === 404;
   async function run(f: () => Promise<void>, done?: string) {
+    if (busyRef.current) return;
     const from = focusedTestid();
-    setBusy(true); setFailed(undefined); onDone(undefined);
+    busyRef.current = true; setBusy(true); setFailed(undefined); onDone(undefined);
     try { await f(); onGone(n.id); onDone(done); await reload(); }
     catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setFailed(tryAgainText(e)); back(from); }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   }
   // A session that has already ended (404) counts as signed out; the notice is dismissed once the device is out.
   const signOut = (id: string) => run(async () => {
@@ -126,9 +130,9 @@ function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSigned
       <p className="req-meta">{ago(n.createdAt)}</p>
       {isHere ? <p className="req-meta" data-testid="notice-this-device">{NOTICE_TEXT.thisDevice}</p> : null}
       <div className="req-tools">
-        {n.deviceId && typeof current === "string" && !isHere ? <button type="button" className="danger" data-testid="notice-sign-out" disabled={busy} aria-describedby={about} onClick={() => void signOut(n.deviceId!)}>{NOTICE_TEXT.signOut}</button> : null}
+        {n.deviceId && typeof current === "string" && !isHere ? <button type="button" className="danger" data-testid="notice-sign-out" aria-disabled={busy} aria-describedby={about} onClick={() => void signOut(n.deviceId!)}>{NOTICE_TEXT.signOut}</button> : null}
         {canOpenRoom ? <button type="button" className="gs-link" data-testid="notice-room" aria-describedby={`${ids}-text`} onClick={() => onOpenConversation(n.roomId!)}>{NOTICE_TEXT.openRoom}</button> : null}
-        <button type="button" className="gs-link" data-testid="notice-dismiss" disabled={busy} aria-describedby={about} onClick={() => void dismiss()}>{NOTICE_TEXT.dismiss}</button>
+        <button type="button" className="gs-link" data-testid="notice-dismiss" aria-disabled={busy} aria-describedby={about} onClick={() => void dismiss()}>{NOTICE_TEXT.dismiss}</button>
       </div>
       {failed ? <p className="error" role="alert" data-testid="notice-error" id={`${ids}-error`}>{failed}</p> : null}
     </li>
@@ -146,12 +150,19 @@ function DownloadCard({ n, d, agent, api, lan, onSignedOut, reload, onGone }: {
   // #212: a refused action leaves the card; focus, lost while its button was off, goes back to that button.
   const focusAfter = useFocusAfter();
   const back = (testid: string | undefined) => { if (testid) focusAfter({ testid, row: String(n.id), rowTestid: "notice", rowAttr: "id" }); };
+  // [automapal-orcie-fe-3] a11y pass: Allow stays focusable while busy (aria-disabled, and a second press does nothing). On the
+  // home network it stays disabled, as spec 08's #671 entry says.
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  // #239 [automapal-orcie-fe]: blocked on the home network, Allow stays focusable (aria-disabled) so its reason is read;
+  // this ref makes a press while blocked do nothing.
+  const lanRef = useRef(lan); lanRef.current = lan;
   // #671: the catch's own words (tryAgainText), and whether it was the home-network refusal, which also says what to do.
   const [failed, setFailed] = useState<{ text: string; lanPower: boolean } | undefined>(undefined);
   async function allow() {
+    if (busyRef.current || lanRef.current) return;
     const from = focusedTestid();
-    setBusy(true); setFailed(undefined);
+    busyRef.current = true; setBusy(true); setFailed(undefined);
     try {
       try { await api.browserClearDownloads(d.agentId, d.file); } catch (e) {
         if (!(e instanceof ApiError && e.status === 404)) throw e;
@@ -160,7 +171,7 @@ function DownloadCard({ n, d, agent, api, lan, onSignedOut, reload, onGone }: {
       onGone(n.id);
       await reload();
     } catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setFailed({ text: tryAgainText(e), lanPower: isLanPower(e) }); back(from); }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   }
   const noteId = `notice-lan-${n.id}`;
   const about = [`${ids}-text`, lan ? noteId : "", failed ? `${ids}-error` : ""].filter(Boolean).join(" ");
@@ -169,7 +180,7 @@ function DownloadCard({ n, d, agent, api, lan, onSignedOut, reload, onGone }: {
       <p className="req-title" data-testid="notice-text" id={`${ids}-text`} title={d.file}>{NOTICE_TEXT.download(agent, shortFileName(d.file))}</p>
       <p className="req-meta">{ago(n.createdAt)}</p>
       <div className="req-tools">
-        <button type="button" data-testid="notice-allow" disabled={busy || lan} aria-describedby={about} onClick={() => void allow()}>{NOTICE_TEXT.allow}</button>
+        <button type="button" data-testid="notice-allow" aria-disabled={busy || lan} aria-describedby={about} onClick={() => void allow()}>{NOTICE_TEXT.allow}</button>
       </div>
       {lan ? <LanPowerNote id={noteId} testId="notice-lan" /> : null}
       {failed?.lanPower ? <LanPowerNote id={`${ids}-error`} testId="notice-error" role="alert" />

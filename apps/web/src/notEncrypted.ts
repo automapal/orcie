@@ -65,7 +65,7 @@ export const LAN_REFUSAL_TEXT: Readonly<Record<"needs_encrypted_connection" | "l
 /** #671: Orcie's own address on the computer it runs on (the server's default port; `orcie status` there shows another one). */
 export const LOCAL_URL = "http://localhost:8088";
 /** #671: the command that prints Orcie's address; a command the owner types, never translated, shown with its server form. */
-const STATUS_CMD = "orcie status";
+export const STATUS_CMD = "orcie status";
 /** #671: what to do instead, said next to a home-network refusal: open the local address on the computer itself. */
 export function localHintText(): string {
   return t("settings.lan.localHint", { url: LOCAL_URL, cmd: bothText(STATUS_CMD) });

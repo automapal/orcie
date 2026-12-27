@@ -56,6 +56,20 @@ describe("#287 pairing: focus follows the panels and the cut", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(focused()).toBe(screen.getByTestId("pair-enter")));
   });
+  it("#399 [automapal-orcie-fe-4]: Escape on the code cancels it, closes the panel and puts focus back on Make a code, in English and Chinese", async () => {
+    for (const loc of ["en", "zh-CN"] as const) {
+      act(() => setLocale(loc));
+      const api = pairingApi([]);
+      render(<PairingSection api={api} onSignedOut={vi.fn()} pollMs={0} />);
+      fireEvent.click(await screen.findByTestId("pair-create"));
+      await waitFor(() => expect(focused()).toBe(screen.getByTestId("pair-code-copy")));
+      fireEvent.keyDown(focused()!, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByTestId("pair-code-panel")).toBeNull());
+      expect(api.cancelPairingCode).toHaveBeenCalledWith("code_1");
+      await waitFor(() => expect(focused()).toBe(screen.getByTestId("pair-create")));
+      cleanup();
+    }
+  });
   it("#174: a pasted code that is accepted moves focus to the fingerprint to compare, in English and Chinese [automapal-orcie-frontend]", async () => {
     for (const loc of ["en", "zh-CN"] as const) {
       act(() => setLocale(loc));

@@ -44,6 +44,8 @@ test.beforeAll(async ({ request }) => {
     await request.post(`/api/conversations/${roomId}/messages`, { data: { text: "hello room", clientMessageId: "a11y-contrast-1" }, headers: H });
     await request.post("/api/tasks", { data: { agentId: "echo", title: "a11y contrast task", text: "check" }, headers: H });
   }
+  // #345 [automapal-orcie-fe-2]: a message with inline code, so the room view below checks it (the dark code text was 4.39:1).
+  await request.post(`/api/conversations/${roomId}/messages`, { data: { text: "run `npm run ci` first", clientMessageId: "a11y-contrast-code" }, headers: H });
 });
 
 const VIEWS: { name: string; path: () => string; open?: (p: Page) => Promise<void> }[] = [

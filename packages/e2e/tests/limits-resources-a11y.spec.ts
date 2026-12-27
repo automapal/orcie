@@ -6,7 +6,8 @@ import { signInAsOwner } from "./helpers";
 // when each opens, after a value that won't do, a refused save, a save that goes through, Pause, the disk size, and Escape (back
 // to Manage). The limits and the disk are mocked so every state shows (the e2e server turns limits off and has no disks).
 // If ORCIE_AXE names an axe.min.js file, each step is checked with axe (WCAG 2.2 AA plus best practice) and must have 0 violations.
-test.use({ bypassCSP: true });
+// A stuck action fails on its own step, with its name, instead of as the whole test timing out [automapal-orcie-be-2].
+test.use({ bypassCSP: true, actionTimeout: 15_000 });
 const AXE = process.env.ORCIE_AXE && existsSync(process.env.ORCIE_AXE) ? readFileSync(process.env.ORCIE_AXE, "utf8") : "";
 async function axeClean(page: Page, label: string) {
   if (!AXE) return;
@@ -25,6 +26,19 @@ const overflow = (page: Page) => page.evaluate(() => document.documentElement.sc
 /** The ids the focused control points at for its description, as text. */
 const described = (page: Page) => page.evaluate(() => (document.activeElement?.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean)
   .map((id) => document.getElementById(id)?.textContent ?? `missing #${id}`).join(" | "));
+
+/** Opens Manage and picks an item. Under load the first click can land while the header is still settling (the button is
+ * re-rendered as the agent list arrives), and the menu never opens: a bare click on the item then waited out the whole
+ * test (1 min, nightly on 974cd5be). This waits on the menu's own state instead and clicks Manage again only while the
+ * item is not there [automapal-orcie-be-2]. */
+async function openFromMenu(page: Page, item: "menu-limits" | "menu-resources") {
+  const entry = page.getByTestId(item);
+  await expect(async () => {
+    if (!(await entry.isVisible())) await page.getByTestId("agent-menu").click({ timeout: 5_000 });
+    await expect(entry).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await entry.click();
+}
 
 async function mockLimits(page: Page) {
   let v = { agentId: "echo", autonomy: "off", paused: false, dailyTokens: null as number | null, dailyActions: null as number | null,
@@ -76,8 +90,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) for (const zh of [false
     await setup(page);
     await mockLimits(page);
     await page.goto("/c/dm-echo");
-    await page.getByTestId("agent-menu").click();
-    await page.getByTestId("menu-limits").click();
+    await openFromMenu(page, "menu-limits");
     const dlg = page.getByTestId("limits-dialog");
     await expect(dlg.getByTestId("limits-tokens-bar")).toBeVisible();
     await expect.poll(() => focused(page)).toBe("limits-pause");
@@ -133,8 +146,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) for (const zh of [false
     await step(page, "closed");
 
     // Close does the same.
-    await page.getByTestId("agent-menu").click();
-    await page.getByTestId("menu-limits").click();
+    await openFromMenu(page, "menu-limits");
     await expect.poll(() => focused(page)).toBe("limits-pause");
     await dlg.getByTestId("limits-close").click();
     await expect(dlg).toHaveCount(0);
@@ -145,8 +157,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) for (const zh of [false
     await setup(page);
     await mockDisk(page);
     await page.goto("/c/dm-echo");
-    await page.getByTestId("agent-menu").click();
-    await page.getByTestId("menu-resources").click();
+    await openFromMenu(page, "menu-resources");
     const dlg = page.getByTestId("resources-dialog");
     await expect(dlg.getByTestId("resources-host")).toBeVisible();
     await expect.poll(() => focused(page)).toBe("resources-model");
@@ -207,8 +218,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) for (const zh of [false
     await step(page, "closed");
 
     // Cancel does the same.
-    await page.getByTestId("agent-menu").click();
-    await page.getByTestId("menu-resources").click();
+    await openFromMenu(page, "menu-resources");
     await expect.poll(() => focused(page)).toBe("resources-model");
     await dlg.getByTestId("resources-cancel").click();
     await expect(dlg).toHaveCount(0);

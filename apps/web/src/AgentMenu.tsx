@@ -1,7 +1,7 @@
 // The agent menu (web-ui-parity U4): Restart and Lay off, owner only, from the agent's DM header and the org chart.
 // Lay off needs the agent's exact name typed (the server checks it again) and can pack the agent's files first.
 // Adapted under D38 from the earlier Orcie Manage menu and its lay-off dialog: plain JSX and CSS classes only.
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { HeaderNoteContext } from "./headerNote";
 import { ApiError } from "./api";
 import type { ResourceHostView } from "./contract";
@@ -189,6 +189,11 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
   useEffect(() => { toHeader?.(note); }, [toHeader, note]);
   useEffect(() => () => toHeader?.(undefined), [toHeader]);
   const [restarting, setRestarting] = useState(false);
+  // #446 [automapal-orcie-fe-4]: what is still being sent. The items for it stay in the menu, focusable but aria-disabled, and a
+  // ref (set before the first await) turns away a second click or Enter in the same tick, so each change is sent once.
+  const [autonomyBusy, setAutonomyBusy] = useState(false);
+  const [sharedBusy, setSharedBusy] = useState(false);
+  const sending = useRef({ restart: false, autonomy: false, shared: false });
   const [shownToken, setShownToken] = useState<{ token: string; endpoint: string | null } | undefined>(undefined);
   const [revoking, setRevoking] = useState(false);
   const [denyOpen, setDenyOpen] = useState(false);
@@ -225,6 +230,30 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
     window.addEventListener("resize", fit); window.addEventListener("scroll", fit, true);
     return () => { window.removeEventListener("resize", fit); window.removeEventListener("scroll", fit, true); };
   }, [open]);
+  // Board #232 [automapal-orcie-fe-4]: a role=menu takes focus when it opens (once placed: a hidden one can't be focused) and
+  // the arrows, Home and End move between its items, as the ARIA menu button pattern says. Tab out of it closes it.
+  const focusedOnOpen = useRef(false);
+  useEffect(() => {
+    if (!open) { focusedOnOpen.current = false; return; }
+    if (!place || focusedOnOpen.current) return;
+    focusedOnOpen.current = true;
+    list.current?.querySelector<HTMLElement>("[role^=menuitem]")?.focus();
+  }, [open, place]);
+  const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>("[role^=menuitem]"));
+    if (items.length === 0) return;
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const to = e.key === "ArrowDown" ? (at + 1) % items.length : e.key === "ArrowUp" ? (at <= 0 ? items.length - 1 : at - 1)
+      : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    items[to]!.focus();
+  };
+  // Focus gone to a control outside (Tab, Shift+Tab): the menu closes. A click on the menu's own label moves focus nowhere.
+  const onMenuBlur = (e: ReactFocusEvent<HTMLDivElement>) => {
+    const next = e.relatedTarget as Node | null;
+    if (next && !box.current?.contains(next)) { setOpen(false); setRevoking(false); }
+  };
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) { setOpen(false); setRevoking(false); } };
@@ -235,14 +264,17 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
   const AUTONOMY_LEVELS = ["off", "supervised", "autonomous"] as const;
   const AUTONOMY_KEY = { off: "agent.autonomy.off", supervised: "agent.autonomy.sup", autonomous: "agent.autonomy.auto" } as const;
   async function setAutonomy(level: AutonomyLevel) {
+    sending.current.autonomy = true; setAutonomyBusy(true);
     setOpen(false); setNote(undefined);
     try {
       await actions.onAutonomy!(agent.id, level);
       setNote({ text: t(level === "off" ? "agent.autonomy.offNote" : level === "supervised" ? "agent.autonomy.supNote" : "agent.autonomy.autoNote", { name: agent.name }), error: false });
     }
     catch { setNote({ text: t("agent.autonomy.failed"), error: true }); }
+    finally { sending.current.autonomy = false; setAutonomyBusy(false); }
   }
   function autonomy(level: AutonomyLevel) {
+    if (sending.current.autonomy) return;
     if (level === "autonomous") { setOpen(false); setNote(undefined); setAutoAsk(true); return; }
     void setAutonomy(level);
   }
@@ -270,33 +302,43 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
     catch (e) { setNote({ text: externalErrorText(e), error: true }); }
   }
   async function restart() {
+    if (sending.current.restart) return;
+    sending.current.restart = true;
     setOpen(false); setRestarting(true); setNote(undefined);
     try { await actions.onRestart(agent.id); setNote({ text: t("agent.restarted", { name: agent.name }), error: false }); }
     catch (e) { setNote({ text: agentActionErrorText(e, "restart"), error: true }); }
-    finally { setRestarting(false); }
+    finally { sending.current.restart = false; setRestarting(false); }
+  }
+  async function toggleShared() {
+    if (sending.current.shared) return;
+    sending.current.shared = true; setSharedBusy(true);
+    setOpen(false); setNote(undefined);
+    try { await shared.toggle(); } finally { sending.current.shared = false; setSharedBusy(false); }
   }
   return (
     <div className="agent-menu" ref={box}>
       {showRestart && !external ? (
-        <button type="button" className="hdr-btn" data-testid="header-restart" title={tr("agent.restart.title")} onClick={() => void restart()} disabled={restarting}>
+        // Board #232 [automapal-orcie-fe-4]: aria-disabled, not disabled, while it runs: a disabled button drops focus to the page.
+        <button type="button" className="hdr-btn" data-testid="header-restart" title={tr("agent.restart.title")} onClick={() => { if (!restarting) void restart(); }} aria-disabled={restarting}>
           {restarting ? tr("agent.restarting") : tr("agent.restart")}
         </button>
       ) : null}
       <button type="button" className="hdr-btn agent-menu-button" data-testid="agent-menu" aria-haspopup="menu" aria-expanded={open}
-        ref={button} aria-label={tr("agent.manage.aria", { name: agent.name })} title={tr("agent.manage.aria", { name: agent.name })} onClick={() => setOpen((o) => !o)} disabled={restarting}>
+        ref={button} aria-label={tr("agent.manage.aria", { name: agent.name })} title={tr("agent.manage.aria", { name: agent.name })} onClick={() => { if (!restarting) setOpen((o) => !o); }} aria-disabled={restarting}>
         {compact ? "⋯" : <><span className="manage-word">{tr("agent.manage")}</span><span className="manage-dots" aria-hidden="true"><Icon name="more" /></span></>}
       </button>
       {open ? (
-        <div className="agent-menu-list" role="menu" aria-label={tr("agent.manage.aria", { name: agent.name })} ref={list} data-placed={place ? "true" : "false"}
+        <div className="agent-menu-list" role="menu" aria-label={tr("agent.manage.aria", { name: agent.name })} ref={list} data-placed={place ? "true" : "false"} onKeyDown={onMenuKey} onBlur={onMenuBlur}
           style={place ?? { visibility: "hidden", position: "fixed", left: 0, top: 0, right: "auto", maxWidth: 420 }}>
           {actions.onProfile ? <button type="button" role="menuitem" data-testid="menu-profile" onClick={() => { setOpen(false); actions.onProfile!(); }}>{tr("header.profile")}</button> : null}
           {actions.onReminders ? <button type="button" role="menuitem" data-testid="menu-reminders" onClick={() => { setOpen(false); actions.onReminders!(agent.id); }}>{tr("agent.menu.reminders")}</button> : null}
           {actions.onAutonomy && !external ? (
             <div className="agent-menu-group" role="group" aria-label={tr("agent.autonomy")}>
-              <span className="agent-menu-label">{tr("agent.autonomy")}</span>
+              {/* The group's own name says it; the visible label is not read again as text between the items. */}
+              <span className="agent-menu-label" aria-hidden="true">{tr("agent.autonomy")}</span>
               {AUTONOMY_LEVELS.map((l) => (
                 <button key={l} type="button" role="menuitemradio" aria-checked={(agent.autonomy ?? "off") === l} data-testid={`autonomy-${l}`}
-                  onClick={() => autonomy(l)}>{(agent.autonomy ?? "off") === l ? "✓ " : ""}{tr(AUTONOMY_KEY[l])}</button>
+                  aria-disabled={autonomyBusy} onClick={() => autonomy(l)}>{(agent.autonomy ?? "off") === l ? "✓ " : ""}{tr(AUTONOMY_KEY[l])}</button>
               ))}
             </div>
           ) : null}
@@ -320,13 +362,15 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
           ) : null}
           {actions.onSharedRooms ? (
             <button type="button" role="menuitemcheckbox" aria-checked={agent.noSharedRooms === true} data-testid="menu-no-shared-rooms"
-              onClick={() => { setOpen(false); setNote(undefined); void shared.toggle(); }}>{agent.noSharedRooms ? "✓ " : ""}{NO_SHARED_TEXT.menu}</button>
+              aria-disabled={sharedBusy} onClick={() => void toggleShared()}>{agent.noSharedRooms ? "✓ " : ""}{NO_SHARED_TEXT.menu}</button>
           ) : null}
-          {!external ? <button type="button" role="menuitem" data-testid="menu-restart" onClick={() => void restart()}>{tr("agent.restart")}</button> : null}
+          {!external ? <button type="button" role="menuitem" data-testid="menu-restart" aria-disabled={restarting} onClick={() => void restart()}>{tr("agent.restart")}</button> : null}
           {agent.role !== "hr" ? <button type="button" role="menuitem" className="danger-text" data-testid="menu-layoff" onClick={() => { setOpen(false); setLayoff(true); }}>{tr("agent.menu.layoff")}</button> : null}
         </div>
       ) : null}
-      {note && !toHeader ? <span className={note.error ? "agent-menu-note error" : "agent-menu-note"} role="status" data-testid="agent-menu-note">{note.text}</span> : null}
+      {/* Board #232 [automapal-orcie-fe-4]: the live region is always there (empty until a note), so the note is said when it comes. */}
+      {!toHeader ? <span className="sr-only" role="status" data-testid="agent-menu-live">{note?.text ?? ""}</span> : null}
+      {note && !toHeader ? <span className={note.error ? "agent-menu-note error" : "agent-menu-note"} aria-hidden="true" data-testid="agent-menu-note">{note.text}</span> : null}
       {resources && actions.onResources && actions.loadResources && agent.size ? (
         <ResourcesDialog onOpenProviders={actions.onOpenProviders} returnFocusTo={button} name={agent.name} current={agent.size} load={() => actions.loadResources!(agent.providerId)} switching={agent.providerSwitch} currentAccountId={agent.providerAccountId} browser={agent.browser === true} onClose={() => setResources(false)}
           onSave={async (c) => {
