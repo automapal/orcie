@@ -1062,6 +1062,22 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .plugins-badge.verified { color: #1a7f37; border-color: currentColor; }
 .plugins-badge.unsigned { color: var(--warn-text); border-color: currentColor; }
 @media (prefers-color-scheme: dark) { .plugins-badge.verified { color: #4ac26b; } }
+/* #1440 slice 3 [automapal-orcie-fe-3]: a row's Settings, Update and Remove. Hosts, ids and paths wrap at 390. */
+.plugins-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.plugins-settings-panel, .plugins-update-card { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 10px; max-width: 760px; box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; }
+.plugins-settings-panel p, .plugins-update-card p, .plugins-update-card h4 { margin: 0; }
+.plugins-update-card h4 { font-size: 15px; }
+.plugins-update-card .row, .plugins-secret .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.plugins-grant-lines { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.plugins-settings-panel code, .plugins-update-card code, .plugins-secret code { overflow-wrap: anywhere; }
+.plugins-grants { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0; display: grid; gap: 6px; min-width: 0; }
+.plugins-grant-line { display: flex; gap: 8px; align-items: baseline; }
+.plugins-badge.new { color: var(--warn-text); border-color: currentColor; }
+.plugins-warn { color: var(--warn-text); }
+.plugins-secret { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); min-width: 0; }
+.plugins-secret .vault-field { min-width: 0; flex: 1 1 220px; }
+.plugins-secret input[type="password"] { width: 100%; box-sizing: border-box; }
+.plugins-update-card input[type="file"] { max-width: 100%; }
 /* Settings → Agents (D71): one card per agent, like AI providers, with a switch on the right (PM, 0.0.86). */
 .sudo-label { display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .sudo-token { margin: 4px 0 0; overflow-wrap: anywhere; }

@@ -78,3 +78,4 @@ export { SKILL_REFUSED_CODES, MCP_SERVER_REFUSED_CODES, CONNECTOR_FAILED_CODES }
 export type { SkillRefusedCode, McpServerRefusedCode, ConnectorFailedCode } from "@orcie/contract";
 // #1440 step 3 slice 1 [automapal-orcie-fe-3]: Settings → Plugins, installed plugins (docs/design/plugins-settings-ui.md §8).
 export { PLUGIN_PEOPLE_GRANTS, type PluginBadge, type PluginGrants } from "@orcie/contract";
+export { PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_SECRET_NAME } from "@orcie/contract"; // #1440 slice 3 [automapal-orcie-fe-3]

@@ -250,6 +250,7 @@ The rules for these strings:
 | `plugins.grant.people` | Link sign-ins to people in this workspace | 将登录关联到此工作区中的人员 |
 | `plugins.grant.peopleOff` | Without this, sign-in with this plugin will be refused. | 不勾选此项，将拒绝通过此插件登录。 |
 | `plugins.grant.new` | New | 新增 |
+| `plugins.grants.approved` | What you approved | 你已批准的权限 |
 | `plugins.approve.submit` | Approve and turn on | 批准并开启 |
 | `plugins.approve.expired` | This upload expired after 30 minutes. Choose the file again. | 此上传已在 30 分钟后过期。请重新选择文件。 |
 | `plugins.installed.note` | {name} is installed and starting. | {name} 已安装，正在启动。 |
@@ -264,19 +265,26 @@ The rules for these strings:
 | `plugins.secret.saveFailed` | {label} couldn't be saved. Enter it again. | 无法保存 {label}。请重新输入。 |
 | `plugins.secret.clear` | Clear | 清除 |
 | `plugins.secret.clearConfirm` | Clear {label}? Requests that need it will be refused until you set it again. | 清除 {label}？在重新设置前，需要它的请求将被拒绝。 |
+| `plugins.secret.cleared` | {label} is cleared. | {label} 已清除。 |
+| `plugins.secret.clearFailed` | {label} couldn't be cleared. Try again. | 无法清除 {label}。请重试。 |
 | `plugins.update` | Update | 更新 |
+| `plugins.update.title` | Update {name} | 更新 {name} |
 | `plugins.update.confirm` | Update {name} from {from} to {to}? | 将 {name} 从 {from} 更新到 {to}？ |
 | `plugins.update.downgrade` | This is an older version than the one installed. | 这是比已安装版本更旧的版本。 |
 | `plugins.update.moreGrants` | This version asks for more than the one installed. The installed version keeps running until you approve. | 此版本请求的权限比已安装版本多。在你批准前，已安装版本将继续运行。 |
+| `plugins.update.newGrants` | New in this version | 此版本新增 |
 | `plugins.update.notNow` | Not now | 暂不 |
 | `plugins.update.review` | Review update | 查看更新 |
 | `plugins.update.done` | {name} is now version {version}. | {name} 已更新到 {version}。 |
 | `plugins.update.rolledBack` | {name} {version} didn't start, so the previous version is running again. | {name} {version} 未能启动，已恢复运行之前的版本。 |
+| `plugins.update.otherPlugin` | This file is a different plugin ({id}). Choose the file for {name}. | 此文件是另一个插件（{id}）。请选择 {name} 的文件。 |
+| `plugins.update.failed` | {name} couldn't be updated. Try again. | 无法更新 {name}。请重试。 |
 | `plugins.remove` | Remove | 移除 |
 | `plugins.remove.lead` | Removing {name} deletes its package, secrets and stored data, everyone's account links, and every member's choice for its notifications. Its activity lines stay. | 移除 {name} 会删除其安装包、密钥和存储的数据、所有人的账号关联，以及每位成员对其通知的设置。活动记录会保留。 |
 | `plugins.remove.warnSignIn` | {count} people sign in only with {name}. They will be signed out now and can't sign in with it again. | 有 {count} 人只能通过 {name} 登录。他们会立即被登出，并且之后无法再用它登录。 |
 | `plugins.review` | Review | 查看 |
 | `plugins.remove.yes` | Remove {name} | 移除 {name} |
+| `plugins.remove.failed` | {name} couldn't be removed. Try again. | 无法移除 {name}。请重试。 |
 | `plugins.removed` | {name} was removed. | {name} 已移除。 |
 | `plugins.removed.already` | {name} was already removed. The list is up to date now. | {name} 已被移除。列表已更新。 |
 | `plugins.activity` | Activity | 活动记录 |
@@ -351,7 +359,7 @@ Update reuses the `packages` upload. When `:id` is already installed, the answer
   - `plugins-install`, `plugins-install-card`, `plugins-install-file`, `plugins-install-sig`, `plugins-install-check`, `plugins-install-error`
   - `plugins-approve`, `plugins-approve-unsigned`, `plugins-grant` (`data-grant=port:signin:<id>|port:notify:<id>|port:hooks:<path>|net:<host>|secret:<NAME>|people:link`), `plugins-approve-submit`, `plugins-approve-cancel`
   - `plugins-settings`, `plugins-secret`, `plugins-secret-state`, `plugins-secret-input`, `plugins-secret-save`, `plugins-secret-clear`, `plugins-secret-clear-yes`
-  - `plugins-update`, `plugins-update-confirm`, `plugins-update-notnow`, `plugins-update-review`
+  - `plugins-update`, `plugins-update-confirm`, `plugins-update-notnow`, `plugins-update-review`, `plugins-update-cancel`, `plugins-update-downgrade` [automapal-orcie-fe-3]
   - `plugins-remove`, `plugins-remove-confirm`, `plugins-remove-yes`, `plugins-remove-no`
   - `plugins-activity`, `plugins-activity-list`, `plugins-activity-line`, `plugins-activity-refresh`, `plugins-activity-error`
 - **Notifications:**
