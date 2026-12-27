@@ -2,8 +2,10 @@
 # D139(b): signs what a release publishes, for installs through the mirror (orcie.automapal.com/releases), where install.sh
 # can't get checksums from GitHub. Writes SHA256SUMS (each single binary orcie-<version>-<platform>-<arch> in the folder, #643)
 # and SHA256SUMS.sig (ed25519 over SHA256SUMS) into the folder. #643 step 5 [automapal-orcie-be-4]: the binaries are the
-# release, so a folder with none is refused; the package tarball and Node's tarballs are no longer listed (install.sh fetches
-# neither). Refuses a key whose public half isn't the one pinned in scripts/install.sh, so nothing is signed that installs
+# release, so a folder with none is refused; Node's tarballs are no longer listed (install.sh doesn't fetch them). #1207
+# [automapal-orcie-be-4]: the package orcie-<version>.tar.gz is listed when it is in the folder: an installer from 0.1.302 or
+# older refuses a release whose signed list doesn't name it, before it looks for the binary (it then installs the binary).
+# Refuses a key whose public half isn't the one pinned in scripts/install.sh, so nothing is signed that installs
 # would refuse. The private key comes from the vault for this run only; this script never prints or copies it.
 # Author: automapal-backend-dev.
 # Usage: tools/sign-release.sh <version> <folder with orcie-<version>-<platform>-<arch>> <private-key.pem>
@@ -28,6 +30,8 @@ out="$dir/SHA256SUMS.new"
 : > "$out"
 # One line per binary here; one that isn't listed is never installed from the mirror.
 for p in $bins; do b="orcie-$version-$p"; printf '%s  %s\n' "$(sha "$dir/$b")" "$b" >> "$out"; done
+# #1207: the compat package, for installers from 0.1.302 or older (the current install.sh never fetches it).
+t="orcie-$version.tar.gz"; [ ! -f "$dir/$t" ] || printf '%s  %s\n' "$(sha "$dir/$t")" "$t" >> "$out"
 openssl pkeyutl -sign -inkey "$key" -rawin -in "$out" -out "$dir/SHA256SUMS.sig.new"
 # Check it the way install.sh will, with the pinned key, before publishing either file.
 pub="$(mktemp)"; trap 'rm -f "$pub"' EXIT

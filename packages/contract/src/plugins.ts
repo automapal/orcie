@@ -22,6 +22,12 @@ export const PLUGIN_CHANNEL_ID = /^[a-z][a-z0-9-]{1,31}$/;
 export const PLUGIN_CHANNEL_SEPARATOR = "--";
 export const pluginChannelId = (pluginId: string, portId: string): string => `${pluginId}${PLUGIN_CHANNEL_SEPARATOR}${portId}`;
 
+/**
+ * Text a member or the owner reads (labels, names): refused if it holds control characters, bidi marks, embeddings and isolates
+ * (incl. U+061C, U+200E/F) or zero-width characters (U+200B-D, U+FEFF), which could make it read as something else.
+ */
+export const PLUGIN_UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+
 /** The plugin API this host serves (§4 `initialize.api`). One major version; `orcieApi` must name it. */
 export const PLUGIN_API_VERSION = "1.0.0";
 /** The base images the host knows (§2 `runtime`). */

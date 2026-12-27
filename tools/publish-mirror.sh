@@ -7,8 +7,11 @@
 #
 # #643 step 5 [automapal-orcie-be-4]: the single binaries are the release. Each one in the folder is checked against its
 # .sha256, staged, and listed in the signed SHA256SUMS; a folder with none, a binary without a .sha256, or one that doesn't
-# match it, stops the run before anything is uploaded. The package tarball and Node's tarballs are no longer staged (install.sh
-# fetches neither); what older releases put on the mirror stays there.
+# match it, stops the run before anything is uploaded. Node's tarballs are no longer staged (install.sh doesn't fetch them);
+# what older releases put on the mirror stays there.
+# #1207 [automapal-orcie-be-4]: the package orcie-<version>.tar.gz and its .sha256 are required too, checked and listed the same
+# way: an installer from 0.1.302 or older refuses a mirror release whose SHA256SUMS doesn't name it, before it looks for the
+# binary, so without it no install at 0.1.302 or older could upgrade from the mirror. The current install.sh never fetches it.
 #
 # 1. The release key goes into a 0600 temp file for this run only, removed on exit, never printed: from ORCIE_RELEASE_KEY_FILE
 #    if set (a PEM file), else from the macOS login keychain (service ORCIE_RELEASE_KEY_SERVICE, default
@@ -29,6 +32,7 @@ grep -qx "RELEASE_FLOOR=\"$ver\"" "$installer" || { echo "$installer isn't stamp
 n_bins=0
 for p in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do [ ! -f "$assets/orcie-$ver-$p" ] || n_bins=$((n_bins + 1)); done
 [ "$n_bins" -gt 0 ] || { echo "no single binary orcie-$ver-<platform>-<arch> in $assets; nothing uploaded" >&2; exit 1; }
+[ -f "$assets/orcie-$ver.tar.gz" ] || { echo "no $assets/orcie-$ver.tar.gz (installers from 0.1.302 or older need it to upgrade); nothing uploaded" >&2; exit 1; }
 
 umask 077
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT INT TERM
@@ -45,8 +49,8 @@ chmod 600 "$key"
 stage="$work/stage"
 mkdir -p "$stage/$ver"
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
-for p in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
-  b="orcie-$ver-$p"
+for p in linux-x64 linux-arm64 darwin-x64 darwin-arm64 compat; do
+  b="orcie-$ver-$p"; [ "$p" != compat ] || b="orcie-$ver.tar.gz"
   [ -f "$assets/$b" ] || continue
   [ -f "$assets/$b.sha256" ] || { echo "no $assets/$b.sha256; nothing uploaded" >&2; exit 1; }
   [ "$(cut -d' ' -f1 < "$assets/$b.sha256")" = "$(sha "$assets/$b")" ] || { echo "$b didn't match its .sha256; nothing uploaded" >&2; exit 1; }

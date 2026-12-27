@@ -66,9 +66,11 @@ From the mirror, it uses a binary only when the release's signed checksum list n
 your machine installs nothing, and the installer says so.
 <!-- [automapal-orcie-be-4] -->
 
-**The package is no longer made.** Releases used to ship a package (`orcie-<version>.tar.gz`) that needed Node.js; the release
-notes name the first release without it. Releases already made keep theirs, so a release from before the single binaries can
-still be installed, with the `install.sh` inside its own package (see "An older release" below).
+**The package is only for older installers.** Releases used to install from a package (`orcie-<version>.tar.gz`) that needed
+Node.js. The installer no longer uses it, but each release still attaches it with its `.sha256` (and lists it in the mirror's
+signed checksum list), because an installer from 0.1.302 or older looks for that checksum before it looks for the single binary;
+it then installs the binary too. A release from before the single binaries can still be installed with the `install.sh` inside its
+own package (see "An older release" below).
 <!-- [automapal-orcie-be-4] -->
 
 `orcie autostart on` starts Orcie at login with a
