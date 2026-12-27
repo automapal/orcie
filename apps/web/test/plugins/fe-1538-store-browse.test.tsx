@@ -56,6 +56,8 @@ describe("#1538 pluginStoreOf and storeMatches", () => {
     expect(v).toMatchObject({ stale: true, lastError: true, offline: false, fetchedAt: "2026-12-01T00:00:00Z" });
     expect(pluginStoreOf({ plugins: [], offline: true })).toMatchObject({ offline: true, plugins: [] });
     expect(pluginStoreOf({})).toBeUndefined();
+    expect(pluginStoreOf({ plugins: [] })!.autoUpdate).toBeUndefined();
+    expect(pluginStoreOf({ plugins: [], autoUpdate: false })!.autoUpdate).toBe(false);
   });
   it("an update needs an installed version", () => {
     const v = pluginStoreOf({ plugins: [storeRow({ update: { version: "2.0.0" } }), storeRow({ id: "b", installed: { version: "1.0.0" }, update: { version: "2.0.0" } })] })!;
@@ -184,5 +186,56 @@ describe.each(["en", "zh-CN"] as const)("#1538 Settings → Plugins → Browse (
     render(<PluginsTabs api={api} onSignedOut={() => undefined} />);
     fireEvent.click(screen.getByTestId("plugins-tab-browse"));
     expect((await screen.findByTestId("plugins-store-unserved")).textContent).toBe(t("plugins.store.unserved"));
+  });
+  it("the Automatic updates switch sends {on}, shows what the server kept, and says when a change fails (§5.2)", async () => {
+    act(() => setLocale(locale));
+    const bodies: unknown[] = [];
+    let answer: (b: unknown) => Response = (b) => json({ autoUpdate: (b as { on: boolean }).on });
+    const { api, calls } = await makeApi({
+      "/api/plugins/store": () => json({ autoUpdate: true, plugins: [storeRow()] }),
+      "/api/plugins/store/auto-update": (m, b) => { bodies.push([m, b]); return answer(b); },
+    });
+    render(<PluginsTabs api={api} onSignedOut={() => undefined} />);
+    await openBrowse();
+    const sw = screen.getByRole("switch", { name: t("plugins.store.autoUpdate") });
+    expect(sw).toBe(screen.getByTestId("plugins-store-autoupdate"));
+    expect(sw).toBeChecked();
+    expect(sw).toHaveAccessibleDescription(t("plugins.store.autoUpdateHint"));
+    fireEvent.click(sw);
+    await waitFor(() => expect(sw).not.toBeChecked());
+    expect(bodies).toEqual([["PUT", { on: false }]]);
+    expect(calls).toContain("PUT /api/plugins/store/auto-update");
+    answer = () => json({ code: "internal" }, 500);
+    fireEvent.click(sw);
+    expect((await screen.findByTestId("plugins-store-autoupdate-error")).textContent).toBe(t("plugins.store.autoUpdateFailed"));
+    expect(sw).not.toBeChecked();
+    expect(sw).toHaveAccessibleDescription(new RegExp(t("plugins.store.autoUpdateFailed").slice(0, 8)));
+    answer = (b) => json({ autoUpdate: (b as { on: boolean }).on });
+    fireEvent.click(sw);
+    await waitFor(() => expect(sw).toBeChecked());
+    expect(screen.queryByTestId("plugins-store-autoupdate-error")).toBeNull();
+  });
+  it("needs_2fa leaves the switch read-only; no switch when the server doesn't report it", async () => {
+    act(() => setLocale(locale));
+    let n = 0;
+    const { api } = await makeApi({
+      "/api/plugins/store": () => json({ autoUpdate: false, plugins: [storeRow()] }),
+      "/api/plugins/store/auto-update": () => { n++; return json({ code: "needs_2fa" }, 403); },
+    });
+    const r = render(<PluginsTabs api={api} onSignedOut={() => undefined} />);
+    await openBrowse();
+    const sw = screen.getByTestId("plugins-store-autoupdate");
+    fireEvent.click(sw);
+    await waitFor(() => expect(sw).toHaveAttribute("aria-disabled", "true"));
+    expect(sw).not.toBeChecked();
+    expect(sw).toHaveAccessibleDescription(new RegExp(t("plugins.needs2fa").slice(0, 8)));
+    fireEvent.click(sw);
+    expect(n).toBe(1);
+    expect(screen.queryByTestId("plugins-store-autoupdate-error")).toBeNull();
+    r.unmount();
+    const other = await makeApi({ "/api/plugins/store": () => json({ plugins: [storeRow()] }) });
+    render(<PluginsTabs api={other.api} onSignedOut={() => undefined} />);
+    await openBrowse();
+    expect(screen.queryByTestId("plugins-store-autoupdate")).toBeNull();
   });
 });

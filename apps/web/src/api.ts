@@ -364,7 +364,8 @@ export interface StoreRow {
 /** The `grants` hint (§2.2): hosts, secret slots (an owner-set URL slot has `url`), the ports it plugs into, and people grants. */
 export interface StoreGrants { net: string[]; secrets: { name: string; url?: true }[]; ports: StoreCategory[]; people: string[] }
 export interface PluginStoreView {
-  stale: boolean; offline: boolean; lastError: boolean; autoUpdate: boolean; fetchedAt?: string; plugins: StoreRow[];
+  /** The workspace's Automatic updates switch (§5.2); absent when the server doesn't say, and then no switch is shown. */
+  stale: boolean; offline: boolean; lastError: boolean; autoUpdate?: boolean; fetchedAt?: string; plugins: StoreRow[];
 }
 /** The approve body (§8): only what stayed ticked, and secret values for ticked slots that were filled in. */
 export interface PluginApproval { pendingId: string; grants: PluginGrants; secrets: Record<string, string>; acceptUnsigned?: true }
@@ -1816,6 +1817,13 @@ export class Api {
     const p = pluginPackageOf(await this.call<unknown>("POST", `${Api.pluginStorePath(id)}/install`, { version }));
     if (!p) throw new ApiError(500, "bad_answer");
     return p;
+  }
+  /** #1538 [automapal-orcie-frontend]: the workspace's Automatic updates switch (PUT /api/plugins/store/auto-update {on}, §5.2, §7).
+   *  Owner only, after two-step; answers with the value the server keeps. */
+  async setPluginStoreAutoUpdate(on: boolean): Promise<boolean> {
+    const r = await this.call<{ autoUpdate?: unknown }>("PUT", "/api/plugins/store/auto-update", { on });
+    if (typeof r?.autoUpdate !== "boolean") throw new ApiError(500, "bad_answer");
+    return r.autoUpdate;
   }
   private static pluginStorePath(id: string): string {
     if (!PLUGIN_ID.test(id)) throw new Error("invalid plugin id");
@@ -3332,7 +3340,7 @@ export function pluginStoreOf(v: unknown): PluginStoreView | undefined {
   });
   const fetchedAt = typeof o.fetchedAt === "string" && !Number.isNaN(Date.parse(o.fetchedAt)) ? o.fetchedAt : undefined;
   return { stale: o.stale === true, offline: o.offline === true, lastError: o.lastError !== undefined && o.lastError !== null && o.lastError !== false,
-    autoUpdate: o.autoUpdate === true, ...(fetchedAt ? { fetchedAt } : {}), plugins };
+    ...(typeof o.autoUpdate === "boolean" ? { autoUpdate: o.autoUpdate } : {}), ...(fetchedAt ? { fetchedAt } : {}), plugins };
 }
 
 /** #1440 step 3 slice 1 [automapal-orcie-fe-3]: one `PluginRow` from the server, or undefined when it isn't one. */

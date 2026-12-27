@@ -3,6 +3,7 @@
 // badge and the `grants` hint in the approval card's words. Install asks the server to fetch and check the package and hands its
 // answer to the existing approval card (PluginInstall); an installed row with a newer version offers Update, which opens the
 // row's update card (PluginManage). The store's words are the author's and are shown as plain text. Nothing is approved here.
+// The Automatic updates switch (§5.2) is the workspace's: owner only, after two-step, and only shown when the server reports it.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError, SignedOutError, STORE_CATEGORIES, type Api, type PluginPackage, type PluginPending, type PluginStoreView, type StoreCategory, type StoreRow } from "./api";
 import { bytesText } from "./exportImport";
@@ -44,6 +45,10 @@ export function PluginStoreBrowse({ api, onSignedOut, onSetUpTwoFactor, twoFacto
   const busyRef = useRef<string | undefined>(undefined);
   const [refreshing, setRefreshing] = useState(false);
   const [rowError, setRowError] = useState<{ id: string; text: string } | undefined>(undefined);
+  /** The Automatic updates switch (§5.2): a change in flight, and the alert when one failed. */
+  const [autoBusy, setAutoBusy] = useState(false);
+  const autoBusyRef = useRef(false);
+  const [autoError, setAutoError] = useState(false);
   const signedOutRef = useRef(onSignedOut); signedOutRef.current = onSignedOut;
   const loading = useRef(false);
 
@@ -83,8 +88,22 @@ export function PluginStoreBrowse({ api, onSignedOut, onSetUpTwoFactor, twoFacto
   const install = (row: StoreRow) => act(row, async () => { onInstall(await api.installFromStore(row.id)); });
   const update = (row: StoreRow) => act(row, async () => { if (row.update) onUpdate(await api.updateFromStore(row.id, row.update.version)); });
 
+  const setAutoUpdate = async (on: boolean) => {
+    if (needs2fa || autoBusyRef.current) return;
+    autoBusyRef.current = true; setAutoBusy(true); setAutoError(false);
+    try {
+      const kept = await api.setPluginStoreAutoUpdate(on);
+      setView((v) => (v ? { ...v, autoUpdate: kept } : v));
+    } catch (e) {
+      if (signedOut(e)) return;
+      const code = e instanceof ApiError ? e.code : undefined;
+      if (code && TWO_FACTOR.has(code)) setNeeds2fa(true); else setAutoError(true);
+    } finally { autoBusyRef.current = false; setAutoBusy(false); }
+  };
+
   const shown = useMemo(() => (view ? storeMatches(view.plugins, query, category) : undefined), [view, query, category]);
   const headingId = `${idBase}-h`, needs2faId = `${idBase}-2fa`, countId = `${idBase}-count`;
+  const autoHintId = `${idBase}-auto-hint`, autoErrorId = `${idBase}-auto-error`;
 
   const grantLines = (r: StoreRow): string[] => {
     const g = r.latest.grants;
@@ -120,6 +139,17 @@ export function PluginStoreBrowse({ api, onSignedOut, onSetUpTwoFactor, twoFacto
             {view.fetchedAt ? <span className="admin-sub">{tr("plugins.store.checked", { when: ago(view.fetchedAt) })}</span> : null}
             <button type="button" data-testid="plugins-store-refresh" aria-disabled={refreshing || undefined} onClick={() => void load(true)}>{refreshing ? tr("common.loading") : tr("plugins.store.refresh")}</button>
           </div>
+          {view.autoUpdate !== undefined ? <div className="plugins-store-auto">
+            <label className="sudo-label">
+              <span className="sudo-text">{tr("plugins.store.autoUpdate")}</span>
+              <input type="checkbox" role="switch" className="switch" data-testid="plugins-store-autoupdate" checked={view.autoUpdate}
+                aria-disabled={autoBusy || needs2fa || undefined}
+                aria-describedby={[autoHintId, needs2fa ? needs2faId : undefined, autoError ? autoErrorId : undefined].filter(Boolean).join(" ")}
+                onChange={() => void setAutoUpdate(!view.autoUpdate)} />
+            </label>
+            <p className="admin-sub" id={autoHintId}>{tr("plugins.store.autoUpdateHint")}</p>
+            {autoError ? <p className="error" role="alert" id={autoErrorId} data-testid="plugins-store-autoupdate-error">{tr("plugins.store.autoUpdateFailed")}</p> : null}
+          </div> : null}
           {view.plugins.length > 0 ? <>
             <label className="vault-field plugins-store-search">
               {tr("plugins.store.search")}
@@ -189,7 +219,7 @@ export function PluginStoreBrowse({ api, onSignedOut, onSetUpTwoFactor, twoFacto
             {shown && view.plugins.length > 0 ? tr("plugins.store.count", { count: shown.length }) : ""}
           </p>
         </>}
-      <span role="status" className="sr-only" data-testid="plugins-store-busy">{busy || refreshing ? tr("common.confirm.busy") : ""}</span>
+      <span role="status" className="sr-only" data-testid="plugins-store-busy">{busy || refreshing || autoBusy ? tr("common.confirm.busy") : ""}</span>
     </section>
   );
 }
