@@ -177,6 +177,7 @@ import { openSqliteRequests } from "../sqlite-requests.js";
 import { openSqliteNotificationPrefs } from "../sqlite-notification-prefs.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
 import { createPluginHost, type InstalledPlugin } from "../../domain/plugin-host.js";
+import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
 import { createNotifier } from "../../domain/notifications.js";
 import { agentRequestView, answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
@@ -226,7 +227,13 @@ export interface ServerOptions {
    * #1440 slice 2 [automapal-orcie-be]: the installed plugins and how each one runs (adapters/plugin-docker.ts in production, a fake in
    * tests). Install, enable and remove routes come in slice 5; until then this list is the whole set.
    */
-  readonly plugins?: { readonly installed: readonly InstalledPlugin[]; readonly processes: import("../../ports.js").PluginProcessFactory };
+  readonly plugins?: {
+    readonly installed: readonly InstalledPlugin[];
+    readonly processes: import("../../ports.js").PluginProcessFactory;
+    /** #1440 [automapal-orcie-be-4]: core's half of a plugin sign-in. Until the IdentityProvider port lands, every one is refused
+     *  as `not_available` (the plugin's begin and complete still run; no person is found or signed in). Tests pass their own. */
+    readonly signedIn?: SignedIn;
+  };
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
   /** Windows audit B3: `POST /api/local/stop` (service token, local) calls this after answering; main.ts stops the process. */
@@ -2978,6 +2985,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // Only on the public listener, where the relay sets it (and every request there has one); on the local one anyone could send it.
   // D107: on the Tailscale listener, the last X-Forwarded-For entry (tailscaled's); every request there has one (checked in handle).
   const clientAddress = (req: IncomingMessage) => (isTs(req) ? clientFromForwarded(req.headers["x-forwarded-for"]) : isPub(req) ? relayClient(req) : undefined) ?? req.socket.remoteAddress ?? "unknown";
+  // #1440 [automapal-orcie-be-4]: the plugin hook and sign-in routes (adapters/plugin-routes.ts), served from the host's live runs:
+  // only a plugin whose current run said `ready`, with the entries it registered from its grant.
+  const pluginRoutes = createPluginRoutes({
+    registry, audit, clientKey: clientAddress,
+    plugins: () => pluginHost.mounted(),
+    origin: (req) => (isPub(req) ? `https://${publicHost}` : isTs(req) ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${req.headers.host ?? ""}`),
+    secureCookies: (req) => isPub(req) || isTs(req) || isLanTls(req),
+    signedIn: opts.plugins?.signedIn ?? (async () => ({ ok: false, code: "not_available" })),
+    now: () => clock.now().getTime(),
+  });
   // 2FA refusals are the contract's TwoFactorRefusal / TooManyAttempts shapes: the code alone, no text (spec 04 section 2).
   const TWOFA_STATUS: Record<TwoFactorRefusalCode, number> = { bad_code: 400, too_many_attempts: 429, not_enrolled: 409, already_enrolled: 409, "2fa_key_unavailable": 503 };
   // D85: the one-time code that first-time two-step setup on the public address needs. Only `orcie 2fa setup-code` (this machine, service
@@ -3606,6 +3623,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     }
     return out;
   };
+  // #1440 [automapal-orcie-be-4]: a plugin hook is called by another server, which sends no Origin. It needs none: plugin-routes
+  // never forwards a cookie or Authorization to the plugin, so a hook carries no Orcie credentials to forge.
+  const isPluginHook = (t: string) => /^\/plugins\/[a-z][a-z0-9-]*\/hook\/[^/?]+(?:\?|$)/.test(t);
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     baseHeaders(res);
     try {
@@ -3624,14 +3644,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         if (blocked) { req.resume(); return send(res, 503, { error: blocked === "tailscale_funnel_on" ? "Tailscale Funnel is on for Orcie's port, so Orcie isn't answering here. Turn Funnel off." : "Orcie can't read Tailscale's status, so it isn't answering here until it can.", code: blocked }); }
         res.setHeader("Strict-Transport-Security", "max-age=31536000");
         if (!clientFromForwarded(req.headers["x-forwarded-for"])) { req.resume(); return send(res, 400, { error: "no client address from tailscale", code: "no_client_address" }); }
-        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) { req.resume(); return send(res, 403, { error: "bad_origin" }); }
+        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined && !isPluginHook(target)) { req.resume(); return send(res, 403, { error: "bad_origin" }); }
       } else if (lan) {
         // D136: exactly one Host, a bound address or the configured name, on this port; anything else is a rebinding try. The
         // source was checked when the connection was made. X-Forwarded-For and the like are never read here.
         if (!target.startsWith("/") || target.startsWith("//") || !lanManager?.hostOk(req)) { req.resume(); return send(res, 421, { error: "bad_host" }); }
         // D144: the TLS listener's name is https-only for good: browsers that have seen it never go back to http for it.
         if (isLanTls(req)) res.setHeader("Strict-Transport-Security", "max-age=31536000");
-        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) { req.resume(); return send(res, 403, { error: "bad_origin" }); }
+        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined && !isPluginHook(target)) { req.resume(); return send(res, 403, { error: "bad_origin" }); }
       } else if (pub) {
         // The public listener (L2.5): exactly one Host, equal to the public name; never a loopback name.
         if (!target.startsWith("/") || target.startsWith("//") || hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost) return send(res, 421, { error: "bad_host" });
@@ -3642,7 +3662,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         if (!relayClient(req)) { req.resume(); return send(res, 400, { error: "no client address from the relay", code: "no_client_address" }); }
         // Writes here are cookie writes (the listener has no key routes), so each needs an Origin, and below it must be exactly
         // https://<this name>: never a sibling under user.orcie.automapal.com, never the cloud's own origin (0.0.98).
-        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) return send(res, 403, { error: "bad_origin" });
+        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined && !isPluginHook(target)) return send(res, 403, { error: "bad_origin" });
       } else if (!target.startsWith("/") || target.startsWith("//") || !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return send(res, 421, { error: "bad_host", detail: LOCAL_PORT_ONLY });
       // The path used for the policy lookup is the exact path used for dispatch. URL.pathname would
       // normalise dot segments and route a request differently from how its access was decided.
@@ -3705,6 +3725,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         res.writeHead(302, { Location: back, "Cache-Control": "no-store", "Content-Length": 0 });
         return res.end();
       }
+      // #1440 [automapal-orcie-be-4]: every other /plugins/ path is plugin-routes' (hooks and sign-in, else its own 404).
+      if (await pluginRoutes.handle(req, res)) return;
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 
       const origin = req.headers.origin;

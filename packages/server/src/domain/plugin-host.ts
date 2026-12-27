@@ -74,12 +74,34 @@ export interface PluginHost {
   linkForget(o: { channelId: string; personId: string }): Promise<void>;
   /** The plugin's rolling stderr log (local only, never in the audit). */
   stderrLog(pluginId: string): string;
+  /**
+   * #1440 [automapal-orcie-be-4]: the plugins whose current run said `ready`, each with the `signin` and `hooks` entries it
+   * registered (the owner's granted label and maxBody, never the plugin's own) and a `call` into that run. A call after the run
+   * ends or restarts fails with `closed`, so a route never reaches a newer run it didn't look up.
+   */
+  mounted(): MountedRun[];
+}
+
+/** One live run as the `/plugins/` routes see it (structurally the adapter's MountedPlugin). */
+export interface MountedRun {
+  readonly id: string;
+  readonly enabled: true;
+  readonly ports: {
+    readonly signin: ReadonlyArray<{ readonly id: string; readonly label: string }>;
+    readonly hooks: ReadonlyArray<{ readonly path: string; readonly maxBody?: number }>;
+  };
+  readonly net: readonly string[];
+  readonly people: readonly string[];
+  call(method: string, params: unknown): Promise<unknown>;
 }
 
 interface Running {
   readonly proc: PluginProcess;
   readonly rpc: PluginRpcPeer;
   readonly channels: Set<string>;
+  /** Registered `signin` entries by id, and `hooks` entries by path, from the grant. */
+  readonly signin: Map<string, { readonly id: string; readonly label: string }>;
+  readonly hooks: Map<string, { readonly path: string; readonly maxBody?: number }>;
   readyTimer?: ReturnType<typeof setTimeout>;
   crashReason?: string;
   ready: boolean;
@@ -180,7 +202,18 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     switch (method) {
       case "register": {
         if (r.ready) throw new PluginRpcError("after_ready");
-        if (p.port === "signin" || p.port === "hooks") throw new PluginRpcError("not_implemented"); // slice 4
+        if (p.port === "signin") {
+          const e = typeof p.id === "string" ? s.plugin.grants.ports.signin?.find((x) => x.id === p.id) : undefined;
+          if (!e) throw new PluginRpcError("not_granted");
+          r.signin.set(e.id, { id: e.id, label: e.label });
+          return { ok: true };
+        }
+        if (p.port === "hooks") {
+          const e = typeof p.path === "string" ? s.plugin.grants.ports.hooks?.find((x) => x.path === p.path) : undefined;
+          if (!e) throw new PluginRpcError("not_granted");
+          r.hooks.set(e.path, e.maxBody === undefined ? { path: e.path } : { path: e.path, maxBody: e.maxBody });
+          return { ok: true };
+        }
         if (p.port !== "notify") throw new PluginRpcError("bad_port");
         if (typeof p.id !== "string" || !notifyEntry(s, p.id)) throw new PluginRpcError("not_granted");
         const id = p.id;
@@ -246,7 +279,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       onCall: (m, params) => onCall(s, r)(m, params),
       onProtocolError: (code) => { r.crashReason = code; proc.kill(); },
     });
-    r = { proc, rpc, channels: new Set(), ready: false, stderrTail: "" };
+    r = { proc, rpc, channels: new Set(), signin: new Map(), hooks: new Map(), ready: false, stderrTail: "" };
     s.run = r;
     proc.onStdout((c) => rpc.feed(c));
     proc.onStderr((c) => appendStderr(s, r, c));
@@ -399,5 +432,19 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       deps.store.dropLink(c.s.plugin.pluginId, c.entry.id, ref);
     },
     stderrLog: (pluginId) => slots.get(pluginId)?.log ?? "",
+    mounted() {
+      const out: MountedRun[] = [];
+      for (const s of slots.values()) {
+        const r = s.run;
+        if (!r || !r.ready || r.rpc.closed || s.status !== "running") continue;
+        const g = s.plugin.grants;
+        out.push({
+          id: s.plugin.pluginId, enabled: true, net: g.net, people: g.people,
+          ports: { signin: [...r.signin.values()], hooks: [...r.hooks.values()] },
+          call: (method, params) => (s.run !== r || r.rpc.closed ? Promise.reject(new PluginRpcError("closed")) : r.rpc.call(method, params)),
+        });
+      }
+      return out;
+    },
   };
 }

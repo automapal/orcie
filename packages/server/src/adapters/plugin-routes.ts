@@ -156,7 +156,8 @@ export interface PluginRoutesOptions {
   /** The address the browser is on, such as `https://orcie.example`, for the callback the IdP sends it back to. */
   origin(req: IncomingMessage): string;
   readonly signedIn: SignedIn;
-  readonly secureCookies?: boolean;
+  /** Secure on the sign-in cookie: fixed, or per request (the server: on its https listeners). */
+  readonly secureCookies?: boolean | ((req: IncomingMessage) => boolean);
   /** Who is asking, for the per-client cap on open sign-ins (the server passes its `clientAddress`); the socket address by default. */
   clientKey?(req: IncomingMessage): string;
   readonly now?: () => number;
@@ -201,8 +202,10 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     res.end();
     return true;
   };
-  const cookieFor = (pluginId: string, value: string, maxAgeSec: number) =>
-    `${COOKIE}=${value}; Path=/plugins/${pluginId}/signin/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${o.secureCookies ? "; Secure" : ""}`;
+  const cookieFor = (req: IncomingMessage, pluginId: string, value: string, maxAgeSec: number) => {
+    const secure = typeof o.secureCookies === "function" ? o.secureCookies(req) : o.secureCookies === true;
+    return `${COOKIE}=${value}; Path=/plugins/${pluginId}/signin/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secure ? "; Secure" : ""}`;
+  };
   const readCookie = (req: IncomingMessage): string | undefined => {
     for (const part of (req.headers.cookie ?? "").split(";")) {
       const [k, ...v] = part.trim().split("=");
@@ -293,14 +296,14 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     for (let i = 0; i <= mine.length - PLUGIN_ROUTE_LIMITS.statePerClient; i++) flows.delete(mine[i]![0]);
     while (flows.size >= PLUGIN_ROUTE_LIMITS.stateMax) flows.delete(flows.keys().next().value as string);
     flows.set(state, { pluginId: p.id, signinId: entry.id, preHash: sha(pre), created: now(), client });
-    return redirect(res, target, cookieFor(p.id, pre, PLUGIN_ROUTE_LIMITS.stateTtlMs / 1000));
+    return redirect(res, target, cookieFor(req, p.id, pre, PLUGIN_ROUTE_LIMITS.stateTtlMs / 1000));
   }
 
   async function callback(req: IncomingMessage, res: ServerResponse, id: string, url: URL): Promise<boolean> {
     req.resume();
     const p = find(id);
     if (!p || !(p.ports.signin?.length)) return notFound(req, res);
-    const clear = cookieFor(p.id, "", 0);
+    const clear = cookieFor(req, p.id, "", 0);
     const refuse = (code: string) => { audit("plugin.signin", `${p.id} refused ${code}`); return redirect(res, "/?signin=failed", clear); };
     const state = url.searchParams.get("state") ?? "";
     const flow = flows.get(state);
