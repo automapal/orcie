@@ -19,10 +19,11 @@ beforeEach(async () => {
 afterEach(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
 
 /** #176: swaps in containers that report the given engine state per agent and Created strays. */
-async function reachServer(inspect: (id: string) => unknown, strays: Array<{ name: string; image: string }> = []) {
+async function reachServer(inspect: (id: string) => unknown, strays: Array<{ name: string; image: string }> = [], orphans: Array<{ name: string; image: string; volume: string }> = []) {
   await srv.stop();
   const containers = new Proxy({}, { get: (_t, k) => k === "then" ? undefined : k === "inspect" ? async (id: string) => inspect(id)
     : k === "token" ? () => "agent-tok" : k === "strayCreated" ? async (known: (n: string) => boolean) => strays.filter((c) => !known(c.name))
+    : k === "hostBlockOrphans" ? async () => orphans
     : async () => ({ state: "running" }) }) as unknown as AgentContainers;
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, containers });
 }
@@ -129,6 +130,18 @@ describe("fleet routes (service token)", () => {
     expect(rows.find((r) => r.id === "agents-reach")).toMatchObject({ level: "fail" });
     expect(rows.find((r) => r.id === "containers-stray")?.detail).toContain("wizardly_curie");
     expect(rows.find((r) => r.id === "containers-stray")?.detail).not.toContain(id);
+  });
+  it("#1469 stopped containers holding an agent's host-block volume get their own row (not also a stray row) with the docker rm fix", async () => {
+    await hire("Pia");
+    const vol = "automapal-orcie-default-lead-hostblock";
+    await reachServer(() => ({ state: "running" }), [{ name: "nifty_ganguly", image: "orcie-agent:0.1.221" }], [{ name: "nifty_ganguly", image: "orcie-agent:0.1.221", volume: vol }, { name: "eager_hopper", image: "orcie-agent:0.1.221", volume: vol }]);
+    const rows = await reachRows() as Array<{ id: string; level: string; detail: string; fix?: string }>;
+    const o = rows.find((r) => r.id === "containers-hostblock-orphan");
+    expect(o).toMatchObject({ level: "warn" });
+    expect(o!.detail).toContain(vol);
+    expect(o!.detail).toContain("nifty_ganguly, eager_hopper");
+    expect(o!.fix).toContain("docker rm nifty_ganguly eager_hopper");
+    expect(rows.find((r) => r.id === "containers-stray")).toBeUndefined();
   });
   it("#176 GET /api/fleet without ?reach=1 probes nothing", async () => {
     await hire("Pia");

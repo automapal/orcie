@@ -1714,7 +1714,8 @@ export class Api {
   async removePlugin(id: string): Promise<void> {
     await this.call<unknown>("DELETE", Api.pluginPath(id));
   }
-  /** Upload a package to update an installed plugin (POST /api/plugins/packages, multipart `file` and `sig?`, §8). */
+  /** Upload a package to update an installed plugin (POST /api/plugins/packages, multipart `file` and `sig?`, §8). The same post
+   *  as slice 2's `uploadPlugin`; a refusal throws `PluginUpdateRefusedError` with the same `{code, field?, range?}`. */
   async uploadPluginUpdate(file: Blob, sig?: Blob): Promise<PluginPackage> {
     if (file.size > PLUGIN_LIMITS.packageBytes) throw new ApiError(413, "too_big");
     const p = pluginPackageOf(await this.postPluginPackage(file, sig, PluginUpdateRefusedError));
@@ -1728,9 +1729,11 @@ export class Api {
     return p;
   }
   /** Approve an update (POST /api/plugins/:id/approve): the current grants, plus any new ones the owner kept ticked, and the values
-   *  typed for newly granted secrets (#1518), including the URLs of new owner-set URL slots (#1440 slice 3b). */
-  async approvePluginUpdate(id: string, pendingId: string, grants: PluginGrants, secrets: Readonly<Record<string, string>> = {}): Promise<PluginRow | undefined> {
-    return pluginRowOf(await this.call<unknown>("POST", `${Api.pluginPath(id)}/approve`, { pendingId, grants, secrets }));
+   *  typed for newly granted secrets (#1518), including the URLs of new owner-set URL slots (#1440 slice 3b). An unsigned upload
+   *  needs `acceptUnsigned`, the same tick as an unsigned install, or the server refuses it (unsigned_not_accepted). */
+  async approvePluginUpdate(id: string, pendingId: string, grants: PluginGrants, secrets: Readonly<Record<string, string>> = {}, acceptUnsigned = false): Promise<PluginRow | undefined> {
+    return pluginRowOf(await this.call<unknown>("POST", `${Api.pluginPath(id)}/approve`,
+      { pendingId, grants, secrets, ...(acceptUnsigned ? { acceptUnsigned: true } : {}) }));
   }
   /** Drop an upload (DELETE /api/plugins/packages/:pendingId). */
   async cancelPluginPackage(pendingId: string): Promise<void> {

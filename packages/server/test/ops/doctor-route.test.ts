@@ -318,4 +318,16 @@ describe("#176 reachChecks", () => {
     expect(rows[1]!.detail).toContain("a_b, c_d");
     expect(reachChecks({ probed: 1, unreachable: [], strays: [] })).toEqual([expect.objectContaining({ id: "agents-reach", level: "ok" })]);
   });
+  it("#1469 flags orphan containers holding an agent's host-block volume, once each", async () => {
+    const { reachChecks } = await import("../../src/domain/doctor.js");
+    const vol = "automapal-orcie-default-lead-hostblock";
+    const rows = reachChecks({ probed: 1, unreachable: [], strays: [{ name: "nifty_ganguly", image: "i" }, { name: "a_b", image: "i" }], orphans: [{ name: "nifty_ganguly", image: "i", volume: vol }] });
+    expect(rows.map((r) => r.id)).toEqual(["agents-reach", "containers-stray", "containers-hostblock-orphan"]);
+    expect(rows[1]!.detail).toContain("a_b");
+    expect(rows[1]!.detail).not.toContain("nifty_ganguly");
+    expect(rows[2]).toMatchObject({ level: "warn" });
+    expect(rows[2]!.detail).toContain(`1 stopped container holds an agent's host-block volume (${vol})`);
+    expect(rows[2]!.fix).toContain("`docker rm nifty_ganguly`");
+    expect(reachChecks({ probed: 1, unreachable: [], strays: [], orphans: [] })).toHaveLength(1);
+  });
 });
