@@ -14,10 +14,16 @@ import { createProviderRegistry } from "../../src/domain/provider-registry.js";
 /** `df` says 18 of 20 GB are used (90%); anything else the cleanup runs answers nothing. */
 class FullRuntime extends FakeRuntime {
   ran: string[][] = [];
-  override async exec(_id: string, argv: readonly string[]) {
-    this.ran.push([...argv]);
-    if (argv[0] === "df") return { code: 0, stdout: `Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/loop7 20971520 ${18 * 1024 * 1024} 1 90% /data\n`, stderr: "" };
-    return { code: 0, stdout: "", stderr: "" };
+  constructor() {
+    super();
+    // FakeRuntime.exec takes no arguments; this one reads argv (the runtime port passes id and argv).
+    Object.assign(this, {
+      exec: async (_id: string, argv: readonly string[]) => {
+        this.ran.push([...argv]);
+        if (argv[0] === "df") return { code: 0, stdout: `Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/loop7 20971520 ${18 * 1024 * 1024} 1 90% /data\n`, stderr: "" };
+        return { code: 0, stdout: "", stderr: "" };
+      },
+    });
   }
 }
 
