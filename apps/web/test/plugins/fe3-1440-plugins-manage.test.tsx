@@ -160,7 +160,7 @@ describe.each(["en", "zh-CN"] as const)("#1440 manage an installed plugin (%s)",
     fireEvent.click(within(card).getByTestId("plugins-update-confirm"));
     await waitFor(() => expect(within(rowOf("ntfy")).queryByTestId("plugins-install-card")).toBeNull());
     expect(said(calls, "POST", "/api/plugins/ntfy/approve").map((c) => c.body)).toEqual([{ pendingId: "pend_1", grants: (ntfy().grants), secrets: {} }]);
-    expect(document.activeElement).toBe(inRow("ntfy", "plugins-update"));
+    await waitFor(() => expect(document.activeElement).toBe(inRow("ntfy", "plugins-update")));
     server.plugins = [ntfy({ version: "1.3.0", state: "running" })];
     act(() => { vi.advanceTimersByTime(PLUGINS_POLL_MS); });
     await waitFor(() => expect(screen.getByTestId("plugins-live").textContent).toContain(t("plugins.update.done", { name: "ntfy", version: "1.3.0" })));
