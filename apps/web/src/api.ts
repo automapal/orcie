@@ -1683,6 +1683,14 @@ export class Api {
     return pluginRowOf(await this.call<unknown>("POST", `/api/plugins/${id}/approve`, approval));
   }
   /** Drop an upload that wasn't approved (DELETE /api/plugins/packages/:pendingId). */
+  /** #1440 [automapal-orcie-fe-4]: an unapproved row's pending upload, for Review (GET /api/plugins/packages/:pendingId, the upload's
+   *  shape). 410 `{code: "expired"}` once it has expired: the server has then dropped the package and its row. */
+  async pluginUpload(pendingId: string): Promise<PluginPending> {
+    if (!PENDING_ID.test(pendingId)) throw new Error("invalid pending id");
+    const p = pluginPendingOf(await this.call<unknown>("GET", `/api/plugins/packages/${pendingId}`));
+    if (!p) throw new Error("bad upload answer");
+    return p;
+  }
   async cancelPluginUpload(pendingId: string): Promise<void> {
     if (!PENDING_ID.test(pendingId)) throw new Error("invalid pending id");
     await this.call("DELETE", `/api/plugins/packages/${pendingId}`);

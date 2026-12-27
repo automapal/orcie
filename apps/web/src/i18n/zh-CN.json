@@ -3556,6 +3556,8 @@
  "plugins.grant.peopleOff": "不勾选此项，将拒绝通过此插件登录。",
  "plugins.approve.submit": "批准并开启",
  "plugins.approve.expired": "此上传已在 30 分钟后过期。请重新选择文件。",
+ "plugins.approve.chooseFile": "选择文件",
+ "plugins.review": "查看",
  "plugins.installed.note": "{name} 已安装，正在启动。",
  "plugins.secret.value": "{label} 的新值",
  "plugins.heading": "已安装的插件",
