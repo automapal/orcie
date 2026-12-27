@@ -68,11 +68,13 @@ const tick = (tool: string) => fireEvent.click(within(opRow(tool)).getByRole("ch
 
 async function readSpec(api: Api) {
   await open(api);
-  const btn = screen.getByTestId("connectors-settings-import");
-  expect(btn).toHaveTextContent(t("connectors.openapi.open"));
+  // #1464 [automapal-orcie-fe-3]: one "Add a plugin by address" entry; OpenAPI is its second format.
+  const btn = screen.getByTestId("connectors-settings-add");
+  expect(btn).toHaveTextContent(t("connectors.endpoint.add"));
   press(btn);
+  press(await screen.findByTestId("plugin-format-openapi"));
   await screen.findByTestId("mcp-openapi-form");
-  await waitFor(() => expect(screen.getByTestId("mcp-openapi-name")).toHaveFocus());
+  await waitFor(() => expect(screen.getByTestId("plugin-format-openapi")).toHaveFocus());
   type("mcp-openapi-name", "pets");
   type("mcp-openapi-url", SPEC);
   press(screen.getByTestId("mcp-openapi-read"));
@@ -165,7 +167,8 @@ describe.each([["en", 1280], ["zh-CN", 1280], ["en", 390], ["zh-CN", 390]] as co
     setup();
     const { api } = server();
     await open(api);
-    press(screen.getByTestId("connectors-settings-import"));
+    press(screen.getByTestId("connectors-settings-add"));
+    press(await screen.findByTestId("plugin-format-openapi"));
     await screen.findByTestId("mcp-openapi-form");
     const hint = document.getElementById(screen.getByTestId("mcp-openapi-url").getAttribute("aria-describedby")!.split(" ").find((i) => i.endsWith("-url-hint"))!)!;
     expect(hint).toHaveTextContent(/JSON/);

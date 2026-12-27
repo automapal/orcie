@@ -50,7 +50,8 @@ describe("#1364 Import from OpenAPI by file", () => {
     await api.session();
     render(<ConnectorsSettingsSection api={api} onSignedOut={() => undefined} />);
     await screen.findAllByTestId("connectors-settings-row");
-    fireEvent.click(screen.getByTestId("connectors-settings-import"));
+    fireEvent.click(screen.getByTestId("connectors-settings-add"));
+    fireEvent.click(await screen.findByTestId("plugin-format-openapi"));
     await screen.findByTestId("mcp-openapi-form");
     fireEvent.change(screen.getByTestId("mcp-openapi-name"), { target: { value: "notes" } });
     const file = screen.getByTestId("mcp-openapi-file") as HTMLInputElement;

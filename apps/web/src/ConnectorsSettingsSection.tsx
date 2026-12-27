@@ -6,6 +6,7 @@ import { connectorsLoadFor } from "./ConnectorsSection";
 import { useFocusAfter } from "./focusAfter";
 import { McpEndpointForm, type PendingOAuth } from "./McpEndpointForm";
 import { McpOpenApiForm } from "./McpOpenApiForm";
+import type { PluginFormat } from "./PluginFormatChoice";
 import { useT } from "./i18n";
 import { ago } from "./relativeTime";
 
@@ -14,7 +15,7 @@ type Uses = { agent: AgentView; picked: readonly AgentMcpPick[] };
 export type OAuthReturn = { how: "back" | "error"; pending?: PendingOAuth };
 
 /**
- * #642 slice 2, Settings → Connectors (docs/design/agent-skills-mcp.md §4): every connector the owner connected and which agents
+ * #642 slice 2, Settings → Plugins (docs/design/agent-skills-mcp.md §4): every connector the owner connected and which agents
  * use it. "Remove from all agents" takes it away from each of them (their other connectors stay); it stays connected.
  * "Forget connector" (after a confirm step) asks the server to drop it and every agent's ticks (DELETE /api/local/mcp/:server),
  * then reloads the page. A 404 means it was already gone (the list was stale): the page reloads and says so.
@@ -43,10 +44,11 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, 
   const startBusy = (): boolean => { if (busyRef.current) return false; busyRef.current = true; setBusy(true); return true; };
   const endBusy = () => { busyRef.current = false; setBusy(false); };
   const [forgetting, setForgetting] = useState<string | undefined>(undefined);
-  /** #1364 slice 6a [automapal-orcie-frontend]: the "Add endpoint" form is open (true), or Edit for this endpoint's name. */
-  const [endpointForm, setEndpointForm] = useState<true | string | undefined>(undefined);
-  /** #1364 slice 6 [automapal-orcie-frontend]: the "Import from OpenAPI" form is open. */
-  const [importing, setImporting] = useState(false);
+  /** #1364 slice 6a [automapal-orcie-frontend]: Edit is open for this endpoint's name. */
+  const [endpointForm, setEndpointForm] = useState<string | undefined>(undefined);
+  /** #1464 [automapal-orcie-fe-3]: "Add a plugin by address" is open in this format (MCP shows the endpoint form, OpenAPI the
+   * import form). `switched`: the owner changed the format, so the new form opens with focus on the choice they just made. */
+  const [adding, setAdding] = useState<{ format: PluginFormat; switched: boolean } | undefined>(undefined);
   /** #1364 slice 6 [automapal-orcie-fe-3]: "Sign in again" is open for this OAuth endpoint. */
   const [signingIn, setSigningIn] = useState<string | undefined>(undefined);
   /** #748: focus moves to the first safe new control (Cancel) or back to the trigger; after Remove or Forget, to the note. */
@@ -184,24 +186,24 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, 
   // no further, so it closes only the confirm, not whatever holds the page.
   const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
 
-  const openAdd = () => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setSigningIn(undefined); setNote(undefined); setImporting(false); setEndpointForm(true); };
-  const openEdit = (server: string) => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setSigningIn(undefined); setNote(undefined); setImporting(false); setEndpointForm(server); };
-  const openImport = () => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setEndpointForm(undefined); setSigningIn(undefined); setImporting(true); };
-  const openSignIn = (server: string) => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setEndpointForm(undefined); setNote(undefined); setImporting(false); setSigningIn(server); };
+  const openAdd = () => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setSigningIn(undefined); setNote(undefined); setEndpointForm(undefined); setAdding({ format: "mcp", switched: false }); };
+  const openEdit = (server: string) => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setSigningIn(undefined); setNote(undefined); setAdding(undefined); setEndpointForm(server); };
+  const openSignIn = (server: string) => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setEndpointForm(undefined); setNote(undefined); setAdding(undefined); setSigningIn(server); };
   const closeSignIn = () => { const was = signingIn; setSigningIn(undefined); if (was !== undefined) inRow(was, "connectors-settings-sign-in"); };
-  const closeImport = () => { setImporting(false); focusAfter({ testid: "connectors-settings-import" }); };
+  const closeAdd = () => { setAdding(undefined); focusAfter({ testid: "connectors-settings-add" }); };
+  const format = adding && { value: adding.format, focus: adding.switched, onChange: (to: PluginFormat) => setAdding({ format: to, switched: true }) };
   const importDone = async (row: McpConnectorRow) => {
-    setImporting(false);
+    setAdding(undefined);
     await load();
     setNote({ ok: true, text: tr("connectors.openapi.added", { name: row.name, n: row.tools.length }) }); toNote();
   };
   const closeEndpoint = () => {
     const was = endpointForm; setEndpointForm(undefined);
-    if (was === true) focusAfter({ testid: "connectors-settings-add" }); else if (was !== undefined) inRow(was, "connectors-settings-edit");
+    if (was !== undefined) inRow(was, "connectors-settings-edit");
   };
   const endpointDone = async (row: McpConnectorRow) => {
-    const added = endpointForm === true;
-    setEndpointForm(undefined);
+    const added = adding !== undefined;
+    setEndpointForm(undefined); setAdding(undefined);
     await load();
     setNote({ ok: true, text: tr(added ? "connectors.endpoint.added" : "connectors.endpoint.saved", { name: row.name, n: row.tools.length }) }); toNote();
   };
@@ -223,10 +225,9 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, 
   return (
     <>
       {heading}
-      {endpointForm === true ? <McpEndpointForm {...endpointProps} />
+      {adding?.format === "mcp" ? <McpEndpointForm {...endpointProps} onCancel={closeAdd} format={format} />
+        : adding?.format === "openapi" ? <McpOpenApiForm api={api} onSignedOut={onSignedOut} onDone={(row) => void importDone(row)} onCancel={closeAdd} format={format} />
         : <button type="button" data-testid="connectors-settings-add" aria-disabled={busy} onClick={openAdd}>{tr("connectors.endpoint.add")}</button>}
-      {importing ? <McpOpenApiForm api={api} onSignedOut={onSignedOut} onDone={(row) => void importDone(row)} onCancel={closeImport} />
-        : <button type="button" data-testid="connectors-settings-import" aria-disabled={busy} onClick={openImport}>{tr("connectors.openapi.open")}</button>}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} id={noteId} data-testid="connectors-settings-note">{note.text}</p> : null}
       {note?.signIn && note.server && connectors?.some((c) => c.name === note.server && c.auth?.kind === "oauth") && signingIn !== note.server ? (
         <button type="button" data-testid="connectors-settings-note-sign-in" aria-describedby={noteId} aria-disabled={busy} onClick={() => openSignIn(note.server!)}>{tr("connectors.endpoint.signInAgain")}</button>
