@@ -37,14 +37,14 @@ describe("VmSection (D75)", () => {
   it("steppers are whole numbers capped at the recommended maximum, and the disk can't go below its size", async () => {
     render(<VmSection api={fake([ok()])} onSignedOut={() => undefined} pollMs={0} />);
     await waitFor(() => expect(screen.getByTestId("vm-facts").textContent).toContain("10 CPUs, 32 GB memory"));
-    expect(screen.getByTestId("vm-resize")).toBeDisabled();
-    expect(screen.getByTestId("vm-disk-less")).toBeDisabled();
+    expect(screen.getByTestId("vm-resize")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("vm-disk-less")).toHaveAttribute("aria-disabled", "true");
     for (let n = 0; n < 10; n++) fireEvent.click(screen.getByTestId("vm-cpus-more"));
     expect(screen.getByTestId("vm-cpus-value").textContent).toBe("8 ");
-    expect(screen.getByTestId("vm-cpus-more")).toBeDisabled();
+    expect(screen.getByTestId("vm-cpus-more")).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByTestId("vm-disk-more"));
     expect(screen.getByTestId("vm-disk-value").textContent).toBe("101 GB");
-    expect(screen.getByTestId("vm-resize")).toBeEnabled();
+    expect(screen.getByTestId("vm-resize")).toHaveAttribute("aria-disabled", "false");
   });
 
   it("Resize confirms first, naming what else stops, then sends the new size with confirm and follows the restart to ok", async () => {
@@ -104,10 +104,10 @@ describe("VmSection (D75)", () => {
     expect(screen.getByTestId("vm-mem-value").textContent).toBe("7 GB");
     expect(screen.getByTestId("vm-disk-value").textContent).toBe("99 GB");
     expect(screen.getByTestId("vm-cpus-above").textContent).toBe("Now 10, above the recommended maximum of 8. It stays as is unless you lower it.");
-    expect(screen.getByTestId("vm-cpus-more")).toBeDisabled();
+    expect(screen.getByTestId("vm-cpus-more")).toHaveAttribute("aria-disabled", "true");
     expect(screen.queryByTestId("vm-mem-above")).toBeNull();
-    expect(screen.getByTestId("vm-disk-less")).toBeDisabled();
-    expect(screen.getByTestId("vm-resize")).toBeDisabled();
+    expect(screen.getByTestId("vm-disk-less")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("vm-resize")).toHaveAttribute("aria-disabled", "true");
     // Above the maximum: − goes straight to the maximum and + straight back, never 9.
     fireEvent.click(screen.getByTestId("vm-cpus-less"));
     expect(screen.getByTestId("vm-cpus-value").textContent).toBe("8 ");

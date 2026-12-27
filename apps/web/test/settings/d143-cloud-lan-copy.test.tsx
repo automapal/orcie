@@ -53,8 +53,11 @@ describe("over the home network (lan_owner_power, needs_encrypted_connection)", 
   it("on the LAN listener the button is off before any click, with the reason", async () => {
     const a = api(async () => "https://orcie.automapal.com/approve/r1");
     render(<CloudSection api={a} onSignedOut={() => undefined} pollMs={0} lan />);
-    expect(await screen.findByTestId("cloud-connect")).toBeDisabled();
+    // #239 [automapal-orcie-fe]: blocked but focusable (aria-disabled); a press does nothing.
+    const link = await screen.findByTestId("cloud-connect");
+    expect(link).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByTestId("cloud-connect-lan")).toHaveTextContent(LAN_REFUSAL_TEXT.lan_owner_power);
+    fireEvent.click(link);
     expect(a.cloudRegister).not.toHaveBeenCalled();
   });
 });
@@ -67,6 +70,21 @@ describe("copy on plain http", () => {
     await copyText("https://example.test/join/abc");
     expect(exec).toHaveBeenCalledWith("copy");
     expect(document.querySelector("textarea")).toBeNull(); // cleaned up
+  });
+  it("#167: gives focus back to the Copy button after the textarea fallback, also when it fails", async () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+    // jsdom's select() leaves focus where it was, while browsers move it to the textarea; make select() focus like a browser
+    // does, or this test would pass without the fix (the e2e a11y-home-signin-focus.spec.ts checks it in Chromium too).
+    const sel = vi.spyOn(HTMLTextAreaElement.prototype, "select").mockImplementation(function (this: HTMLTextAreaElement) { this.focus(); });
+    const btn = document.createElement("button"); document.body.appendChild(btn); btn.focus();
+    Object.defineProperty(document, "execCommand", { value: () => true, configurable: true });
+    await copyText("orcie signin");
+    expect(document.activeElement).toBe(btn);
+    Object.defineProperty(document, "execCommand", { value: () => false, configurable: true });
+    await expect(copyText("x")).rejects.toThrow();
+    expect(document.activeElement).toBe(btn);
+    expect(sel).toHaveBeenCalledTimes(2);
+    sel.mockRestore(); btn.remove();
   });
   it("rejects when neither way works, so the caller shows its own fallback", async () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });

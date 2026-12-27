@@ -29,7 +29,7 @@ describe("D140 Audit log in zh-CN", () => {
     expect(screen.getByTestId("audit-tab-changes")).toHaveTextContent("更改");
     expect(screen.getByTestId("audit-tab-calls")).toHaveTextContent("工具调用");
     expect(screen.getByRole("group")).toHaveAttribute("aria-label", "显示");
-    expect(screen.getAllByTestId("audit-filter").map((b) => b.textContent)).toEqual(["全部", "智能体", "HR 与聘用", "房间", "被拒绝的工具", "成员", "登录会话", "两步验证", "Google 登录", "浏览器"]);
+    expect(screen.getAllByTestId("audit-filter").map((b) => b.textContent)).toEqual(["全部", "智能体", "HR 与聘用", "房间", "被拒绝的工具", "成员", "登录会话", "两步验证", "Google 登录", "浏览器", "模型调用"]); // #1007 [automapal-orcie-be-2]
     const rows = await screen.findAllByTestId("audit-row");
     expect(rows[0]).toHaveTextContent("智能体已解雇 · Writer");
     expect(within(rows[1]!).getByText("已更改：职位、团队")).toBeInTheDocument();
@@ -59,11 +59,11 @@ describe("D140 Audit log in zh-CN", () => {
   it("English is unchanged, word for word", async () => {
     page(feed());
     expect(screen.getByTestId("audit-tab-changes")).toHaveTextContent("Changes");
-    expect(screen.getAllByTestId("audit-filter").map((b) => b.textContent)).toEqual(["Everything", "Agents", "HR and hiring", "Rooms", "Refused tools", "People", "Sessions", "Two-factor", "Google sign-in", "Browser"]);
+    expect(screen.getAllByTestId("audit-filter").map((b) => b.textContent)).toEqual(["Everything", "Agents", "HR and hiring", "Rooms", "Refused tools", "People", "Sessions", "Two-factor", "Google sign-in", "Browser", "Model calls"]); // #1007 [automapal-orcie-be-2]
     expect(await screen.findAllByTestId("audit-row")).toHaveLength(3);
     expect(auditWords("agent.laid_off")).toBe("Agent laid off");
     expect(auditWords("constructor")).toBe("constructor");
-    expect(detailWords("agent.profile_changed", "fields: role, org.team, web=true, toString")).toBe("Changed: role, team, web access on, toString");
+    expect(detailWords("agent.profile_changed", "fields: role, org.team, web=true, toString")).toBe("Changed: role, team, web access on, another setting"); // #402 [automapal-orcie-fe-3]
     expect(detailWords("agent.profile_changed", "fields: none")).toBe("Nothing changed");
     fireEvent.click(screen.getByTestId("audit-tab-calls"));
     expect(await screen.findByTestId("activity-state")).toHaveTextContent("refused: not allowed for this agent · 1.5 s");

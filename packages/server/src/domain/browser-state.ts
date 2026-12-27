@@ -80,6 +80,9 @@ export function thumbnailOf(raw: unknown): Buffer | undefined {
  * flight. Only the owner's own release wakes the agent, and only when no wait is in flight (that call returns the owner's note).
  * A sidecar clearing the pending state by itself drops the entry without a word.
  */
+/** #955 [automapal-orcie-fe-4]: what the agent is told when the owner dismisses its request for help. */
+const DECLINED = "The owner declined your request for help in your browser";
+
 export function createHelpResume(d: {
   /** Appends the server line to the conversation and wakes the agent there; `tainted` starts the woken turn tainted. */
   resume(agentId: string, conversationId: string, text: string, tainted: boolean): void;
@@ -87,8 +90,10 @@ export function createHelpResume(d: {
   const open = new Map<string, { conversationId: string; why?: string; tainted: boolean }>();
   const waiting = new Map<string, number>();
   const releasing = new Set<string>();
+  /** #955: the owner dismissed the request while a `request_browser_help` wait was in flight; that call reads it once. */
+  const declined = new Set<string>();
   return {
-    opened(agentId: string, e: { conversationId: string; why?: string; tainted: boolean }) { open.set(agentId, e); },
+    opened(agentId: string, e: { conversationId: string; why?: string; tainted: boolean }) { open.set(agentId, e); declined.delete(agentId); },
     waitStart(agentId: string) { waiting.set(agentId, (waiting.get(agentId) ?? 0) + 1); },
     waitEnd(agentId: string) { const n = (waiting.get(agentId) ?? 1) - 1; if (n > 0) waiting.set(agentId, n); else waiting.delete(agentId); },
     /** The owner's release is about to run (so a poll seeing the pending state clear meanwhile is not read as the sidecar's own). */
@@ -103,6 +108,21 @@ export function createHelpResume(d: {
       const task = e.why ? `: ${e.why}` : " what you were doing";
       d.resume(agentId, e.conversationId, `The owner handed your browser back; carry on with${task}${n ? `\nTheir note: ${n}` : ""}`, e.tainted);
     },
+    /** #955: the owner's Dismiss is about to clear the pending state: a wait it wakes reads "declined", not "handed back". */
+    declining(agentId: string) { declined.add(agentId); },
+    /** #955: the owner dismissed and the sidecar confirmed (`ok`), or the sidecar didn't answer (the mark is dropped). The turn
+     * that asked has ended (no wait in flight): the agent is woken and told the owner declined, never that the work is done. */
+    ownerDeclined(agentId: string, ok: boolean) {
+      if (!ok || (waiting.get(agentId) ?? 0) === 0) declined.delete(agentId);
+      const e = open.get(agentId);
+      if (!ok || !e) return;
+      open.delete(agentId);
+      if ((waiting.get(agentId) ?? 0) > 0) return;
+      const task = e.why ? ` with: ${e.why}` : "";
+      d.resume(agentId, e.conversationId, `${DECLINED}${task}. They did not do it. Don't ask again for this; carry on without it, or tell them what you couldn't finish.`, e.tainted);
+    },
+    /** #955: read once by the wait the Dismiss woke; that call tells the agent, so the request is no longer open (no wake). */
+    takeDeclined(agentId: string): boolean { if (!declined.delete(agentId)) return false; open.delete(agentId); return true; },
     /** A poll saw the pending state gone with no owner release under way (a crash, a timeout, a restart). */
     clearedBySidecar(agentId: string) { if (!releasing.has(agentId)) open.delete(agentId); },
   };
@@ -120,7 +140,7 @@ export function createBrowserHelp(d: {
   audit(agentId: string, tainted: boolean): void;
   noteState(agentId: string, st: BrowserState & { running: boolean }): void;
   /** D130: see createHelpResume. */
-  track?: Pick<ReturnType<typeof createHelpResume>, "opened" | "waitStart" | "waitEnd">;
+  track?: Pick<ReturnType<typeof createHelpResume>, "opened" | "waitStart" | "waitEnd"> & Partial<Pick<ReturnType<typeof createHelpResume>, "takeDeclined">>;
 }) {
   const sent = new Map<string, { day: string; n: number }>();
   return async (ctx: ToolContext, reason: string): Promise<string> => {
@@ -152,6 +172,10 @@ export function createBrowserHelp(d: {
     d.track?.waitStart(ctx.agentId);
     const w = await d.control(ctx.agentId, { cmd: "wait", timeout: BROWSER_HELP_WAIT_S }, (BROWSER_HELP_WAIT_S + 5) * 1000).finally(() => d.track?.waitEnd(ctx.agentId));
     const holder = w?.["holder"], pending = w?.["pending"];
+    // #955: the owner dismissed the request. Not "handed back": they did nothing in the browser.
+    if (w && holder === "agent" && pending !== true && d.track?.takeDeclined?.(ctx.agentId)) {
+      return `${DECLINED}. They did not do it. Don't ask again for this; carry on without it, or tell them what you couldn't finish.`;
+    }
     if (!w || holder !== "agent" || pending === true) {
       return holder === "human"
         ? "The owner has taken control of your browser and isn't done yet. Call request_browser_help again to keep waiting, and don't use the browser until then."

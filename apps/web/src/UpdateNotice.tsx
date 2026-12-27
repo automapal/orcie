@@ -16,10 +16,13 @@ export function UpdateNotice({ api, onSignedOut, testId = "update-notice" }: { a
     Promise.resolve().then(() => api.updateStatus()).then((s) => { if (live) setStatus(s); }, (err: unknown) => { if (live && err instanceof SignedOutError) onSignedOut(); });
     return () => { live = false; };
   }, [api, onSignedOut]);
-  if (!status.latest) return null;
+  // Board #232 [automapal-orcie-fe-4]: the status is there, empty, before the answer comes, so a screen reader says the notice
+  // when it appears (one mounted with its text already in it is often not said). Nothing to dismiss: it goes once updated.
   return (
-    <p className="admin-note update-notice" role="status" data-testid={testId}>
-      {updateText(status.latest)} {rich(tr("settings.update.run"), { cmd: <code data-testid={`${testId}-command`}>{status.command}</code> })}
-    </p>
+    <div role="status" data-testid={`${testId}-live`}>
+      {status.latest ? <p className="admin-note update-notice" data-testid={testId}>
+        {updateText(status.latest)} {rich(tr("settings.update.run"), { cmd: <code data-testid={`${testId}-command`}>{status.command}</code> })}
+      </p> : null}
+    </div>
   );
 }

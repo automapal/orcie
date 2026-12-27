@@ -18,7 +18,8 @@ describe("Claude card: install Claude Code first (#178)", () => {
     expect(screen.getByTestId("claude-setup-token-cmd")).toHaveTextContent("claude setup-token");
     fireEvent.click(screen.getByTestId("claude-install-copy"));
     await waitFor(() => expect(write).toHaveBeenCalledWith(CLAUDE_INSTALL_COMMAND));
-    expect(await screen.findByText("Copied")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+    expect(screen.getByTestId("claude-install-copied")).toHaveTextContent("Copied"); // #218: also said in a live status [automapal-orcie-fe]
     fireEvent.click(screen.getByTestId("claude-setup-token-copy"));
     await waitFor(() => expect(write).toHaveBeenLastCalledWith(CLAUDE_TOKEN_COMMAND));
   });

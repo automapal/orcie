@@ -1,11 +1,11 @@
 import { agentReport, reportedWhen } from "./reportStatus";
-import { isArchivedRoom } from "./archived";
+import { inArchivedList, isArchivedRoom, isEndedRoom } from "./archived";
 import { addAccountUrl, heldLabel, type HeldSession, type Slot, type SwitcherProps } from "./sessions";
 import { hostTag } from "./HostAgent";
 import { orgCollapseKey, sidebarTree } from "./sidebarTree";
 import type { HostAgentView } from "./contract";
 import { signedInLine, type AccountView } from "./account";
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { OrgToggle, treeIndent } from "./OrgTreeList";
 import { ChangePassword } from "./Password";
 import { versionText, type AppVersion } from "./api";
@@ -98,7 +98,8 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree
         {agent?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title={tr("side.external.title")}>{tr("header.tag.external")}</span> : null}
         {help ? <span className="tag help-tag" data-testid="help-tag" title={tr("side.help.title")}>{tr("gs.tip.needs.name")}</span> : null}
         {busy ? <span className="busy" data-testid="row-busy" role="img" aria-label={busyWord} title={c.kind === "room" ? tr("side.roomBusy") : tr("side.isBusy", { name: agent?.name ?? c.title, what: busyWord })}><i /><i /><i /></span> : null}
-        {c.unread > 0 ? <span className="badge">{c.unread}</span> : null}
+        {/* Rooms a11y [automapal-orcie-fe-3]: the count alone read as "launch 3"; the number stays visible, a screen reader hears "launch, 3 unread". */}
+        {c.unread > 0 ? <><span className="badge" aria-hidden="true">{c.unread}</span><span className="sr-only" data-testid="row-unread-sr">{tr("side.unreadSr", { count: c.unread })}</span></> : null}
       </button>
     </li>
   );
@@ -142,7 +143,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
 export const memberDmOwnersLine = (owners: unknown, coOwners?: unknown): string =>
   coOwners === true || (typeof owners === "number" && Number.isInteger(owners) && owners >= 2) ? t("side.memberDm.owners") : t("side.memberDm.owner");
 
-export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenAgents, agentsOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
+export function Sidebar({ noPeople = false, agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenAgents, agentsOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
   /** D94: who is signed in, shown at the top of the account menu. */
   me?: AccountView["me"];
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
@@ -152,7 +153,9 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   onChangePassword?: ((current: string, next: string) => Promise<void>) | undefined;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
-  onOpenPage?: ((page: "people" | "settings") => void) | undefined; page?: "people" | "settings" | undefined;
+  onOpenPage?: ((page: "people" | "settings") => void) | undefined;
+  /** D153: a scoped owner opens Settings (Usage) but not People (GET /api/people answers 403 full_owner_only). */
+  noPeople?: boolean; page?: "people" | "settings" | undefined;
   switcher?: SwitcherProps | undefined;
   onSignOut?: (() => void) | undefined;
   /** The org chart page (U3). */
@@ -208,16 +211,17 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   const shown = q ? conversations.filter((c) => c.title.toLowerCase().includes(q)) : conversations;
   // Owner: an archived room isn't listed with the others. The owner alone gets one folded "Archived (N)" link under Rooms;
   // it opens by itself while an archived room is the one open, so the open room is always in the list.
-  const archivedRooms = memberView ? [] : shown.filter(isArchivedRoom);
+  // #1537 [automapal-orcie-fe-2]: a room that has ended is listed there too, and a search opens the list so it still finds them.
+  const archivedRooms = memberView ? [] : shown.filter(inArchivedList);
   const [archivedOpen, setArchivedOpen] = useState(false);
-  const archivedShown = archivedOpen || (selectedId !== undefined && archivedRooms.some((c) => c.id === selectedId));
+  const archivedShown = archivedOpen || q !== "" || (selectedId !== undefined && archivedRooms.some((c) => c.id === selectedId));
   const byDm = new Map(agents.map((a) => [a.dmId, a]));
   // "Former agents" starts collapsed, unless one of them has unread messages (so the badges still add up to the title's count);
   // every other section starts open.
   const formerUnread = conversations.some((c) => c.unread > 0 && agentsLoaded && agents.length > 0 && c.kind === "owner-dm" && !byDm.has(c.id));
   const isCollapsed = (c: Record<string, boolean>, id: string) => (id === "section-former" ? (c[id] ?? !formerUnread) : !!c[id]);
   const toggle = (id: string) => setCollapsed((c) => { const next = { ...c, [id]: !isCollapsed(c, id) }; writeCollapsed(next); return next; });
-  const total = conversations.filter((c) => countsTowardOwnerUnread(c.kind)).reduce((n, c) => n + c.unread, 0);
+  const total = conversations.filter((c) => countsTowardOwnerUnread(c.kind) && !isEndedRoom(c)).reduce((n, c) => n + c.unread, 0);
   const row = (c: ConversationView) => (
     <Row key={c.id} c={c} selected={c.id === selectedId} pinned={c.kind === "owner-dm" && c.id === hrDmId} working={workingIn.has(c.id)}
       agent={c.kind === "owner-dm" ? byDm.get(c.id) : undefined} help={c.kind === "owner-dm" && helpAgents.has(byDm.get(c.id)?.id ?? "")} onSelect={onSelect}
@@ -256,10 +260,11 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   // A DM whose agent isn't known yet (the agent list still loading) stays listed, after the tree.
   for (const c of directAll) if (!byDm.has(c.id)) directShown.push(c);
   const sections: [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined][] = [
-    ["section-rooms", tr("side.rooms"), shown.filter((c) => c.kind === "room" && !isArchivedRoom(c)), onNewRoom ? { label: tr("gs.room.action"), testId: "new-room", onClick: onNewRoom } : undefined],
+    ["section-rooms", tr("side.rooms"), shown.filter((c) => c.kind === "room" && !(memberView ? isArchivedRoom(c) : inArchivedList(c))), onNewRoom ? { label: tr("gs.room.action"), testId: "new-room", onClick: onNewRoom } : undefined],
     // A member's DMs are their own section ("Agents", below); the owner's empty one would be a second "Agents" heading.
     ...(memberView && shown.some((c) => c.kind === "member-dm") ? [] : [["section-direct", tr("side.agents"), directShown, onNewAgent ? { label: tr("side.hireAgent"), testId: "new-agent", onClick: onNewAgent } : undefined] as [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined]]),
-    ["section-agent-chats", tr("side.agentChats"), shown.filter((c) => c.kind === "agent-pair" && !isFormer(c)), undefined],
+    // #194 [automapal-orcie-frontend]: a member has no empty "Agent chats" (a heading and toggle over an empty list, with nothing to say).
+    ...(memberView && !shown.some((c) => c.kind === "agent-pair" && !isFormer(c)) ? [] : [["section-agent-chats", tr("side.agentChats"), shown.filter((c) => c.kind === "agent-pair" && !isFormer(c)), undefined] as [string, string, readonly ConversationView[], undefined]]),
     // D116: a member's own DMs with the agents they were let message; the owners see every member's, apart from their own DMs.
     ...(shown.some((c) => c.kind === "member-dm") ? [[memberView ? "section-member-direct" : "section-member-chats", memberView ? tr("side.agents") : tr("side.memberChats"), shown.filter((c) => c.kind === "member-dm"), undefined] as [string, string, readonly ConversationView[], undefined]] : []),
     ...(former.length > 0 ? [["section-former", tr("side.former"), former, undefined] as [string, string, readonly ConversationView[], undefined]] : []),
@@ -275,6 +280,8 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
         {phoneNotice ? <div className="phone-notice">{phoneNotice}</div> : null}
         <input ref={search} className="search" data-testid="sidebar-search" type="search" placeholder={searchHint()} aria-label={tr("side.search.aria")} value={query} onChange={(e) => setQuery(e.target.value)}
           onFocus={(e) => { if (onQuickSwitch && touchFirst()) { e.currentTarget.blur(); onQuickSwitch(); } }} />
+        {/* #194 [automapal-orcie-frontend]: a search that finds nothing is said, not only shown under each heading. */}
+        <p className="sr-only" role="status" data-testid="sidebar-search-status">{q && archivedRooms.length === 0 && sections.every(([, , items]) => items.length === 0) ? tr("side.noMatches") : ""}</p>
       </div>
       <div className="sidebar-sections">
         <ul className="side-nav" aria-label={tr("side.pages")}>
@@ -283,17 +290,18 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
           {onOpenNeeds ? (
             <NavRow icon="bell" label={tr("gs.tip.needs.name")} testId="open-needs" current={!!needsOpen} onClick={onOpenNeeds} alert={needsCount > 0}
               hint={needsCount > 0 ? tr("side.needs.waiting", { count: needsCount }) : tr("side.needs.hint")}
-              ariaLabel={needsCount > 0 ? tr("side.needs.aria", { count: needsCount }) : tr("gs.tip.needs.name")}
-              badge={needsCount > 0 ? <span className="badge alert" data-testid="needs-count">{needsCount > 99 ? "99+" : needsCount}</span> : undefined} />
+              // #285 [automapal-orcie-fe-3]: named by its own text, so the visible "Needs you" is in the name (voice control): the
+              // badge is hidden from screen readers and the full count is said by hidden text instead ("Needs you, 3 waiting").
+              badge={needsCount > 0 ? <><span className="badge alert" data-testid="needs-count" aria-hidden="true">{needsCount > 99 ? "99+" : needsCount}</span><span className="sr-only">{tr("side.needs.waitingSr", { count: needsCount })}</span></> : undefined} />
           ) : null}
           {onOpenReminders ? <NavRow icon="clock" label={tr("side.reminders")} testId="open-reminders" current={!!remindersOpen} onClick={onOpenReminders} ariaLabel={tr("agent.menu.reminders")} hint={tr("side.reminders.hint")} /> : null}
           {onOpenAgents ? <NavRow icon="people" label={tr("side.agents")} testId="open-agents" current={!!agentsOpen} onClick={onOpenAgents} hint={tr("side.agents.hint")} /> : null}
           {onOpenTasks ? <NavRow icon="list" label={tr("side.tasks")} testId="open-tasks" current={!!tasksOpen} onClick={onOpenTasks} hint={tr("side.tasks.hint")} /> : null}
           {onOpenOrg ? <NavRow icon="org" label={tr("side.org")} testId="open-org" current={!!orgOpen} onClick={onOpenOrg} hint={tr("side.org.hint")} /> : null}
           {onOpenPasswords ? <NavRow icon="key" label={tr("side.passwords")} testId="open-passwords" current={!!passwordsOpen} onClick={onOpenPasswords} hint={tr("side.passwords.hint")} /> : null}
-          {onOpenPage ? <NavRow icon="people" label={tr("side.people")} testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} ariaLabel={tr("side.people.aria")} hint={tr("side.people.hint")} /> : null}
+          {onOpenPage && !noPeople ? <NavRow icon="people" label={tr("side.people")} testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} ariaLabel={tr("side.people.aria")} hint={tr("side.people.hint")} /> : null}
           {onOpenAudit ? <NavRow icon="list" label={tr("side.audit")} testId="open-audit" current={!!auditOpen} onClick={onOpenAudit} hint={tr("side.audit.hint")} /> : null}
-          {onOpenPage ? <NavRow icon="gear" label={tr("side.settings")} testId="open-settings" current={page === "settings"} onClick={() => onOpenPage("settings")} hint={tr("side.settings.hint")} /> : null}
+          {onOpenPage ? <NavRow icon="gear" label={tr("side.settings")} testId="open-settings" current={page === "settings"} onClick={() => onOpenPage("settings")} hint={tr(memberView ? "side.settings.memberHint" : "side.settings.hint")} /> : null}
           {onSetUpTwoFactor ? <NavRow icon="shield" label={tr("gs.twofa.action")} testId="twofa-setup" onClick={onSetUpTwoFactor} attention hint={tr("side.twofa.hint")} /> : null}
         </ul>
         {sections.map(([id, label, items, add]) => (
@@ -333,6 +341,9 @@ function NavRow({ icon, label, testId, current, onClick, hint, ariaLabel, badge,
     <li className={className}>
       <button type="button" className={`row nav-row${alert ? " alert" : ""}${attention ? " attention" : ""}`} data-testid={testId} title={hint} aria-label={ariaLabel}
         aria-current={current ? "page" : undefined} onClick={onClick}>
+        {/* #282 [automapal-orcie-fe-2], #285 [automapal-orcie-fe-3]: the only badge (Needs you) has no aria-label: the row is
+          named by its own text, the badge is aria-hidden and sr-only text says the count once ("Needs you, 1 waiting"), so the
+          visible words are in the name (axe label-content-name-mismatch) without a separating space doubling the count. */}
         <Icon name={icon} /><span className="title">{label}</span>{badge ?? null}
       </button>
     </li>
@@ -346,7 +357,13 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
   const [pw, setPw] = useState(false);
   const [held, setHeld] = useState<HeldSession[] | undefined>(undefined);
   const [switchNote, setSwitchNote] = useState<string | undefined>(undefined);
-  const [switching, setSwitching] = useState(false);
+  const [switching, setSwitching] = useState<string | undefined>(undefined);
+  // #450 [automapal-orcie-fe-4]: a second press before the first switch is back sends nothing, even before the re-render; the
+  // buttons stay focusable (aria-disabled) and a status line names the account. The ended account's button goes away, so focus
+  // moves to the note that says why instead of being dropped on the page.
+  const switchingRef = useRef(false);
+  const note = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (switchNote) note.current?.focus(); }, [switchNote]);
   useEffect(() => {
     if (!open || !switcher) return;
     let live = true;
@@ -354,20 +371,23 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
     switcher.load().then((h) => { if (live) setHeld(h); }, () => { if (live) setHeld(undefined); });
     return () => { live = false; };
   }, [open, switcher]);
-  const switchTo = (slot: Slot) => {
-    if (!switcher || switching) return;
-    setSwitching(true); setSwitchNote(undefined);
+  const switchTo = (h: HeldSession) => {
+    const slot = h.slot;
+    if (!switcher || switchingRef.current) return;
+    switchingRef.current = true;
+    setSwitching(heldLabel(h)); setSwitchNote(undefined);
     switcher.onSwitch(slot).catch(() => {
       setSwitchNote(t("side.switch.ended"));
       // Lead (D94): the ended account leaves the held list at once, even if a reread still names it.
       setHeld((h) => h?.filter((x) => x.slot !== slot));
       void switcher.load().then((h) => setHeld(h.filter((x) => x.slot !== slot)), () => undefined);
-    }).finally(() => setSwitching(false));
+    }).finally(() => { switchingRef.current = false; setSwitching(undefined); });
   };
   const others = (held ?? []).filter((h) => !h.current);
   // Only the owner adds a second (member) account; the member slot is the only one Google can add to.
   const canAdd = switcher && held !== undefined && me?.role === "owner" && !held.some((h) => h.slot === "member");
   const [current, setCurrent] = useState<ThemeId>(savedTheme);
+  const themeHeading = useId();
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -386,12 +406,13 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
         <div className="more-menu" id="tools-more-list" aria-label={tr("gs.tip.colours.name")} data-testid="tools-more-menu">
           {me ? <div className="more-who" data-testid="signed-in-as">{signedInLine(me)}</div> : null}
           {others.map((h) => (
-            <button key={h.slot} type="button" data-testid={`more-switch-${h.slot}`} disabled={switching} onClick={() => switchTo(h.slot)}><Icon name="person" />{tr("side.switchTo", { name: heldLabel(h) })}</button>
+            <button key={h.slot} type="button" data-testid={`more-switch-${h.slot}`} aria-disabled={switching !== undefined || undefined} onClick={() => switchTo(h)}><Icon name="person" />{tr("side.switchTo", { name: heldLabel(h) })}</button>
           ))}
           {canAdd ? <a className="more-link" data-testid="more-add-account" href={addAccountUrl("member", switcher.returnPath())}><Icon name="person" />{tr("side.addAccount")}</a> : null}
-          {switchNote ? <p className="more-note error" role="alert" data-testid="more-switch-note">{switchNote}</p> : null}
-          <div className="more-heading" id="theme-heading">{tr("side.colours")}</div>
-          <div className="themes-grid" role="group" aria-labelledby="theme-heading" data-testid="more-theme">
+          {switchNote ? <p ref={note} tabIndex={-1} className="more-note error" role="alert" data-testid="more-switch-note">{switchNote}</p> : null}
+          {switcher ? <p className="sr-only" role="status" data-testid="more-switch-status">{switching ? tr("side.switching", { name: switching }) : ""}</p> : null}
+          <div className="more-heading" id={themeHeading}>{tr("side.colours")}</div>
+          <div className="themes-grid" role="group" aria-labelledby={themeHeading} data-testid="more-theme">
             {THEMES.map((t) => (
               <button key={t.id} type="button" className={`sw sw-${t.id}${t.id === current ? " on" : ""}`} title={tr(`side.theme.${t.id}`)} aria-label={tr(`side.theme.${t.id}`)}
                 aria-pressed={t.id === current} data-testid="more-theme-option" onClick={() => { applyTheme(t.id, true); setCurrent(t.id); }} />
@@ -408,19 +429,19 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
   );
 }
 
-/** What an empty section says, so a new owner knows what will appear there. */
 /** A member's footer line: how many agents they can message (their own DMs), or that the page is reconnecting. */
 export function memberFooter(dms: number, live: boolean): string {
   if (!live) return t("side.reconnecting");
   return dms === 0 ? t("side.member.none") : t("side.member.shared", { count: dms });
 }
 
+/** What an empty section says, so a new owner knows what will appear there. */
 const EMPTY_KEY: Readonly<Record<string, TKey>> = { "section-rooms": "side.empty.rooms", "section-direct": "side.empty.agents", "section-agent-chats": "side.empty.agentChats" };
 const emptyText = (id: string): string | undefined => (EMPTY_KEY[id] ? t(EMPTY_KEY[id]!) : undefined);
 
 /** The same for a member: nothing to hire or create, only what the owner has shared. */
 const MEMBER_EMPTY_KEY: Readonly<Record<string, TKey>> = { "section-rooms": "side.memberEmpty.rooms", "section-direct": "side.memberEmpty.agents" };
-const memberEmpty = (id: string): string | undefined => (MEMBER_EMPTY_KEY[id] ? t(MEMBER_EMPTY_KEY[id]!) : id === "section-agent-chats" ? "" : undefined);
+const memberEmpty = (id: string): string | undefined => (MEMBER_EMPTY_KEY[id] ? t(MEMBER_EMPTY_KEY[id]!) : undefined);
 
 /** On a phone there is no Ctrl+K, so tapping the search box opens the quick switcher (U9). */
 function touchFirst(): boolean {

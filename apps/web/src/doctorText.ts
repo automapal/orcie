@@ -11,7 +11,7 @@ export interface DoctorWords { readonly name: string; readonly detail: string; r
 const NAMES: Readonly<Record<string, TKey>> = {
   providers: "doctor.name.providers", agents: "doctor.name.agents", "agents-localhost": "doctor.name.agentsLocalhost",
   "browser-sandbox": "doctor.name.browserSandbox", disk: "doctor.name.disk", "server-log": "doctor.name.serverLog", "lan-https": "doctor.name.lanHttps",
-  vm: "doctor.name.vm",
+  vm: "doctor.name.vm", "agent-disks": "doctor.name.agentDisks",
 };
 
 /** #193: the Docker VM's warnings in the server's order (low disk first), with their sentence and fix. */
@@ -88,6 +88,14 @@ function build(c: DoctorCheck): { detail: string; fix?: string } | undefined {
       const gb = num(p, "gb"); if (gb === undefined) return undefined;
       const n = gb.toLocaleString(getLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
       return { detail: t("doctor.detail.disk", { gb: n }), ...(failing ? { fix: t("doctor.fix.disk") } : {}) };
+    }
+    case "agent-disks.ok": return { detail: t("doctor.detail.agentDisks.ok") };
+    case "agent-disks.full": {
+      // #1470 [automapal-orcie-be-3]: "Ann (90%) and Bo (87%)".
+      const agents = names(p, "agents"), pcts = names(p, "percents");
+      if (!agents?.length || pcts?.length !== agents.length) return undefined;
+      const each = agents.map((agent, i) => t("doctor.detail.agentDisks.one", { agent, percent: pcts[i]! }));
+      return { detail: t("doctor.detail.agentDisks.full", { agents: list(each) }), fix: t("doctor.fix.agentDisks") };
     }
     case "server-log.big": {
       const mb = num(p, "mb"); if (mb === undefined) return undefined;

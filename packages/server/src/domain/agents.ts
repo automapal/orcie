@@ -1,11 +1,17 @@
 // Pure body parsing for agents and rooms. Closed bodies; no I/O.
-import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, ROOM_PURPOSE_MAX, isValidId, type AddRoomMemberBody, type AgentResources, type CreateAgentBody, type CreateRoomBody, type ReplyMode, type UpdateRoomBody, type UpdateAgentBody, type AgentOrg, ORG_LIMITS } from "@orcie/contract";
+import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, ROOM_PURPOSE_MAX, ROOM_NOTE_MAX, isValidId, type AddRoomMemberBody, type AgentResources, type CreateAgentBody, type CreateRoomBody, type ReplyMode, type UpdateRoomBody, type UpdateAgentBody, type AgentOrg, ORG_LIMITS } from "@orcie/contract";
 import type { Parsed } from "./messages.js";
 import { parseProfile } from "./profile.js";
 import { checkResources, type HostResources } from "./resources.js";
 
 /** Control characters, line and paragraph separators and bidi marks: never allowed in a title. */
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+/** D91 point 4: a room note may have line breaks (one instruction a line); every other CONTROL_CHARS character is refused. */
+const NOTE_CONTROL_CHARS = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+/** D91 point 4: a room note as stored: CRLF made LF, each line's trailing spaces and the whole note trimmed. */
+export function cleanRoomNote(raw: string): string {
+  return raw.replace(/\r\n?/g, "\n").split("\n").map((l) => l.trimEnd()).join("\n").trim();
+}
 
 function closedObject(raw: unknown, allowed: readonly string[]): Record<string, unknown> | string {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return "body must be an object";
@@ -63,7 +69,7 @@ export function parseCreateAgent(raw: unknown, providerIds: readonly string[], h
 
 /** PATCH /api/agents/:id: closed body, `profile` and/or `web`. */
 export function parseUpdateAgent(raw: unknown): Parsed<UpdateAgentBody> {
-  const o = closedObject(raw, ["profile", "web", "org", "browser", "sharedRooms", "confirmLeave", "confirmAgents"]);
+  const o = closedObject(raw, ["profile", "web", "org", "browser", "sharedRooms", "confirmLeave", "confirmAgents", "confirmScope"]);
   if (typeof o === "string") return { ok: false, error: o };
   if (o["profile"] === undefined && o["web"] === undefined && o["org"] === undefined && o["browser"] === undefined && o["sharedRooms"] === undefined) return { ok: false, error: "nothing to change: send profile, org, web, browser or sharedRooms" };
   if (o["sharedRooms"] !== undefined && typeof o["sharedRooms"] !== "boolean") return { ok: false, error: "sharedRooms must be true or false" };
@@ -71,6 +77,9 @@ export function parseUpdateAgent(raw: unknown): Parsed<UpdateAgentBody> {
   // D125: confirmAgents goes with a change that can widen what a person manages (the 409 manager_confirm list the owner saw).
   const confirm = o["confirmAgents"];
   if (confirm !== undefined && (!Array.isArray(confirm) || confirm.length > 500 || !confirm.every(isValidId))) return { ok: false, error: "confirmAgents must be a list of agent ids" };
+  // D153: confirmScope goes with an org change that puts agents in a scoped owner's reach (the 409 scope_confirm list).
+  const confirmScope = o["confirmScope"];
+  if (confirmScope !== undefined && (!Array.isArray(confirmScope) || confirmScope.length > 500 || !confirmScope.every(isValidId))) return { ok: false, error: "confirmScope must be a list of agent ids" };
   if (o["browser"] !== undefined && typeof o["browser"] !== "boolean") return { ok: false, error: "browser must be true or false" };
   if (o["browser"] === true && o["web"] === false) return { ok: false, error: "the browser needs web access on", code: "needs_web" };
   let org: Partial<AgentOrg> | undefined;
@@ -92,10 +101,11 @@ export function parseUpdateAgent(raw: unknown): Parsed<UpdateAgentBody> {
     org = out;
   }
   if (confirm !== undefined && org === undefined && o["sharedRooms"] === undefined) return { ok: false, error: "confirmAgents goes with an org or sharedRooms change", code: "bad_manager_person" };
+  if (confirmScope !== undefined && org === undefined) return { ok: false, error: "confirmScope goes with an org change" };
   if (o["web"] !== undefined && typeof o["web"] !== "boolean") return { ok: false, error: "web must be true or false" };
   const p = o["profile"] === undefined ? undefined : parseProfile(o["profile"]);
   if (p && !p.ok) return p;
-  return { ok: true, value: { ...(p ? { profile: p.value } : {}), ...(org ? { org } : {}), ...(o["web"] !== undefined ? { web: o["web"] as boolean } : {}), ...(o["browser"] !== undefined ? { browser: o["browser"] as boolean } : {}), ...(o["sharedRooms"] !== undefined ? { sharedRooms: o["sharedRooms"] as boolean } : {}), ...(o["confirmLeave"] === true ? { confirmLeave: true as const } : {}), ...(confirm !== undefined ? { confirmAgents: [...new Set(confirm as string[])] } : {}) } };
+  return { ok: true, value: { ...(p ? { profile: p.value } : {}), ...(org ? { org } : {}), ...(o["web"] !== undefined ? { web: o["web"] as boolean } : {}), ...(o["browser"] !== undefined ? { browser: o["browser"] as boolean } : {}), ...(o["sharedRooms"] !== undefined ? { sharedRooms: o["sharedRooms"] as boolean } : {}), ...(o["confirmLeave"] === true ? { confirmLeave: true as const } : {}), ...(confirm !== undefined ? { confirmAgents: [...new Set(confirm as string[])] } : {}), ...(confirmScope !== undefined ? { confirmScope: [...new Set(confirmScope as string[])] } : {}) } };
 }
 
 const badTitle = (title: unknown) => typeof title !== "string" || title.trim().length < 1 || title.length > ROOM_TITLE_MAX || CONTROL_CHARS.test(title);
@@ -115,16 +125,17 @@ export function parseCreateRoom(raw: unknown): Parsed<CreateRoomBody> {
 
 /** PATCH /api/rooms/:id: closed body with at least one field. */
 export function parseUpdateRoom(raw: unknown): Parsed<UpdateRoomBody> {
-  const o = closedObject(raw, ["title", "purpose", "replyMode", "archived", "ownerFacing"]);
+  const o = closedObject(raw, ["title", "purpose", "replyMode", "archived", "ownerFacing", "note"]);
   if (typeof o === "string") return { ok: false, error: o };
-  const { title, purpose, replyMode, archived, ownerFacing } = o;
-  if (title === undefined && purpose === undefined && replyMode === undefined && archived === undefined && ownerFacing === undefined) return { ok: false, error: "give at least one of title, purpose, replyMode, archived, ownerFacing" };
+  const { title, purpose, replyMode, archived, ownerFacing, note } = o;
+  if (title === undefined && purpose === undefined && replyMode === undefined && archived === undefined && ownerFacing === undefined && note === undefined) return { ok: false, error: "give at least one of title, purpose, replyMode, archived, ownerFacing, note" };
+  if (note !== undefined && (typeof note !== "string" || NOTE_CONTROL_CHARS.test(note.replace(/\r\n?/g, "\n")) || [...cleanRoomNote(note)].length > ROOM_NOTE_MAX)) return { ok: false, error: `note must be at most ${ROOM_NOTE_MAX} characters, without control characters other than line breaks` };
   if (purpose !== undefined && (typeof purpose !== "string" || [...purpose.trim()].length > ROOM_PURPOSE_MAX || CONTROL_CHARS.test(purpose))) return { ok: false, error: `purpose must be at most ${ROOM_PURPOSE_MAX} characters, without line breaks or control characters` };
   if (ownerFacing !== undefined && ownerFacing !== null && !isValidId(ownerFacing)) return { ok: false, error: "ownerFacing must be an agent id or null" };
   if (title !== undefined && badTitle(title)) return { ok: false, error: TITLE_ERROR };
   if (replyMode !== undefined && !isReplyMode(replyMode)) return { ok: false, error: 'replyMode must be "parallel" or "sequential"' };
   if (archived !== undefined && typeof archived !== "boolean") return { ok: false, error: "archived must be true or false" };
-  return { ok: true, value: { ...(title !== undefined ? { title: title as string } : {}), ...(purpose !== undefined ? { purpose: (purpose as string).trim() } : {}), ...(replyMode !== undefined ? { replyMode } : {}), ...(archived !== undefined ? { archived } : {}), ...(ownerFacing !== undefined ? { ownerFacing: ownerFacing as string | null } : {}) } };
+  return { ok: true, value: { ...(title !== undefined ? { title: title as string } : {}), ...(purpose !== undefined ? { purpose: (purpose as string).trim() } : {}), ...(replyMode !== undefined ? { replyMode } : {}), ...(archived !== undefined ? { archived } : {}), ...(ownerFacing !== undefined ? { ownerFacing: ownerFacing as string | null } : {}), ...(note !== undefined ? { note: cleanRoomNote(note as string) } : {}) } };
 }
 
 export function parseAddMember(raw: unknown): Parsed<AddRoomMemberBody> {

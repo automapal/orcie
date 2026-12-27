@@ -105,3 +105,45 @@ room asks the same for that room's messages posted from then on. The confirmatio
   closes the request at once. The router posts one whole reply per turn, so the deltas are joined and posted once, tainted. A cut-off
   stream posts nothing, keeps no session and is audited as failed. There is no live typing view: no provider has one today.
 - **Text only in v1:** connected agents get message text only. There is no per-agent file option yet, and attachments are never sent.
+
+## Built (s1 to s7, automapal-orcie-be)
+
+Shipped in #647 (s1), #657 (s3), #679 (s4), #686 (s2 follow-ups), #661 and #693 (egress, security), #695 (s5), #698 (s6),
+#659 and #672 (UI) and s7 (this section). Test files are in `packages/server/test/` unless they are e2e specs.
+
+| Rule or "Tests to write" item | Test |
+|---|---|
+| Tainted flag on every reply (DM, room, streamed) | connected-agents: "a DM turn is tainted…", "a streamed reply is posted once…"; d203-scenario43 |
+| Credential absent from every API response, audit row and agent turn | connected-agents: "creates one needing consent…", "a DM turn is tainted…"; d229-closing: token, usage and probe tests |
+| No history before join | connected-agents: "a room needs consent for each room…"; d203-scenario43 |
+| Positions not advanced on failure; 401 marks login expired | connected-agents: "a failure posts one notice…" |
+| Budget and pause block before the call | connected-agents: "budget and pause block before the call" |
+| Consent required for DM and each room, audited; a member cannot add one | connected-agents: room consent tests; d229-connector-followups; d203-scenario43; e2e p229-consent-ui |
+| Egress: another host, redirects, private and reserved addresses | connected-agents: "refuses another host…"; d229-egress-reserved; d229-connector-stream (egress) |
+| Never in a room shared with another Orcie | d229-security |
+| Streaming (s4): deltas, cut-off, caps, idle and total timeouts, Stop | d229-connector-stream; connected-agents slice 4 |
+| Memory block built by the platform; no memory tools | connected-agents: "slice 3…"; connectorMemoryBlock tests |
+| Metering (s5) | d229-connector-metering; connected-agents: "#229 s5…" |
+| Per-agent request rate (s6) | d229-connector-rate |
+| One in-flight call per conversation | d229-closing: "one call in flight per conversation…" |
+| Nothing in: no `/x/v1` token | d229-closing: "nothing in…" (409 `not_external`) |
+| Usage view shows who triggered each turn | d229-closing: "the usage view shows who triggered each turn…" |
+| Probe audited, no credential | d229-closing: "the probe is audited…" |
+| Text only in v1: attachments never sent (DM and room) | d229-closing: "attachments are never sent…", "in a room too…" |
+| Sidebar tag and card | e2e p229-cards-ui |
+
+**Metering (s5).** Each turn is charged to the agent's daily budget and the D120 usage view. The service's `usage` counts are
+used when present; otherwise `connectorTurnTokens` estimates at 4 characters per token, so a turn is never charged as zero, and
+the usage line counts it in `estTurns`. `connector.call` records `<service>: ok, N in, N out[ (estimated)], N ms` or the failure
+code and duration, never message text.
+
+**Rate limit (s6).** `CONNECTOR_RATE` is 20 calls per agent in a sliding 60 s window. A turn over it sends nothing, fails as
+`rate_limited` (a system notice, positions not advanced) and is audited as `connector.refused` without text. A refused turn does
+not use up the window. One call in flight per conversation comes from the router's per-conversation turn queue: a message that
+arrives while a call is open goes in the next call.
+
+**Attachment fix (s7).** Before s7 a connected agent's turn carried the `[file <id>: <name>, <size>]` lines and the files note
+(fetch_file, share_file), which broke "Text only in v1". The router now strips message files from a connected agent's turn
+(`conversation-router.ts`, `shownMsgs`); images were already left out of restricted turns. Other agents are unchanged.
+
+[automapal-orcie-be]

@@ -1,9 +1,10 @@
 import { RESTRICTED_UNSUPPORTED } from "../domain/turns.js";
-import { ProviderTurnError, type AiProvider, type ConnectorTools, type DecideTool, type LoginState, type SessionRef, type ToolHandler, type TurnEvent } from "../ports.js";
+import { ProviderTurnError, type AiProvider, type CodeHostAnswer, type ConnectorTools, type DecideTool, type LoginState, type SessionRef, type ToolHandler, type TurnEvent } from "../ports.js";
 
 /** The text of the last "#<seq> <author>: <text>" line of a turn prompt (indented continuation lines belong to it), else the prompt. */
 export function lastMessageText(prompt: string): string {
-  const ms = [...prompt.matchAll(/^#\d+ [^:\n]*: ([\s\S]*?)(?=\n#\d+ [^:\n]*: |$)/gm)];
+  // A tag may start with a kind, `agent:x` or `person:remote "…"` (#223), so one leading `word:` is part of the tag.
+  const ms = [...prompt.matchAll(/^#\d+ (?:[a-z]+:)?[^:\n]*: ([\s\S]*?)(?=\n#\d+ (?:[a-z]+:)?[^:\n]*: |$)/gm)];
   const last = ms[ms.length - 1];
   return last ? last[1]!.replace(/\n {4}\| /g, "\n") : prompt;
 }
@@ -22,7 +23,7 @@ export const defaultEcho = (text: string): string => /^\s*echo\s*:/i.test(text) 
 export type ScriptedUsage = { readonly inputTokens?: number; readonly cacheWriteTokens?: number; readonly cacheReadTokens?: number; readonly outputTokens?: number; readonly estimated?: boolean };
 export type ScriptedReply = string | { blocks: readonly string[] } | { text?: string; tools?: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error"; input?: string; output?: string; exitCode?: number; signal?: string; errorSummary?: string }>; usage?: ScriptedUsage | null; /** #454: the model the CLI says ran, and its per-model split. */ ran?: string; models?: ReadonlyArray<{ model: string } & ScriptedUsage> }
   /** P0b: the turn fails, with the provider's "model not found" code or as an ordinary (transient) failure. */
-  | { fail: "model_not_found" | "transient" | "stopped_vault" | "restricted_unsupported" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude" };
+  | { fail: "model_not_found" | "transient" | "stopped_vault" | "restricted_unsupported" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude"; /** #1007: with provider_limit, when the limit resets (ms). */ resumeAt?: number };
 
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */
 export class FakeProvider implements AiProvider {
@@ -60,7 +61,7 @@ export class FakeProvider implements AiProvider {
   constructor(readonly id = "fake") {}
   async signIn() { this.login = "ok"; }
   async checkLogin() { return this.login; }
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; connectorTools?: ConnectorTools; decide?: DecideTool; codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }) {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; connectorTools?: ConnectorTools; decide?: DecideTool; codeHost?: (host: string, path?: string) => CodeHostAnswer }) {
     const session: SessionRef = input.sessionRef ?? { providerId: this.id, value: `fake-session-${++this.n}` };
     const toolResults: Array<{ name: string; ok: boolean; out: string }> = [];
     this.turns.push({ ...input, seq: ++this.turnCount, sessionOut: session.value, toolResults });
@@ -88,18 +89,19 @@ export class FakeProvider implements AiProvider {
         ...(u === null ? [] : [{ type: "usage" as const, inputTokens: u?.inputTokens ?? input.prompt.length, cacheWriteTokens: u?.cacheWriteTokens ?? 0, cacheReadTokens: u?.cacheReadTokens ?? 0, outputTokens: u?.outputTokens ?? input.prompt.length + 6, ...(u?.estimated === true ? { estimated: true } : {}) }]),
         ...(split ? [{ type: "models" as const, models: split.map((m) => ({ model: m.model, inputTokens: m.inputTokens ?? 0, cacheWriteTokens: m.cacheWriteTokens ?? 0, cacheReadTokens: m.cacheReadTokens ?? 0, outputTokens: m.outputTokens ?? 0 })) }] : []),
       ];
-      return { fail, calls, events };
+      const resumeAt = typeof next === "object" && next !== null && "resumeAt" in next ? next.resumeAt : undefined;
+      return { fail, calls, events, resumeAt };
     };
     const holds = this.holds;
     return {
       session: Promise.resolve(session),
       async *[Symbol.asyncIterator]() {
         if (gate) await gate.promise;
-        const { fail, calls, events } = plan(gate ? self.takeFor(input.agentId) : early);
+        const { fail, calls, events, resumeAt } = plan(gate ? self.takeFor(input.agentId) : early);
         if (fail === "model_not_found") throw new ProviderTurnError("the provider reports that this model doesn't exist", "model_not_found");
         if (fail === "stopped_vault") throw new ProviderTurnError("stopped: another turn signed in with a password", "stopped_vault");
         if (fail === "container_down") throw new ProviderTurnError("agent container is not running", "container_down");
-        if (fail === "provider_limit") throw new ProviderTurnError("the provider answered 429", "provider_limit");
+        if (fail === "provider_limit") throw new ProviderTurnError("the provider answered 429", "provider_limit", undefined, resumeAt);
         if (fail === "host_folder_shared" || fail === "host_not_claude") throw new ProviderTurnError("scripted host session refusal", fail);
         if (fail === "restricted_unsupported") throw new Error(RESTRICTED_UNSUPPORTED);
         if (fail === "transient") throw new Error("the provider is overloaded (scripted transient failure)");
@@ -130,8 +132,9 @@ export class FakeProvider implements AiProvider {
           // D66: what git's credential helper does in a container: asks for the code-host credential for a host. The result
           // says only whether one came and its user name, never the token.
           if (c.name === "git_credential") {
-            const got = input.codeHost?.(String(c.args["host"] ?? ""));
-            toolResults.push({ name: c.name, ok: got !== undefined, out: got ? `credential for ${got.username}` : "no credential" });
+            const got = input.codeHost?.(String(c.args["host"] ?? ""), typeof c.args["path"] === "string" ? c.args["path"] : undefined);
+            const given = got && "password" in got ? got : undefined;
+            toolResults.push({ name: c.name, ok: given !== undefined, out: given ? `credential for ${given.username}` : got && "refused" in got ? `no credential: ${got.refused}${got.entries?.length ? ` (${got.entries.join(", ")})` : ""}` : "no credential" });
             continue;
           }
           // A provider-own call that says how it ended (the agent service's tool_end), e.g. a ToolSearch the CLI refused.

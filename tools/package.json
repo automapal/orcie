@@ -1,0 +1,9 @@
+{
+  "name": "@orcie/tools",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Repo tools; private. Exports only what server tests import by name (#680). [automapal-orcie-be]",
+  "exports": {
+    "./orcie-external": "./orcie-external.mjs"
+  }
+}

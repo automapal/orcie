@@ -19,6 +19,7 @@ beforeEach(() => {
   writeFileSync(join(dir, "helper"), `#!/bin/sh
 in=$(cat)
 printf '%s\\n--\\nargs=%s\\nGH_TOKEN=%s\\n' "$in" "$*" "\${GH_TOKEN-unset}" >> "${dir}/helper.calls"
+[ -f "${dir}/why" ] && cat "${dir}/why" >&2
 [ -f "${dir}/grant" ] || exit 0
 printf 'protocol=https\\nhost=github.com\\nusername=x-access-token\\npassword=%s\\n' "$(cat "${dir}/grant")"
 `);
@@ -106,6 +107,13 @@ describe("gh wrapper: the token reaches that one gh run only", () => {
 });
 
 describe("gh wrapper: no grant", () => {
+  it("#1264: shows the helper's refusal line (several tokens, named), and nothing else the helper wrote", () => {
+    writeFileSync(join(dir, "why"), 'noise from somewhere\norcie: no code-host credential for github.com: several code-host entries ...; the matching entries: "gh work", "gh site"\n');
+    const r = run(["pr", "list"]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toBe('orcie: no code-host credential for github.com: several code-host entries ...; the matching entries: "gh work", "gh site"\ngh: no code-host grant for github.com\n');
+    expect(existsSync(join(dir, "gh.seen"))).toBe(false);
+  });
   it("exits non-zero with one line, and never runs gh", () => {
     const r = run(["issue", "list", "-R", "automapal/orcie"]);
     expect(r.status).toBe(1);

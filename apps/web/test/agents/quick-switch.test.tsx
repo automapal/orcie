@@ -40,3 +40,61 @@ describe("quick switcher order (U9 review)", () => {
     expect(rankItems(items, "ec").map((i) => i.label)).toEqual(["Echo", "Deco", "Writer"]);
   });
 });
+
+describe("quick switcher a11y pass", () => {
+  it("gives the field a name and description, and is expanded only while there are options", () => {
+    render(<QuickSwitcher items={[item("a", "Ada")]} onClose={() => undefined} />);
+    const box = screen.getByRole("combobox", { name: "Jump to a room, agent, person or page" });
+    expect(box).toHaveAttribute("aria-describedby", "quick-switch-help");
+    expect(document.getElementById("quick-switch-help")).not.toBeNull();
+    expect(box).toHaveAttribute("aria-expanded", "true");
+    fireEvent.change(box, { target: { value: "zzz" } });
+    expect(box).toHaveAttribute("aria-expanded", "false");
+    expect(box).not.toHaveAttribute("aria-activedescendant");
+  });
+  it("keeps only options inside the listbox; nothing-matches and the count are spoken from a status line", () => {
+    render(<QuickSwitcher items={[item("a", "Ada"), item("b", "Adele")]} onClose={() => undefined} />);
+    const box = screen.getByTestId("quick-switch-input");
+    const status = screen.getByRole("status");
+    fireEvent.change(box, { target: { value: "ad" } });
+    expect(status).toHaveTextContent("2 results");
+    fireEvent.change(box, { target: { value: "zzz" } });
+    expect(status).toHaveTextContent(/Nothing matches/);
+    const list = screen.getByRole("listbox");
+    expect([...list.children].every((c) => c.getAttribute("role") === "option")).toBe(true);
+  });
+  it("shows searching in the status line, not in the listbox", async () => {
+    vi.useFakeTimers();
+    try {
+      render(<QuickSwitcher items={[item("a", "Ada")]} onClose={() => undefined} searchMessages={() => new Promise(() => undefined)} />);
+      fireEvent.change(screen.getByTestId("quick-switch-input"), { target: { value: "ad" } });
+      const searching = screen.getByTestId("quick-switch-searching");
+      expect(screen.getByRole("status")).toContainElement(searching);
+      expect(screen.getByRole("listbox")).not.toContainElement(searching);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("quick switcher focus after choosing (a11y pass)", () => {
+  it("puts focus on the opened chat's message box when the opener is gone, not on the page", () => {
+    vi.useFakeTimers();
+    try {
+      const main = document.createElement("main");
+      main.innerHTML = '<textarea class="mbox-input"></textarea>';
+      document.body.appendChild(main);
+      // The phone's sidebar opener: still in the page but hidden (no boxes) once a result opens. jsdom gives every element
+      // no boxes, so only the message box is stubbed as shown.
+      const opener = document.createElement("button");
+      document.body.appendChild(opener);
+      opener.focus();
+      const box = main.querySelector<HTMLElement>(".mbox-input")!;
+      vi.spyOn(box, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+      const { rerender } = render(<QuickSwitcher items={[item("a", "Ada")]} onClose={() => undefined} />);
+      fireEvent.keyDown(screen.getByTestId("quick-switch-input"), { key: "Enter" });
+      rerender(<></>);
+      vi.runAllTimers();
+      expect(document.activeElement).toBe(main.querySelector(".mbox-input"));
+      main.remove(); opener.remove();
+    } finally { vi.useRealTimers(); }
+  });
+});

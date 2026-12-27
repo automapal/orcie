@@ -1,6 +1,6 @@
 // D143: Identity Platform (email and password) ID tokens, checked by the instance itself (design docs/design/d143-server-device-link.md,
 // "Trust (A)"). A COPY of packages/cloud/src/idp.ts (Author: automapal-backend-dev); the server can't import the private cloud package and
-// the contract has no node:crypto. test/idp-checker-fixtures.test.ts runs the same fixture tokens through both copies' rules so they
+// the contract has no node:crypto. test/signin/idp-checker-fixtures.test.ts runs the same fixture tokens through both copies' rules so they
 // don't drift. The owner is bound as `idp:<uid>`, never by email.
 import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto";
 

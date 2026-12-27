@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import type { ConnectorFailedCode, McpServerRefusedCode } from "@orcie/contract";
+import { hideArgSecrets, type ConnectorFailedCode, type McpServerRefusedCode } from "@orcie/contract";
 import { CONNECTOR_SERVER, CONNECTOR_TOOL, RESERVED_CONNECTORS, TOOL_NAME_MAX } from "./activity.js";
 
 export const MCP_LIMITS = { configBytes: 4 * 1024 * 1024, answerBytes: 4 * 1024 * 1024, tools: 500, pages: 10, schemaBytes: 32 * 1024, descriptionMax: 1024, outputChars: 100_000, headers: 8 } as const;
@@ -172,8 +172,8 @@ export function discoverMcp(src: { claudeJson?: string; folders?: readonly strin
   return out;
 }
 
-/** The view of a found server: without its URL. */
-export const foundView = ({ url: _url, ...f }: FoundMcpFull): FoundMcp => f;
+/** The view of a found server: without its URL, and its args with their secrets hidden (#191; the pin is of the real args). */
+export const foundView = ({ url: _url, ...f }: FoundMcpFull): FoundMcp => (f.args ? { ...f, args: hideArgSecrets(f.args) } : f);
 
 // ---- the client ----
 

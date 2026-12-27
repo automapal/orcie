@@ -6,7 +6,8 @@ Orcie does not run or ship it. The Codex runner is not used for local models: Co
 and rejects `wire_api = "chat"`.
 
 Checked with LiteLLM 1.114.2 and Claude Code against a chat-only stub: tool_use / tool_result round trip and
-streaming both work (`spikes/562/FINDINGS.md` on branch `be/562-spike`).
+streaming both work (`spikes/562/FINDINGS.md` on branch `be/562-spike`). Every server tested so far is listed in
+[tested-servers.md](tested-servers.md).
 
 ## 1. Install (venv)
 

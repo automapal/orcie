@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { renameWithRetry } from "../adapters/platform.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { selfArgs } from "./self-spawn.js";
 import { cacheFile, NPM_NAME, validVersion, type UpdateCache } from "./update.js";
 
 export function npmCommand(execPath = process.execPath, platform = process.platform, exists = existsSync): { cmd: string; shell: boolean } {
@@ -57,7 +58,7 @@ export function writeCache(dataDir: string, c: UpdateCache): void {
  */
 export function refreshInBackground(dataDir: string, script = join(dirname(fileURLToPath(import.meta.url)), "update-check.js")): void {
   try {
-    const p = spawn(process.execPath, ["--no-warnings", script, dataDir], { detached: true, stdio: "ignore", windowsHide: true });
+    const p = spawn(process.execPath, selfArgs(script, [dataDir]), { detached: true, stdio: "ignore", windowsHide: true });
     p.on("error", () => { /* best effort */ });
     p.unref();
   } catch { /* best effort */ }

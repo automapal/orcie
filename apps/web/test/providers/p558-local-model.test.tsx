@@ -15,7 +15,7 @@ const ep = (id: string, label: string, models: string[], bad: string[] = []): Lo
 
 function fakeApi(list: LocalEndpoint[]) {
   return { localEndpoints: vi.fn(async () => list), addLocalEndpoint: vi.fn(async () => undefined), checkLocalEndpoint: vi.fn(async () => undefined),
-    signOutProviderAccount: vi.fn(async () => undefined) };
+    signOutProviderAccount: vi.fn(async () => undefined), editLocalEndpoint: vi.fn(async () => undefined) };
 }
 const mount = (a: ReturnType<typeof fakeApi>) => render(<LocalModelCard api={a as unknown as Api} rev={0} onSignedOut={vi.fn()} onChanged={vi.fn()} note={vi.fn()} />);
 
@@ -62,6 +62,38 @@ describe("#558 Local model card", () => {
     expect(a.signOutProviderAccount).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("local-remove-confirm-acct_a"));
     await waitFor(() => expect(a.signOutProviderAccount).toHaveBeenCalledWith("local", "acct_a"));
+  });
+  it("edit sends only what changed; a refused key keeps the form open with the reason; the address can't be edited", async () => {
+    const a = fakeApi([ep("acct_a", "Office", ["qwen"]), ep("acct_bb", "Lab", ["tiny"])]);
+    a.editLocalEndpoint.mockRejectedValueOnce(new ApiError(502, "local_unreachable"));
+    mount(a);
+    fireEvent.click(await screen.findByTestId("local-edit-acct_a"));
+    const form = screen.getByTestId("local-edit-form-acct_a");
+    expect(form.querySelector("input[data-testid='local-edit-label-acct_a']")).toBeTruthy();
+    expect(form.textContent).toContain("can't be changed");
+    expect(form.querySelectorAll("input").length).toBe(3); // label, key, remove-key; no address
+    // a taken label is refused before any call
+    fireEvent.change(screen.getByTestId("local-edit-label-acct_a"), { target: { value: "lab" } });
+    fireEvent.click(screen.getByTestId("local-edit-save-acct_a"));
+    expect(screen.getByTestId("local-edit-error-acct_a")).toBeTruthy();
+    expect(a.editLocalEndpoint).not.toHaveBeenCalled();
+    // a new key only: the label stays out of the body; the refusal is shown in words
+    fireEvent.change(screen.getByTestId("local-edit-label-acct_a"), { target: { value: "Office" } });
+    fireEvent.change(screen.getByTestId("local-edit-key-acct_a"), { target: { value: "sk-new" } });
+    fireEvent.click(screen.getByTestId("local-edit-save-acct_a"));
+    expect((await screen.findByTestId("local-edit-error-acct_a")).textContent).toContain("couldn't reach");
+    expect(a.editLocalEndpoint).toHaveBeenLastCalledWith("acct_a", { key: "sk-new" });
+    // rename and remove the key
+    fireEvent.change(screen.getByTestId("local-edit-label-acct_a"), { target: { value: "Office 2" } });
+    fireEvent.click(screen.getByTestId("local-edit-dropkey-acct_a"));
+    expect((screen.getByTestId("local-edit-key-acct_a") as HTMLInputElement).value).toBe("");
+    fireEvent.click(screen.getByTestId("local-edit-save-acct_a"));
+    await waitFor(() => expect(a.editLocalEndpoint).toHaveBeenLastCalledWith("acct_a", { label: "Office 2", key: "" }));
+    await waitFor(() => expect(screen.queryByTestId("local-edit-form-acct_a")).toBeNull());
+    expect(a.localEndpoints).toHaveBeenCalledTimes(2);
+    // no key stored: no remove-key box
+    fireEvent.click(screen.getByTestId("local-edit-acct_bb"));
+    expect(screen.queryByTestId("local-edit-dropkey-acct_bb")).toBeNull();
   });
   it("#562: only the OpenAI-only refusal links to the bridge guide, on add and on check again (en + zh-CN)", async () => {
     const a = fakeApi([ep("acct_a", "Office", ["qwen"])]);

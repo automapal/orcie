@@ -27,9 +27,9 @@ describe("D140 People page in Chinese", () => {
 
   it("heading, lead, rows, invites, invite links and sign-ins", async () => {
     act(() => setLocale("zh-CN"));
-    render(<PeoplePage api={api} onSignedOut={() => undefined} onBack={() => undefined} rooms={[]} />);
+    render(<PeoplePage api={api} onSignedOut={() => undefined} onBack={() => undefined} onOpenNeeds={() => undefined} rooms={[]} />);
     expect(await screen.findByTestId("people-pending-note")).toHaveTextContent("有 1 位成员在等待你的批准。");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("‹成员");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("成员");
     expect(screen.getByTestId("back").getAttribute("aria-label")).toBe("返回对话");
     expect(screen.getByTestId("person-owner-tag").textContent).toBe("所有者");
     expect(screen.getByTestId("person-answer").textContent).toBe("在“待你处理”中回复");
@@ -56,7 +56,7 @@ describe("D140 People page in Chinese", () => {
     expect(screen.getByTestId("link-days").querySelector("option")?.textContent).toBe("1 天");
     expect(screen.getByTestId("link-create").textContent).toBe("生成链接");
     act(() => setLocale("en"));
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("‹People");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("People");
     expect(screen.getByTestId("link-create").textContent).toBe("Make the link");
   });
 
@@ -78,7 +78,7 @@ describe("D140 Passwords page in Chinese", () => {
     act(() => setLocale("zh-CN"));
     render(<PasswordsPage api={{ vaultList: vi.fn(async () => []) } as unknown as Api} agents={AGENTS} agentsUse={false} onSignedOut={() => undefined} onBack={() => undefined} />);
     expect(await screen.findByTestId("vault-empty")).toHaveTextContent("还没有密码");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("‹密码");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("密码");
     expect(screen.getByTestId("back").getAttribute("aria-label")).toBe("返回");
     expect(screen.getByTestId("vault-off")).toHaveTextContent("智能体暂时还不能使用密码");
     expect(screen.getByTestId("vault-add-codehost").textContent).toBe("添加代码托管令牌");
@@ -104,6 +104,16 @@ describe("D140 Passwords page in Chinese", () => {
     fireEvent.click(screen.getByTestId("vault-remove-github"));
     expect(screen.getByTestId("vault-remove-ask-github").getAttribute("aria-label")).toBe("删除 github？");
     expect(screen.getByTestId("vault-remove-ask-github")).toHaveTextContent("删除 github 的密码？正在使用它的智能体也会失去它。此操作无法撤销。");
+  });
+
+  it("#455: an agent with sudo is tagged 管理员（sudo） in the grant list and can still be given the password [automapal-orcie-frontend]", async () => {
+    act(() => setLocale("zh-CN"));
+    const api = { vaultList: vi.fn(async () => [entry("mail", { url: "https://mail.example/" })]) } as unknown as Api;
+    render(<PasswordsPage api={api} agents={[...AGENTS, { id: "a_root", name: "Root", external: false, sudo: true }]} agentsUse onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("vault-open-mail"));
+    expect(screen.getByTestId("vault-sudo-mail-Root").textContent?.trim()).toBe("管理员（sudo）");
+    expect(screen.queryByTestId("vault-sudo-mail-Ada")).toBeNull();
+    expect(screen.getByTestId("vault-grant-mail-Root")).not.toBeDisabled();
   });
 
   it("refusals and the code-host line follow the language", () => {

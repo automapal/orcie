@@ -31,7 +31,8 @@ export const BROWSER_SAFE_AFTER_GET: ReadonlySet<string> = new Set(["click", "ty
   "handle_dialog", "snapshot", "take_screenshot"]);
 /** Platform tools refused after a get. Every other platform tool is allowed (they never write outside the platform). */
 // share_file (D63): a file is not redacted the way a message is, so after vault_get it is refused outright (its secret check also applies).
-const PLATFORM_REFUSED: ReadonlySet<string> = new Set(["remember", "exec", "share_file"]);
+// room_note (D91 point 4): like remember, it keeps text for later turns, so not after a get either.
+const PLATFORM_REFUSED: ReadonlySet<string> = new Set(["remember", "exec", "share_file", "room_note"]);
 const PLATFORM_PREFIX = "mcp__orcie__";
 
 export interface Held {

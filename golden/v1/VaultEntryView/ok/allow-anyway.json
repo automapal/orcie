@@ -1,0 +1,21 @@
+{
+  "id": "v_code67890",
+  "service": "gh-classic",
+  "account": "x-access-token",
+  "grantedTo": [
+    "dev-ada",
+    "dev-root"
+  ],
+  "short": false,
+  "createdAt": "2026-12-06T10:00:00Z",
+  "updatedAt": "2026-12-06T10:00:00Z",
+  "kind": "code_host",
+  "host": "github.com",
+  "access": "read",
+  "grantPrefixes": [],
+  "excludePrefixes": [],
+  "unscopedAgents": [
+    "dev-root"
+  ],
+  "allowUnscoped": true
+}

@@ -61,3 +61,26 @@ describe("D140 org tree fold button", () => {
     fireEvent.click(screen.getByTestId("org-toggle"));
   });
 });
+
+// Board #232 [automapal-orcie-fe-4]: the warning a choice brings up is said when it shows, from a status that is always there.
+describe("GrantsPicker's warnings are announced (Board #232)", () => {
+  const agents = [{ id: "a1", name: "echo" }];
+  const at = (state: GrantsState) => <GrantsPicker name="x" rooms={[]} agents={agents} state={state} onChange={() => undefined} allowOwner />;
+  it("empty at first, then the agent note, then the co-owner note, in English and Chinese", () => {
+    for (const loc of ["en", "zh-CN"] as const) {
+      if (loc === "zh-CN") zh();
+      const state: GrantsState = { choice: "viewer", rooms: new Set(), agents: new Set() };
+      const { rerender, unmount } = render(at(state));
+      const live = screen.getByTestId("access-warning-live");
+      expect(live).toHaveAttribute("role", "status");
+      expect(live.textContent).toBe("");
+      rerender(at({ ...state, agents: new Set(["a1"]) }));
+      expect(live.textContent).toBe(screen.getByTestId("access-agent-note").textContent);
+      expect(screen.getByTestId("access-agent-note")).toHaveAttribute("aria-hidden", "true");
+      rerender(at({ ...state, choice: "owner" }));
+      expect(live.textContent).toBe(screen.getByTestId("access-owner-note").textContent);
+      expect(screen.getByTestId("access-owner-note")).toHaveAttribute("aria-hidden", "true");
+      unmount();
+    }
+  });
+});

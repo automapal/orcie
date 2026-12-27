@@ -50,7 +50,7 @@ describe("D120 section", () => {
     expect(screen.getByTestId("usage-formulas")).toHaveTextContent(USAGE_TEXT.formula);
     for (const label of [USAGE_TEXT.legacy, USAGE_TEXT.priced]) {
       const th = screen.getAllByRole("columnheader", { name: label })[0]!;
-      expect(th).toHaveAttribute("aria-describedby", "usage-formulas");
+      expect(th.getAttribute("aria-describedby")).toBe(screen.getByTestId("usage-formulas").id); // #226: a useId id
       expect(th).toHaveAttribute("title");
     }
     fireEvent.click(screen.getAllByTestId("usage-people-open")[0]!);
@@ -122,5 +122,27 @@ describe("#474 default account label", () => {
       await waitFor(() => expect(row).toHaveTextContent("默认"));
       expect(row).not.toHaveTextContent("Default");
     } finally { act(() => setLocale("en")); }
+  });
+});
+
+// #190 (QA-2 walk) [automapal-orcie-frontend]: the range radio group is one Tab stop and moves with the arrow keys, Home and End,
+// choosing as it moves; the loading line is a status so a screen reader hears it.
+describe("#190 range keys", () => {
+  it("one Tab stop, arrows choose and move focus, loading is a status", async () => {
+    const usage = vi.fn(async (r: string) => ({ ...report, range: r as UsageReport["range"] }));
+    render(<UsageSection api={{ usage } as never} onSignedOut={() => undefined} />);
+    expect(screen.getByTestId("usage-loading")).toHaveAttribute("role", "status");
+    await screen.findByTestId("usage-since");
+    const tabIndexes = () => ["today", "7d", "30d"].map((r) => screen.getByTestId(`usage-range-${r}`).tabIndex);
+    expect(tabIndexes()).toEqual([0, -1, -1]);
+    screen.getByTestId("usage-range-today").focus();
+    fireEvent.keyDown(screen.getByTestId("usage-range-today"), { key: "ArrowRight" });
+    expect(screen.getByTestId("usage-range-7d")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("usage-range-7d")).toHaveFocus();
+    expect(tabIndexes()).toEqual([-1, 0, -1]);
+    await waitFor(() => expect(usage).toHaveBeenLastCalledWith("7d"));
+    fireEvent.keyDown(screen.getByTestId("usage-range-7d"), { key: "End" });
+    expect(screen.getByTestId("usage-range-30d")).toHaveFocus();
+    await waitFor(() => expect(usage).toHaveBeenLastCalledWith("30d"));
   });
 });

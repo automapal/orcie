@@ -1,4 +1,4 @@
-// D92: the real cloud against the shared conformance checks (contract/test/cloud-conformance.ts). In orcie-cloud's private CI this
+// D92: the real cloud against the shared conformance checks (contract/conformance/cloud-conformance.ts). In orcie-cloud's private CI this
 // is the guard that keeps the public fake honest. One cloud has certificates off (the route is closed), one has them on with an ACME
 // stand-in. Author: automapal-backend-dev-2.
 import { createPrivateKey, generateKeyPairSync, randomBytes, type KeyObject } from "node:crypto";

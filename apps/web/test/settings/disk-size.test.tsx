@@ -35,7 +35,9 @@ describe("disk size", () => {
     fireEvent.click(screen.getByTestId("resources-disk-10"));
     expect(screen.getByTestId("resources-disk-shrink")).toHaveTextContent("restarts Ada's container, which takes 10 to 30 seconds");
     fireEvent.click(screen.getByTestId("resources-disk-save"));
-    expect(await screen.findByText("Resizing the disk… up to 30 seconds")).toBeInTheDocument();
+    // #255 [automapal-orcie-frontend]: the sr-only resources-status line says it too, so look at the button itself.
+    await waitFor(() => expect(screen.getByTestId("resources-disk-save")).toHaveTextContent("Resizing the disk… up to 30 seconds"));
+    expect(screen.getByTestId("resources-status")).toHaveTextContent("Resizing the disk… up to 30 seconds");
     expect(screen.getByTestId("resources-cancel")).toBeDisabled();
     fail(new ApiError(409, "disk_shrink_needs_stop"));
     expect(await screen.findByTestId("resources-disk-error")).toHaveTextContent("working right now");

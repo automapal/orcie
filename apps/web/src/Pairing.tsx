@@ -5,12 +5,14 @@
 import { InviteSection } from "./PeerInvites";
 import { RoomApplyForm } from "./RoomApply";
 import { copyText } from "./copyText";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { decodePairingCode, NAME_DOMAIN, parseRelayAddress, PEER_LIMITS, type CodeStateView, type PeerView, type PendingCodeView } from "./contract";
 import { QrCode } from "./QrCode";
 import { PeerSharesPanel } from "./PeerShares";
 import { PeerAgentsPanel } from "./RemoteAgents";
+import { useFocusAfter } from "./focusAfter";
+import { onEscape, useBusy } from "./busy";
 import { ago } from "./relativeTime";
 import { forbiddenText, tryAgainText } from "./notEncrypted";
 import { t, useT } from "./i18n";
@@ -94,26 +96,33 @@ export function CodePanel({ api, made, onAccepted, onClose, onFail, pollMs = 200
   }, [api, made.id, state, pollMs, onAccepted, onClose, onFail]);
   const timedOut = state === "waiting" && Date.parse(made.expiresAt) <= now;
   const shown: CodeStateView["state"] = timedOut ? "expired" : state;
+  // #305 [automapal-orcie-fe-2]: Cancel keeps focus while the call is out and sends once.
+  const cancelling = useBusy();
   async function cancel() {
-    try { await api.cancelPairingCode(made.id); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) { onFail(e); return; } }
+    if (!cancelling.start()) return;
+    try { await api.cancelPairingCode(made.id); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) { cancelling.end(); onFail(e); return; } }
+    cancelling.end();
     onClose();
   }
   async function copy() {
     try { await copyText(made.code); setCopied("yes"); } catch { setCopied("no"); }
   }
+  const codeId = useId(); // #337 [automapal-orcie-fe-2]: the code as text describes the QR code
   return (
-    <div className="pair-panel" data-testid="pair-code-panel">
+    // #399 [automapal-orcie-fe-4]: Escape closes the panel as its own button does (Cancel while the code waits, Close once it ended);
+    // focus goes back to Make a code, like Cancel. Nothing while an accepted code moves on to the fingerprint.
+    <div className="pair-panel" data-testid="pair-code-panel" onKeyDown={onEscape(() => { if (shown === "waiting") void cancel(); else if (shown !== "accepted") onClose(); })}>
       {shown === "waiting" || shown === "accepted" ? (
         <>
           <p>{rich(tr("settings.pairing.code.how", { count: Math.round(PEER_LIMITS.codeTtlMs / 60_000) }), { enter: <b>{tr("settings.pairing.enter")}</b> })}</p>
-          <div className="pair-qr" data-testid="pair-qr"><QrCode text={made.code} label={tr("settings.pairing.code.qr")} size={220} /></div>
+          <div className="pair-qr" data-testid="pair-qr"><QrCode text={made.code} label={tr("settings.pairing.code.qr")} size={220} describedBy={codeId} /></div>
           <div className="pair-code-row">
-            <code className="pair-code" data-testid="pair-code">{made.code}</code>
+            <code className="pair-code" data-testid="pair-code" id={codeId}>{made.code}</code>
             <button type="button" data-testid="pair-code-copy" onClick={() => void copy()}>{tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
           </div>
-          {copied === "no" ? <p className="error" role="alert">{tr("settings.pairing.code.copyFailed")}</p> : null}
+          {copied === "no" ? <p className="error" role="alert" data-testid="pair-copy-failed">{tr("settings.pairing.code.copyFailed")}</p> : null}
           <p className="muted" data-testid="pair-countdown" aria-live="off">{tr("settings.pairing.code.countdown", { time: countdown(made.expiresAt, now) })}</p>
-          <div className="modal-actions"><button type="button" data-testid="pair-code-cancel" onClick={() => void cancel()}>{tr("settings.pairing.code.cancel")}</button></div>
+          <div className="modal-actions"><button type="button" data-testid="pair-code-cancel" aria-disabled={cancelling.busy} onClick={() => void cancel()}>{tr("settings.pairing.code.cancel")}</button></div>
         </>
       ) : (
         <>
@@ -135,8 +144,10 @@ export function PastePanel({ api, onAccepted, onClose, onFail }: { api: Api; onA
   const tr = useT();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
+  const { busy, start, end, isBusy } = useBusy();
   const [scanning, setScanning] = useState(false);
+  // #305 [automapal-orcie-fe-2]: a refused code puts focus back in the box next to the error.
+  const field = useRef<HTMLTextAreaElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const Ctor = (globalThis as { BarcodeDetector?: DetectorCtor }).BarcodeDetector;
@@ -166,27 +177,28 @@ export function PastePanel({ api, onAccepted, onClose, onFail }: { api: Api; onA
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (isBusy()) return;
     const problem = pasteProblem(code);
-    if (problem) { setError(problem); return; }
-    setBusy(true); setError(undefined);
-    try { const p = await api.acceptPairingCode(code); setCode(""); onAccepted(p); }
-    catch (err) { if (err instanceof SignedOutError) onFail(err); else setError(pairingErrorText(err)); }
-    finally { setBusy(false); }
+    if (problem) { setError(problem); field.current?.focus(); return; }
+    start(); setError(undefined);
+    try { const p = await api.acceptPairingCode(code); end(); setCode(""); onAccepted(p); }
+    catch (err) { end(); if (err instanceof SignedOutError) onFail(err); else { setError(pairingErrorText(err)); field.current?.focus(); } }
   }
+  const cancel = () => { if (isBusy()) return; stop(); onClose(); };
   return (
-    <form className="pair-panel" data-testid="pair-paste-panel" onSubmit={(e) => void submit(e)}>
+    <form className="pair-panel" data-testid="pair-paste-panel" onSubmit={(e) => void submit(e)} onKeyDown={onEscape(cancel)}>
       <label>{tr("settings.pairing.paste.label")}
-        <textarea data-testid="pair-paste" value={code} rows={3} maxLength={2000} spellCheck={false} autoComplete="off" onChange={(e) => { setCode(e.target.value); setError(undefined); }} />
+        <textarea ref={field} data-testid="pair-paste" aria-invalid={error !== undefined} aria-describedby={error ? "pair-paste-error" : undefined} value={code} rows={3} maxLength={2000} spellCheck={false} autoComplete="off" onChange={(e) => { setCode(e.target.value); setError(undefined); }} />
       </label>
       {canScan ? (
         scanning
-          ? <div className="pair-scan"><video ref={video} className="pair-video" muted playsInline /><button type="button" onClick={stop}>{tr("settings.pairing.scan.stop")}</button></div>
+          ? <div className="pair-scan"><video ref={video} className="pair-video" muted playsInline /><button type="button" data-testid="pair-scan-stop" onClick={stop}>{tr("settings.pairing.scan.stop")}</button></div>
           : <button type="button" className="link" data-testid="pair-scan" onClick={() => void scan()}>{tr("settings.pairing.scan")}</button>
       ) : null}
-      {error ? <p className="error" role="alert" data-testid="pair-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id="pair-paste-error" data-testid="pair-error">{error}</p> : null}
       <div className="modal-actions">
-        <button type="button" onClick={() => { stop(); onClose(); }} disabled={busy}>{tr("common.cancel")}</button>
-        <button type="submit" className="primary" data-testid="pair-accept" disabled={busy}>{tr(busy ? "settings.pairing.connecting" : "settings.pairing.connect")}</button>
+        <button type="button" data-testid="pair-paste-cancel" aria-disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
+        <button type="submit" className="primary" data-testid="pair-accept" aria-disabled={busy}>{tr(busy ? "settings.pairing.connecting" : "settings.pairing.connect")}</button>
       </div>
     </form>
   );
@@ -195,24 +207,24 @@ export function PastePanel({ api, onAccepted, onClose, onFail }: { api: Api; onA
 /** Both owners read the same fingerprint aloud or side by side; it must match before the pairing becomes active. */
 export function FingerprintPanel({ api, peer, onDone, onFail }: { api: Api; peer: PeerView; onDone: (p: PeerView | undefined) => void; onFail: (e: unknown) => void }) {
   const tr = useT();
-  const [busy, setBusy] = useState(false);
+  const { busy, start, end } = useBusy();
   const [error, setError] = useState<string | undefined>(undefined);
   async function act(match: boolean) {
-    setBusy(true); setError(undefined);
-    try { onDone(match ? await api.confirmPeer(peer.id, peer.fingerprint) : await api.rejectPeer(peer.id)); }
-    catch (e) { if (e instanceof SignedOutError) onFail(e); else setError(pairingErrorText(e)); }
-    finally { setBusy(false); }
+    if (!start()) return;
+    setError(undefined);
+    try { const p = match ? await api.confirmPeer(peer.id, peer.fingerprint) : await api.rejectPeer(peer.id); end(); onDone(p); }
+    catch (e) { end(); if (e instanceof SignedOutError) onFail(e); else setError(pairingErrorText(e)); }
   }
   return (
     <div className="pair-panel" data-testid="pair-fingerprint-panel">
       <p>{rich(tr("settings.pairing.fp.check"), { name: <b className="pair-name">{peer.name}</b> })}</p>
-      <p className="pair-fingerprint" data-testid="pair-fingerprint">{peer.fingerprint}</p>
+      <p className="pair-fingerprint" data-testid="pair-fingerprint" tabIndex={-1}>{peer.fingerprint}</p>
       {peer.confirmedByMe
         ? <p className="muted" data-testid="pair-waiting">{tr("settings.pairing.fp.waiting")}</p>
         : (
           <div className="modal-actions">
-            <button type="button" data-testid="pair-mismatch" disabled={busy} onClick={() => void act(false)}>{tr("settings.pairing.fp.mismatch")}</button>
-            <button type="button" className="primary" data-testid="pair-match" disabled={busy} onClick={() => void act(true)}>{tr("settings.pairing.fp.match")}</button>
+            <button type="button" data-testid="pair-mismatch" aria-disabled={busy} onClick={() => void act(false)}>{tr("settings.pairing.fp.mismatch")}</button>
+            <button type="button" className="primary" data-testid="pair-match" aria-disabled={busy} onClick={() => void act(true)}>{tr("settings.pairing.fp.match")}</button>
           </div>
         )}
       {error ? <p className="error" role="alert" data-testid="pair-error">{error}</p> : null}
@@ -234,14 +246,20 @@ export function routeLine(p: PeerView, domain: string = NAME_DOMAIN): string {
   return name ? t("settings.pairing.route.cloudName", { address: `${name}.${domain}` }) : t("settings.pairing.route.cloud");
 }
 
-function PeerRow({ p, now, domain, onCheck, onCut, onShare, onTheirs, children }: { domain: string; p: PeerView; now: number; onCheck: () => void; onCut: () => Promise<void>; /** C3: only with features.sharedAgents and an active pairing. */ onShare?: (() => void) | undefined; onTheirs?: (() => void) | undefined; children?: ReactNode }) {
+function PeerRow({ p, now, domain, onCheck, onCut, onShare, onTheirs, children }: { domain: string; p: PeerView; now: number; onCheck: () => void; /** Resolves true once the row is gone. */ onCut: () => Promise<boolean>; /** C3: only with features.sharedAgents and an active pairing. */ onShare?: (() => void) | undefined; onTheirs?: (() => void) | undefined; children?: ReactNode }) {
   const tr = useT();
   const [sure, setSure] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, start, end, isBusy } = useBusy();
+  // #287 [automapal-orcie-fe-3]: Cut and Keep each remove the button pressed; focus moves to the one that takes its place.
+  const focusAfter = useFocusAfter();
+  const inRow = (testid: string) => focusAfter({ testid, row: p.id, rowTestid: "pair-row", rowAttr: "id" });
+  // #305 [automapal-orcie-fe-2]: the ask is an alertdialog that reads its question; Escape is Keep; a busy Cut keeps focus and cuts once.
+  const keep = () => { if (isBusy()) return; inRow("pair-cut"); setSure(false); };
+  const confirm = () => { if (!start()) return; void onCut().then((gone) => { if (!gone) inRow("pair-cut"); }).finally(() => { end(); setSure(false); }); };
   return (
     <li className="pair-row" data-testid="pair-row" data-id={p.id}>
       <div className="pair-row-main">
-        <b className="pair-name" data-testid="pair-row-name">{p.name}</b>
+        <b className="pair-name" id={`pair-name-${p.id}`} data-testid="pair-row-name">{p.name}</b>
         <span className={`pair-status${p.state === "pending_confirm" ? " todo" : p.connected ? " on" : ""}`} data-testid="pair-row-status">{statusLine(p, now)}</span>
         <span className="muted pair-meta"><span data-testid="pair-row-route">{routeLine(p, domain)}</span> · <span className="pair-fp-small">{p.fingerprint}</span></span>
       </div>
@@ -250,11 +268,12 @@ function PeerRow({ p, now, domain, onCheck, onCut, onShare, onTheirs, children }
         {onShare ? <button type="button" data-testid="pair-row-share" onClick={onShare}>{tr("settings.pairing.row.share")}</button> : null}
         {onTheirs ? <button type="button" data-testid="pair-row-theirs" onClick={onTheirs}>{tr("settings.pairing.row.theirs")}</button> : null}
         {sure
-          ? <>
-              <button type="button" className="danger" data-testid="pair-cut-confirm" disabled={busy} onClick={() => { setBusy(true); void onCut().finally(() => { setBusy(false); setSure(false); }); }}>{tr("settings.pairing.row.cutConfirm")}</button>
-              <button type="button" onClick={() => setSure(false)} disabled={busy}>{tr("settings.pairing.row.keep")}</button>
-            </>
-          : <button type="button" data-testid="pair-cut" onClick={() => setSure(true)}>{tr("settings.pairing.row.cut")}</button>}
+          ? <span className="pair-cut-ask" role="alertdialog" aria-labelledby={`pair-name-${p.id}`} aria-describedby={`pair-cut-text-${p.id}`} data-testid="pair-cut-ask" onKeyDown={onEscape(keep)}>
+              <span id={`pair-cut-text-${p.id}`} data-testid="pair-cut-text">{tr("settings.pairing.row.cutAsk", { name: p.name })}</span>
+              <button type="button" className="danger" data-testid="pair-cut-confirm" aria-disabled={busy} onClick={confirm}>{tr("settings.pairing.row.cutConfirm")}</button>
+              <button type="button" data-testid="pair-cut-keep" aria-disabled={busy} onClick={keep}>{tr("settings.pairing.row.keep")}</button>
+            </span>
+          : <button type="button" data-testid="pair-cut" onClick={() => { inRow("pair-cut-confirm"); setSure(true); }}>{tr("settings.pairing.row.cut")}</button>}
       </div>
       {children}
     </li>
@@ -274,7 +293,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
   const [label, setLabel] = useState("");
   const [error, setError] = useState<string | undefined>(undefined);
   const [note, setNote] = useState<string | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
+  const { busy, start, end } = useBusy();
   const [sharing, setSharing] = useState<{ peerId: string; kind: "mine" | "theirs" } | undefined>(undefined); // C3: the peer panel open
   const now = useNow(30_000, peers.length > 0);
   const waiting = useRef<ReadonlySet<string>>(new Set());
@@ -303,21 +322,42 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
     return () => clearInterval(t);
   }, [available, load, pollMs]);
 
-  const close = useCallback(() => { setPanel({ kind: "none" }); void load(); }, [load]);
+  // #287 [automapal-orcie-fe-3]: opening or closing a panel removed the button pressed and focus fell to the page. Opening moves
+  // focus into the panel; closing moves it back to the button that opens that kind of panel.
+  const focusAfter = useFocusAfter();
+  const close = useCallback((back: "pair-create" | "pair-enter" = "pair-create") => { focusAfter({ testid: back }); setPanel({ kind: "none" }); void load(); }, [load, focusAfter]);
   const toggle = (peerId: string, kind: "mine" | "theirs") => setSharing((s) => (s?.peerId === peerId && s.kind === kind ? undefined : { peerId, kind }));
+  // #190 [automapal-orcie-frontend]: Close removes the panel and its button, so focus fell to the page; it goes back to the row button that opened it.
+  const closeSharing = (peerId: string, kind: "mine" | "theirs") => {
+    focusAfter({ testid: kind === "mine" ? "pair-row-share" : "pair-row-theirs", row: peerId, rowTestid: "pair-row", rowAttr: "id" });
+    setSharing(undefined);
+  };
+  const codeClosed = useCallback(() => close(), [close]);
   const reload = useCallback(() => { void load(); }, [load]);
-  const accepted = useCallback((peerId: string) => { void load().then(() => setPanel({ kind: "check", peerId })); }, [load]);
+  // #174 [automapal-orcie-frontend]: the check panel replaces the code (A) or the paste box (B), so focus fell to the page; it goes to
+  // the fingerprint the owner compares (only when focus was lost: A's panel opens on its own when B accepts).
+  const check = useCallback((peerId: string) => { focusAfter({ testid: "pair-fingerprint" }); setPanel({ kind: "check", peerId }); }, [focusAfter]);
+  const accepted = useCallback((peerId: string) => { void load().then(() => check(peerId)); }, [load, check]);
 
   async function makeCode() {
-    setBusy(true); setError(undefined); setNote(undefined);
-    try { const made = await api.createPairingCode(label); setLabel(""); setPanel({ kind: "code", made }); }
-    catch (e) { fail(e); }
-    finally { setBusy(false); }
+    if (!start()) return;
+    setError(undefined); setNote(undefined);
+    try { const made = await api.createPairingCode(label); end(); setLabel(""); focusAfter({ testid: "pair-code-copy" }); setPanel({ kind: "code", made }); }
+    catch (e) { end(); fail(e); }
   }
-  async function cut(id: string) {
+  async function cut(id: string): Promise<boolean> {
     setError(undefined);
-    try { await api.cutPeer(id); setNote(t("settings.pairing.cut")); await load(); }
-    catch (e) { fail(e); }
+    // The row goes: focus moves to the next row's Cut (the one before when it was last), or to Make a code when none is left.
+    const at = peers.findIndex((p) => p.id === id);
+    const near = peers[at + 1] ?? peers[at - 1];
+    try {
+      await api.cutPeer(id); setNote(t("settings.pairing.cut"));
+      const left = await load();
+      const next = left.find((p) => p.id === near?.id);
+      focusAfter(next ? { testid: "pair-cut", row: next.id, rowTestid: "pair-row", rowAttr: "id" } : { testid: "pair-create" });
+      return !left.some((p) => p.id === id);
+    }
+    catch (e) { fail(e); return false; }
   }
 
   if (available === undefined) return null;
@@ -345,13 +385,13 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
             <input data-testid="pair-label" value={label} maxLength={PEER_LIMITS.labelMax} onChange={(e) => setLabel(e.target.value)} autoComplete="off" />
           </label>
           <div className="pair-buttons">
-            <button type="button" className="primary" data-testid="pair-create" disabled={busy} onClick={() => void makeCode()}>{tr(busy ? "settings.pairing.making" : "settings.pairing.make")}</button>
-            <button type="button" data-testid="pair-enter" onClick={() => { setError(undefined); setNote(undefined); setPanel({ kind: "paste" }); }}>{tr("settings.pairing.enter")}</button>
+            <button type="button" className="primary" data-testid="pair-create" aria-disabled={busy} onClick={() => void makeCode()}>{tr(busy ? "settings.pairing.making" : "settings.pairing.make")}</button>
+            <button type="button" data-testid="pair-enter" onClick={() => { setError(undefined); setNote(undefined); focusAfter({ testid: "pair-paste" }); setPanel({ kind: "paste" }); }}>{tr("settings.pairing.enter")}</button>
           </div>
         </div>
       ) : null}
-      {panel.kind === "code" ? <CodePanel api={api} made={panel.made} onAccepted={accepted} onClose={close} onFail={fail} pollMs={pollMs} /> : null}
-      {panel.kind === "paste" ? <PastePanel api={api} onClose={close} onFail={fail} onAccepted={(p) => { void load(); setPanel({ kind: "check", peerId: p.id }); }} /> : null}
+      {panel.kind === "code" ? <CodePanel api={api} made={panel.made} onAccepted={accepted} onClose={codeClosed} onFail={fail} pollMs={pollMs} /> : null}
+      {panel.kind === "paste" ? <PastePanel api={api} onClose={() => close("pair-enter")} onFail={fail} onAccepted={(p) => { void load(); check(p.id); }} /> : null}
       {panel.kind === "check" && checking ? (
         <FingerprintPanel api={api} peer={checking} onFail={fail} onDone={(p) => {
           setNote(p && p.state === "cut" ? t("settings.pairing.cancelled") : p?.state === "active" ? t("settings.pairing.paired", { name: p.name }) : undefined);
@@ -366,10 +406,10 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
             {peers.map((p) => {
               const canShare = sharedAgents && p.state === "active";
               return (
-                <PeerRow key={p.id} p={p} now={now} domain={nameDomain} onCheck={() => setPanel({ kind: "check", peerId: p.id })} onCut={() => cut(p.id)}
+                <PeerRow key={p.id} p={p} now={now} domain={nameDomain} onCheck={() => check(p.id)} onCut={() => cut(p.id)}
                   onShare={canShare ? () => toggle(p.id, "mine") : undefined} onTheirs={canShare ? () => toggle(p.id, "theirs") : undefined}>
-                  {canShare && sharing?.peerId === p.id && sharing.kind === "mine" ? <PeerSharesPanel api={api} peer={{ id: p.id, name: p.name }} onClose={() => setSharing(undefined)} onSignedOut={onSignedOut} /> : null}
-                  {canShare && sharing?.peerId === p.id && sharing.kind === "theirs" ? <PeerAgentsPanel api={api} peer={{ id: p.id, name: p.name }} changes={remoteDms} onClose={() => setSharing(undefined)} onSignedOut={onSignedOut} /> : null}
+                  {canShare && sharing?.peerId === p.id && sharing.kind === "mine" ? <PeerSharesPanel api={api} peer={{ id: p.id, name: p.name }} onClose={() => closeSharing(p.id, "mine")} onSignedOut={onSignedOut} /> : null}
+                  {canShare && sharing?.peerId === p.id && sharing.kind === "theirs" ? <PeerAgentsPanel api={api} peer={{ id: p.id, name: p.name }} changes={remoteDms} onClose={() => closeSharing(p.id, "theirs")} onSignedOut={onSignedOut} /> : null}
                 </PeerRow>
               );
             })}

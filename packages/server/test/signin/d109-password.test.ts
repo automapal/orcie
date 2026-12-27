@@ -51,14 +51,17 @@ const local = (who: Who, method: string, path: string, body?: unknown) => fetch(
 
 let nowMs = Date.now();
 const DAY = 86_400_000;
-async function world(passwordSecondFactor = false) {
+// Hashing cost is not what these tests check, so they hash at scrypt logN 12 rather than waiting on 128 MiB runs (which, with
+// other suites on libuv's 4 threads, ran past the time limit). The "takes the work of a real check" test keeps the real cost. [automapal-orcie-be-2]
+const CHEAP_LOGN = 12;
+async function world(passwordSecondFactor = false, realHashCost = false) {
   nowMs = Date.now();
   const fake = createFakeIdp({ now: () => new Date(nowMs) });
   const asked = new Map<string, { clientId: string; redirectUri: string; nonce: string; codeChallenge: string }>();
   const idp: IdentityProvider = { ...fake, authorizeUrl: (p) => { asked.set(p.state, p); return fake.authorizeUrl(p); } };
   const c = openFileCredentials(dir, "default");
   c.put("signin", "google-client-id", "123-abc.apps.googleusercontent.com"); c.put("signin", "google-client-secret", "GOCSPX-secretvalue");
-  srv = await startServer({ port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), publicHost: HOST, publicPort: 0, googleIdp: idp, ownerEmail: "Boss@Example.com", ...(passwordSecondFactor ? { passwordSecondFactor: true } : {}), clock: { now: () => new Date(nowMs) }, sessionIdleMs: 400 * DAY, sessionMaxMs: 400 * DAY });
+  srv = await startServer({ port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), publicHost: HOST, publicPort: 0, googleIdp: idp, ownerEmail: "Boss@Example.com", ...(passwordSecondFactor ? { passwordSecondFactor: true } : {}), ...(realHashCost ? {} : { passwordLogN: CHEAP_LOGN }), clock: { now: () => new Date(nowMs) }, sessionIdleMs: 400 * DAY, sessionMaxMs: 400 * DAY });
   const signIn = async (sub: string, email: string, ip = "192.0.2.10", verified = true, join?: string, between?: () => Promise<void>) => {
     const st = await pub("GET", `/api/auth/google/start${join ? `?join=${join}` : ""}`, [["CF-Connecting-IP", ip]]);
     const pre = String([st.headers["set-cookie"]].flat().find((x) => String(x).startsWith("__Host-orcie_pre=")) ?? "").split(";")[0]!;
@@ -185,7 +188,7 @@ describe("D109 email and password", () => {
   });
 
   it("a wrong email, a wrong password and a person with no password all look the same, and each takes the work of a real check", async () => {
-    const w = await world();
+    const w = await world(false, true);
     const t = tokenOf((await mkLink(w, { letInWithoutAsking: true, uses: 2 })).url);
     await joinPw(t, "hal@example.com");
     await joinPw(t, "ida@example.com");
@@ -384,5 +387,24 @@ describe("D109 email and password", () => {
     const si = await post("/api/auth/password", { email: "yan@example.com", password: "a brand new password" });
     expect(json(si).secondFactor).toBe("verify"); // still enrolled
     expect((await mpost(cookieOf(si), "/api/2fa/verify", { code: fresh(m.key) })).status).toBe(204);
+  });
+
+  for (const on of [false, true]) it(`#492 [automapal-orcie-fe-4]: features.twoFactor is on exactly when GET /api/2fa serves the session (passwordSecondFactor ${on ? "on" : "off"})`, async () => {
+    const w = await world(on);
+    const tfOf = async (cookie: string, viaPublic = false) => {
+      const get = async (path: string) => viaPublic ? (await pub("GET", path, [["Cookie", cookie]])) : (async (r) => ({ status: r.status, body: await r.text() }))(await fetch(`${srv!.url}${path}`, { headers: { cookie } }));
+      const s = await get("/api/session");
+      expect(s.status).toBe(200);
+      return [(JSON.parse(s.body) as any).features?.twoFactor === true, (await get("/api/2fa")).status === 200];
+    };
+    const t = tokenOf((await mkLink(w, { uses: 2, letInWithoutAsking: true })).url);
+    expect((await joinPwLocal(t, "fay@example.com")).status).toBe(201);
+    const loc = await localPost("/api/auth/password", { email: "fay@example.com", password: PW });
+    const pw = (loc.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    // Loopback: neither required nor enrolled, so only the flag tells the page the set-up offer is real.
+    expect(await tfOf(pw)).toEqual([on, on]);
+    const g = cookieOf(await w.signIn("sub-vic", "vic@example.com"));
+    expect(await tfOf(g, true)).toEqual([false, false]); // D83: a Google member has no two-step
+    expect(await tfOf(w.owner.cookie)).toEqual([true, true]);
   });
 });

@@ -49,16 +49,16 @@ model gets `filled` or a code, never the value. So nothing in the agent containe
    the same server and sidecar checks: grant, the entry's saved site, origin and form match, fillguard. So the token adds
    nothing for fill. `vault_get` stays refused off Claude, as `f1a64055` ruled.
 4. **Precondition: fill is off for everyone, and QA's four rules decide when it goes on.** `VAULT_FILL_ENABLED` is off
-   (`packages/server/src/vault-flag.ts:5-8`, `packages/agent/src/tools.ts`) until QA's four rules are in. On main:
+   (`packages/server/src/vault-flag.ts:5-8`, `packages/agent/src/tools.ts`), and QA's four rules had to be in before it could go on. On main:
 
    | QA's rule | On main? | Where, or what's missing |
    |---|---|---|
    | 1. No fill on a page the agent has scripted | Yes | `packages/browser/src/fillguard.mjs` rule 1 (`page_scripted`; every open page's origin, before and after `browser_evaluate`, kept with the profile). Tests: `d67-fill-guard.test.ts` ("every open page's origin counts…"), e2e `d67-fill-guard.spec.ts` "rule 1". |
    | 2. Reads blocked after a fill | Yes | `fillguard.mjs` rule 2: no page script and no screenshot while the filled document is open, nothing saved to a file, the value blanked in every MCP answer (page, URL, form body, JSON, HTML, base64), and Chromium without the back/forward cache. Tests: `d67-fill-guard.test.ts`, e2e "rule 2" and "QA on b0c64b2". |
-   | 3. The network held to the entry's host | **No** | D67 says "D69's proxy hold", but `fillCall` (`packages/server/src/domain/vault-tools.ts`) sets no hold. Only `vault_get`'s `onGet` (`server.ts`) calls `egress.hold`, and no fill test checks one. Missing: the fill sets D69's proxy and sidecar hold to the entry's host before the secret goes to the sidecar, keeps it until the turn ends, and refuses the fill if the hold can't be set. Tests: a request from the page to another host is refused after a fill, and a fill whose hold fails sends nothing. |
+   | 3. The network held to the entry's host | Yes | `8afb8acf` (#347): `fillCall`'s `onFill` (`packages/server/src/domain/vault-tools.ts`) sets D69's hold to the entry's host before the secret goes to the sidecar (the proxy first, then the sidecar's bridge, in `adapters/http/server.ts`), keeps it until the turn ends, and refuses the fill `hold_failed` if the hold can't be set. Tests: `packages/server/test/browser/d67-fill-hold.test.ts` (the hold before the value, another host refused while held, a proxy that can't be held and no running sidecar both send nothing), plus `vault-fill.test.ts` and `vault-egress.test.ts`. |
    | 4. Real-Chromium tests | Yes | e2e `packages/e2e/tests/d67-fill-guard.spec.ts` (3 tests), plus `chromium-policy.test.ts`. |
 
-   So Part A can be built behind the flag now, but fill can't go on until rule 3 is built. Turning
+   So all four rules are on main, and Part A can be built behind the flag. Turning
    `VAULT_FILL_ENABLED` on is a separate decision, for every provider, with its own Mac hook run (the list under "Mac
    hook run" below, Claude and Codex both).
 5. **Tests (each a mutation that must fail):**

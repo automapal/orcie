@@ -3,7 +3,7 @@
 // stored like the other provider credentials and never enters a container. The rules follow the provider, not the program: a turn of
 // this provider is `limited` (no vault, no browser outside relaxed mode, D102) even though the runner is Claude's.
 
-import { createModelLimiter, OPENROUTER_KEY, openrouterRules } from "./model-proxy.js";
+import { createModelLimiter, createProviderCooldown, OPENROUTER_KEY, openrouterRules } from "./model-proxy.js";
 import { runContainerTurn } from "./claude-provider.js";
 import { openrouterModelsReader } from "./openrouter-models.js";
 import { accountCredentials, type AccountOf } from "../domain/provider-accounts.js";
@@ -22,7 +22,7 @@ export interface OpenRouterProviderOptions {
   accountOf?: AccountOf;
   agentToken(agentId: string): string | undefined;
   fetch?: typeof fetch;
-  modelAudit?(agentId: string, detail: string): void;
+  modelAudit?(agentId: string, detail: string, repeatKey?: string): void;
   modelLog?(line: string): void;
   /** Only for tests: a fake OpenRouter host. */
   modelUpstream?: string;
@@ -30,7 +30,7 @@ export interface OpenRouterProviderOptions {
 
 export function createOpenRouterProvider(opts: OpenRouterProviderOptions): AiProvider {
   const doFetch = opts.fetch ?? fetch;
-  const limiter = createModelLimiter();
+  const limiter = createModelLimiter(), cooldown = createProviderCooldown(); // #1007: one cooldown per account after a 429
   const rules = openrouterRules(opts.modelUpstream);
   const accountModels = openrouterModelsReader({ fetch: doFetch, ...(opts.modelUpstream ? { base: opts.modelUpstream } : {}) });
   return {
@@ -38,7 +38,7 @@ export function createOpenRouterProvider(opts: OpenRouterProviderOptions): AiPro
     async signIn() { throw new Error("add your OpenRouter key in Settings → AI providers, or with `orcie provider signin openrouter`"); },
     accountModels,
     async checkLogin(): Promise<LoginState> { return opts.credentials.get("provider", OPENROUTER_PROVIDER_ID) ? "ok" : "missing"; },
-    runTurn: (input) => runContainerTurn({ providerId: OPENROUTER_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
+    runTurn: (input) => runContainerTurn({ providerId: OPENROUTER_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter, cooldown, cooldownKey: opts.accountOf?.(input.agentId) ?? "",
       credential: () => accountCredentials(opts.credentials, opts.accountOf?.(input.agentId)).get("provider", OPENROUTER_PROVIDER_ID), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
   };
 }

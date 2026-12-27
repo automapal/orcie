@@ -44,7 +44,7 @@ describe("#357 the host roster in a guest's mirror", () => {
     expect(document.querySelector(".post-author")?.textContent).toBe("Pat");
     // 1 own agent + 3 host roster entries.
     const stack = await screen.findByTestId("member-stack");
-    expect(stack).toHaveAttribute("aria-label", "4 members");
+    expect(stack).toHaveAccessibleName("4 members");
     fireEvent.click(stack);
     const rows = await screen.findAllByTestId("member-row");
     expect(rows.map((r) => r.querySelector(".member-name")?.textContent)).toEqual(["Alvin", "Pat", "Alvin", "HR"]);

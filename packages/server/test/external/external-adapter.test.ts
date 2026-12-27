@@ -3,15 +3,16 @@
 // token; and what the runner posts stays tainted (D43). Written before the code.
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 // @ts-expect-error a plain .mjs tool with no types
-import { validateAdapter, presetAdapter, buildCommand, parseAgentOutput } from "../../../../tools/orcie-external.mjs";
+import { validateAdapter, presetAdapter, buildCommand, parseAgentOutput } from "@orcie/tools/orcie-external";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const TOOL = resolve(__dirname, "../../../../tools/orcie-external.mjs");
+const TOOL = createRequire(import.meta.url).resolve("@orcie/tools/orcie-external"); // the runner users copy stays at tools/orcie-external.mjs
 const ok = { cmd: "mycli", args: ["run", "{extra}"], output: "text" };
 
 describe("adapter validation", () => {

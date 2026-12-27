@@ -2,10 +2,11 @@
 // agents are off, and says when its session crashed (it died twice), with Restart through POST /api/agents/:id/restart.
 // #195 slice: a host agent linked to an existing tmux session shows that session, can be unlinked (the session keeps
 // running), and says plainly when the session is gone (host.link_lost -> state "stopped"). [automapal-orcie-fe-4]
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ApiError, SignedOutError } from "./api";
 import type { HostAgentView } from "./contract";
 import { t, useT } from "./i18n";
+import { useFocusAfter } from "./focusAfter";
 
 /** The words for a host agent, in the chosen language. "Mac" is the machine's name and stays as it is. */
 export const HOST_AGENT_TEXT = {
@@ -52,37 +53,49 @@ export function HostAgentBar({ host, onRestart, onUnlink, onSignedOut }: {
   const tr = useT();
   const [busy, setBusy] = useState<"restart" | "unlink" | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
-  async function restart() {
-    if (!onRestart) return;
-    setBusy("restart"); setError(undefined);
-    try { await onRestart(); } catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(hostRestartErrorText(e)); } finally { setBusy(undefined); }
+  // [automapal-orcie-fe-3] Restart and Unlink stay focusable while they run (aria-disabled; disabled drops focus to the page) and
+  // the ref stops a second press. Once one worked its button goes away, so focus goes to the bar, which is named by its folder line.
+  const busyRef = useRef(false);
+  const focusAfter = useFocusAfter();
+  const folderId = `${useId()}-folder`;
+  // #443 [automapal-orcie-fe-4]: a refusal describes the button that failed (it keeps focus, so the reason is read with it), and
+  // Unlink's hint (the session keeps running) is its description, not only a hover title.
+  const errorId = `${folderId}-error`;
+  const hintId = `${folderId}-hint`;
+  // #459 [automapal-orcie-fe-4]: Restart is described by why it is there (the crashed line), Unlink by the session it unlinks,
+  // each before the hint and the refusal.
+  const crashedId = `${folderId}-crashed`, sessionId = `${folderId}-session`;
+  const [failed, setFailed] = useState<"restart" | "unlink" | undefined>(undefined);
+  async function act(which: "restart" | "unlink", f: () => Promise<void>, words: (e: unknown) => string) {
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(which); setError(undefined); setFailed(undefined);
+    try { await f(); focusAfter({ testid: "host-agent-bar" }); }
+    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(words(e)); setFailed(which); }
+    finally { busyRef.current = false; setBusy(undefined); }
   }
-  async function unlink() {
-    if (!onUnlink) return;
-    setBusy("unlink"); setError(undefined);
-    try { await onUnlink(); } catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(hostUnlinkErrorText(e)); } finally { setBusy(undefined); }
-  }
+  async function restart() { if (onRestart) await act("restart", onRestart, hostRestartErrorText); }
+  async function unlink() { if (onUnlink) await act("unlink", onUnlink, hostUnlinkErrorText); }
   const crashed = !host.off && host.state === "crashed";
   const linked = host.tmuxSession !== undefined;
   const gone = linked && !host.off && host.state === "stopped";
   return (
-    <div className={`host-agent-bar${crashed || gone ? " warn" : ""}${host.off ? " off" : ""}`} data-testid="host-agent-bar">
-      <p><span data-testid="host-agent-folder">{tr("host.runsIn", { folder: host.folder })}</span>{" "}
+    <div className={`host-agent-bar${crashed || gone ? " warn" : ""}${host.off ? " off" : ""}`} data-testid="host-agent-bar" role="group" aria-labelledby={folderId} tabIndex={-1}>
+      <p><span data-testid="host-agent-folder" id={folderId}>{tr("host.runsIn", { folder: host.folder })}</span>{" "}
         {host.off ? <span data-testid="host-agent-off">{tr("host.off")}</span>
-          : crashed ? <><span data-testid="host-agent-crashed">{tr("host.crashed")}</span>{onRestart ? <> <button type="button" className="link" data-testid="host-agent-restart" disabled={busy !== undefined} onClick={() => void restart()}>{tr(busy === "restart" ? "host.restarting" : "host.restart")}</button></> : null}</>
+          : crashed ? <><span data-testid="host-agent-crashed" id={crashedId}>{tr("host.crashed")}</span>{onRestart ? <> <button type="button" className="link" data-testid="host-agent-restart" aria-describedby={error && failed === "restart" ? `${crashedId} ${errorId}` : crashedId} aria-disabled={busy !== undefined} onClick={() => void restart()}>{tr(busy === "restart" ? "host.restarting" : "host.restart")}</button></> : null}</>
           : null}
       </p>
       {linked ? (
         <p className="host-agent-link">
-          <span data-testid="host-agent-session">{tr("host.linked", { session: host.tmuxSession! })}</span>
+          <span data-testid="host-agent-session" id={sessionId}>{tr("host.linked", { session: host.tmuxSession! })}</span>
           {host.noHook ? <> <span data-testid="host-agent-nohook">{tr("host.noHook")}</span></> : null}
-          {onUnlink ? <> <button type="button" className="link" data-testid="host-agent-unlink" title={tr("host.unlinkHint")} disabled={busy !== undefined} onClick={() => void unlink()}>{tr(busy === "unlink" ? "host.unlinking" : "host.unlink")}</button></> : null}
+          {onUnlink ? <> <button type="button" className="link" data-testid="host-agent-unlink" title={tr("host.unlinkHint")} aria-describedby={error && failed === "unlink" ? `${sessionId} ${hintId} ${errorId}` : `${sessionId} ${hintId}`} aria-disabled={busy !== undefined} onClick={() => void unlink()}>{tr(busy === "unlink" ? "host.unlinking" : "host.unlink")}</button><span id={hintId} hidden>{tr("host.unlinkHint")}</span></> : null}
         </p>
       ) : null}
       {host.attention === "not_claude" ? <p className="notice warn" role="status" data-testid="host-agent-not-claude">{tr("host.attention.not_claude")}</p> : null}
       {host.attention === "folder_shared" ? <p className="notice warn" role="status" data-testid="host-agent-folder-shared">{tr("host.attention.folder_shared")}</p> : null}
       {gone ? <p className="notice warn" role="status" data-testid="host-agent-gone">{tr("host.linkLost")}</p> : null}
-      {error ? <p className="error" role="alert" data-testid="host-agent-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid="host-agent-error">{error}</p> : null}
     </div>
   );
 }

@@ -33,3 +33,19 @@ export type GoogleSettingsUpdate = Wire<GoogleSettingsUpdateJson>;
 /** The `?signin=` code a failed Google callback adds to its redirect to "/". */
 export type SigninOutcome = SigninOutcomeSignin;
 export type PeopleRefusal = PeopleRefusalError;
+
+/**
+ * D153: the 409 `scope_confirm` body. An edit that puts agents in a scoped owner's reach (an owner invite or invite link with
+ * `ownerScope`, PUT /api/invites/:id, PATCH /api/people/:id {ownerScope}, a full owner's PATCH /api/agents/:id {org: {manager}})
+ * needs the owner's confirm: repeat the same request with `confirmScope` = exactly `agents`' ids, in any order. A list that is no
+ * longer exact answers 409 again. Narrowing a scope is not asked; making a scoped owner full is (it gains every agent a scope
+ * can hold). A new full-owner invite is not asked (D115).
+ */
+export interface ScopeConfirm {
+  readonly error: string;
+  readonly code: "scope_confirm";
+  /** The agents gained: what the owner confirms (`confirmScope` = these ids). */
+  readonly agents: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  /** Each existing scoped owner whose reach widens, with the agent ids they gain (PATCH people and agent moves). Absent for invites. */
+  readonly gains?: ReadonlyArray<{ readonly personId: string; readonly agents: readonly string[] }>;
+}

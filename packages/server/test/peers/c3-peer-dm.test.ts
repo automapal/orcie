@@ -1,7 +1,7 @@
 // C3 (D82) part 3, the owner side of the DM flow over two real instances and a real pairing (docs/design/c3-shared-agents.md §7, §9,
 // tests 1–6, 9, 13, 14): B's owner sends `agent.dm` for an agent A shares; A stores it in a peerdm conversation labelled with the
 // pairing's name, runs one restricted, tainted turn and sends its first post back as `agent.reply`. B's side is driven through its
-// peer link directly (the asker side is part 4). Author: automapal-orcie-be.
+// peer link directly (the asker side is part 4). Author: automapal-orcie-be; the §11 taint test: automapal-orcie-be-2.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -120,6 +120,32 @@ describe("C3 part 3: a pairing's DM with a shared agent (owner side)", () => {
     // Nothing reached anywhere else: no message in the owner's DM (the refused remember wrote no note).
     const ownDm = ((await a.get("/api/agents")).agents as any[]).find((x) => x.id === ada).dmId as string;
     expect(JSON.stringify(await msgs(a, ownDm))).not.toContain("PEER-SENT");
+  });
+
+  // §11 taint, scoped to the turn (#199), wired end to end. Author: [automapal-orcie-be-2].
+  it("a peer turn held open beside an owner turn of the same agent: the owner turn keeps its gated tools and is untainted; the peer turn stays tainted", async () => {
+    const { a, ada, dm, answer, got } = await setup();
+    const ownDm = ((await a.get("/api/agents")).agents as any[]).find((x) => x.id === ada).dmId as string;
+    expect((await a.ctl("/api/test/block", {})).status).toBeLessThan(300);
+    const id = dm("peer question qwfp");
+    await until(async () => (await a.turns()).some((t) => t.prompt.includes("qwfp")));
+    // The peer turn is now running (held at the gate). An owner turn of the same agent runs beside it.
+    expect((await a.ctl("/api/test/script", { replies: [{ text: "clean done", tools: [{ name: "remember", args: { text: "owner note zxcv" } }] }], agentId: ada })).status).toBeLessThan(300);
+    expect((await a.call("POST", `/api/conversations/${ownDm}/messages`, { text: "owner asks", clientMessageId: "o-taint" })).status).toBeLessThan(300);
+    await until(async () => (await msgs(a, ownDm)).some((m) => m.senderRole === "agent" && m.text === "clean done"));
+    const own = (await a.turns()).find((t) => t.prompt.includes("owner asks"));
+    expect(own.restricted).not.toBe(true);
+    expect(own.toolResults).toEqual([expect.objectContaining({ name: "remember", ok: true })]); // not refused as tainted
+    expect(own.prompt).not.toContain("qwfp");
+    expect((await msgs(a, ownDm)).filter((m) => m.senderRole === "agent").every((m) => m.tainted !== true)).toBe(true);
+    expect(got.some((g) => g.dmId === id)).toBe(false); // the peer turn was still held while the owner turn ran
+    await a.ctl("/api/test/release", {});
+    expect(await answer(id)).toMatchObject({ t: "agent.reply", dmId: id });
+    const c = peerDmOrFail(a, ada);
+    const replies = (await msgs(a, c.id)).filter((m) => m.senderRole === "agent");
+    expect(replies.length).toBe(1);
+    expect(replies.every((m) => m.tainted === true)).toBe(true);
+    expect(JSON.stringify(replies)).not.toContain("zxcv");
   });
 
   it("refuses alike an unknown and an unshared ref (not_shared); a bad dmId or body is bad_frame; too much text is too_big", async () => {

@@ -68,7 +68,7 @@ for (const vp of [{ name: "phone", width: 390, height: 844 }, { name: "large pho
     await expect(live).toBeVisible({ timeout: 5000 });
     await expect(live.getByTestId("activity-stop")).toBeVisible();
     expect(await heightOf(page, ".activity"), "working bar with its call list").toBeLessThanOrEqual(105);
-    expect(await heightOf(page, ".activity-agent summary"), "working bar summary").toBeLessThanOrEqual(64);
+    expect(await heightOf(page, ".activity-head"), "working bar line").toBeLessThanOrEqual(64);
     await expect(page.getByTestId("activity-elapsed"), "the call row already shows the clock").toBeHidden();
     const mbox = (await page.locator(".mbox").boundingBox())!;
     expect(mbox.y + mbox.height, "composer on screen").toBeLessThanOrEqual(vp.height + 1);

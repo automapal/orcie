@@ -1,14 +1,16 @@
 import { ApiError } from "./api";
 import { browserProblem } from "./browser-status";
 import type { AgentBrowserStatus } from "./contract";
-import { useState, type ReactNode } from "react";
+import { CLAUDE_MODEL_VERSION } from "./contract"; // the version each Claude alias resolves to
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { HeaderNoteContext, type HeaderNote } from "./headerNote";
 import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
-import { externalPresence, remoteActivityText, uiStatus } from "./status";
+import { externalPresence, isBusy, remoteActivityText, uiStatus } from "./status";
 import { ago } from "./relativeTime";
 import { TRUST_TEXT } from "./RoomControls";
 import { roomPurpose } from "./roomPurpose";
+import { closeOnEscape } from "./detailsEscape";
 import { t, useT } from "./i18n";
 import type { AgentStatus, ConversationView } from "./contract";
 /** A title this short (in characters) is narrower than the name's 5ch minimum; it keeps its own width (styles.css .short). */
@@ -16,8 +18,6 @@ const SHORT_TITLE = 5;
 
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
-/** Claude's family names resolve to the current 5.x version, so the header shows a clear version number (owner: "opus 5.5"). */
-const CLAUDE_MODEL_VERSION: Readonly<Record<string, string>> = { sonnet: "sonnet-5-5", opus: "opus-5-5", haiku: "haiku-5-5" };
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
 /** The one thing a member needs from the subtitle: who answers them. */
@@ -29,7 +29,7 @@ function answerLine(agents: readonly { name: string; answersYou: boolean }[]): s
   return t("header.answers.many", { count: a.length });
 }
 
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, managerAdd, providerOff, pairNames }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onManagedProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, managerAdd, providerOff, pairNames }: {
   /** D125: a member who manages agents may add one of them to this room (the server decides; the refusal is shown here). */
   managerAdd?: { readonly agents: readonly { id: string; name: string }[]; readonly onAdd: (agentId: string) => Promise<void> } | undefined;
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
@@ -44,6 +44,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   onEditMemberProfile?: ((agentId: string) => void) | undefined;
   /** Owner only: opens the agent's profile editor (DMs). */
   onEditProfile?: (() => void) | undefined;
+  /** #1324 [automapal-orcie-fe-2]: a member's DM with an agent they manage (D125) opens its history, proposals and runbooks. */
+  onManagedProfile?: (() => void) | undefined;
   /** Owner only: the name of the DM agent's AI provider when it isn't signed in here ("OpenAI"), from the providers list,
    * so the header says so before a turn is refused (owner's report: an OpenAI agent that never answered). */
   providerOff?: string | undefined;
@@ -108,13 +110,44 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   const purposeLine = isRoom ? roomPurpose(conversation) : undefined;
   // The agent menu's note (a new size, a restart, a failure), as a slim banner under the header; it belongs to this chat only.
   const [banner, setBanner] = useState<HeaderNote | undefined>(undefined);
+  const headerEl = useRef<HTMLElement>(null);
   const [bannerFor, setBannerFor] = useState(conversation.id);
   if (bannerFor !== conversation.id) { setBannerFor(conversation.id); setBanner(undefined); } // another chat: its note isn't this one's
   const titleText = isRoom ? `#${conversation.title}` : conversation.title;
+  // #202 [automapal-orcie-fe]: focus after Stop and after a manager's Add (see stopFocus / addFocus below).
+  const showStop = working && !!onStop;
+  const stopHadFocus = useRef(false);
+  useEffect(() => {
+    // Stop goes away once the turn ends; with focus on it the page lost focus. It goes to the composer instead.
+    if (showStop || !stopHadFocus.current) return;
+    stopHadFocus.current = false;
+    if (lostFocus()) document.querySelector<HTMLElement>("#message-box:not(:disabled)")?.focus();
+  }, [showStop]);
+  const rosterMenu = useRef<HTMLDetailsElement>(null);
+  const addFocus = useRef(false);
+  useEffect(() => {
+    // An added agent's row leaves the list when the room updates: focus goes to the next Add, else to the list's summary.
+    if (!addFocus.current) return;
+    if (!lostFocus()) { if (!(document.activeElement as HTMLElement).matches('[data-testid="manager-add-agent"]')) addFocus.current = false; return; }
+    addFocus.current = false;
+    const m = rosterMenu.current;
+    (m?.querySelector<HTMLElement>('[data-testid="manager-add-agent"]') ?? m?.querySelector<HTMLElement>("summary"))?.focus();
+  });
+  // Board #232 [automapal-orcie-fe-4]: the status line changed (Working…, then Idle, Stopped, signed out) without a word to a
+  // screen reader; the typing status is quiet while an agent works. A polite status, always in the page, says each change in
+  // this chat, with its name. Opening another chat says nothing: that chat's line is shown, not news.
+  const [lineSaid, setLineSaid] = useState("");
+  const lineWas = useRef({ id: conversation.id, line });
+  useEffect(() => {
+    const was = lineWas.current;
+    lineWas.current = { id: conversation.id, line };
+    if (was.id !== conversation.id) { setLineSaid(""); return; }
+    if (was.line !== line && line) setLineSaid(tr("header.statusSaid", { name: titleText, line }));
+  }, [conversation.id, line]); // eslint-disable-line react-hooks/exhaustive-deps
   const meta = [role ? { k: "role", v: role } : undefined, model ? { k: "model", v: model } : undefined, resources ? { k: "resources", v: resources } : undefined].filter((x): x is { k: string; v: string } => !!x);
   return (
     <>
-    <header className={trustedLine ? "chat-header has-trusted" : "chat-header"}>
+    <header ref={headerEl} className={trustedLine ? "chat-header has-trusted" : "chat-header"}>
       {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
       {isRoom ? null : isPair && pair.length >= 2
         ? <span className="pair-avatars" data-testid="pair-avatars" aria-hidden="true"><Avatar name={pair[0]!} /><Avatar name={pair[1]!} /></span>
@@ -128,7 +161,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {!isRoom && (agent as { paused?: boolean } | undefined)?.paused ? <span className="tag paused-agent-tag" data-testid="agent-paused-tag" title={tr("header.tag.paused.title")}>{tr("header.paused")}</span> : null}
           {!isRoom && !(agent as { paused?: boolean } | undefined)?.paused && (agent as { overLimit?: string } | undefined)?.overLimit ? <span className="tag paused-agent-tag" data-testid="agent-limit-tag" title={tr("header.tag.limit.title")}>{tr("header.tag.limit")}</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
-          {line ? <>{(isPair && !working) || noDot ? null : <><StatusDot status={dot} /> </>}<span className="subtitle-line" data-testid={signedOut ? "provider-signed-out" : isPair ? "pair-subtitle" : undefined}>{line}</span></> : null}
+          {line ? <>{(isPair && !working) || noDot ? null : <><StatusDot status={dot} decorative /> </>}<span className="subtitle-line" data-testid={signedOut ? "provider-signed-out" : isPair ? "pair-subtitle" : undefined}>{line}</span></> : null}
           {signedOut && onOpenSettings ? <> <button type="button" className="link" data-testid="provider-signed-out-settings" onClick={onOpenSettings}>{providerOff ? tr("header.signInTo", { name: providerOff }) : tr("notice.action.settings")}</button></> : null}
         </p>
         {/* The owner's report: the status gets its own line, in full; role, model and size go on the line under it. */}
@@ -139,10 +172,10 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         {!isRoom && browserNote ? <p className="chat-status browser-note" data-testid="browser-status-note">{browserNote}</p> : null}
       </div>
       {isRoom && roster && rosterCount > 0 ? (
-        <details className="members" data-testid="member-menu">
-          <summary className="member-stack roster-btn" data-testid="member-stack" aria-label={tr("header.inRoom.aria", { count: rosterCount })}>
+        <details className="members" data-testid="member-menu" onKeyDown={closeOnEscape} ref={rosterMenu}>
+          <summary className="member-stack roster-btn" data-testid="member-stack">
             <svg className="roster-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="9" cy="8" r="3.2" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" /><circle cx="17" cy="9" r="2.4" /><path d="M17 14.2c2.4 0 4 1.8 4 4.3" /></svg>
-            <span className="roster-n">{rosterCount}</span>
+            <span className="roster-n">{rosterCount}</span>{" "}
             <span className="member-count">{tr("header.inRoom")}</span>
           </summary>
           <ul className="member-list" data-testid="roster">
@@ -160,12 +193,12 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
                 <span className="member-role">{a.answersYou ? tr("header.role.agent") : tr("header.role.agentSilent")}</span>
               </li>
             ))}
-            {managerAdd ? <ManagerAdd add={managerAdd} inRoom={roster.agents} /> : null}
+            {managerAdd ? <ManagerAdd add={managerAdd} inRoom={roster.agents} onPending={(on) => { addFocus.current = on; }} /> : null}
           </ul>
         </details>
       ) : isRoom && !roster && members && members.length > 0 ? (
-        <details className="members" data-testid="member-menu">
-          <summary className="member-stack" data-testid="member-stack" title={members.map((m) => m.name).join(", ")} aria-label={tr("header.members", { count: members.length })}>
+        <details className="members" data-testid="member-menu" onKeyDown={closeOnEscape}>
+          <summary className="member-stack" data-testid="member-stack" title={members.map((m) => m.name).join(", ")}>
             {members.slice(0, 4).map((m, i) => <Avatar key={i} name={m.name} size="sm" status={uiStatus(m.status)} />)}
             <span className="member-count">{tr("header.members", { count: members.length })}</span>
           </summary>
@@ -174,10 +207,13 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
               <li key={m.id ?? i} data-testid="member-row">
                 <Avatar name={m.name} size="sm" status={uiStatus(m.status)} />
                 <span className="member-name">{m.name}</span>
+                {/* #202: the dot is in the hidden picture, so any status but idle is said in words (stopped and not responding were not) */}
+                {!m.remote && isBusy(uiStatus(m.status)) ? <span className="sr-only" data-testid="member-status">{tr(uiStatus(m.status) === "browsing" ? "header.browsing" : "header.working")}</span>
+                  : !m.remote && uiStatus(m.status) !== "idle" ? <span className="sr-only" data-testid="member-status">{tr(`dot.${uiStatus(m.status)}`)}</span> : null}
                 {m.remote && remoteActivityText(m.status, m.tool) ? <span className="member-tool" data-testid="member-tool">{remoteActivityText(m.status, m.tool)}</span> : null}
                 {m.role ? <span className="member-role">{m.role}</span> : null}
                 {onEditMemberProfile && m.id ? (
-                  <button type="button" data-testid="member-profile" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open"); onEditMemberProfile(m.id!); }}>{tr("header.profile")}</button>
+                  <button type="button" data-testid="member-profile" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open"); onEditMemberProfile(m.id!); }} aria-label={`${tr("header.profile")} ${m.name}`}>{tr("header.profile")}</button>
                 ) : null}
               </li>
             ))}
@@ -191,21 +227,38 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           <span className="edit-profile-word">{tr("header.profile")}</span><Icon name="person" />
         </button>
       ) : null}
+      {!isRoom && onManagedProfile && !onEditProfile ? (
+        <button type="button" className="edit-profile" data-testid="managed-profile" onClick={onManagedProfile} aria-label={tr("header.profile")} title={tr("header.profile")}>
+          <span className="edit-profile-word">{tr("header.profile")}</span><Icon name="person" />
+        </button>
+      ) : null}
       {!isRoom && agent && agentMenu ? <HeaderNoteContext.Provider value={setBanner}>{agentMenu}</HeaderNoteContext.Provider> : null}
-      {working && onStop ? (
-        <button type="button" className="stop" data-testid="stop" onClick={onStop} disabled={stopping}>{stopping ? tr("header.stopping") : tr("header.stop")}</button>
+      {showStop ? (
+        // #202: aria-disabled while stopping, so focus stays on it (a disabled button dropped focus to the page)
+        <button type="button" className="stop" data-testid="stop" aria-disabled={stopping || undefined} onClick={() => { if (!stopping) onStop!(); }}
+          onFocus={() => { stopHadFocus.current = true; }} onBlur={(e) => { if (e.relatedTarget) stopHadFocus.current = false; }}>{stopping ? tr("header.stopping") : tr("header.stop")}</button>
       ) : null}
       {trustedLine ? <p className="chat-status room-trusted" data-testid="room-trusted">{TRUST_TEXT.line}</p> : null}
     </header>
+    {/* #463: only the message is the live region, not the close button beside it. Board #232 [automapal-orcie-fe-4]: it is
+        always there, empty until a note, so the note is said when it comes; dismissing puts focus back on the agent menu. */}
     {banner ? (
       <div className={banner.error ? "header-banner error" : "header-banner"} data-testid="header-banner">
-        {/* #463: only the message is the live region; around the close button it was read as "… Dismiss" */}
-        <span className="header-banner-text" role="status" data-testid="agent-menu-note">{banner.text}</span>
-        <button type="button" className="header-banner-close" data-testid="header-banner-close" aria-label={tr("app.dismiss")} onClick={() => setBanner(undefined)}>×</button>
+        <span className="header-banner-text" aria-hidden="true" data-testid="agent-menu-note">{banner.text}</span>
+        <button type="button" className="header-banner-close" data-testid="header-banner-close" aria-label={tr("app.dismiss")}
+          onClick={() => { setBanner(undefined); headerEl.current?.querySelector<HTMLElement>("[data-testid=agent-menu]")?.focus(); }}>×</button>
       </div>
     ) : null}
+    <span className="sr-only" role="status" data-testid="conversation-status-live">{lineSaid}</span>
+    {!isRoom && agent && agentMenu ? <span className="sr-only" role="status" data-testid="header-banner-live">{banner?.text ?? ""}</span> : null}
     </>
   );
+}
+
+/** Focus fell back to the page (the focused control was taken out), so it may be moved without taking it from anything. */
+function lostFocus(): boolean {
+  const a = document.activeElement;
+  return !a || a === document.body || !a.isConnected;
 }
 
 function isRoomKind(c: ConversationView): boolean { return c.kind === "room"; }
@@ -244,15 +297,19 @@ export function notInRoom<A extends { id: string; name: string }>(managed: reado
   return managed.filter((a) => (byId ? !ids.has(a.id) : !names.has(a.name)));
 }
 
-function ManagerAdd({ add, inRoom }: { add: NonNullable<Parameters<typeof ChatHeader>[0]["managerAdd"]>; inRoom: readonly { name: string; id?: string | undefined }[] }) {
+function ManagerAdd({ add, inRoom, onPending }: { add: NonNullable<Parameters<typeof ChatHeader>[0]["managerAdd"]>; inRoom: readonly { name: string; id?: string | undefined }[]; onPending: (on: boolean) => void }) {
   const tr = useT();
   const [busy, setBusy] = useState<string | undefined>(undefined);
-  const [error, setError] = useState<string | undefined>(undefined);
+  const busyNow = useRef(false); // a second press before the busy render is refused too
+  const [error, setError] = useState<{ id: string; text: string } | undefined>(undefined);
+  const errorId = useId();
   const offered = notInRoom(add.agents, inRoom);
   if (offered.length === 0) return null;
   const go = async (a: { id: string; name: string }) => {
-    setBusy(a.id); setError(undefined);
-    try { await add.onAdd(a.id); } catch (e) { setError(managerAddErrorText(e, a.name)); } finally { setBusy(undefined); }
+    if (busyNow.current) return;
+    busyNow.current = true; setBusy(a.id); setError(undefined); onPending(true);
+    // (pending from the press on: the room may update, and the row go, before onAdd returns)
+    try { await add.onAdd(a.id); } catch (e) { onPending(false); setError({ id: a.id, text: managerAddErrorText(e, a.name) }); } finally { busyNow.current = false; setBusy(undefined); }
   };
   return (
     // One item of the room's member list (inside its popover): a heading, a row per agent, then any refusal.
@@ -262,11 +319,14 @@ function ManagerAdd({ add, inRoom }: { add: NonNullable<Parameters<typeof ChatHe
         <div key={a.id} className="manager-add-row">
           <Avatar name={a.name} size="sm" />
           <span className="member-name">{a.name}</span>
-          <button type="button" className="manager-add-btn" data-testid="manager-add-agent" data-agent={a.id} disabled={busy !== undefined}
-            aria-label={tr("header.add.aria", { name: a.name })} onClick={() => void go(a)}>{busy === a.id ? tr("header.add.busy") : tr("header.add")}</button>
+          <button type="button" className="manager-add-btn" data-testid="manager-add-agent" data-agent={a.id} aria-disabled={busy !== undefined || undefined}
+            // Board #232 [automapal-orcie-fe-4]: the refused Add, which keeps focus, is described by its refusal.
+            aria-describedby={error?.id === a.id ? errorId : undefined}
+            // #202: the name holds the shown text (WCAG 2.5.3): "Adding… QA" while busy; the zh-CN name said 加 for the button's 添加
+            aria-label={busy === a.id ? `${tr("header.add.busy")} ${a.name}` : tr("header.add.aria", { name: a.name })} onClick={() => void go(a)}>{busy === a.id ? tr("header.add.busy") : tr("header.add")}</button>
         </div>
       ))}
-      {error ? <p className="error" role="alert" data-testid="manager-add-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid="manager-add-error">{error.text}</p> : null}
     </li>
   );
 }

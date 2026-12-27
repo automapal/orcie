@@ -14,7 +14,7 @@ import type { LanDns } from "./lan-dns.js";
 import { LAN_DOMAIN } from "./names.js";
 import type { Registry } from "./registry.js";
 import { createWeb, type WebOptions } from "./web.js";
-import { SITE_CSP, type Site } from "./site.js";
+import { SITE_CSP, type SiteSource } from "./site.js";
 import { createReleases } from "./releases.js";
 
 export interface CloudServerOptions {
@@ -56,8 +56,8 @@ export interface CloudServerOptions {
   readonly log?: (line: string) => void;
   /** Lookups signed by the relay (checked first) use their own bucket, so strangers can't spend it and the relay's own checks aren't throttled by them. */
   readonly relayPerMinute?: number;
-  /** D74: the official website, served on the cloud's own host for GET and HEAD of its paths (`loadSite`). */
-  readonly site?: Site;
+  /** D74: the official website, served on the cloud's own host for GET and HEAD of its paths (`loadSite`, or `watchSite` so a deployed page is served with no restart, #845). */
+  readonly site?: SiteSource;
   /** D139(b): the release mirror's folder (ORCIE_CLOUD_RELEASES_DIR); unset: /releases/* is 404. */
   readonly releasesDir?: string;
   /** D137: email and password sign-in (idp.ts's checker and the public web key). Absent: the email pages are 404. */

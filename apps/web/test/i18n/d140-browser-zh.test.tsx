@@ -87,7 +87,7 @@ describe("D140 browser panel in zh-CN", () => {
     act(() => setLocale("zh-CN"));
     render(<BrowserHelpNotice asks={[{ id: "a_1", name: "Ada", reason: "CAPTCHA" }, { id: "a_2", name: "Bo" }]} onOpen={() => undefined} />);
     expect(screen.getByTestId("browser-help-ask-a_1")).toHaveTextContent("Ada 需要你在它的浏览器中帮忙。CAPTCHA");
-    expect(screen.getByTestId("browser-help-open-a_1")).toHaveTextContent("打开它的浏览器");
+    expect(screen.getByTestId("browser-help-open-a_1")).toHaveTextContent("打开 Ada 的浏览器");
     expect(screen.getByTestId("browser-help-open-a_1")).toHaveAttribute("aria-label", "打开 Ada 的浏览器去帮忙");
     expect(screen.getByTestId("browser-help-ask-hidden")).toHaveTextContent("它没有给出原因");
   });

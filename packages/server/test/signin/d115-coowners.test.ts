@@ -170,6 +170,19 @@ describe("D115 co-owners", () => {
     expect((await local(e.passed, "POST", `/api/sessions/${firstOwnerSession.id}/revoke`, {})).status).toBe(404);
   });
 
+  it("only the first owner deletes an owner invite; a co-owner still deletes a member invite", async () => {
+    const w = await world();
+    const c = await coOwner(w, "dan@example.com");
+    const e = await enrol(c.held);
+    const made = async (who: unknown, role: string, email: string) => { const r = await local(who as any, "POST", "/api/invites", { email, role }); expect(r.status).toBe(201); return ((await r.json()) as any).id as string; };
+    const ownerInvite = await made(w.owner, "owner", "olive@example.com");
+    const del = await local(e.passed, "DELETE", `/api/invites/${ownerInvite}`);
+    expect([del.status, ((await del.json().catch(() => ({}))) as any).code]).toEqual([403, "first_owner_only"]);
+    expect((await auditKinds(w)).some((x) => x.kind === "invite.deleted")).toBe(false);
+    expect((await local(e.passed, "DELETE", `/api/invites/${await made(e.passed, "member", "mo@example.com")}`)).status).toBe(204);
+    expect((await local(w.owner, "DELETE", `/api/invites/${ownerInvite}`)).status).toBe(204);
+  });
+
   it("a co-owner has the owner's permissions: vault, relaxed mode (with their own second step), the cloud name; a member still gets 404", async () => {
     const w = await world();
     const c = await coOwner(w, "dan@example.com");

@@ -91,3 +91,13 @@ describe("item 5: the first chat's stage", async () => {
     expect(stageOfLatest([...agentOnly(99), { seq: 400, senderRole: "owner" }], 100)).toBe("answered");
   });
 });
+
+describe("#167 phone checklist focus [automapal-orcie-frontend]", () => {
+  it("the title takes focus when it opens over the sidebar (onBack set), and not on the desktop Home", () => {
+    const { rerender } = render(<GetStarted state={fresh} actions={{ onHire: () => undefined }} />);
+    expect(document.activeElement).toBe(document.body);
+    rerender(<GetStarted state={fresh} actions={{ onHire: () => undefined }} onBack={() => undefined} />);
+    expect(document.activeElement).toBe(screen.getByTestId("gs-title"));
+    expect(screen.getByTestId("gs-title")).toHaveAttribute("tabindex", "-1");
+  });
+});

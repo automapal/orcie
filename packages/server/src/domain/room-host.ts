@@ -35,8 +35,9 @@ export interface RoomHost {
   removeAgent(conversationId: string, peerId: string, agentId: string): HostResult;
   /** The host archived the room: every Orcie it is shared with is told the room ended (final there), with an audit entry. */
   endRoom(conversationId: string): void;
-  /** The other Orcie added its first agent: its share no longer lapses. Wire to the receiver's `joined` hook. */
-  accepted(conversationId: string, peerId: string): void;
+  /** The other Orcie accepted (its room.answer) or added its first agent: its share no longer lapses. Wire to the receiver's `joined` hook.
+   *  True only the first time (the share was still the unanswered 7-day invite), so "<org> joined" is posted once [automapal-orcie-be-2]. */
+  accepted(conversationId: string, peerId: string): boolean;
   /** The owner's view fields; never put them in a member's or viewer's view. */
   view(conversationId: string): { sharedWith: SharedWithView[]; remoteMembers: RemoteMemberView[] };
 }
@@ -106,8 +107,11 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
     },
     accepted(conversationId, peerId) {
       const now = d.now();
-      if (!d.store.invite(conversationId, peerId, ORG_REF, now)) return;
+      const inv = d.store.invite(conversationId, peerId, ORG_REF, now);
+      if (!inv) return false;
+      const first = Date.parse(inv.expiresAt) <= now.getTime() + ROOM_LIMITS.inviteTtlMs;
       d.store.addInvite({ roomId: conversationId, peerId, agentRef: ORG_REF, delivery: "all", createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + ACCEPTED_MS).toISOString() });
+      return first;
     },
     view(conversationId) {
       const now = d.now();

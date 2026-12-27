@@ -25,7 +25,7 @@ test("tool calls show on the audit page's Tool calls tab", async ({ page }) => {
   await page.getByTestId("activity-agent").selectOption("echo");
   const rows = feed.getByTestId("activity-row");
   await expect(rows.first()).toBeVisible();
-  for (const st of await rows.evaluateAll((els) => els.map((e) => e.getAttribute("data-state")))) expect(["ok", "failed", "running", "interrupted"]).toContain(st);
+  await expect.poll(async () => (await rows.evaluateAll((els) => els.map((e) => e.getAttribute("data-state")))).every((st) => ["ok", "failed", "running", "interrupted"].includes(st ?? ""))).toBe(true);
   await expect(feed.locator('[data-testid="activity-row"][data-state="ok"]').first()).toContainText("worked");
   await page.screenshot({ path: test.info().outputPath("activity-1280.png") });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -52,10 +52,9 @@ test("tool calls show on the audit page's Tool calls tab", async ({ page }) => {
   await expect(box.getByTestId("call-output")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await remind.scrollIntoViewIfNeeded();
-  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  expect(wide, "no sideways scroll with a call's detail open at 390").toBeLessThanOrEqual(0);
-  const tap = await remind.getByTestId("call-detail-toggle").boundingBox();
-  expect(tap!.height, "the toggle is a 44 px tap target on a phone").toBeGreaterThanOrEqual(44);
+  // Layout is read until it holds after the resize: one read raced the re-layout under release load [automapal-orcie-be-3].
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), { message: "no sideways scroll with a call's detail open at 390" }).toBeLessThanOrEqual(0);
+  await expect.poll(async () => (await remind.getByTestId("call-detail-toggle").boundingBox())?.height ?? 0, { message: "the toggle is a 44 px tap target on a phone" }).toBeGreaterThanOrEqual(44);
   await page.screenshot({ path: test.info().outputPath("call-detail-390.png") });
   await page.setViewportSize({ width: 1280, height: 800 });
 });
@@ -93,8 +92,7 @@ test("an exit code shows on the row and a provider call's input and output open 
   await page.screenshot({ path: test.info().outputPath("exit-code-1280.png") });
   await page.setViewportSize({ width: 390, height: 844 });
   await call.scrollIntoViewIfNeeded();
-  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  expect(wide, "no sideways scroll with an exit-code call open at 390").toBeLessThanOrEqual(0);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), { message: "no sideways scroll with an exit-code call open at 390" }).toBeLessThanOrEqual(0);
   await page.screenshot({ path: test.info().outputPath("exit-code-390.png") });
   await page.setViewportSize({ width: 1280, height: 800 });
 });

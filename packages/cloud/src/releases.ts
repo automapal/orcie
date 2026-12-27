@@ -6,7 +6,8 @@
 //   /releases/LATEST                                  the newest version, one line
 //   /releases/install.sh                              the newest release's installer (stamped with its version)
 //   /releases/<X.Y.Z>/orcie-<X.Y.Z>.tar.gz            the release, and its .sha256
-//   /releases/<X.Y.Z>/SHA256SUMS, SHA256SUMS.sig      what the release published (the Orcie and Node tarballs), signed
+//   /releases/<X.Y.Z>/orcie-<X.Y.Z>-<linux|darwin>-<x64|arm64>   a single binary (#643), and its .sha256 [automapal-orcie-be-4]
+//   /releases/<X.Y.Z>/SHA256SUMS, SHA256SUMS.sig      what the release published (the Orcie and Node tarballs, the binaries), signed
 //   /releases/node/v<A.B.C>/node-v<A.B.C>-<linux|darwin>-<x64|arm64>.tar.gz, SHASUMS256.txt   (nodejs.org's layout)
 import { createReadStream, type Stats } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
@@ -14,7 +15,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 
 const V = "(?:0|[1-9][0-9]{0,3})\\.(?:0|[1-9][0-9]{0,3})\\.(?:0|[1-9][0-9]{0,3})";
-const ORCIE = new RegExp(`^/releases/(${V})/(orcie-(${V})\\.tar\\.gz(?:\\.sha256)?|SHA256SUMS|SHA256SUMS\\.sig)$`);
+const ORCIE = new RegExp(`^/releases/(${V})/(orcie-(${V})(?:\\.tar\\.gz|-(?:linux|darwin)-(?:x64|arm64))(?:\\.sha256)?|SHA256SUMS|SHA256SUMS\\.sig)$`);
 const NODE = new RegExp(`^/releases/node/v(${V})/(node-v(${V})-(?:linux|darwin)-(?:x64|arm64)\\.tar\\.gz|SHASUMS256\\.txt)$`);
 
 /** The folder parts of a release path, or undefined for anything not in the layout (a version inside a name must match its folder). */
@@ -28,7 +29,8 @@ export function releasePath(path: string): string[] | undefined {
   return undefined;
 }
 
-const typeOf = (name: string): string => name.endsWith(".sh") ? "text/x-shellscript; charset=utf-8" : name.endsWith(".tar.gz") ? "application/gzip" : name.endsWith(".sig") ? "application/octet-stream" : "text/plain; charset=utf-8";
+const BINARY = /^orcie-[0-9.]+-(?:linux|darwin)-(?:x64|arm64)$/; // #643: a single binary is bytes, not text
+const typeOf = (name: string): string => name.endsWith(".sh") ? "text/x-shellscript; charset=utf-8" : name.endsWith(".tar.gz") ? "application/gzip" : name.endsWith(".sig") || BINARY.test(name) ? "application/octet-stream" : "text/plain; charset=utf-8";
 
 /** One `bytes=` range against a file of `size` bytes: [start, end] inclusive, "bad" (416), or undefined (send it all). */
 export function parseRange(h: string | undefined, size: number): [number, number] | "bad" | undefined {

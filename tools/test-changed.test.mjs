@@ -5,7 +5,7 @@ import { distPath, plan, readPackages } from "./test-changed.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const packages = readPackages(root);
-const projects = ["agent", "cloud", "contract", "relay", "server/listeners", "server/peers", "server/units", "web/app", "web/chat"];
+const projects = ["agent", "cloud", "contract", "relay", "server/browser", "server/peers", "server/units", "web/app", "web/chat"];
 
 test("reads the repo's packages and their @orcie dependencies", () => {
   const server = packages.find((p) => p.dir === "packages/server");
@@ -18,7 +18,7 @@ const names = (p) => p.targets.map((t) => t.project);
 
 test("a server source file runs the server's three projects in full", () => {
   const p = plan(["packages/server/src/domain/totp.ts"], packages, projects);
-  assert.deepEqual(p.targets, [{ project: "server/listeners" }, { project: "server/peers" }, { project: "server/units" }]);
+  assert.deepEqual(p.targets, [{ project: "server/browser" }, { project: "server/peers" }, { project: "server/units" }]);
   assert.equal(p.full, undefined);
 });
 

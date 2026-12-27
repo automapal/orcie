@@ -4,8 +4,8 @@ import { roomLines } from "./agent-tools.js";
 import type { VaultEgress } from "./vault-egress.js";
 import { fitUsageBuckets, type UsageCounter } from "./usage.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
-import { CONNECTOR_RATE, ConnectorError, ProviderTurnError, reasonFields, type NoticeReasonOf } from "../ports.js";
-import type { ActivityLog, AgentRow, AuditLog, Clock, ConnectorTools, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
+import { CONNECTOR_RATE, ConnectorError, ProviderTurnError, reasonFields, resumeLabel, type NoticeReasonOf } from "../ports.js";
+import type { ActivityLog, AgentRow, AuditLog, Clock, CodeHostAnswer, ConnectorTools, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { atOrg, atPlain, namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
 import { createReview, type Review } from "./review.js";
@@ -17,7 +17,7 @@ import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame, memberWrittenFields, ownerProfileOf, memberProfileBlock } from "./profile.js";
 import { activitySummary, builtinSummary, CONNECTOR_PROVIDERS, connectorName, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
-import { buildTurnPrompt, capWake, classifyAsk, nameOnly, type WakeReason, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
+import { buildTurnPrompt, capWake, diskNote, classifyAsk, nameOnly, type WakeReason, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, roomNoteBlock, ROOM_NOTE_CLEARED, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
 /** D129: how long a read of the sidecar's browser call counter may take before the turn is tainted instead (docker exec). */
@@ -43,6 +43,13 @@ export interface RouterConnectors {
   /** Calls the tool on the connector with the owner's mapped secret; resolves to the result text, rejects with a short reason. */
   call(agentId: string, server: string, tool: string, args: unknown): Promise<string>;
   /**
+   * #1364 slice 1 [automapal-orcie-be-2]: whether the tick's `who` lets every person behind this turn trigger the tool, read again
+   * at call time. `senders` are the person behind every line of the batch: a writer's id ("owner" for the first owner's lines),
+   * `guest:<org>` for a linked Orcie's line, the chain payer for another agent's line, or "system" (the last two count as
+   * members when not a person). Undefined when allowed, else the words for the refusal.
+   */
+  allowed?(agentId: string, server: string, tool: string, senders: readonly string[]): string | undefined;
+  /**
    * #642 slice 3 [automapal-orcie-be-2]: leases the agent's connector sidecar for the turn when it has local (stdio) connectors.
    * `drop` names the servers whose tools are left out this turn (the sidecar could not start); `note` is told to the agent once.
    */
@@ -57,7 +64,7 @@ export interface RouterDeps {
   readonly skills?: (agentId: string) => readonly string[] | undefined;
   /** #642 slice 2: the owner's remote MCP connectors, run by the server (domain/mcp-connectors.ts). Absent: none is offered. */
   readonly connectors?: RouterConnectors;
-  readonly codeHost?: (ctx: ToolContext, host: string) => { readonly username: string; readonly password: string } | undefined;
+  readonly codeHost?: (ctx: ToolContext, host: string, path?: string) => CodeHostAnswer;
   /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
   /** D125: the cleaned name of a member who wrote part of an agent's profile, for the quoted block's label. */
@@ -136,6 +143,8 @@ export interface RouterDeps {
    * False: no browser note and no lease; the agent is told instead that its browser is off on this provider. Absent: true.
    */
   browserForProvider?: ((agentId: string) => boolean) | undefined;
+  /** #194: the agent's /data disk size and last reading of its use (no docker call); an ordinary turn says when it is almost full. */
+  diskSpace?: ((agentId: string) => { readonly diskGb?: number | undefined; readonly diskUsedGb?: number | undefined } | undefined) | undefined;
   /**
    * D129 rule 4: the sidecar bridge's tools/call counter for the agent (one per sidecar, never reset while it runs). Read for a
    * turn with a browser on a runner that isn't Claude Code: at the start (the baseline), before each platform tool call and at
@@ -413,6 +422,14 @@ export function createRouter(d: RouterDeps): Router {
   /** #210: turns that failed while the agent images were rebuilt, woken again by tick() once the build is over. */
   const buildWaiting = new Map<string, { agentId: string; conversationId: string; asked: boolean }>();
   const lastAsked = new Map<string, boolean>(); // the `asked` of each agent and conversation's latest turn
+  /** #1007: turns a provider's usage limit stopped, woken by tick() at the reset; and until when each agent waits (ms). */
+  const limitWaiting = new Map<string, { agentId: string; conversationId: string; asked: boolean; until: number }>();
+  const limitUntil = new Map<string, number>();
+  const waitForLimit = (agentId: string, conversationId: string, asked: boolean, until: number) => {
+    const k = pkey(agentId, conversationId), was = limitWaiting.get(k);
+    limitWaiting.set(k, { agentId, conversationId, asked: (was?.asked ?? false) || asked, until: Math.max(was?.until ?? 0, until) });
+    limitUntil.set(agentId, Math.max(limitUntil.get(agentId) ?? 0, until));
+  };
   function limitState(agentId: string) {
     const c = d.control!;
     const lim = effectiveLimits(c.agentLimits(agentId));
@@ -460,6 +477,9 @@ export function createRouter(d: RouterDeps): Router {
     const kind = d.delivery.kind(conversationId);
     if (!agent || !kind) return;
     if (agent.providerId === EXTERNAL_PROVIDER) return; // external (07.5): its remote client reads the inbox; nothing runs here
+    // #1007: its provider's usage limit hasn't reset yet: no call is made; the messages stay unseen and tick() wakes it at the reset.
+    const cooled = limitUntil.get(agentId);
+    if (cooled !== undefined && cooled > d.clock.now().getTime()) { waitForLimit(agentId, conversationId, asked, cooled); return; }
     if (!d.delivery.members(conversationId).some((m) => m.id === agentId)) return; // left the room since the wake
     // D87: the position this turn starts from; at the end the turn claims its batch from exactly here, so one message gets one reply.
     const startPos = d.delivery.position(agentId, conversationId);
@@ -641,12 +661,20 @@ export function createRouter(d: RouterDeps): Router {
       const roomsHash = roomsText ? blockHash(roomsText) : undefined;
       const sendRoster = rosterText !== "" && (sessionIsNew || rosterHash !== shown.roster);
       const sendRooms = roomsText !== "" && (sessionIsNew || roomsHash !== shown.rooms);
+      // D91 point 4 [automapal-orcie-be-3]: the room note, in every normal turn in the room, tainted or not (it is the owner's own
+      // text). Sent like the blocks above: a new session, or a changed note; a resumed session that saw a note now cleared is told so.
+      // Not in a restricted turn (an external or peer turn gets nothing of the owner's beyond its profile) nor a member's DM (no room).
+      const noteText = rt === undefined && kind === "room" ? roomNoteBlock(d.store.roomNote?.(conversationId) ?? "") : "";
+      const noteHash = noteText ? blockHash(noteText) : undefined;
+      const sendNote = noteText !== "" ? (sessionIsNew || noteHash !== shown.note) : !sessionIsNew && shown.note !== undefined && shown.note !== "";
       const wakeKey = pkey(agentId, conversationId);
       const wakeReason: WakeReason = wakeWhy.get(wakeKey) ?? (asked ? classifyAsk(unseen.at(-1)?.text ?? "") : "fyi");
       wakeWhy.delete(wakeKey);
       const run = kind === "room" || kind === "agent-pair" ? agentRun(conversationId) : { count: 0 };
       const senseRun = run.count >= AGENT_RUN_SENSE ? { count: run.count, ...(run.lastPersonAt ? { since: run.lastPersonAt.slice(0, 16).replace("T", " ") + " UTC" } : {}) } : undefined;
-      let prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: unseen, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, reason: wakeReason, ...(senseRun ? { agentRun: senseRun } : {}), ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, ...(sendRoster ? { roster: rosterText } : {}), ...(sendRooms ? { rooms: roomsText } : {}) });
+      // d229: a connected agent gets message text only; attachments (their file lines and the files note) are never sent in v1.
+      const shownMsgs = agent.providerId === "connected" ? unseen.map(({ files: _files, ...m }) => m) : unseen;
+      let prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: shownMsgs, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: shownMsgs, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, disk: diskNote(d.diskSpace?.(agentId)), note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, reason: wakeReason, ...(senseRun ? { agentRun: senseRun } : {}), ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: shownMsgs, omitted: { count: omitted, conversationId }, ...(sendRoster ? { roster: rosterText } : {}), ...(sendRooms ? { rooms: roomsText } : {}), ...(sendNote ? { roomNote: noteText || ROOM_NOTE_CLEARED } : {}) });
       let usedTools = false;
       let refusedRestricted = false;
       let refusedGuestTool = false; // a restricted (guest) turn was refused a tool: the owner is told to ask at home
@@ -697,9 +725,18 @@ export function createRouter(d: RouterDeps): Router {
         if (l.note) prompt = `${prompt}\n\n${l.note}`;
       }
       const offeredNames = new Set(offered.flatMap((c) => c.tools.map((t) => `mcp__${c.server}__${t.name}`)));
+      // #1364 slice 1 [automapal-orcie-be-2] (#6056/#6061): the people behind this turn, for each tick's `who`: the person behind
+      // every line in the batch, each read on its own. A person's line is them; a linked Orcie's line is `guest:<org>` (a member);
+      // an agent's line is the person its chain counts to ("system", a member, when unknown). All of them must be allowed.
+      const behind = (m: (typeof unseen)[number]): string => d.usage?.payer(conversationId, [m])
+        ?? (m.senderOrg ? `guest:${m.senderOrg}` : m.senderRole === "owner" || m.senderRole === "member" ? m.senderId : "system");
+      const lines = unseen.filter((m) => m.senderRole !== "system");
+      const triggers = lines.length > 0 ? [...new Set(lines.map(behind))] : ["system"];
       const connectorCall = async (n: string, server: string, tool: string, a: unknown): Promise<string> => {
         const audit = (outcome: string) => d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: ${outcome}` }, d.clock.now());
         if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this connector tool is not turned on for this agent"); }
+        const no = d.connectors.allowed?.(agentId, server, tool, triggers);
+        if (no !== undefined) { audit(`refused (${no})`); throw new Error(`this connector tool is ${no}`); }
         taintNow(); // its result is outside text (a page, a ticket, an email), whatever it says
         try { const out = await d.connectors!.call(agentId, server, tool, a); audit("ok"); return redactor.quiet(out); }
         catch (e) { audit("error"); throw new Error(redactor.quiet(e instanceof Error ? e.message : `connector ${server} did not answer`)); }
@@ -843,7 +880,7 @@ export function createRouter(d: RouterDeps): Router {
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => rt === undefined && d.store.agent(agentId)?.web === true,
           decide,
-          ...(d.codeHost ? { codeHost: (host: string) => d.codeHost!(ctx, host) } : {}),
+          ...(d.codeHost ? { codeHost: (host: string, path?: string) => d.codeHost!(ctx, host, path) } : {}),
           ...(handler ? {
             onToolCall: async (n: string, raw: unknown, io?: FileIO) => {
               await checkCalls(); // D129 (QA a): a page read earlier in the turn taints this call before it is decided
@@ -1046,6 +1083,7 @@ export function createRouter(d: RouterDeps): Router {
         if (sendRooms && roomsHash !== undefined) save.rooms = roomsHash;
         // A block left out of a new session (empty, or a tainted turn's rooms) gets "" so the next turn offers it when non-empty.
         else if (sessionIsNew) save.rooms = "";
+        if (sendNote || sessionIsNew) save.note = noteHash ?? "";
         d.memory.saveBlockHashes(agentId, conversationId, save);
       }
       const out = replyToPost(lastBlock(blocks), { asked, usedTools });
@@ -1113,6 +1151,14 @@ export function createRouter(d: RouterDeps): Router {
     // Commander item 3b: the cause, as a code the owner's client acts on (Restart for a container that is down), with the agent.
     if (e instanceof ProviderTurnError && e.code === "container_down") { const r = e.reason ?? { cause: "not_running" as const }; const why = r.cause === "no_port" ? "Docker published no port the server can call" : r.cause === "no_connect" ? `the server couldn't connect to it on 127.0.0.1:${r.port}` : r.cause === "http" ? `the agent answered the server with HTTP ${r.status}` : "its container isn't running"; return notice(conversationId, ["turn.container_down", { agent: agent.name, ...r }], `${agent.name} could not answer: ${why}. Restart it, then send the message again. If it keeps happening, run \`orcie doctor\`.`, "agent-container-down", true, agent.id); }
     if (e instanceof ProviderTurnError && e.code === "local_unreachable") return notice(conversationId, ["turn.local_unreachable", { agent: agent.name }], `${agent.name} could not answer: ${e.message}. Nothing was sent anywhere else. Check that it is running, then send the message again.`, "local_unreachable", true, agent.id);
+    // #1007: the provider said when its limit resets: the turn waits for it, and one notice per room says when (no agent named, so
+    // every agent that hits the same limit there shares it).
+    if (e instanceof ProviderTurnError && e.code === "provider_limit" && e.resumeAt !== undefined && e.resumeAt > d.clock.now().getTime()) {
+      const k = pkey(agentId, conversationId);
+      waitForLimit(agentId, conversationId, lastAsked.get(k) ?? false, e.resumeAt);
+      const at = resumeLabel(e.resumeAt, d.clock.now().getTime());
+      return notice(conversationId, ["turn.provider_limit_until", { at }], `The AI provider's usage limit was reached. Agents resume at ${at} and answer then; nothing needs to be sent again.`, "provider-limit");
+    }
     if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, ["turn.provider_limit", { agent: agent.name }], `${agent.name} could not answer: its AI provider's usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
     // #195: a linked tmux session the turn can't safely use; the owner is told which and what to do (the agent view shows the same as attention).
     if (e instanceof ProviderTurnError && e.code === "host_folder_shared") return notice(conversationId, ["turn.host_folder_shared", { agent: agent.name }], `${agent.name} could not answer: another tmux session runs Claude Code in the same folder as its session, so their replies can't be told apart. Nothing was sent. Close the other session or unlink the agent, then send the message again.`, "agent-failed", true, agent.id);
@@ -1392,6 +1438,13 @@ export function createRouter(d: RouterDeps): Router {
         if (b === "tokens" || b === "actions") continue;
         overBudget.delete(id);
         if (b === undefined) this.wakeAgent(id);
+      }
+      for (const [id, until] of [...limitUntil]) if (until <= nowMs) limitUntil.delete(id);
+      // #1007: the turns a usage limit stopped, at its reset; only where something is still unseen, as for a build below.
+      for (const [k, w] of [...limitWaiting]) {
+        if (w.until > nowMs) continue;
+        limitWaiting.delete(k);
+        if (d.wakesFromPeerOnly?.(w.conversationId) !== true && d.delivery.members(w.conversationId).some((m) => m.id === w.agentId) && d.delivery.unseen(w.agentId, w.conversationId, 1).length > 0) scheduler.wake(w.agentId, w.conversationId, w.asked);
       }
       if (buildWaiting.size > 0 && !d.imagesBuilding?.()) {
         const waiting = [...buildWaiting.values()];

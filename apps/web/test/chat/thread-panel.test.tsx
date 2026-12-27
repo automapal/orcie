@@ -46,3 +46,33 @@ describe("ThreadPanel", () => {
     expect(onClose).toHaveBeenCalled();
   });
 });
+
+// Room chat a11y [automapal-orcie-fe]: Esc closes the panel, except the Esc that closes the composer's mention list; a reply
+// sent with the Send button (which then turns disabled) leaves focus in the reply box, not on <body>.
+describe("ThreadPanel keyboard", () => {
+  it("closes on Esc but not on the mention list's Esc", () => {
+    const onClose = vi.fn();
+    render(<ThreadPanel parent={msg(1)} replies={[]} isOwner onReply={() => undefined} onClose={onClose} mentionables={[{ id: "a", name: "Alpha" }]} />);
+    expect(screen.getByTestId("thread-heading")).toHaveFocus();
+    const box = screen.getByTestId("thread-composer-input") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "@Al", selectionStart: 3 } });
+    box.setSelectionRange(3, 3);
+    fireEvent.keyUp(box, { key: "l" });
+    if (screen.queryByTestId("mention-list")) {
+      fireEvent.keyDown(box, { key: "Escape" });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("mention-list")).toBeNull();
+    }
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+  it("keeps focus in the reply box after sending with the Send button", () => {
+    render(<ThreadPanel parent={msg(1)} replies={[]} isOwner onReply={() => undefined} onClose={() => undefined} />);
+    fireEvent.change(screen.getByTestId("thread-composer-input"), { target: { value: "hi" } });
+    const send = screen.getByTestId("thread-composer-send");
+    send.focus();
+    fireEvent.click(send);
+    expect(send).toBeDisabled();
+    expect(screen.getByTestId("thread-composer-input")).toHaveFocus();
+  });
+});

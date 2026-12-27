@@ -1,6 +1,6 @@
 import type { AuditLog, Clock, MemoryStore, ReminderStore, Store, ToolContext, ToolHandler } from "../ports.js";
 import { auditTaint, guarded } from "./taint-guard.js";
-import { BROWSER_LIMITS, cleanReportText, ROOM_PURPOSE_MAX, isValidId, PROMISE_LIMITS, REMINDER_LIMITS } from "@orcie/contract";
+import { BROWSER_LIMITS, cleanReportText, ROOM_NOTE_LINE_MAX, ROOM_PURPOSE_MAX, isValidId, PROMISE_LIMITS, REMINDER_LIMITS } from "@orcie/contract";
 import { flatten, line, neutralize, QUOTED_DATA_HEADER } from "./memory-block.js";
 import type { VaultTools } from "./vault-tools.js";
 import type { FileTools } from "./file-tools.js";
@@ -24,7 +24,11 @@ export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_r
   // D63: a file goes out to people from share_file, so never from a tainted turn. fetch_file is not gated: it only brings a
   // file of the agent's own conversations into its storage, and taints the rest of the turn unless the owner uploaded it.
   "share_file"]);
+// room_note (D91 point 4) is not in GATED: it is refused in a tainted turn relaxed or not (stricter), in tool-gate.ts and its case below.
 // request_browser_help is not gated (D45): in a tainted turn it reaches the owner without the agent's words; see browser-state.ts.
+
+/** D91 point 4: adds one line to a room's note; "full" when it would pass the note's limit, undefined for no such room. */
+export type RoomNotes = (agentId: string, roomId: string, line: string) => "ok" | "full" | undefined;
 
 /** B4: asks the owner to take over the agent's browser and waits for the hand-back; see server.ts. */
 export type BrowserHelp = (ctx: ToolContext, reason: string) => Promise<string>;
@@ -151,7 +155,7 @@ function guessedId(memory: MemoryStore, ctx: ToolContext, raw: unknown): unknown
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number, conversationId?: string) => void, taskTools?: TaskTools, report?: (ctx: ToolContext, text: string) => string, audit?: AuditLog, selfEdit?: SelfEdit): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number, conversationId?: string) => void, taskTools?: TaskTools, report?: (ctx: ToolContext, text: string) => string, audit?: AuditLog, selfEdit?: SelfEdit, roomNotes?: RoomNotes): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args, io) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
     if (guarded(ctx) && GATED.has(name) && !(ctx.memberDm === true && MEMBER_DM_TOOLS.has(name))) throw new Error("not available while handling untrusted input");
@@ -166,6 +170,21 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
       case "remember": {
         const a = obj(args, ["text"]);
         return memory.remember(ctx.agentId, text(a["text"], "text", 2000), clock.now(), ctx.conversationId) ? "saved" : (() => { throw new Error("could not save"); })();
+      }
+      case "room_note": {
+        // D91 point 4 [automapal-orcie-be-3]: adds a line to the owner's note for a room the agent is in, on a clean turn only.
+        const a = obj(args, ["text", "room"]);
+        if (ctx.tainted) refuseTainted("tainted (room_note, relaxed or not)");
+        if (ctx.memberDm === true || !roomNotes) throw new Error("not available in this conversation");
+        const t = flatten(text(a["text"], "text", ROOM_NOTE_LINE_MAX * 2)).trim();
+        if (t === "" || [...t].length > ROOM_NOTE_LINE_MAX) throw new Error(`text must be a non-empty line of at most ${ROOM_NOTE_LINE_MAX} characters`);
+        const id = a["room"] !== undefined ? roomByName(memory, ctx, a["room"])
+          : memory.rooms(ctx.agentId, ctx.conversationId).some((r) => r.id === ctx.conversationId) ? ctx.conversationId
+          : (() => { throw new Error("give room: this conversation is not a room"); })();
+        const r = roomNotes(ctx.agentId, id, `${clock.now().toISOString().slice(0, 10)} ${t}`);
+        if (r === "full") throw new Error("the room note is full; ask the owner to edit it");
+        if (r === undefined) throw new Error("not a room you are in");
+        return "saved";
       }
       case "recall": {
         const a = obj(args, ["query", "limit"]);

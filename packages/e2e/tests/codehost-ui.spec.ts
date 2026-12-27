@@ -70,10 +70,70 @@ test.describe("code-host token (D66, scenario 29)", () => {
         return t!.toolResults![0]!;
       };
       expect(await gitAsks(dev)).toEqual({ name: "git_credential", ok: true, out: "credential for x-access-token" });
-      expect(await gitAsks(intern)).toEqual({ name: "git_credential", ok: false, out: "no credential" });
+      expect(await gitAsks(intern)).toEqual({ name: "git_credential", ok: false, out: "no credential: not_granted" });
       const audit = JSON.stringify(await (await request.get("/api/audit?kind=codehost.use")).json());
       expect(audit).toContain("refused not_granted");
       expect(audit).not.toContain(PAT);
     });
   }
+
+  // [automapal-orcie-be-3] #1017, D73 amendment: a GitLab token for the owner's own server (host:port). This server has no GitLab to
+  // ask, so the check for an agent with sudo fails closed ("unreachable") and the grant says why; an agent without sudo gets it, as oauth2.
+  test("a GitLab token on a server with a port: refused for an agent with sudo with the reason, given to one without as oauth2", async ({ page }) => {
+    const { request, csrf, cookies } = await srv.owner();
+    const tag = uniq();
+    const GLPAT = ["glpat", "E2eCanaryGitlab0123456789"].join("-");
+    const HOST = "127.0.0.1:9"; // nothing listens on the discard port: unreachable at once
+    const hire = async (name: string, sudo: boolean) => {
+      const r = await request.post("/api/agents", { data: { name, providerId: "fake" }, headers: { [CSRF]: csrf } });
+      expect(r.status(), await r.text()).toBe(201);
+      const a = (await r.json()) as { id: string; dmId: string; name: string };
+      expect((await request.put(`/api/agents/${a.id}/sudo`, { data: { on: sudo }, headers: { [CSRF]: csrf } })).ok()).toBe(true);
+      return a;
+    };
+    const root = await hire(`gl${tag}root`, true), plain = await hire(`gl${tag}plain`, false);
+    await page.context().addCookies(cookies);
+    await page.goto(`${srv.base()}/settings/passwords`);
+    await expect(page.getByTestId("passwords-page")).toBeVisible();
+
+    const service = `gl${tag}`;
+    await page.getByTestId("vault-add-codehost").click();
+    await page.getByTestId("codehost-kind-gitlab").click();
+    await expect(page.getByTestId("codehost-new-guide")).toContainText("project or group access token");
+    await expect(page.getByTestId("codehost-new-account")).toHaveAttribute("placeholder", "oauth2");
+    await page.getByTestId("codehost-host").fill(HOST);
+    await page.getByTestId("codehost-service").fill(service);
+    await page.getByTestId("codehost-new-secret").focus();
+    await page.keyboard.insertText(GLPAT);
+    await page.getByTestId("codehost-new-save").click();
+    await expect(page.getByTestId("vault-note")).toContainText(`Saved the code-host token ${service}.`);
+    await page.getByTestId(`vault-open-${service}`).click();
+    await expect(page.getByTestId(`vault-codehost-${service}`)).toContainText(HOST);
+
+    await page.getByTestId(`vault-share-${service}`).click();
+    await page.getByTestId(`codehost-prefixes-${service}`).fill(`gl${tag}`);
+    await page.getByTestId(`vault-share-save-${service}`).click();
+    const view = async () => ((await (await request.get("/api/vault")).json()) as { entries: Array<{ service: string; id: string; account: string; sudoCheck?: string }> }).entries.find((e) => e.service === service)!;
+    await expect.poll(async () => (await view()).sudoCheck, { timeout: 15_000 }).toBe("unreachable");
+    expect((await view()).account).toBe("oauth2");
+    const id = (await view()).id;
+    const r = await request.put(`/api/vault/${id}/grants`, { data: { agentIds: [root.id] }, headers: { [CSRF]: csrf } });
+    expect([r.status(), await r.json()]).toEqual([400, { error: "bad_request", code: "token_scope", reason: "unreachable" }]);
+    await page.reload();
+    await page.getByTestId(`vault-open-${service}`).click();
+    await expect(page.getByTestId(`vault-sudocheck-${service}`)).toContainText("couldn't reach the GitLab server");
+    expect(await page.evaluate((c) => document.documentElement.outerHTML.includes(c), GLPAT)).toBe(false);
+
+    const gitAsks = async (a: { id: string; dmId: string }) => {
+      const before = (await turns()).at(-1)?.seq ?? 0;
+      expect((await srv.control("POST", "/api/test/script", { replies: [{ text: "done", tools: [{ name: "git_credential", args: { host: HOST } }] }] })).status).toBe(200);
+      expect((await request.post(`/api/conversations/${a.dmId}/messages`, { data: { text: `push ${uniq()}`, clientMessageId: `gl-${uniq()}` }, headers: { [CSRF]: csrf } })).ok()).toBe(true);
+      let t: Turn | undefined;
+      await expect.poll(async () => { t = (await turns()).find((x) => x.seq > before && x.agentId === a.id && (x.toolResults?.length ?? 0) === 1); return t !== undefined; }, { timeout: 15_000 }).toBe(true);
+      return t!.toolResults![0]!;
+    };
+    expect(await gitAsks(plain)).toEqual({ name: "git_credential", ok: true, out: "credential for oauth2" });
+    expect(await gitAsks(root)).toEqual({ name: "git_credential", ok: false, out: "no credential: token_scope:unreachable" });
+    expect(JSON.stringify(await (await request.get("/api/audit?kind=codehost.use")).json())).not.toContain(GLPAT);
+  });
 });

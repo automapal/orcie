@@ -5,9 +5,9 @@ main() { # Everything is in main(), called on the very last line: a download cut
 #   curl -fsSL <release-host>/install.sh | sh
 #   sh install.sh [--version X.Y.Z] [--dir DIR] [--yes] [--allow-downgrade]
 # What it does, and nothing else:
-#   0. Downloads one release (the single binary for this machine when the release has one, else the package) and checks it against its sha256 (required) before writing anything. Where GitHub can't be
+#   0. Downloads one release's single binary for this machine (it carries its own Node.js) and checks it against its sha256 (required) before writing anything. Where GitHub can't be
 #      reached (or with ORCIE_MIRROR=automapal), from the Orcie mirror, checked against the release's signed checksum list.
-#   1. Node.js 22.13 or newer: uses yours, or puts the official build in Orcie's own folder (never system-wide).
+#   1. Node.js: not needed; nothing is installed for it.
 #   2. Docker: uses yours; on Debian or Ubuntu it can install the distro's docker.io (it asks first, and prints the command).
 #   3. The release: unpacks it into DIR/releases/X.Y.Z, links ~/.local/bin/orcie.
 #   Run as root (#231), it installs system-wide by default: DIR /opt/orcie and the command in /usr/local/bin, as a server needs.
@@ -40,6 +40,7 @@ else
   BIN="${ORCIE_BIN_DIR:-$HOME/.local/bin}"
 fi
 DIR_GIVEN="${ORCIE_INSTALL_DIR:+1}"; BIN_GIVEN="${ORCIE_BIN_DIR:+1}"
+# The Node.js the release binaries are built with (tools/release-binaries.sh reads this line); the installer itself needs none.
 NODE_VERSION="${ORCIE_NODE_VERSION:-26.14.0}"
 YES=""
 ALLOW_DOWNGRADE=""
@@ -74,14 +75,15 @@ ask() {
   if (: </dev/tty) 2>/dev/null; then printf '%s [y/N] ' "$1" > /dev/tty; read -r a < /dev/tty || a=""; else a=""; fi
   case "$a" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
 }
+# fetch and probe follow redirects (GitHub sends one) only to https: a redirect can't drop to plain http (#191).
 fetch() { # fetch URL-or-path OUT
   case "$1" in
-    http://*|https://*) if have curl; then curl -fsSL "$1" -o "$2"; elif have wget; then wget -q "$1" -O "$2"; else die "needs curl or wget"; fi ;;
+    http://*|https://*) if have curl; then curl -fsSL --proto-redir '=https' "$1" -o "$2"; elif have wget; then wget -q "$1" -O "$2"; else die "needs curl or wget"; fi ;;
     *) cp "$1" "$2" ;;
   esac
 }
 # For "can GitHub be reached at all": a short connect timeout, so a blocked host fails fast instead of hanging.
-probe() { if have curl; then curl -fsSL --connect-timeout 8 --max-time 30 "$1" -o "$2"; elif have wget; then wget -q -T 15 -t 1 "$1" -O "$2"; else die "needs curl or wget"; fi; }
+probe() { if have curl; then curl -fsSL --proto-redir '=https' --connect-timeout 8 --max-time 30 "$1" -o "$2"; elif have wget; then wget -q -T 15 -t 1 "$1" -O "$2"; else die "needs curl or wget"; fi; }
 # ver_lt A B: true when version A is older than B (both X.Y.Z, digits only).
 ver_lt() {
   a1=${1%%.*}; ar=${1#*.}; a2=${ar%%.*}; a3=${ar#*.}; b1=${2%%.*}; br=${2#*.}; b2=${br%%.*}; b3=${br#*.}
@@ -118,16 +120,24 @@ os="$(uname -s)"; arch="$(uname -m)"
 case "$os" in Linux) plat=linux ;; Darwin) plat=darwin ;; *) die "Orcie runs on Linux and macOS; this is $os." ;; esac
 case "$arch" in x86_64|amd64) narch=x64 ;; aarch64|arm64) narch=arm64 ;; *) die "unsupported CPU: $arch" ;; esac
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT INT TERM
+# What to tell someone whose release has no single binary for this machine (#643 step 5): releases before the binaries only
+# have the package, which this installer no longer installs; that release's own install.sh still does (old packages stay).
+no_binary_why() { printf '%s' "release $VERSION has no single binary for $plat-$narch, so nothing was installed. For a release from before the single binaries, use the install.sh inside that release's orcie-$VERSION.tar.gz (INSTALL.md, \"An older release\")."; }
 
 # 1. The release, first: downloaded and checked before anything is written. The host is laid out like GitHub releases: latest/download/LATEST names the newest version, and
-#    download/vX.Y.Z/ holds orcie-X.Y.Z.tar.gz with its orcie-X.Y.Z.tar.gz.sha256. The checksum is required (lead's rule).
+#    download/vX.Y.Z/ holds orcie-X.Y.Z-<linux|darwin>-<x64|arm64> with its .sha256 beside it. The checksum is required (lead's rule).
+# #643 step 5: the single binary is the only download; install.sh never fetches the package (orcie-X.Y.Z.tar.gz). [automapal-orcie-be-4]
+# #1207: releases still attach it, for installers from 0.1.302 or older. [automapal-orcie-be-4]
 USE_MIRROR=""
 case "${ORCIE_MIRROR:-}" in automapal) USE_MIRROR=1 ;; "") ;; *) die "ORCIE_MIRROR can only be automapal" ;; esac
 # GitHub first, unless the mirror was asked for. If it doesn't answer and nobody chose another host, the mirror instead.
 if [ -z "$USE_MIRROR" ] && [ -z "${ORCIE_RELEASES:-}" ]; then
-  case "$VERSION" in *[!0-9.]*) die "not a version: $VERSION" ;; esac
+  [ -z "$VERSION" ] || is_ver "$VERSION" || die "not a version: $VERSION"
   if [ -z "$VERSION" ]; then probe "$RELEASES/latest/download/LATEST" "$tmp/latest" 2>/dev/null || USE_MIRROR=1
-  else probe "$RELEASES/download/v$VERSION/orcie-$VERSION.tar.gz.sha256" "$tmp/sum" 2>/dev/null || USE_MIRROR=1; fi
+  # A pinned version: whether GitHub answers at all (its LATEST), so a release with no binary here isn't sent to the mirror.
+  elif ! probe "$RELEASES/download/v$VERSION/orcie-$VERSION-$plat-$narch.sha256" "$tmp/sum" 2>/dev/null; then
+    rm -f "$tmp/sum"; probe "$RELEASES/latest/download/LATEST" "$tmp/up" 2>/dev/null || USE_MIRROR=1
+  fi
   [ -z "$USE_MIRROR" ] || say "GitHub can't be reached from here; using the Orcie mirror ($MIRROR)."
 fi
 if [ -n "$USE_MIRROR" ]; then
@@ -136,6 +146,7 @@ if [ -n "$USE_MIRROR" ]; then
     VERSION="$(tr -d ' \r\n' < "$tmp/latest")"
   fi
   is_ver "$VERSION" || die "not a version: $VERSION"
+  bname="orcie-$VERSION-$plat-$narch"; no_binary="$(no_binary_why)"
   # The floor: the newer of this installer's release and the version installed here.
   floor="$RELEASE_FLOOR"; floor_of="this installer's"; cur="$(installed_version)"
   if [ -n "$cur" ] && { [ -z "$floor" ] || ver_lt "$floor" "$cur"; }; then floor="$cur"; floor_of="the installed"; fi
@@ -148,99 +159,112 @@ if [ -n "$USE_MIRROR" ]; then
   fetch "$MIRROR/$VERSION/SHA256SUMS.sig" "$tmp/SHA256SUMS.sig" 2>/dev/null || die "couldn't get the checksum list's signature for $VERSION from the mirror; nothing installed."
   verify_sig "$tmp/SHA256SUMS" "$tmp/SHA256SUMS.sig"
   signed() { grep -E "^[0-9a-f]{64}  $1\$" "$tmp/SHA256SUMS" | cut -d' ' -f1; } # the signed sha256 of a file, or nothing
-  sum="$(signed "orcie-$VERSION.tar.gz")"
-  [ "${#sum}" -eq 64 ] || die "the signed checksum list for $VERSION doesn't name orcie-$VERSION.tar.gz; nothing installed."
-  url="$MIRROR/$VERSION/orcie-$VERSION.tar.gz"
+  sum="$(signed "$bname")"
+  [ "${#sum}" -eq 64 ] || die "the signed checksum list for $VERSION doesn't name $bname: $no_binary"
+  url="$MIRROR/$VERSION/$bname"
 else
   if [ -z "$VERSION" ] && [ ! -s "$tmp/latest" ]; then
     fetch "$RELEASES/latest/download/LATEST" "$tmp/latest" 2>/dev/null || die "couldn't find the newest version at $RELEASES (is it reachable without signing in?). Pass --version."
   fi
   [ -n "$VERSION" ] || VERSION="$(tr -d ' \r\n' < "$tmp/latest")"
-  case "$VERSION" in *[!0-9.]*|"") die "not a version: $VERSION" ;; esac
-  url="$RELEASES/download/v$VERSION/orcie-$VERSION.tar.gz"
+  is_ver "$VERSION" || die "not a version: $VERSION"
+  bname="orcie-$VERSION-$plat-$narch"; no_binary="$(no_binary_why)"
+  url="$RELEASES/download/v$VERSION/$bname"
   say "Downloading Orcie $VERSION ..."
-  [ -s "$tmp/sum" ] || fetch "$url.sha256" "$tmp/sum" 2>/dev/null || die "couldn't get the checksum for $VERSION; nothing installed."
+  [ -s "$tmp/sum" ] || fetch "$url.sha256" "$tmp/sum" 2>/dev/null || die "couldn't get $bname.sha256 for $VERSION: $no_binary"
   sum="$(cut -d' ' -f1 < "$tmp/sum")"
 fi
 case "$sum" in *[!0-9a-f]*|"") die "the checksum file for $VERSION isn't a sha256; nothing installed." ;; esac
 [ "${#sum}" -eq 64 ] || die "the checksum file for $VERSION isn't a sha256; nothing installed."
-# #643: the single binary for this machine (orcie-X.Y.Z-<linux|darwin>-<x64|arm64>, no Node needed), when the release has one.
-# It is checked the same way as the package: from GitHub against its .sha256 beside it, from the mirror only if the signed
-# SHA256SUMS lists it. No binary for this platform (older releases), or ORCIE_NO_BINARY set: the package above, as before.
-KIND=package
-bname="orcie-$VERSION-$plat-$narch"
-if [ -z "${ORCIE_NO_BINARY:-}" ]; then
-  bsum=""
-  if [ -n "$USE_MIRROR" ]; then bsum="$(signed "$bname")"; burl="$MIRROR/$VERSION/$bname"
-  else burl="$RELEASES/download/v$VERSION/$bname"; if fetch "$burl.sha256" "$tmp/bsum" 2>/dev/null; then bsum="$(cut -d' ' -f1 < "$tmp/bsum")"; fi; fi
-  case "$bsum" in *[!0-9a-f]*) bsum="" ;; esac
-  if [ "${#bsum}" -eq 64 ]; then KIND=binary; sum="$bsum"; url="$burl"; say "Using the single binary for $plat-$narch."; fi
-fi
-fetch "$url" "$tmp/download" || die "couldn't download $url"
+fetch "$url" "$tmp/download" 2>/dev/null || die "couldn't download $url"
 [ "$sum" = "$(sha256_of "$tmp/download")" ] || die "the download didn't match its checksum; nothing installed."
+say "Using the single binary for $plat-$narch."
 mkdir -p "$DIR" "$BIN"
 
+# Node's Linux build needs libatomic, which minimal images leave out, and the single binary carries that Node, so it does too
+# (commander's #1106 run on plain ubuntu:24.04: "libatomic.so.1: cannot open shared object file"). Offers to install it with apt,
+# updating apt's lists first when they are empty (as in a fresh container). 0 when "$1 --version" runs. [automapal-orcie-be-4]
+runs_here() {
+  "$1" --version >/dev/null 2>&1 && return 0
+  if "$1" --version 2>&1 | grep -q libatomic && have apt-get; then
+    sudo=""; [ "$(id -u)" -eq 0 ] || { have sudo && sudo="sudo"; }
+    if ask "$2 needs libatomic1. Install it now? This runs: $sudo apt-get install -y libatomic1 (after $sudo apt-get update if apt can't find it)"; then
+      say "$2 needs libatomic1; installing it."
+      $sudo apt-get install -y libatomic1 || { $sudo apt-get update && $sudo apt-get install -y libatomic1; } || die "installing libatomic1 failed"
+    else die "$2 needs libatomic1. Re-run with | sudo sh -s -- --yes, or run apt-get install -y libatomic1."; fi
+  fi
+  "$1" --version >/dev/null 2>&1
+}
+
+# Why "$1" doesn't start, for the error: the loader's first line, plus, when it names a missing library, the package that has it
+# and the command that installs it here, or, for "version `GLIBC_x' not found", the glibc it needs. [automapal-orcie-be-4]
+lib_pkg() {
+  case "$1" in
+    libatomic.so*) deb=libatomic1 rpm=libatomic apk=libatomic ;;
+    libstdc++.so*) deb=libstdc++6 rpm=libstdc++ apk=libstdc++ ;;
+    libgcc_s.so*) deb=libgcc-s1 rpm=libgcc apk=libgcc ;;
+    libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|ld-linux*) deb=libc6 rpm=glibc apk=gcompat ;;
+    *) return 1 ;;
+  esac
+  su=""; [ "$(id -u)" -eq 0 ] || { have sudo && su="sudo "; }
+  if have apt-get; then pkg=$deb; pm="${su}apt-get install -y $deb"
+  elif have dnf; then pkg=$rpm; pm="${su}dnf install -y $rpm"
+  elif have yum; then pkg=$rpm; pm="${su}yum install -y $rpm"
+  elif have apk; then pkg=$apk; pm="${su}apk add $apk"
+  else return 1; fi
+}
+cant_run() {
+  why="$("$1" --version 2>&1 | head -1)"; hint=""
+  lib="$(printf '%s\n' "$why" | sed -n 's/.*error while loading shared libraries: \([^:]*\):.*/\1/p')"
+  glibc="$(printf '%s\n' "$why" | sed -n 's/.*version .GLIBC_\([0-9.]*\). not found.*/\1/p')"
+  if [ -n "$lib" ] && lib_pkg "$lib"; then hint=" It needs $lib, which the $pkg package has: run $pm, then run this installer again."
+  elif [ -n "$lib" ]; then hint=" It needs $lib: install the package that has it, then run this installer again."
+  elif [ -n "$glibc" ]; then hint=" It needs glibc $glibc or newer, and this system's is older."; fi
+  printf '%s.%s' "${why:-it exited with no output}" "$hint"
+}
+
 # 2. Node.js
-node_ok() { "$1" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' 2>/dev/null; }
-NODE_DIR=""
-if [ "$KIND" = binary ]; then say "Node.js: not needed (the single binary carries its own)."
-elif have node && node_ok node; then
-  say "Node.js $(node -v): OK"
-  # Run again by `orcie upgrade` with Orcie's own Node first on PATH: it is still Orcie's own copy, so the new launcher must keep the PATH line.
-  if [ "$(command -v node)" = "$DIR/node/bin/node" ]; then NODE_DIR="$DIR/node/bin"; fi
-elif [ -x "$DIR/node/bin/node" ] && node_ok "$DIR/node/bin/node"; then NODE_DIR="$DIR/node/bin"; say "Node.js (Orcie's own copy): OK"
-else
-  say "Node.js 22.13 or newer is needed; installing v$NODE_VERSION into $DIR/node (only Orcie uses it)."
-  name="node-v$NODE_VERSION-$plat-$narch"
-  if [ -n "$USE_MIRROR" ]; then
-    # From the mirror, Node's checksum is the one in the release's signed list, never a file the mirror serves beside it.
-    base="${ORCIE_NODE_MIRROR:-$MIRROR/node}/v$NODE_VERSION"
-    want="$(signed "$name.tar.gz")"
-    [ -n "$want" ] || die "the signed checksum list for $VERSION doesn't name $name.tar.gz (a different ORCIE_NODE_VERSION?); nothing installed."
-  else
-    base="${ORCIE_NODE_MIRROR:-https://nodejs.org/dist}/v$NODE_VERSION"
-    fetch "$base/SHASUMS256.txt" "$tmp/SHASUMS256.txt"
-    want="$(grep " $name.tar.gz\$" "$tmp/SHASUMS256.txt" | cut -d' ' -f1)"
-  fi
-  fetch "$base/$name.tar.gz" "$tmp/node.tgz"
-  [ -n "$want" ] && [ "$want" = "$(sha256_of "$tmp/node.tgz")" ] || die "the Node.js download didn't match its checksum; nothing installed."
-  rm -rf "$DIR/node"; mkdir -p "$DIR/node"; tar -xzf "$tmp/node.tgz" -C "$DIR/node" --strip-components=1
-  NODE_DIR="$DIR/node/bin"
-  # Node's Linux build needs libatomic, which minimal images leave out.
-  if ! "$NODE_DIR/node" -v >/dev/null 2>&1; then
-    if "$NODE_DIR/node" -v 2>&1 | grep -q libatomic && have apt-get; then
-      sudo=""; [ "$(id -u)" -eq 0 ] || { have sudo && sudo="sudo"; }
-      if ask "Node.js needs libatomic1. Install it now? This runs: $sudo apt-get install -y libatomic1"; then $sudo apt-get install -y libatomic1 || die "installing libatomic1 failed"; else die "Node.js needs libatomic1. Re-run with | sudo sh -s -- --yes, or run apt-get install -y libatomic1."; fi
-    fi
-    "$NODE_DIR/node" -v >/dev/null 2>&1 || die "Node.js doesn't run here: $("$NODE_DIR/node" -v 2>&1 | head -1)"
-  fi
-fi
+say "Node.js: not needed (the single binary carries its own)."
 
 # 3. Docker
 if have docker && docker info >/dev/null 2>&1; then say "Docker: OK"
 elif [ "$plat" = linux ] && [ -r /etc/os-release ] && grep -qiE '^(ID|ID_LIKE)=.*(debian|ubuntu)' /etc/os-release; then
-  sudo=""; [ "$(id -u)" -eq 0 ] || { have sudo && sudo="sudo"; }
-  me=$(id -un 2>/dev/null || id -u)  # a uid with no passwd entry (containers) has no name
-  cmd="$sudo apt-get update && $sudo apt-get install -y docker.io && $sudo systemctl enable --now docker && $sudo usermod -aG docker $me"
+  sudo=""; grp=""
+  # #213 [automapal-orcie-be-2]: root needs no docker group, and usermod is in /usr/sbin, which a bare root PATH
+  # (`env -i PATH=/usr/bin:/bin`) lacks: it exited 127 there and the install died after Docker was in.
+  if [ "$(id -u)" -ne 0 ]; then
+    have sudo && sudo="sudo"
+    me=$(id -un 2>/dev/null || id -u)  # a uid with no passwd entry (containers) has no name
+    grp=" && $sudo usermod -aG docker $me"
+  fi
+  cmd="$sudo apt-get update && $sudo apt-get install -y docker.io && $sudo systemctl enable --now docker$grp"
   if [ -n "${ORCIE_SKIP_DOCKER:-}" ]; then say "Docker: skipped (ORCIE_SKIP_DOCKER)."
-  elif ask "Docker isn't running. Install the distro's docker.io now, and add $me to the docker group (members of the docker group can act as root)? This runs: $cmd"; then
+  elif ask "Docker isn't running. Install the distro's docker.io now${grp:+, and add $me to the docker group (members of the docker group can act as root)}? This runs: $cmd"; then
     sh -c "$cmd" || die "installing Docker failed; run the command above yourself, then this script again."
-    say "Docker installed. Log out and back in (or run 'newgrp docker') so your user can use it."
+    if [ -n "$grp" ]; then say "Docker installed. Log out and back in (or run 'newgrp docker') so your user can use it."; else say "Docker installed."; fi
   else say "Docker: not installed. Orcie needs it to run agents; install Docker, then run 'orcie setup'."; fi
 else say "Docker isn't running. Install Docker Engine (https://docs.docker.com/engine/install/), then run 'orcie setup'."; fi
 
 dest="$DIR/releases/$VERSION"; rm -rf "$dest.new"; mkdir -p "$dest.new"
-if [ "$KIND" = binary ]; then
-  # The same layout as the package (RELEASE names the version, orcie runs it), so the launcher, upgrade and orcie.ts don't care which.
-  cp "$tmp/download" "$dest.new/orcie"; chmod 755 "$dest.new/orcie"; printf '%s\n' "$VERSION" > "$dest.new/RELEASE"
-else tar -xzf "$tmp/download" -C "$dest.new" --strip-components=1; fi
-[ -f "$dest.new/RELEASE" ] && [ -x "$dest.new/orcie" ] || die "that download isn't an Orcie release package."
+# The same layout the package had (RELEASE names the version, orcie runs it), so the launcher, upgrade and orcie.ts are unchanged.
+cp "$tmp/download" "$dest.new/orcie"; chmod 755 "$dest.new/orcie"
+# Run here (not in $tmp, which may be noexec) before it replaces anything: a binary that can't start is never installed.
+runs_here "$dest.new/orcie" "Orcie's single binary" || { why="$(cant_run "$dest.new/orcie")"; rm -rf "$dest.new"; die "the single binary doesn't run here: $why Nothing installed."; }
+# RELEASE as the package had it: the version, then the commit the binary was built from. Orcie's buildId is both, and labels the
+# agent images; with no commit `orcie setup` refuses the install as damaged (commander's #1106 run). The binary carries its own
+# (`orcie --release`); one built before it did gives its short commit in --version. [automapal-orcie-be-4]
+rel="$("$dest.new/orcie" --release 2>/dev/null || true)"
+rc="$(printf '%s\n' "$rel" | sed -n 2p)"
+if [ "$(printf '%s\n' "$rel" | sed -n 1p)" != "$VERSION" ] || ! printf '%s\n' "$rc" | grep -Eqx '[0-9a-f]{7,40}'; then
+  rc="$("$dest.new/orcie" --version 2>/dev/null | sed -n 's/.*(built from \([0-9a-f]\{7,40\}\)).*/\1/p' | head -1)"
+fi
+[ -n "$rc" ] || { rm -rf "$dest.new"; die "the single binary doesn't say which commit it was built from. Nothing installed."; }
+printf '%s\n%s\n' "$VERSION" "$rc" > "$dest.new/RELEASE"
 rm -rf "$dest"; mv "$dest.new" "$dest"
 
-# The command: a small launcher so Orcie's own Node is used when it has one.
+# The command: a small launcher (ORCIE_LAUNCHER tells `orcie upgrade` which file to rewrite).
 cat > "$BIN/orcie.new" <<LAUNCH
 #!/bin/sh
-${NODE_DIR:+PATH="$NODE_DIR:\$PATH"; export PATH}
 ORCIE_LAUNCHER="$BIN/orcie"; export ORCIE_LAUNCHER
 exec "$dest/orcie" "\$@"
 LAUNCH
@@ -250,6 +274,8 @@ say ""
 say "Orcie $VERSION is installed: $BIN/orcie"
 case ":$PATH:" in *":$BIN:"*) ;; *) say "Add it to your PATH:  export PATH=\"$BIN:\$PATH\"   (and put that line in ~/.profile)" ;; esac
 if [ -n "$ROOT" ] && [ "$plat" = linux ]; then say "Next:  sudo orcie setup"; else say "Next:  orcie setup"; fi
+# Lead #201: this install is in the user's own ~/.local/bin, which sudo's PATH lacks (`sudo orcie setup`: command not found).
+if [ -z "$ROOT" ] && [ "$plat" = linux ]; then say "For a server on your network (https, cloud link): curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh, then sudo orcie setup."; fi
 }
 
 main "$@"

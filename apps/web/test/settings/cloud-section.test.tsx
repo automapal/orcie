@@ -99,6 +99,20 @@ describe("Settings: Automapal cloud", () => {
     expect(screen.getByTestId("cloud-name-claim")).toHaveTextContent("Claim name");
   });
 
+  it("D84 step 3 [automapal-orcie-be]: Show full address reveals the whole account beside the masked line, and Hide masks it again", async () => {
+    const api = fake([{ offered: true, registered: true, signInReady: true, nameState: "none" }]);
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} account="ann@example.com" />);
+    const show = await screen.findByTestId("cloud-linked-show");
+    expect(show).toHaveTextContent("Show full address");
+    expect(show).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(show);
+    expect(screen.getByTestId("cloud-linked")).toHaveTextContent("Linked to ann@example.com");
+    expect(show).toHaveTextContent("Hide full address");
+    expect(show).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(show);
+    expect(screen.getByTestId("cloud-linked")).not.toHaveTextContent("ann@");
+  });
+
   it("D99: a first name answered active shows the address only after GET /api/cloud says so; refused says why; no Google step", async () => {
     const base = { offered: true, registered: true, signInReady: true } as const;
     const api = fake([{ ...base, nameState: "none" }, { ...base, nameState: "active", name: "ann", address: ADDR, tunnel: "on" }], undefined, async () => ({ state: "active" }));
@@ -461,5 +475,37 @@ describe("the cloud address wraps at a dot on a phone", () => {
     render(<CloudSection api={api2} onSignedOut={() => undefined} pollMs={0} />);
     fireEvent.click(await screen.findByTestId("cloud-access"));
     expect(await screen.findByTestId("cloud-error")).toBeInTheDocument();
+  });
+  it("#858: cloud-access keeps focus while it saves, and a second press then is ignored [automapal-orcie-fe-2]", async () => {
+    const base = { offered: true, registered: true, signInReady: true, nameState: "active", name: "ann", address: ADDR, tunnel: "on" } as const;
+    let done: (v: boolean) => void = () => undefined;
+    const set = vi.fn((_on: boolean) => new Promise<boolean>((r) => { done = r; }));
+    const api = { ...fake([{ ...base, cloudAccess: false }, { ...base, cloudAccess: true }]), cloudSetAccess: set };
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    const btn = await screen.findByTestId("cloud-access");
+    btn.focus();
+    fireEvent.click(btn);
+    await waitFor(() => expect(btn).toHaveAttribute("aria-disabled", "true"));
+    expect(btn).not.toBeDisabled();
+    expect(btn).toHaveFocus();
+    fireEvent.click(btn);
+    expect(set).toHaveBeenCalledTimes(1);
+    await act(async () => { done(true); });
+    await waitFor(() => expect(screen.getByTestId("cloud-access")).toHaveTextContent("Hide it from the cloud"));
+    expect(screen.getByTestId("cloud-access")).toHaveFocus();
+    expect(screen.getByTestId("cloud-access")).not.toHaveAttribute("aria-disabled", "true");
+  });
+  it("#858: cloud-access is ignored while an unlink is in flight [automapal-orcie-fe-2]", async () => {
+    const base = { offered: true, registered: true, signInReady: true, nameState: "active", name: "ann", address: ADDR, tunnel: "on", cloudAccess: false } as const;
+    let done: (v: { cloud: "deleted" }) => void = () => undefined;
+    const set = vi.fn(async (_on: boolean) => true);
+    const api = { ...fake([base]), cloudSetAccess: set, cloudDisconnect: vi.fn(() => new Promise<{ cloud: "deleted" }>((r) => { done = r; })) };
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("cloud-disconnect"));
+    fireEvent.click(screen.getByTestId("cloud-disconnect-yes"));
+    await waitFor(() => expect(screen.getByTestId("cloud-access")).toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("cloud-access"));
+    expect(set).not.toHaveBeenCalled();
+    await act(async () => { done({ cloud: "deleted" }); });
   });
 });

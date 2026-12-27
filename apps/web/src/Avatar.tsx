@@ -1,3 +1,4 @@
+import { useT } from "./i18n";
 import type { UiStatus } from "./status";
 
 const HUES = 12;
@@ -32,16 +33,28 @@ export function initialsOf(name: string): string {
   return first + (digit ?? "");
 }
 
-export function StatusDot({ status }: { status: UiStatus }) {
-  return <span className={`dot dot-${status}`} data-testid="status-dot" data-status={status} aria-label={status} />;
+/**
+ * The dot is an image named by its status, in the page's language (a plain span may not carry aria-label). `decorative`
+ * hides it from screen readers where the text beside it already says the status. #463 [automapal-orcie-fe-4]: the colour
+ * alone told sighted people nothing, so the dot also has the status as a tooltip.
+ */
+export function StatusDot({ status, decorative = false }: { status: UiStatus; decorative?: boolean }) {
+  const tr = useT();
+  return decorative
+    ? <span className={`dot dot-${status}`} data-testid="status-dot" data-status={status} aria-hidden="true" />
+    : <span className={`dot dot-${status}`} data-testid="status-dot" data-status={status} role="img" aria-label={tr(`dot.${status}`)} title={tr(`dot.${status}`)} />;
 }
 
+/**
+ * The picture is hidden from screen readers (the name is always beside it), so its status dot is too: a named image inside
+ * aria-hidden is never read. #202 [automapal-orcie-fe]: where the status matters, the text beside the avatar says it.
+ */
 export function Avatar({ name, status, size = "md" }: { name: string; status?: UiStatus | undefined; size?: "sm" | "md" }) {
   const initials = initialsOf(name);
   return (
     <span className={`avatar avatar-${size} hue-${hueOf(name)}${initials.length > 1 ? " avatar-2" : ""}`} data-testid="avatar" aria-hidden="true">
       {initials}
-      {status ? <StatusDot status={status} /> : null}
+      {status ? <StatusDot status={status} decorative /> : null}
     </span>
   );
 }

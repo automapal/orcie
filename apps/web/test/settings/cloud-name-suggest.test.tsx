@@ -39,7 +39,7 @@ describe("random cloud name", () => {
     const first = field.value;
     await waitFor(() => expect(field.value).not.toBe(first), { timeout: 15_000 });
     fireEvent.change(field, { target: { value: "ann" } });
-    expect(await screen.findByText("That name is taken.", {}, { timeout: 15_000 })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("cloud-name-hint")).toHaveTextContent("That name is taken."), { timeout: 15_000 });
     expect(field.value).toBe("ann");
     expect(screen.getByTestId("cloud-name-suggest")).toHaveTextContent("Suggest one");
   });

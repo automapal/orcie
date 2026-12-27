@@ -1,5 +1,6 @@
 import { createContext } from "react";
 import { hueOf } from "./Avatar";
+import { MENTION_CJK, MENTION_NOT_WORD } from "./mentions";
 
 // Names that show as an @mention chip in message text: the agents (and "user") the page knows about. A name that is
 // not in the list stays plain text, so an email address or a stray "@word" is never styled as a person.
@@ -9,13 +10,16 @@ type MdNode = { type: string; value?: string; children?: MdNode[]; data?: Record
 const SKIP = new Set(["code", "inlineCode", "link", "linkReference", "definition", "html"]);
 const esc = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// What may come right before the "@" (shared with the composer's list, so both agree on what a mention is): see mentions.ts.
+const CJK = MENTION_CJK, NOT_WORD = MENTION_NOT_WORD;
+
 /** One matcher for the known names, longest first so "@Quiz-bot" is not cut at "@Quiz". Case is ignored, and a name must end
  * at a boundary, so "@Answerers" is not a mention of "Answerer". The text is shown as the writer typed it. */
 function matcher(names: readonly string[]): { re: RegExp; canon: Map<string, string> } {
   const canon = new Map<string, string>();
   for (const n of names) if (n !== "" && !canon.has(n.toLowerCase())) canon.set(n.toLowerCase(), n);
   const alt = [...canon.values()].sort((x, y) => y.length - x.length).map(esc).join("|");
-  return { re: new RegExp(`(^|[\\s(])@(${alt})(?![A-Za-z0-9_-])`, "gi"), canon };
+  return { re: new RegExp(`(^|${CJK}|${NOT_WORD})@(${alt})(?![A-Za-z0-9_-])`, "giu"), canon };
 }
 
 function splitText(value: string, m: { re: RegExp; canon: Map<string, string> }): MdNode[] | null {

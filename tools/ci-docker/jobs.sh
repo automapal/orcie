@@ -168,7 +168,13 @@ packages/agent/test/gemini-image-check.sh orcie-agent-gemini:ci
 packages/agent/test/dev-tools-check.sh orcie-agent-gemini:ci
 
 step "claude-image (builds; the developer tools run as uid 1000)"
-docker build -q -f packages/agent/Dockerfile -t orcie-agent-claude:ci . >/dev/null
+# The same Dockerfile and files as the hook test's base image: when tools/local-ci-docker.sh loaded that one for this commit's
+# key (#3846), it is this image, so it's tagged instead of rebuilt from cold.
+if [ -n "${ORCIE_HOOKCI_BASE_KEY:-}" ] && [ "$(docker image inspect --format '{{index .Config.Labels "orcie.local-ci.key"}}' orcie-agent:hookci-base 2>/dev/null)" = "$ORCIE_HOOKCI_BASE_KEY" ]; then
+  docker tag orcie-agent:hookci-base orcie-agent-claude:ci
+else
+  docker build -q -f packages/agent/Dockerfile -t orcie-agent-claude:ci . >/dev/null
+fi
 packages/agent/test/dev-tools-check.sh orcie-agent-claude:ci
 
 step "connectors-image (#642 slice 3: builds; runs as uid 1000; ctl.mjs runs only its allowed commands)"

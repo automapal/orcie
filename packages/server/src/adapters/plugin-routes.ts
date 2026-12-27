@@ -1,0 +1,363 @@
+// #1440 slice 4: a plugin's hooks and its sign-in, mounted through route-registry.ts (docs/design/plugin-host.md §4, §7, §10 item 4).
+// Author: automapal-orcie-be-4.
+//
+// Hooks. `POST /plugins/<id>/hook/<path>` reaches the plugin as `hook.request {path, headers, body}` (body as base64) and answers with
+// its `{status, body?}` (a 3xx is refused: a hook sets no headers). Only an enabled plugin's own manifest paths are mounted: anything else is a 404, with no call. The body is capped
+// at the entry's `maxBody` (64 KB by default, 1 MB at most; 413 past it). Hooks carry no Orcie session: Cookie, Authorization and the
+// hop-by-hop and proxy headers are stripped before the plugin sees the request. A reply is served as data only (nosniff, a sandboxing
+// CSP, no-store). Every call audits `plugin.hook <id> <path> <status>`.
+//
+// Sign-in. For a `signin` entry the host builds an adapter implementing the IdentityProvider port (`pluginSigninProvider`). The port is
+// stubbed here (`IdentityProviderPort`) until the pilot user's PR lands; it is the smallest shape core needs: `begin` and `complete`.
+// Core owns every step that touches the browser: `GET /plugins/<id>/signin/start` makes a one-use `state` (10 minutes, bound to this
+// browser by an HttpOnly cookie), asks the plugin for its URL and checks it (https, port 443, no userinfo, host in the granted `net`).
+// `GET /plugins/<id>/signin/callback` checks and spends the `state` before the plugin is called (a missing, reused, expired, other-plugin
+// or other-browser `state` never reaches it), then `signin.complete {query}` returns `{sub, email?, name?}`, which core checks and
+// hands to `signedIn` (people, 2FA, the session and its cookie). Without the owner's `people: ["link"]` grant the sign-in is refused.
+// The plugin gets `signin.linked {id, sub, personRef}`, with the sub it returned so it can map its user to the person, and never a
+// cookie. Audit: `plugin.signin <id> ok` or `<id> refused <code>`, never the sub, the email or the name. Every plugin call has a 10 s timeout.
+//
+// The server and plugin-host wiring (the live plugin list, `call`) follows be's slice 2 (#1478); this module takes them as inputs.
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import type { RoutePolicy } from "@orcie/contract";
+import type { AuditLog } from "../ports.js";
+import type { RouteRegistry } from "../route-registry.js";
+import { httpsHost } from "../domain/vault-egress.js";
+
+export const PLUGIN_ROUTES: readonly RoutePolicy[] = [
+  { method: "POST", pattern: "/plugins/:id/hook/:path", access: "public" },
+  { method: "GET", pattern: "/plugins/:id/signin/start", access: "public" },
+  { method: "GET", pattern: "/plugins/:id/signin/callback", access: "public" },
+];
+
+export const PLUGIN_ROUTE_LIMITS = {
+  timeoutMs: 10_000,
+  hookDefaultBody: 64 * 1024,
+  hookMaxBody: 1024 * 1024,
+  replyMaxBytes: 1024 * 1024,
+  stateTtlMs: 10 * 60_000,
+  stateMax: 1000,
+  /** Open sign-ins per client; a client's oldest is dropped past it. */
+  statePerClient: 5,
+} as const;
+
+export const PLUGIN_ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+const HOOK_PATH = /^[A-Za-z0-9_-]{1,64}$/;
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const validId = (id: string) => id.length >= 2 && id.length <= 32 && PLUGIN_ID.test(id);
+
+/** What the host knows of one installed plugin: the approved ports and grants, and its RPC channel. */
+export interface MountedPlugin {
+  readonly id: string;
+  readonly enabled: boolean;
+  readonly ports: {
+    readonly signin?: ReadonlyArray<{ readonly id: string; readonly label: string }>;
+    readonly hooks?: ReadonlyArray<{ readonly path: string; readonly maxBody?: number }>;
+  };
+  /** The granted outbound hosts (§5). */
+  readonly net: readonly string[];
+  /** The granted `people` permissions; `"link"` allows a sign-in to link an identity to a person. */
+  readonly people: readonly string[];
+  call(method: string, params: unknown): Promise<unknown>;
+  /** A notification (no reply). Falls back to `call` with the reply ignored. */
+  notify?(method: string, params: unknown): void;
+}
+
+export interface SigninIdentity { readonly sub: string; readonly email?: string; readonly name?: string }
+
+/**
+ * The IdentityProvider port, stubbed until the pilot user's PR lands (§10 item 4). A plugin's `signin` entry implements it through
+ * `pluginSigninProvider`. Core makes `state` and `redirect`; the provider never sees a cookie.
+ */
+export interface IdentityProviderPort {
+  /** `<pluginId>--<signinId>`, the same namespacing as a notify channel (§4). */
+  readonly id: string;
+  readonly label: string;
+  begin(a: { state: string; redirect: string }): Promise<{ url: string }>;
+  complete(a: { query: string }): Promise<SigninIdentity>;
+  /** Tells the plugin which person `sub` was linked to. */
+  linked(a: { sub: string; personRef: string }): void;
+}
+
+export const PLUGIN_PORT_CODES = ["timeout", "plugin_error", "bad_reply", "bad_url", "not_https", "bad_port", "userinfo", "host_not_granted", "bad_identity"] as const;
+export type PluginPortCode = (typeof PLUGIN_PORT_CODES)[number];
+export class PluginPortError extends Error {
+  constructor(readonly code: PluginPortCode) { super(code); this.name = "PluginPortError"; }
+}
+
+async function callWithTimeout(p: MountedPlugin, method: string, params: unknown, ms: number): Promise<unknown> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new PluginPortError("timeout")), ms); });
+  try {
+    return await Promise.race([Promise.resolve().then(() => p.call(method, params)), timeout]);
+  } catch (e) {
+    throw e instanceof PluginPortError ? e : new PluginPortError("plugin_error");
+  } finally { clearTimeout(timer); }
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/;
+const text = (v: unknown, max: number) => typeof v === "string" && v.length > 0 && v.length <= max && !CONTROL.test(v);
+
+/** The `begin` URL check (§4): https on 443, no userinfo, and the host one of the plugin's granted `net` hosts. */
+export function checkSigninUrl(url: unknown, net: readonly string[]): PluginPortCode | undefined {
+  if (typeof url !== "string" || url.length > 4096) return "bad_url";
+  let u: URL;
+  try { u = new URL(url); } catch { return "bad_url"; }
+  if (u.protocol !== "https:") return "not_https";
+  if (u.username !== "" || u.password !== "") return "userinfo";
+  if (u.port !== "" && u.port !== "443") return "bad_port";
+  const host = httpsHost(url);
+  if (!host || !net.includes(host)) return "host_not_granted";
+  return undefined;
+}
+
+/** The adapter the host builds for a `register {port: "signin", id, label}` (§4). */
+export function pluginSigninProvider(p: MountedPlugin, entry: { id: string; label: string }, timeoutMs: number = PLUGIN_ROUTE_LIMITS.timeoutMs): IdentityProviderPort {
+  return {
+    id: `${p.id}--${entry.id}`,
+    label: entry.label,
+    async begin({ state, redirect }) {
+      const r = await callWithTimeout(p, "signin.begin", { id: entry.id, state, redirect }, timeoutMs);
+      if (!isObj(r)) throw new PluginPortError("bad_reply");
+      const bad = checkSigninUrl(r["url"], p.net);
+      if (bad) throw new PluginPortError(bad);
+      return { url: r["url"] as string };
+    },
+    async complete({ query }) {
+      const r = await callWithTimeout(p, "signin.complete", { id: entry.id, query }, timeoutMs);
+      if (!isObj(r) || !text(r["sub"], 255)) throw new PluginPortError("bad_identity");
+      const email = r["email"], name = r["name"];
+      if (email !== undefined && !(text(email, 254) && /^[^\s@]+@[^\s@]+$/.test(email as string))) throw new PluginPortError("bad_identity");
+      if (name !== undefined && !text(name, 200)) throw new PluginPortError("bad_identity");
+      return { sub: r["sub"] as string, ...(email !== undefined ? { email: email as string } : {}), ...(name !== undefined ? { name: name as string } : {}) };
+    },
+    linked({ sub, personRef }) {
+      const params = { id: entry.id, sub, personRef };
+      try {
+        if (p.notify) p.notify("signin.linked", params);
+        else void Promise.resolve().then(() => p.call("signin.linked", params)).catch(() => undefined);
+      } catch { /* a notification never fails the sign-in */ }
+    },
+  };
+}
+
+/** Core's half of a plugin sign-in: find or link the person, the second factor, the session and its cookie. */
+export type SignedIn = (a: { pluginId: string; signinId: string; identity: SigninIdentity; req: IncomingMessage; res: ServerResponse }) =>
+  Promise<{ ok: true; personRef?: string } | { ok: false; code: string }>;
+
+export interface PluginRoutesOptions {
+  /** PLUGIN_ROUTES are registered here; it throws if they clash with a route already in it. */
+  readonly registry: RouteRegistry;
+  /** Every installed plugin (enabled or not). */
+  plugins(): readonly MountedPlugin[];
+  readonly audit: AuditLog;
+  /** The address the browser is on, such as `https://orcie.example`, for the callback the IdP sends it back to. */
+  origin(req: IncomingMessage): string;
+  readonly signedIn: SignedIn;
+  /** Secure on the sign-in cookie: fixed, or per request (the server: on its https listeners). */
+  readonly secureCookies?: boolean | ((req: IncomingMessage) => boolean);
+  /** Who is asking, for the per-client cap on open sign-ins (the server passes its `clientAddress`); the socket address by default. */
+  clientKey?(req: IncomingMessage): string;
+  readonly now?: () => number;
+  readonly timeoutMs?: number;
+}
+
+export interface SigninButton { readonly pluginId: string; readonly id: string; readonly label: string; readonly href: string }
+
+export interface PluginRoutes {
+  /** Serves a `/plugins/...` request and returns true; returns false for any other path. */
+  handle(req: IncomingMessage, res: ServerResponse): Promise<boolean>;
+  /** The sign-in buttons of the enabled plugins with the `people: ["link"]` grant. */
+  signinButtons(): SigninButton[];
+}
+
+const OURS = new Set(PLUGIN_ROUTES.map((r) => `${r.method} ${r.pattern}`));
+/** Never forwarded to a hook: Orcie's own credentials, and headers that belong to the connection or a proxy. */
+const STRIPPED = new Set(["cookie", "authorization", "proxy-authorization", "connection", "keep-alive", "transfer-encoding", "upgrade", "te", "trailer", "proxy-connection", "host"]);
+const COOKIE = "orcie_plugin_signin";
+const sha = (v: string) => createHash("sha256").update(v).digest();
+
+interface Flow { readonly pluginId: string; readonly signinId: string; readonly preHash: Buffer; readonly created: number; readonly client: string }
+
+export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
+  for (const p of PLUGIN_ROUTES) o.registry.register(p);
+  const now = o.now ?? Date.now;
+  const timeoutMs = o.timeoutMs ?? PLUGIN_ROUTE_LIMITS.timeoutMs;
+  const flows = new Map<string, Flow>();
+  const audit = (kind: string, detail: string) => { o.audit.record({ kind, detail }, new Date(now())); };
+
+  const find = (id: string): MountedPlugin | undefined => validId(id) ? o.plugins().find((p) => p.id === id && p.enabled) : undefined;
+  const linkGranted = (p: MountedPlugin) => p.people.includes("link");
+
+  const notFound = (req: IncomingMessage, res: ServerResponse) => {
+    req.resume();
+    res.writeHead(404, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ error: "not_found" }));
+    return true;
+  };
+  const redirect = (res: ServerResponse, where: string, cookie?: string) => {
+    res.writeHead(302, { Location: where, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Content-Length": 0, ...(cookie ? { "Set-Cookie": cookie } : {}) });
+    res.end();
+    return true;
+  };
+  const cookieFor = (req: IncomingMessage, pluginId: string, value: string, maxAgeSec: number) => {
+    const secure = typeof o.secureCookies === "function" ? o.secureCookies(req) : o.secureCookies === true;
+    return `${COOKIE}=${value}; Path=/plugins/${pluginId}/signin/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secure ? "; Secure" : ""}`;
+  };
+  const readCookie = (req: IncomingMessage): string | undefined => {
+    for (const part of (req.headers.cookie ?? "").split(";")) {
+      const [k, ...v] = part.trim().split("=");
+      if (k === COOKIE) return v.join("=");
+    }
+    return undefined;
+  };
+  /** Adds a cookie to any Set-Cookie already on `res` (core's session cookie, set by `signedIn`) instead of replacing it. */
+  const appendCookie = (res: ServerResponse, cookie: string) => {
+    const had = res.getHeader("Set-Cookie");
+    const list = had === undefined ? [] : Array.isArray(had) ? had.map(String) : [String(had)];
+    if (!list.includes(cookie)) list.push(cookie);
+    res.setHeader("Set-Cookie", list);
+  };
+  const sweep = () => { const t = now(); for (const [k, f] of flows) if (t - f.created > PLUGIN_ROUTE_LIMITS.stateTtlMs) flows.delete(k); };
+
+  async function hook(req: IncomingMessage, res: ServerResponse, id: string, path: string): Promise<boolean> {
+    const p = find(id);
+    const entry = HOOK_PATH.test(path) ? p?.ports.hooks?.find((h) => h.path === path) : undefined;
+    if (!p || !entry) return notFound(req, res);
+    const max = Math.min(entry.maxBody ?? PLUGIN_ROUTE_LIMITS.hookDefaultBody, PLUGIN_ROUTE_LIMITS.hookMaxBody);
+    const answer = (status: number, body: Buffer = Buffer.alloc(0)) => {
+      audit("plugin.hook", `${p.id} ${path} ${status}`);
+      let type = "text/plain; charset=utf-8";
+      try { if (body.length) { JSON.parse(body.toString("utf8")); type = "application/json"; } } catch { /* plain text */ }
+      res.writeHead(status, {
+        "Content-Type": type, "Content-Length": body.length, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox", "Referrer-Policy": "no-referrer",
+      });
+      res.end(body);
+      return true;
+    };
+    const declared = Number(req.headers["content-length"] ?? "0");
+    if (Number.isFinite(declared) && declared > max) { req.resume(); return answer(413); }
+    const chunks: Buffer[] = [];
+    let size = 0, over = false;
+    try {
+      for await (const c of req) {
+        size += (c as Buffer).length;
+        if (size > max) { over = true; break; }
+        chunks.push(c as Buffer);
+      }
+    } catch { over = true; }
+    if (over) { req.resume(); res.setHeader("Connection", "close"); return answer(413); }
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      const name = k.toLowerCase();
+      if (v === undefined || STRIPPED.has(name) || name.startsWith("proxy-") || name.startsWith("x-forwarded-") || name === "forwarded") continue;
+      headers[name] = Array.isArray(v) ? v.join(", ") : v;
+    }
+    let reply: unknown;
+    try {
+      reply = await callWithTimeout(p, "hook.request", { path, headers, body: Buffer.concat(chunks).toString("base64") }, timeoutMs);
+    } catch (e) {
+      return answer(e instanceof PluginPortError && e.code === "timeout" ? 504 : 502);
+    }
+    if (!isObj(reply)) return answer(502);
+    const status = reply["status"], b = reply["body"];
+    // 200-599 (§4), less 3xx: a hook sets no headers, so no Location, and a redirect from Orcie's origin is not a hook's to make.
+    if (typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 599 || (status >= 300 && status < 400)) return answer(502);
+    if (b === undefined) return answer(status);
+    if (typeof b !== "string" || b.length > Math.ceil(PLUGIN_ROUTE_LIMITS.replyMaxBytes / 3) * 4 || !BASE64.test(b)) return answer(502);
+    return answer(status, Buffer.from(b, "base64"));
+  }
+
+  async function start(req: IncomingMessage, res: ServerResponse, id: string, url: URL): Promise<boolean> {
+    req.resume();
+    const p = find(id);
+    const entries = p?.ports.signin ?? [];
+    const want = url.searchParams.get("entry");
+    const entry = want === null ? (entries.length === 1 ? entries[0] : undefined) : entries.find((e) => e.id === want);
+    if (!p || !entry) return notFound(req, res);
+    const refuse = (code: string) => { audit("plugin.signin", `${p.id} refused ${code}`); return redirect(res, "/?signin=failed"); };
+    if (!linkGranted(p)) return refuse("people_not_granted");
+    sweep();
+    const state = randomBytes(32).toString("base64url"), pre = randomBytes(24).toString("base64url");
+    const provider = pluginSigninProvider(p, entry, timeoutMs);
+    let target: string;
+    try {
+      target = (await provider.begin({ state, redirect: `${o.origin(req)}/plugins/${p.id}/signin/callback` })).url;
+    } catch (e) {
+      return refuse(e instanceof PluginPortError ? e.code : "plugin_error");
+    }
+    // Never "busy": like core's Google flow, the oldest open sign-in gives way, the asking client's own first (a flood from one
+    // client only displaces itself), then the oldest overall. Map order is insertion order.
+    const client = (o.clientKey ? o.clientKey(req) : req.socket.remoteAddress) ?? "unknown";
+    const mine = [...flows].filter(([, f]) => f.client === client);
+    for (let i = 0; i <= mine.length - PLUGIN_ROUTE_LIMITS.statePerClient; i++) flows.delete(mine[i]![0]);
+    while (flows.size >= PLUGIN_ROUTE_LIMITS.stateMax) flows.delete(flows.keys().next().value as string);
+    flows.set(state, { pluginId: p.id, signinId: entry.id, preHash: sha(pre), created: now(), client });
+    return redirect(res, target, cookieFor(req, p.id, pre, PLUGIN_ROUTE_LIMITS.stateTtlMs / 1000));
+  }
+
+  async function callback(req: IncomingMessage, res: ServerResponse, id: string, url: URL): Promise<boolean> {
+    req.resume();
+    const p = find(id);
+    if (!p || !(p.ports.signin?.length)) return notFound(req, res);
+    const clear = cookieFor(req, p.id, "", 0);
+    const refuse = (code: string) => { audit("plugin.signin", `${p.id} refused ${code}`); return redirect(res, "/?signin=failed", clear); };
+    const state = url.searchParams.get("state") ?? "";
+    const flow = flows.get(state);
+    // Spent before anything else, so a state is used once whatever happens next.
+    if (flow) flows.delete(state);
+    const pre = readCookie(req);
+    if (!flow || flow.pluginId !== p.id || now() - flow.created > PLUGIN_ROUTE_LIMITS.stateTtlMs || !pre || !timingSafeEqual(sha(pre), flow.preHash)) return refuse("bad_state");
+    const entry = p.ports.signin?.find((e) => e.id === flow.signinId);
+    if (!entry) return refuse("bad_state");
+    if (!linkGranted(p)) return refuse("people_not_granted");
+    const provider = pluginSigninProvider(p, entry, timeoutMs);
+    let identity: SigninIdentity;
+    try {
+      identity = await provider.complete({ query: url.search.replace(/^\?/, "") });
+    } catch (e) {
+      return refuse(e instanceof PluginPortError ? e.code : "plugin_error");
+    }
+    // Cleared before and after core's step: core sets its session cookie on `res` and the clear is added to it, never in its place.
+    appendCookie(res, clear);
+    let done: Awaited<ReturnType<SignedIn>>;
+    try {
+      done = await o.signedIn({ pluginId: p.id, signinId: entry.id, identity, req, res });
+    } catch { done = { ok: false, code: "core_error" }; }
+    if (!done.ok) {
+      const code = /^[a-z_]{1,40}$/.test(done.code) ? done.code : "refused";
+      audit("plugin.signin", `${p.id} refused ${code}`);
+      if (!res.headersSent) { appendCookie(res, clear); redirect(res, "/?signin=failed"); }
+      return true;
+    }
+    audit("plugin.signin", `${p.id} ok`);
+    if (done.personRef) provider.linked({ sub: identity.sub, personRef: done.personRef });
+    if (!res.headersSent) { appendCookie(res, clear); redirect(res, "/"); }
+    return true;
+  }
+
+  return {
+    async handle(req, res) {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      if (url.pathname !== "/plugins" && !url.pathname.startsWith("/plugins/")) return false;
+      const method = (req.method ?? "GET").toUpperCase();
+      const hit = method === "GET" || method === "POST" ? o.registry.lookup(method, url.pathname) : undefined;
+      if (!hit || !OURS.has(`${hit.policy.method} ${hit.policy.pattern}`)) return notFound(req, res);
+      const id = hit.params["id"] ?? "";
+      switch (`${hit.policy.method} ${hit.policy.pattern}`) {
+        case "POST /plugins/:id/hook/:path": return hook(req, res, id, hit.params["path"] ?? "");
+        case "GET /plugins/:id/signin/start": return start(req, res, id, url);
+        default: return callback(req, res, id, url);
+      }
+    },
+    signinButtons() {
+      return o.plugins().filter((p) => p.enabled && validId(p.id) && linkGranted(p)).flatMap((p) => (p.ports.signin ?? []).map((e) => ({
+        pluginId: p.id, id: e.id, label: e.label, href: `/plugins/${p.id}/signin/start?entry=${encodeURIComponent(e.id)}`,
+      })));
+    },
+  };
+}

@@ -1,7 +1,7 @@
 // Role and resources of an agent, from the typed AgentView fields. Values are still checked,
 // so an odd server value never breaks the page or makes an agent look like HR. Only the server's
 // role field decides that, never a name.
-import type { AgentResources, AgentView } from "./contract";
+import { diskAlmostFull, type AgentResources, type AgentView } from "./contract";
 import { t } from "./i18n";
 
 export type Resources = AgentResources;
@@ -25,9 +25,10 @@ export function resourcesOf(a: AgentFields): Resources | undefined {
   return { cpus, memoryMb, ...(diskGb !== undefined ? { diskGb } : {}), ...(diskUsedGb !== undefined ? { diskUsedGb } : {}), ...(browserDiskGb !== undefined ? { browserDiskGb } : {}) };
 }
 
-/** "3.2 of 20 GB disk used", or "20 GB disk" while the use isn't known; undefined without a disk limit. */
+/** "3.2 of 20 GB disk used" ("…, almost full" at #194's DISK_ALMOST_FULL), or "20 GB disk" while the use isn't known; undefined without a disk limit. */
 export function formatDisk(r: Resources): string | undefined {
   if (r.diskGb === undefined) return undefined;
+  if (diskAlmostFull(r)) return t("resLine.diskAlmostFull", { used: Number(r.diskUsedGb!.toFixed(1)), gb: r.diskGb });
   return r.diskUsedGb !== undefined ? t("resLine.diskUsed", { used: Number(r.diskUsedGb.toFixed(1)), gb: r.diskGb }) : t("resLine.disk", { gb: r.diskGb });
 }
 

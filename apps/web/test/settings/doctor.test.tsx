@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { DoctorSection, DoctorHomeBanner, DOCTOR_TEXT } from "../../src/Doctor";
+import { GetStarted, type GetStartedState } from "../../src/GetStarted";
 import { ApiError, parseDoctorChecks, type Api, type DoctorCheck } from "../../src/api";
 
 const OK: DoctorCheck = { id: "server", name: "Server", level: "ok", detail: "running on port 8080" };
@@ -101,5 +102,65 @@ describe("Doctor on Home (item 4)", () => {
     const { container } = render(<DoctorHomeBanner api={fake([], { doctor } as Partial<Api>)} onSignedOut={vi.fn()} />);
     fireEvent.click(await screen.findByTestId("doctor-home-run"));
     await waitFor(() => expect(container.querySelector("[data-testid=doctor-home]")).toBeNull());
+  });
+});
+
+// Board #232 [automapal-orcie-fe-4]: the result of a run the owner asked for is said, and Check again that clears the Home banner
+// leaves focus on the page's title, not <body>.
+describe("Doctor a11y (board #232)", () => {
+  it("Settings: Run again says what it found in a status that was there before", async () => {
+    const doctor = vi.fn().mockResolvedValueOnce([OK]).mockResolvedValueOnce([OK, WARN]).mockResolvedValueOnce([FAIL]).mockResolvedValueOnce([OK, OK]);
+    render(<DoctorSection api={fake([], { doctor } as Partial<Api>)} onSignedOut={vi.fn()} />);
+    await screen.findByTestId("doctor-summary");
+    const say = screen.getByTestId("doctor-announce");
+    expect(say).toHaveAttribute("role", "status");
+    expect(say.textContent).toBe(""); // the first load says nothing
+    fireEvent.click(screen.getByTestId("doctor-run"));
+    await waitFor(() => expect(say.textContent).toBe(`${DOCTOR_TEXT.homeWarn} ${DOCTOR_TEXT.okCount(1)} `));
+    fireEvent.click(screen.getByTestId("doctor-run"));
+    await waitFor(() => expect(say.textContent).toBe(`${DOCTOR_TEXT.homeTitle} `));
+    fireEvent.click(screen.getByTestId("doctor-run"));
+    await waitFor(() => expect(say.textContent).toBe(`${DOCTOR_TEXT.allOk(2)} `));
+    expect(screen.getByTestId("doctor-announce")).toBe(say);
+  });
+  it("Settings: a busy Run again does nothing and stays a focusable button", async () => {
+    let done: (v: DoctorCheck[]) => void = () => {};
+    const doctor = vi.fn().mockResolvedValueOnce([OK]).mockImplementationOnce(() => new Promise((r) => { done = r; }));
+    render(<DoctorSection api={fake([], { doctor } as Partial<Api>)} onSignedOut={vi.fn()} />);
+    const b = await screen.findByTestId("doctor-run");
+    await waitFor(() => expect(b).toHaveAttribute("aria-disabled", "false"));
+    fireEvent.click(b);
+    await waitFor(() => expect(b).toHaveAttribute("aria-disabled", "true"));
+    expect(b).not.toBeDisabled();
+    fireEvent.click(b);
+    expect(doctor).toHaveBeenCalledTimes(2);
+    done([OK]);
+    await waitFor(() => expect(screen.getByTestId("doctor-announce").textContent).toBe(`${DOCTOR_TEXT.allOk(1)} `));
+  });
+  // The real Get started page (the banner finds its title through the page it sits in), not a hand-made section.
+  const fresh: GetStartedState = { twoFactorEnrolled: false, workers: 0, hasHr: true, roomsWithAgents: 0, roomsWithMessages: 0 };
+  const actions = { onSetUpTwoFactor: () => undefined, onHire: () => undefined, onNewRoom: () => undefined };
+  it("Home: Check again that clears the banner puts focus on the title and says all passed", async () => {
+    const doctor = vi.fn().mockResolvedValueOnce([FAIL]).mockResolvedValueOnce([{ ...FAIL, level: "ok" }, OK]);
+    render(<GetStarted state={fresh} actions={actions} health={<DoctorHomeBanner api={fake([], { doctor } as Partial<Api>)} onSignedOut={vi.fn()} />} />);
+    const status = screen.getByTestId("doctor-home-cleared");
+    expect(status).toHaveAttribute("role", "status");
+    const b = await screen.findByTestId("doctor-home-run");
+    b.focus();
+    fireEvent.click(b);
+    await waitFor(() => expect(screen.queryByTestId("doctor-home")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("gs-title")));
+    expect(screen.getByTestId("doctor-home-cleared")).toBe(status);
+    expect(status.textContent).toBe(DOCTOR_TEXT.allOk(2));
+  });
+  it("Home: Check again that still finds problems keeps focus on the button", async () => {
+    const doctor = vi.fn().mockResolvedValueOnce([FAIL]).mockResolvedValueOnce([FAIL, WARN]);
+    render(<GetStarted state={fresh} actions={actions} health={<DoctorHomeBanner api={fake([], { doctor } as Partial<Api>)} onSignedOut={vi.fn()} />} />);
+    const b = await screen.findByTestId("doctor-home-run");
+    b.focus();
+    fireEvent.click(b);
+    await waitFor(() => expect(screen.getAllByTestId("doctor-check")).toHaveLength(2));
+    expect(document.activeElement).toBe(screen.getByTestId("doctor-home-run"));
+    expect(screen.getByTestId("doctor-home-cleared").textContent).toBe("");
   });
 });

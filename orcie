@@ -7,6 +7,8 @@ set -euo pipefail
 # (install.sh's `orcie` command sets it to itself, so a unit or login item names that stable path, not one release's folder.)
 if [ -z "${ORCIE_LAUNCHER:-}" ]; then case "${BASH_SOURCE[0]}" in /*) ORCIE_LAUNCHER="${BASH_SOURCE[0]}" ;; *) ORCIE_LAUNCHER="$PWD/${BASH_SOURCE[0]}" ;; esac; fi
 export ORCIE_LAUNCHER
+# #1538 [automapal-orcie-be-2]: the folder the command was typed in, before the cd below, so `orcie plugin pack ./my-plugin` finds it.
+export ORCIE_START_DIR="$PWD"
 # Follow a symlink (a package manager links this script into PATH) to the real install folder.
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do t="$(readlink "$self")"; case "$t" in /*) self="$t" ;; *) self="$(dirname "$self")/$t" ;; esac; done
@@ -40,6 +42,8 @@ Usage: ./orcie <command>
   lan on [--port=N] | off | status | link       home-network access over plain http (private addresses, owners only; no secrets over it)
   images [list | prune]                         list Orcie's images; prune removes other builds' (never one in use)
   browser-profile [on | off | status]           allow or withdraw loading the browser's security profile into your Colima VM
+  plugin keygen | pack <dir> | publish <dir>    plugin authors: make your signing key, pack a plugin, sign a release in an orcie-plugins checkout
+  disk-cleanup [on | off | status]              turn the agents' weekly disk cleanup (caches, build and test output) on or off
   uninstall                                     remove this install, step by step, asking before each (images, data, key)
   reset [--offline]                             remove EVERYTHING (agents, vault, sign-ins, two-step, cloud name, VM) to start over
   version                                       show which version this is
@@ -55,13 +59,27 @@ case "$cmd" in
     if [ -f RELEASE ]; then v=$(sed -n 1p RELEASE); c=$(sed -n 2p RELEASE); echo "orcie $v${c:+ (built from ${c:0:7})}"
     else echo "orcie dev ($(git rev-parse --short HEAD 2>/dev/null || echo unknown))"; fi
     exit 0 ;;
-  setup|up|wait|down|update|upgrade|restart|status|logs|doctor|recreate|autostart|watch|signin|connect|disconnect|2fa-reset|2fa|provider|public|lan|owner-password|images|browser-profile|uninstall|reset) ;;
+  setup|up|wait|down|update|upgrade|restart|status|logs|doctor|recreate|autostart|watch|signin|connect|disconnect|2fa-reset|2fa|provider|public|lan|owner-password|images|browser-profile|disk-cleanup|plugin|uninstall|reset) ;;
   *) echo "orcie: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac
 
 # D117: on a box set up with `sudo orcie setup --headless --server`, every command runs as the service user `orcie`, so files in its
 # data folder are never written as root: root (sudo) re-runs itself as `orcie`; anyone else is told to use sudo.
 server_env="${ORCIE_SERVER_ENV_FILE:-/etc/orcie/orcie.env}"
+# #213: root's re-run as the service user gets the unit's PATH, so the command finds the same docker and node as the service does
+# (sudo's PATH adds /snap/bin, whose programs the unit cannot start; a bare root shell may lack node's folder). No unit yet: this PATH.
+svc_path="$(sed -n 's/^Environment="PATH=\(.*\)"$/\1/p' "${ORCIE_SERVER_UNIT_FILE:-/etc/systemd/system/orcie.service}" 2>/dev/null | tail -n 1 || true)"
+svc_path="${svc_path:-$PATH}"
+# #213 gap 3 [automapal-orcie-be-2]: runuser lives in /usr/sbin or /sbin, which a bare root PATH (cron, a unit, `env -i`) lacks, so
+# it is looked up on this PATH, then the unit's, then those two; not found anywhere, the bare name (the shell then reports it).
+# Relative entries ('.', empty) are skipped, as in sea-launcher.cjs, so a ./runuser in the cwd is never run as root.
+runuser_bin=""
+_ru_dirs="$PATH:$svc_path:/usr/sbin:/sbin"; _ru_ifs="$IFS"; IFS=:
+for _ru_dir in $_ru_dirs; do
+  case "$_ru_dir" in /*) [ -f "$_ru_dir/runuser" ] && [ -x "$_ru_dir/runuser" ] && { runuser_bin="$_ru_dir/runuser"; break; } ;; esac
+done
+IFS="$_ru_ifs"; unset _ru_ifs _ru_dir _ru_dirs
+runuser_bin="${runuser_bin:-runuser}"
 case " $* " in *" --server "*) server_flag=1 ;; *) server_flag=0 ;; esac
 # D147: `sudo orcie setup` on Linux is the server setup with or without --server (rootMeansServer in the node CLI), so root's rerun on a
 # box that already has the env file stays with root too; re-running it as orcie skipped the unit and exited 0 (#187 re-walk, 0.1.147).
@@ -74,7 +92,7 @@ if [ "$cmd" = upgrade ] && [ ! -f "$server_env" ]; then echo "orcie upgrade is f
 if [ -f "$server_env" ] && { [ "$cmd" = down ] || [ "$cmd" = up ] || [ "$cmd" = restart ] || [ "$cmd" = upgrade ]; } \
    && { [ "$(id -un)" != "${ORCIE_SERVER_USER:-orcie}" ] || [ "$cmd" = upgrade ]; }; then
   if [ "$(id -u)" != 0 ]; then echo "This Orcie runs as a system service; use sudo orcie $cmd." >&2; exit 1; fi
-  as_service() { runuser -u "${ORCIE_SERVER_USER:-orcie}" -- env HOME=/var/lib/orcie XDG_CONFIG_HOME=/var/lib/orcie/config "ORCIE_LAUNCHER=$ORCIE_LAUNCHER" "$ORCIE_LAUNCHER" "$@"; }
+  as_service() { "$runuser_bin" -u "${ORCIE_SERVER_USER:-orcie}" -- env HOME=/var/lib/orcie XDG_CONFIG_HOME=/var/lib/orcie/config "PATH=$svc_path" "ORCIE_LAUNCHER=$ORCIE_LAUNCHER" "$ORCIE_LAUNCHER" "$@"; }
   case "$cmd" in
     down) systemctl stop orcie.service || exit $?
       # the stop already ended the server, so `down` may find nothing running: that is the goal reached, not a failure
@@ -91,10 +109,11 @@ if [ -f "$server_env" ] && { [ "$cmd" = down ] || [ "$cmd" = up ] || [ "$cmd" = 
       ORCIE_BIN_DIR="$(dirname "$ORCIE_LAUNCHER")" sh ./install.sh --yes --dir "$(dirname "$(dirname "$PWD")")" "${@:2}" && systemctl restart orcie.service && as_service wait; exit $? ;;
   esac
 fi
-if [ -f "$server_env" ] && { [ "$server_flag" = 0 ] || { [ "$cmd" != setup ] && [ "$cmd" != uninstall ]; }; }; then
+# #1538: `orcie plugin` touches no Orcie data or service, so it runs as whoever typed it (their author key, their checkout).
+if [ -f "$server_env" ] && [ "$cmd" != plugin ] && { [ "$server_flag" = 0 ] || { [ "$cmd" != setup ] && [ "$cmd" != uninstall ]; }; }; then
   if [ "$(id -un)" != "${ORCIE_SERVER_USER:-orcie}" ]; then
     if [ "$(id -u)" = 0 ]; then
-      exec runuser -u "${ORCIE_SERVER_USER:-orcie}" -- env HOME=/var/lib/orcie XDG_CONFIG_HOME=/var/lib/orcie/config "ORCIE_LAUNCHER=$ORCIE_LAUNCHER" "$ORCIE_LAUNCHER" "$@"
+      exec "$runuser_bin" -u "${ORCIE_SERVER_USER:-orcie}" -- env HOME=/var/lib/orcie XDG_CONFIG_HOME=/var/lib/orcie/config "PATH=$svc_path" "ORCIE_LAUNCHER=$ORCIE_LAUNCHER" "$ORCIE_LAUNCHER" "$@"
     fi
     echo "This Orcie runs as a system service; use sudo orcie $cmd." >&2; exit 1
   fi
@@ -104,6 +123,8 @@ fi
 if ! command -v node >/dev/null 2>&1; then echo "orcie: Node.js 22.13 or newer is required (node not found)." >&2; exit 1; fi
 node_ok=$(node -e 'const [a,b]=process.versions.node.split(".").map(Number);console.log(a>22||(a===22&&b>=13)?"yes":"no")')
 if [ "$node_ok" != "yes" ]; then echo "orcie: Node.js 22.13 or newer is required (found $(node -v))." >&2; exit 1; fi
+
+if [ "$cmd" = plugin ]; then exec node --no-warnings packages/server/dist/cli/orcie.js "$@"; fi # no data folder for it
 
 # A release package (a RELEASE file next to this script) is already built: never install or build,
 # and keep data outside the package so upgrades never touch it.
@@ -128,7 +149,7 @@ if [ ! -f RELEASE ] && [ "$setup_help" = 0 ] && { [ "$cmd" = "setup" ] || [ "$cm
     npm install --no-audit --no-fund --loglevel=error || { echo "orcie: 'npm install' failed" >&2; exit 1; }
   fi
   echo "orcie: building ..."
-  npm run --silent build -w @orcie/contract && npm run --silent build -w @orcie/relay && npm run --silent build -w @orcie/server && npm run --silent build -w @orcie/web \
+  npm run --silent build -w @orcie/contract && npm run --silent build -w @orcie/relay && npm run --silent build -w @orcie/plugin-sdk && npm run --silent build -w @orcie/server && npm run --silent build -w @orcie/web \
     || { echo "orcie: the build failed" >&2; exit 1; }
 fi
 

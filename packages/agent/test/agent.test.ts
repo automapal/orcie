@@ -56,7 +56,7 @@ describe("claude invocation", () => {
   });
   it("runs with the fixed tool allowlist and never a bypass or acceptEdits (D29)", () => {
     expect(ALLOWED_TOOLS).toEqual(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "ToolSearch",
-      "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__list_rooms", "mcp__orcie__send_message",
+      "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__list_rooms", "mcp__orcie__send_message", "mcp__orcie__room_note",
       "mcp__orcie__remind_me", "mcp__orcie__still_working", "mcp__orcie__task_next", "mcp__orcie__task_add", "mcp__orcie__task_finish",  "mcp__orcie__self_update", "mcp__orcie__runbook_list", "mcp__orcie__runbook_read", "mcp__orcie__runbook_write", "mcp__orcie__runbook_delete", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
       "mcp__orcie__promise_add", "mcp__orcie__promise_list", "mcp__orcie__promise_done", "mcp__orcie__promise_cancel",
       "mcp__orcie__ask_owner", "mcp__orcie__check_request", "mcp__orcie__use_approval", "mcp__orcie__report_status",
@@ -254,7 +254,7 @@ describe("ToolSearch and how stream calls end (owner's HR report, 0.0.52)", () =
     expect(res("Claude requested permissions to use ToolSearch, but you haven't granted it yet.", true)).toEqual(refused("Claude requested permissions to use ToolSearch, but you haven't granted it yet."));
     expect(res([{ type: "text", text: "PreToolUse:WebFetch hook error: WebFetch is not allowed for this agent" }], true)).toEqual(refused("PreToolUse:WebFetch hook error: WebFetch is not allowed for this agent"));
     expect(res("<tool_use_error>Claude requested permissions to use WebFetch, but you haven't granted it yet.</tool_use_error>", true)).toEqual(refused("<tool_use_error>Claude requested permissions to use WebFetch, but you haven't granted it yet.</tool_use_error>"));
-    // The pinned CLI's text for a tool the turn's flags disable (hook-ci, 2.1.335).
+    // The pinned CLI's text for a tool the turn's flags disable (hook-ci, 2.1.335; unchanged on 2.1.358).
     expect(res("<tool_use_error>Error: No such tool available: WebFetch. WebFetch is disabled for this session, in subagents as well as here.</tool_use_error>", true)).toEqual(refused("<tool_use_error>Error: No such tool available: WebFetch. WebFetch is disabled for this session, in subagents as well as here.</tool_use_error>"));
     // QA: a tool whose own output says "not allowed" is an error, not a refusal; so is an unknown tool the model made up.
     for (const t of ["<tool_use_error>Error: No such tool available: Foo</tool_use_error>", "No such tool available: A. B is disabled for this session", "Operation not allowed", "bash: PreToolUse: command not found", "blocked by the hook", "x requested permissions to use y"]) expect(res(t, true), t).toEqual(err(t));
@@ -273,7 +273,6 @@ describe("ToolSearch and how stream calls end (owner's HR report, 0.0.52)", () =
 describe("agent service: turn pings (D61)", () => {
   let server: ReturnType<typeof createAgentService> | undefined;
   afterEach(() => { server?.close(); server = undefined; });
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   async function start(runner: TurnFn, more: { maxTurns?: number } = {}) {
     server = createAgentService({ token: TOKEN, runner: withDecide(runner, toolAllowed), pingMs: 40, ...more }); server.listen(0, "127.0.0.1"); await once(server, "listening");
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -281,8 +280,18 @@ describe("agent service: turn pings (D61)", () => {
   const post = (url: string, signal?: AbortSignal) => fetch(`${url}/turn`, { method: "POST", ...(signal ? { signal } : {}), headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ prompt: "x", model: "m" }) });
 
   it("sends pings through a quiet stretch, between the turn's own lines, and stops when the turn ends", async () => {
-    const url = await start(async function* () { yield { type: "session", id: "s-1" }; await sleep(220); yield { type: "text", text: "done" }; });
-    const lines = (await (await post(url)).text()).trim().split("\n").map((l) => JSON.parse(l) as { type: string });
+    // The turn stays quiet until the test has read 3 pings off the stream (an awaited signal, not a sleep), so a slow
+    // host can delay the pings but can't make the turn end before they are sent.
+    let quietOver!: () => void; const quiet = new Promise<void>((r) => (quietOver = r));
+    const url = await start(async function* () { yield { type: "session", id: "s-1" }; await quiet; yield { type: "text", text: "done" }; });
+    const reader = (await post(url)).body!.getReader(), dec = new TextDecoder();
+    let text = "";
+    for (;;) {
+      const r = await reader.read(); if (r.done) break;
+      text += dec.decode(r.value, { stream: true });
+      if (text.split("\n").filter((l) => l === '{"type":"ping"}').length >= 3) quietOver();
+    }
+    const lines = text.trim().split("\n").map((l) => JSON.parse(l) as { type: string });
     const real = lines.filter((l) => l.type !== "ping");
     expect(real).toEqual([{ type: "session", id: "s-1" }, { type: "text", text: "done" }]);
     expect(lines.filter((l) => l.type === "ping").length).toBeGreaterThanOrEqual(3);
@@ -292,9 +301,10 @@ describe("agent service: turn pings (D61)", () => {
 
   it("a turn waiting for a slot gets its answer started at once, and pings while it waits", async () => {
     let free!: () => void; const gate = new Promise<void>((r) => (free = r));
-    const url = await start(async function* (i) { yield { type: "session", id: "s" }; if (i.prompt === "x") await gate; yield { type: "text", text: "ok" }; }, { maxTurns: 1 });
+    let inTurn!: () => void; const firstHasSlot = new Promise<void>((r) => (inTurn = r));
+    const url = await start(async function* (i) { inTurn(); yield { type: "session", id: "s" }; if (i.prompt === "x") await gate; yield { type: "text", text: "ok" }; }, { maxTurns: 1 });
     const first = post(url);
-    await sleep(30);
+    await firstHasSlot; // the first turn holds the only slot (awaited, not a sleep: a slow host could let the second in first)
     const second = await post(url); // the slot is taken: before D61 its headers waited for the slot
     expect(second.status).toBe(200);
     const reader = second.body!.getReader();
