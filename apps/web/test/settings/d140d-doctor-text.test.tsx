@@ -23,6 +23,8 @@ const ROWS: Record<(typeof DOCTOR_CODES)[number], DoctorCheck> = {
   "agents-localhost.problem": row({ id: "agents-localhost", code: "agents-localhost.problem", level: "fail", params: { reachable: ["echo"], failed: [], waiting: ["Lead"] } }),
   "browser-sandbox.off": row({ id: "browser-sandbox", code: "browser-sandbox.off", level: "warn", params: { noBrowser: ["echo"], notStarted: [] } }),
   "disk.free": row({ id: "disk", code: "disk.free", level: "warn", params: { gb: 7.25 } }),
+  "agent-disks.ok": row({ id: "agent-disks", code: "agent-disks.ok", level: "ok" }),
+  "agent-disks.full": row({ id: "agent-disks", code: "agent-disks.full", level: "warn", params: { agents: ["Ann", "Bo"], percents: ["90", "87"], percent: 90 } }),
   "server-log.big": row({ id: "server-log", code: "server-log.big", level: "warn", params: { mb: 1200 } }),
   "lan-https.ok": row({ id: "lan-https", code: "lan-https.ok", level: "ok", params: { days: 40 } }),
   "lan-https.queued": row({ id: "lan-https", code: "lan-https.queued", level: "warn", params: { readyBy: 1_800_000_000 } }),
@@ -75,18 +77,21 @@ describe("D140d doctor rows in Chinese", () => {
     expect(tight.detail).toMatch(/；这台虚拟机和其他虚拟机加起来要用超过 75% 的 Mac 内存$/);
     expect(tight.fix).toBe("请停掉现在不需要的虚拟机（`colima stop`和`colima stop dev`），或在“设置 → Docker 虚拟机”中给 Orcie 的虚拟机更少内存。");
     expect(doctorWords({ ...ROWS["vm.ok"], params: { ...ROWS["vm.ok"].params, ...others, othersStop: ["colima stop"] } }).detail).toBe("server detail");
+    // #1470: each agent past the line with its percent; percents that don't match the names keep the English.
+    expect(doctorWords(ROWS["agent-disks.full"])).toEqual({ name: "智能体磁盘", detail: "使用超过 85%：Ann（90%）和Bo（87%）", fix: "Orcie 已删除缓存和构建输出；请让该智能体删除不再需要的文件，或在它的“资源”中给它更大的磁盘。" });
+    expect(doctorWords({ ...ROWS["agent-disks.full"], params: { agents: ["Ann"], percents: [] } }).detail).toBe("server detail");
     expect(doctorWords(ROWS["vm.resize_failed"]).detail).toBe("上次调整大小没有完成（Orcie's engine didn't stop）");
   });
   it("each row's exact Chinese name", () => {
     zh();
-    const want: Record<string, string> = { providers: "AI 服务商", agents: "智能体", "agents-localhost": "智能体与本机", "browser-sandbox": "浏览器沙箱", disk: "磁盘", "lan-https": "家庭网络 HTTPS", "server-log": "服务器日志", vm: "Docker 虚拟机" };
+    const want: Record<string, string> = { providers: "AI 服务商", agents: "智能体", "agents-localhost": "智能体与本机", "browser-sandbox": "浏览器沙箱", disk: "磁盘", "lan-https": "家庭网络 HTTPS", "server-log": "服务器日志", vm: "Docker 虚拟机", "agent-disks": "智能体磁盘" };
     for (const code of DOCTOR_CODES) expect(doctorWords(ROWS[code]).name, code).toBe(want[ROWS[code].id]);
   });
   it("every code with params falls back to the server's words when they are missing", () => {
     zh();
     // lan-https ok/queued/waiting say the same words without their params (the days or time are extras); problem needs the error code.
     const needsParams = DOCTOR_CODES.filter((c) => ROWS[c].params !== undefined && !["lan-https.ok", "lan-https.queued", "lan-https.waiting"].includes(c));
-    expect(needsParams.length).toBe(12);
+    expect(needsParams.length).toBe(13);
     for (const code of needsParams) {
       const w = doctorWords({ ...ROWS[code], params: {}, fix: "server fix" });
       expect(w, code).toEqual({ name: "Server name", detail: "server detail", fix: "server fix" });

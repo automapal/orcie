@@ -2,3 +2,5 @@
 # for a host the owner granted this agent a code-host credential for, and never writes the token anywhere.
 [credential]
 	helper = /usr/local/bin/git-credential-orcie
+	# #1704: git also sends the repository path, so the server can pick among several tokens for one host.
+	useHttpPath = true

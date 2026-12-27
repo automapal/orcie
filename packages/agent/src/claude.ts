@@ -119,7 +119,7 @@ export function toolDetail(name: string, input: unknown): string {
 }
 /**
  * The known texts of a refused call (QA): the CLI's permission check, the CLI's answer for a tool the turn's flags disable
- * (measured in hook-ci on 2.1.335: "Error: No such tool available: WebFetch. WebFetch is disabled for this session, …"), and
+ * (measured in hook-ci on 2.1.335, the same text on 2.1.358: "Error: No such tool available: WebFetch. WebFetch is disabled for this session, …"), and
  * our hook's reason (service.ts). Nothing else counts, so a tool whose output merely says "not allowed" stays an error. Only
  * picks the code; the text goes nowhere.
  */

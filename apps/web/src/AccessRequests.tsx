@@ -84,7 +84,9 @@ function AccessCard({ r, api, rooms, reload, onAnswered, onSignedOut }: {
   const busyRef = useRef(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const ids = useId();
-  const nameId = `${ids}-name`, askId = `${ids}-ask`;
+  const nameId = `${ids}-name`, askId = `${ids}-ask`, errId = `${ids}-err`;
+  // #251 [automapal-orcie-fe]: a failed answer is tied to the choices and the button it is about, not only announced.
+  const errRef = error ? errId : undefined;
   const focusAfter = useFocusAfter();
   const inCard = (testid: string) => focusAfter({ testid, row: r.id, rowTestid: "access-card", rowAttr: "id" });
 
@@ -126,16 +128,16 @@ function AccessCard({ r, api, rooms, reload, onAnswered, onSignedOut }: {
           Enter) landed on Deny. */}
       {mode === "approve" ? (
         <div key="approve" className="access-picker" data-testid="access-picker" role="group" aria-label={tr("access.pickerLabel", { name: r.displayName })} onKeyDown={onKey}>
-          <GrantsPicker name={r.id} rooms={rooms} state={grants.state} onChange={grants.set} busy={busy} />
+          <GrantsPicker name={r.id} rooms={rooms} state={grants.state} onChange={grants.set} busy={busy} errorId={errRef} />
           <div className="req-options">
-            <button type="button" className="primary" data-testid="access-approve-confirm" aria-disabled={busy} onClick={approve}>{tr("access.approve")}</button>
+            <button type="button" className="primary" data-testid="access-approve-confirm" aria-disabled={busy} aria-describedby={errRef} onClick={approve}>{tr("access.approve")}</button>
             <button type="button" data-testid="access-cancel" aria-disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
           </div>
         </div>
       ) : mode === "deny" ? (
         <div key="deny" className="req-options" data-testid="access-deny-box" role="group" aria-labelledby={askId} onKeyDown={onKey}>
           <span id={askId}>{tr("access.denyAsk", { name: r.displayName, days: 7 })}</span>
-          <button type="button" className="danger" data-testid="access-deny-confirm" aria-disabled={busy} onClick={() => void run(() => api.denyAccess(r.id))}>{tr("access.deny")}</button>
+          <button type="button" className="danger" data-testid="access-deny-confirm" aria-disabled={busy} aria-describedby={errRef} onClick={() => void run(() => api.denyAccess(r.id))}>{tr("access.deny")}</button>
           <button type="button" data-testid="access-cancel" aria-disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
         </div>
       ) : (
@@ -144,7 +146,7 @@ function AccessCard({ r, api, rooms, reload, onAnswered, onSignedOut }: {
           <button type="button" className="danger" data-testid="access-deny" aria-describedby={nameId} onClick={() => open("deny")}>{tr("access.denyAskButton")}</button>
         </div>
       )}
-      {error ? <p className="error" role="alert" data-testid="access-card-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" data-testid="access-card-error" id={errId}>{error}</p> : null}
     </li>
   );
 }

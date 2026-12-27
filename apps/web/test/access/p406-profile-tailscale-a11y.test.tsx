@@ -40,7 +40,8 @@ describe.each(["en", "zh-CN"] as const)("#406 profile fields (%s)", (lang) => {
     fireEvent.change(role, { target: { value: "x".repeat(PROFILE_LIMITS.role + 1) } });
     expect(role).toHaveAttribute("aria-invalid", "true");
     expect(named(role)).toBe(t("profile.field.role.label"));
-    expect(described(role)).toContain(`${PROFILE_LIMITS.role + 1}/${PROFILE_LIMITS.role}`);
+    // #463 [automapal-orcie-fe-4]: the count is described in words ("61 of 60 characters: 1 too many"), not "61/60".
+    expect(described(role)).toContain(t("profile.countOver", { n: PROFILE_LIMITS.role + 1, max: PROFILE_LIMITS.role, extra: 1 }));
   });
 
   it("a refused field is described by the form's error, only that field, and focus moves from Save to it", async () => {

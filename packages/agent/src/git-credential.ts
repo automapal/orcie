@@ -13,10 +13,26 @@ const TIMEOUT_MS = 12_000;
 export const HOST = /^((?![0-9.]+(:|$))[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+|((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9]))(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$/;
 /** #1017: a server refusal's code, e.g. "not_granted" or "token_scope:personal". Never holds a secret or the agent's text. */
 export const REFUSAL = /^[a-z_]{1,32}(:[a-z_]{1,32})?$/;
+/** #1264: an entry named in an "ambiguous" refusal: its service name (the proto's VaultEntryCreate.service pattern), at most 5. */
+export const ENTRY_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$/;
+export const ENTRIES_MAX = 5;
+/** The entry names the server sent with a refusal, when they are all plain service names; otherwise none. */
+export function entryNames(v: unknown): string[] | undefined {
+  if (!Array.isArray(v) || v.length === 0 || v.length > ENTRIES_MAX || !v.every((n) => typeof n === "string" && ENTRY_NAME.test(n))) return undefined;
+  return v as string[];
+}
+/** #1704: a repository path as git sends it with credential.useHttpPath (e.g. "group/repo.git"); checked again by the server. */
+export const REPO_PATH = /^[A-Za-z0-9._-]{1,100}(\/[A-Za-z0-9._-]{1,100}){0,19}\/?$/;
+/** #1704: a path git may send: REPO_PATH, at most 1024 characters, and no "." or ".." segment. */
+export function plainRepoPath(p: unknown): p is string {
+  return typeof p === "string" && p.length <= 1024 && REPO_PATH.test(p) && !p.split("/").some((s) => s === "." || s === "..");
+}
 
 const REASONS: Record<string, string> = {
   not_granted: "the owner has not granted this agent a code-host credential for this host (Passwords page)",
-  ambiguous: "two code-host entries for this host are granted to this agent at the same level; the owner must remove one",
+  ambiguous: "several code-host entries for this host are granted to this agent and none fits this repository better than the others (nor has a more specific grant prefix); the owner must give each a repository path (Passwords page) or remove one",
+  no_match: "the code-host entries for this host granted to this agent are for other repositories",
+  bad_path: "the repository path git sent is not a plain repository path",
   tainted: "this turn read untrusted content, so no credential is given in it",
   vault_off: "the vault is not switched on", vault_closed: "the vault can't be opened", unreadable: "the entry can't be read",
   hr: "the HR agent never gets a code-host credential", not_container: "this agent doesn't run in an agent container",
@@ -36,11 +52,17 @@ const REASONS: Record<string, string> = {
   "token_scope:not_gitlab": "this agent has sudo, and the server's GitLab address did not answer as a GitLab API (a sign-in page, or a sub-path)",
 };
 
+/** #1264: several entries for the host and no repository path to choose by (gh, or git without credential.useHttpPath). */
+const AMBIGUOUS_NO_PATH = "several code-host entries for this host are granted to this agent, none by a more specific grant prefix, and this ask named no repository to choose by (gh asks for the host only); use git for this repository, or the owner must leave this agent only one entry for this host or grant one by a more specific prefix (Passwords page)";
+
 /** The line git shows (it passes a helper's stderr through) when the server gives no credential, so the turn can say why. */
-export function refusalMessage(host: string, reason: unknown): string {
+/** #1264: `entries` are the tied entries' names; `withPath`: false when the ask had no repository path (gh asks for the host only). */
+export function refusalMessage(host: string, reason: unknown, o: { entries?: unknown; withPath?: boolean } = {}): string {
   const code = typeof reason === "string" && REFUSAL.test(reason) ? reason : "";
-  const why = REASONS[code] ?? (code.startsWith("token_scope") ? REASONS["token_scope"] : code ? `refused (${code})` : "refused");
-  return `orcie: no code-host credential for ${host}: ${why}\n`;
+  const why = code === "ambiguous" && o.withPath === false ? AMBIGUOUS_NO_PATH
+    : REASONS[code] ?? (code.startsWith("token_scope") ? REASONS["token_scope"] : code ? `refused (${code})` : "refused");
+  const names = code === "ambiguous" ? entryNames(o.entries) : undefined;
+  return `orcie: no code-host credential for ${host}: ${why}${names ? `; the matching entries: ${names.map((n) => `"${n}"`).join(", ")}` : ""}\n`;
 }
 
 /** git's key=value lines, up to the first empty line. Unknown keys are ignored. */
@@ -53,6 +75,12 @@ export function parseCredentialInput(text: string): Record<string, string> {
     if (i > 0) out[l.slice(0, i)] = l.slice(i + 1);
   }
   return out;
+}
+
+/** #1704: the repository path git sent (credential.useHttpPath), or undefined when it sent none or one the server would refuse. */
+export function credentialPath(input: Record<string, string>): string | undefined {
+  const p = input["path"];
+  return plainRepoPath(p) ? p : undefined;
 }
 
 /** The host to ask for, or undefined: https only, a host name or IPv4 address with an optional :port (#1017), no user-info. */
@@ -70,7 +98,9 @@ async function readStdin(): Promise<string> {
 
 async function main(): Promise<void> {
   if (process.argv[2] !== "get") return;
-  const host = credentialHost(parseCredentialInput(await readStdin()));
+  const input = parseCredentialInput(await readStdin());
+  const host = credentialHost(input);
+  const path = credentialPath(input);
   // DSH's subprocess scrub drops any name matching KEY|PASSWORD|SECRET|TOKEN from children, its terminal bash included; the
   // dsh runner sets the same turn token under this alias so the helper still finds it there.
   const port = process.env["AGENT_PORT"] ?? "";
@@ -82,11 +112,11 @@ async function main(): Promise<void> {
     const r = await fetch(`http://127.0.0.1:${port}/credential`, {
       method: "POST", signal: ac.signal,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ host }),
+      body: JSON.stringify(path === undefined ? { host } : { host, path }),
     });
     if (r.status === 404) {
-      const b = (await r.json().catch(() => ({}))) as { reason?: unknown };
-      process.stderr.write(refusalMessage(host, b.reason));
+      const b = (await r.json().catch(() => ({}))) as { reason?: unknown; entries?: unknown };
+      process.stderr.write(refusalMessage(host, b.reason, { entries: b.entries, withPath: path !== undefined }));
       return;
     }
     if (r.status !== 200) return;

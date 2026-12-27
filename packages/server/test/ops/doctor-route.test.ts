@@ -27,6 +27,13 @@ describe("doctorChecks codes (D140d: the web says each sentence in the person's 
     expect(rows.length).toBeGreaterThan(10);
     for (const r of rows) expect(DOCTOR_CODES).toContain(r.code);
   });
+  it("#1470 agent disks: no row without container disks; ok under the line; past 85% warns and names each agent with its percent", () => {
+    expect(code({}, "agent-disks")).toBeUndefined();
+    expect(code({ agentDisks: { full: [] } }, "agent-disks")).toMatchObject({ code: "agent-disks.ok", level: "ok" });
+    const r = code({ agentDisks: { full: [{ name: "Ann", percent: 90 }, { name: "Bo", percent: 87 }] } }, "agent-disks");
+    expect(r).toMatchObject({ code: "agent-disks.full", level: "warn", params: { agents: ["Ann", "Bo"], percents: ["90", "87"], percent: 90 }, detail: "past 85% full: Ann (90%), Bo (87%)" });
+    expect(r?.fix).toContain("bigger disk");
+  });
   it("#181 home-network HTTPS: no row when the home network is off; one code and level per situation; no address or port in the text", () => {
     expect(code({}, "lan-https")).toBeUndefined();
     const at = (t: NonNullable<DoctorFacts["lanTls"]>) => { const c = code({ lanTls: t }, "lan-https")!; return [c.code, c.level]; };
@@ -317,5 +324,17 @@ describe("#176 reachChecks", () => {
     expect(rows[1]).toMatchObject({ id: "containers-stray", level: "warn" });
     expect(rows[1]!.detail).toContain("a_b, c_d");
     expect(reachChecks({ probed: 1, unreachable: [], strays: [] })).toEqual([expect.objectContaining({ id: "agents-reach", level: "ok" })]);
+  });
+  it("#1469 flags orphan containers holding an agent's host-block volume, once each", async () => {
+    const { reachChecks } = await import("../../src/domain/doctor.js");
+    const vol = "automapal-orcie-default-lead-hostblock";
+    const rows = reachChecks({ probed: 1, unreachable: [], strays: [{ name: "nifty_ganguly", image: "i" }, { name: "a_b", image: "i" }], orphans: [{ name: "nifty_ganguly", image: "i", volume: vol }] });
+    expect(rows.map((r) => r.id)).toEqual(["agents-reach", "containers-stray", "containers-hostblock-orphan"]);
+    expect(rows[1]!.detail).toContain("a_b");
+    expect(rows[1]!.detail).not.toContain("nifty_ganguly");
+    expect(rows[2]).toMatchObject({ level: "warn" });
+    expect(rows[2]!.detail).toContain(`1 stopped container holds an agent's host-block volume (${vol})`);
+    expect(rows[2]!.fix).toContain("`docker rm nifty_ganguly`");
+    expect(reachChecks({ probed: 1, unreachable: [], strays: [], orphans: [] })).toHaveLength(1);
   });
 });

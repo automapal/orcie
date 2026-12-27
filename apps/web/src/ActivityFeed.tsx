@@ -78,6 +78,9 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
   const [loading, setLoading] = useState(true);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  // #465 [automapal-orcie-fe-4]: after the agent filter changes, a polite status says how many calls the list now shows.
+  const [countNote, setCountNote] = useState("");
+  const filtered = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   const focusAfter = useFocusAfter(root);
   const errorId = useId();
@@ -90,6 +93,9 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
       const page = await api.activity({ limit: PAGE, ...(before !== undefined ? { before } : {}), ...(agent ? { agentId: agent } : {}) });
       setEntries((old) => (before === undefined ? page : [...old, ...page.filter((e) => !old.some((o) => o.id === e.id))]));
       setMore(page.length === PAGE);
+      if (before === undefined && filtered.current) {
+        setCountNote(page.length === 0 ? "" : t(page.length === PAGE ? "activity.countMore" : "activity.count", { count: page.length }));
+      }
       if (refocus) focusAfter({ testid: page.length === PAGE ? "activity-more" : "activity-list" });
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
@@ -106,7 +112,7 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
     <div className="activity-feed" data-testid="activity-feed" ref={root}>
       <p className="admin-note">{tr("activity.lead")}</p>
       <label className="plans-pick">{tr("activity.agent")}{" "}
-        <select data-testid="activity-agent" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+        <select data-testid="activity-agent" value={agentId} onChange={(e) => { filtered.current = true; setCountNote(""); setAgentId(e.target.value); }}>
           <option value="">{tr("activity.allAgents")}</option>
           {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
         </select>
@@ -115,6 +121,7 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
       {/* #453 [automapal-orcie-fe-4]: the empty and loading statuses are always in the page, so a screen reader is listening before
           their words come (a status put in with its words is often not read); the list says it is busy while a page loads. */}
       <p className={empty ? "admin-note" : "sr-only"} role="status" data-testid="activity-empty">{empty ? tr("activity.empty") : ""}</p>
+      <p className="sr-only" role="status" data-testid="activity-count">{countNote}</p>
       <ol className="audit-list" data-testid="activity-list" aria-label={tr("activity.listLabel")} aria-busy={loading || undefined} tabIndex={-1}>
         {entries.map((e) => {
           const st = callState(e, isWorking(e.agentId, e.conversationId));
@@ -123,7 +130,7 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
           const detail = callDetailText(e, st === "failed");
           return (
             <li key={e.id} className={st === "failed" || st === "interrupted" ? "audit-row warn" : "audit-row"} data-testid="activity-row" data-state={st} data-tool={e.tool}>
-              <time dateTime={e.startedAt} title={formatDate(e.startedAt, FULL)}>{ago(e.startedAt)}</time>
+              <time dateTime={e.startedAt} title={formatDate(e.startedAt, FULL)}>{ago(e.startedAt)}<span className="sr-only" data-testid="activity-full-date"> ({formatDate(e.startedAt, FULL)})</span></time>
               <span className="audit-what">
                 <b>{e.tool}</b>
                 <span className="audit-agent"> · {name(e.agentId)}</span>

@@ -1,16 +1,16 @@
 // `orcie doctor --vault-leaks` (QA, 2026-12-05): counts and places only, never a secret; browser profiles reported apart.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 import { openServerKey } from "../../src/adapters/server-key.js";
 import { openSqliteVault } from "../../src/adapters/sqlite-vault.js";
 import { scanForSecrets, vaultLeaks } from "../../src/cli/vault-leaks.js";
+import { tempDir } from "../../test-support/temp-dir.js"; // removed when the test ends (lead #428)
 
 let dir = "";
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
-const fresh = () => (dir = realpathSync(mkdtempSync(join(tmpdir(), "orcie-leaks-"))));
+const fresh = () => (dir = realpathSync(tempDir("orcie-leaks-")));
 
 describe("scanForSecrets", () => {
   it("finds UTF-8 and UTF-16 copies, reports the browser profile apart, ignores short secrets and links", () => {
@@ -31,7 +31,7 @@ describe("scanForSecrets", () => {
 
 describe("orcie doctor --vault-leaks", () => {
   function setup(secret: string) {
-    const d = fresh(); const keyPath = join(realpathSync(mkdtempSync(join(tmpdir(), "orcie-key-"))), "server.key");
+    const d = fresh(); const keyPath = join(realpathSync(tempDir("orcie-key-")), "server.key");
     writeFileSync(keyPath, randomBytes(32).toString("base64"), { mode: 0o600 });
     const v = openSqliteVault({ dataDir: d, workspaceId: "w", serverKey: openServerKey({ dataDir: d, path: keyPath }) });
     v.create({ service: "Gmail", account: "me@example.com", secret, url: "https://accounts.google.com" } as never); v.close();

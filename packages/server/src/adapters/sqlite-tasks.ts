@@ -14,7 +14,8 @@ export interface TaskStore {
   /** `source` and `held` come from the server, never from a body. "limit" when the agent already has too many open tasks. */
   add(t: { agentId: string; source: TaskSource; title: string; text: string; dueAt: Date; held: boolean }, now: Date): TaskView | "limit";
   get(id: string): TaskView | undefined;
-  list(q: { agentId?: string | undefined; state?: TaskState | undefined }): TaskView[];
+  /** #1317: `agentIds` keeps only those agents' tasks (a manager's view); empty means none. */
+  list(q: { agentId?: string | undefined; state?: TaskState | undefined; agentIds?: readonly string[] | undefined }): TaskView[];
   /** Atomically takes the agent's oldest queued, due, not-held, not-cancelled task: running, attempts + 1. */
   take(agentId: string, now: Date): TaskView | undefined;
   /** Only the task's own agent, only while running. A failure re-queues until the third attempt, then blocks. */
@@ -58,9 +59,13 @@ export function openSqliteTasks(dataDir: string, workspaceId: string): TaskStore
       });
     },
     get: (id) => { const r = row(id); return r ? view(r) : undefined; },
-    list({ agentId, state }) {
+    list({ agentId, state, agentIds }) {
       const where = ["workspace_id=?"], args: string[] = [workspaceId];
       if (agentId) { where.push("agent_id=?"); args.push(agentId); }
+      if (agentIds !== undefined) {
+        if (agentIds.length === 0) return [];
+        where.push(`agent_id IN (${agentIds.map(() => "?").join(",")})`); args.push(...agentIds);
+      }
       if (state) { where.push("state=?"); args.push(state); }
       return (q(`SELECT * FROM tasks WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT 200`).all(...args) as Row[]).map(view);
     },

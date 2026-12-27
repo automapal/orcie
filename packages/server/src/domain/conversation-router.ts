@@ -43,6 +43,13 @@ export interface RouterConnectors {
   /** Calls the tool on the connector with the owner's mapped secret; resolves to the result text, rejects with a short reason. */
   call(agentId: string, server: string, tool: string, args: unknown): Promise<string>;
   /**
+   * #1364 slice 1 [automapal-orcie-be-2]: whether the tick's `who` lets every person behind this turn trigger the tool, read again
+   * at call time. `senders` are the person behind every line of the batch: a writer's id ("owner" for the first owner's lines),
+   * `guest:<org>` for a linked Orcie's line, the chain payer for another agent's line, or "system" (the last two count as
+   * members when not a person). Undefined when allowed, else the words for the refusal.
+   */
+  allowed?(agentId: string, server: string, tool: string, senders: readonly string[]): string | undefined;
+  /**
    * #642 slice 3 [automapal-orcie-be-2]: leases the agent's connector sidecar for the turn when it has local (stdio) connectors.
    * `drop` names the servers whose tools are left out this turn (the sidecar could not start); `note` is told to the agent once.
    */
@@ -57,7 +64,7 @@ export interface RouterDeps {
   readonly skills?: (agentId: string) => readonly string[] | undefined;
   /** #642 slice 2: the owner's remote MCP connectors, run by the server (domain/mcp-connectors.ts). Absent: none is offered. */
   readonly connectors?: RouterConnectors;
-  readonly codeHost?: (ctx: ToolContext, host: string) => CodeHostAnswer;
+  readonly codeHost?: (ctx: ToolContext, host: string, path?: string) => CodeHostAnswer;
   /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
   /** D125: the cleaned name of a member who wrote part of an agent's profile, for the quoted block's label. */
@@ -718,9 +725,18 @@ export function createRouter(d: RouterDeps): Router {
         if (l.note) prompt = `${prompt}\n\n${l.note}`;
       }
       const offeredNames = new Set(offered.flatMap((c) => c.tools.map((t) => `mcp__${c.server}__${t.name}`)));
+      // #1364 slice 1 [automapal-orcie-be-2] (#6056/#6061): the people behind this turn, for each tick's `who`: the person behind
+      // every line in the batch, each read on its own. A person's line is them; a linked Orcie's line is `guest:<org>` (a member);
+      // an agent's line is the person its chain counts to ("system", a member, when unknown). All of them must be allowed.
+      const behind = (m: (typeof unseen)[number]): string => d.usage?.payer(conversationId, [m])
+        ?? (m.senderOrg ? `guest:${m.senderOrg}` : m.senderRole === "owner" || m.senderRole === "member" ? m.senderId : "system");
+      const lines = unseen.filter((m) => m.senderRole !== "system");
+      const triggers = lines.length > 0 ? [...new Set(lines.map(behind))] : ["system"];
       const connectorCall = async (n: string, server: string, tool: string, a: unknown): Promise<string> => {
         const audit = (outcome: string) => d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: ${outcome}` }, d.clock.now());
         if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this connector tool is not turned on for this agent"); }
+        const no = d.connectors.allowed?.(agentId, server, tool, triggers);
+        if (no !== undefined) { audit(`refused (${no})`); throw new Error(`this connector tool is ${no}`); }
         taintNow(); // its result is outside text (a page, a ticket, an email), whatever it says
         try { const out = await d.connectors!.call(agentId, server, tool, a); audit("ok"); return redactor.quiet(out); }
         catch (e) { audit("error"); throw new Error(redactor.quiet(e instanceof Error ? e.message : `connector ${server} did not answer`)); }
@@ -864,7 +880,7 @@ export function createRouter(d: RouterDeps): Router {
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => rt === undefined && d.store.agent(agentId)?.web === true,
           decide,
-          ...(d.codeHost ? { codeHost: (host: string) => d.codeHost!(ctx, host) } : {}),
+          ...(d.codeHost ? { codeHost: (host: string, path?: string) => d.codeHost!(ctx, host, path) } : {}),
           ...(handler ? {
             onToolCall: async (n: string, raw: unknown, io?: FileIO) => {
               await checkCalls(); // D129 (QA a): a page read earlier in the turn taints this call before it is decided

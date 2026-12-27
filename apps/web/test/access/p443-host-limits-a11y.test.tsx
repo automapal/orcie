@@ -29,7 +29,8 @@ describe.each(["en", "zh-CN"] as const)("#443 host agents and limits a11y (%s)",
     const setHostAgents = vi.fn(async () => { throw new ApiError(403, "2fa_setup_required"); });
     const { unmount } = render(<HostAgentsSection api={{ hostAgents: async () => ({ on: false }), setHostAgents } as never} onSignedOut={() => undefined} />);
     const sw = await screen.findByTestId("host-agents-switch");
-    expect(sw).not.toHaveAttribute("aria-describedby");
+    // #459 [automapal-orcie-fe-4]: the switch is described by its state and default line first; the note and first-owner line follow.
+    expect(describedBy(sw)).not.toContain(screen.queryByTestId("host-agents-note"));
     fireEvent.click(sw);
     const yes = screen.getByTestId("host-agents-confirm-yes");
     act(() => yes.focus());
@@ -37,11 +38,11 @@ describe.each(["en", "zh-CN"] as const)("#443 host agents and limits a11y (%s)",
     const note = await screen.findByTestId("host-agents-note");
     expect(note).toHaveTextContent(t("settings.host.needs2fa"));
     expect(describedBy(yes)).toEqual([screen.getByTestId("host-agents-confirm-text"), note]);
-    expect(describedBy(sw)).toEqual([note]);
+    expect(describedBy(sw).at(-1)).toBe(note);
     expect(yes).toHaveFocus();
     unmount();
     render(<HostAgentsSection api={{ hostAgents: async () => ({ on: false }), setHostAgents } as never} onSignedOut={() => undefined} readOnly />);
-    expect(describedBy(await screen.findByTestId("host-agents-switch"))).toEqual([screen.getByTestId("host-agents-first-owner")]);
+    expect(describedBy(await screen.findByTestId("host-agents-switch"))).toContain(screen.getByTestId("host-agents-first-owner"));
   });
 
   it("host switch: what turning it off did describes the switch", async () => {
@@ -51,7 +52,7 @@ describe.each(["en", "zh-CN"] as const)("#443 host agents and limits a11y (%s)",
     await act(async () => { fireEvent.click(sw); });
     const note = await screen.findByTestId("host-agents-note");
     expect(note).toHaveAttribute("role", "status");
-    expect(describedBy(sw)).toEqual([note]);
+    expect(describedBy(sw).at(-1)).toBe(note);
   });
 
   it("host bar: Unlink is described by its hint; a failure describes only the button that failed", async () => {
@@ -61,17 +62,19 @@ describe.each(["en", "zh-CN"] as const)("#443 host agents and limits a11y (%s)",
     render(<HostAgentBar host={{ folder: "/srv/site", state: "crashed", tmuxSession: "work" } as HostAgentView} onRestart={onRestart} onUnlink={onUnlink} onSignedOut={() => undefined} />);
     const restart = screen.getByTestId("host-agent-restart");
     const unlink = screen.getByTestId("host-agent-unlink");
-    expect(unlink).toHaveAccessibleDescription(t("host.unlinkHint"));
+    // #459 [automapal-orcie-fe-4]: the session line comes first, then the hint; Restart is described by the crashed line.
+    const session = t("host.linked", { session: "work" });
+    expect(unlink).toHaveAccessibleDescription(`${session} ${t("host.unlinkHint")}`);
     await act(async () => { fireEvent.click(restart); });
     const err = await screen.findByTestId("host-agent-error");
     expect(err).toHaveTextContent(t("host.err.restart"));
-    expect(describedBy(restart)).toEqual([err]);
-    expect(unlink).toHaveAccessibleDescription(t("host.unlinkHint"));
+    expect(describedBy(restart)).toEqual([screen.getByTestId("host-agent-crashed"), err]);
+    expect(unlink).toHaveAccessibleDescription(`${session} ${t("host.unlinkHint")}`);
     await act(async () => { fireEvent.click(unlink); });
     const err2 = await screen.findByTestId("host-agent-error");
     expect(err2).toHaveTextContent(t("host.err.not_linked"));
-    expect(restart).not.toHaveAttribute("aria-describedby");
-    expect(describedBy(unlink).map((e) => e?.textContent)).toEqual([t("host.unlinkHint"), t("host.err.not_linked")]);
+    expect(describedBy(restart)).toEqual([screen.getByTestId("host-agent-crashed")]);
+    expect(describedBy(unlink).map((e) => e?.textContent)).toEqual([session, t("host.unlinkHint"), t("host.err.not_linked")]);
   });
 
   it("limits: the reading line is a status, the dialog's ids are its own, and the saved status is there from the start", async () => {

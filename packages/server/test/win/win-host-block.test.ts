@@ -6,6 +6,7 @@ import { LINUX } from "../../test-support/linux-platform.js";
 import type { ContainerSpec } from "../../src/ports.js";
 import { withNets } from "../../test-support/fake-nets.js";
 import { hostBlocked, runStamp, waitForHostBlock } from "@orcie/agent/host-block";
+import { tempDir } from "../../test-support/temp-dir.js"; // removed when the test ends (lead #428)
 /** Linux unless a test says otherwise (see linux-platform.ts). */
 const createDockerRuntime = (o: Parameters<typeof createRuntimeOn>[0]) => createRuntimeOn({ platform: LINUX, ...o });
 
@@ -149,7 +150,7 @@ describe("host block on Docker Desktop (D121)", () => {
 // start failed at `volume rm` ("volume is in use") for 38 turns.
 describe("a leftover host-block helper never blocks later starts (#2700)", () => {
   const VOL = "automapal-orcie-default-alice-hostblock";
-  type C = { id: string; ws: string; helper?: string; mounts: string[] }; // mounts as "<volume>=<destination>"
+  type C = { id: string; ws: string; helper?: string; mounts: string[]; state?: string; name?: string; image?: string }; // mounts as "<volume>=<destination>"
   /** docker() plus other containers that can hold the marker volume; `leave[i]` true: the i-th helper run is cut off and stays. */
   function held(cs: C[], leave: boolean[] = []) {
     const base = docker();
@@ -163,7 +164,11 @@ describe("a leftover host-block helper never blocks later starts (#2700)", () =>
         return out(cs.filter((c) => (!lab || lab === `${WORKSPACE_LABEL}=${c.ws}`) && (!vol || c.mounts.some((m) => m.startsWith(`${vol}=`)))).map((c) => c.id).join("\n"));
       }
       const c = cs.find((x) => x.id === a.at(-1));
-      if (a[0] === "container" && a[1] === "inspect" && c) { base.calls.push([...a]); return out(`${c.ws}|${c.helper ?? "<no value>"}|${c.mounts.map((m) => `${m}\t`).join("")}\n`); }
+      if (a[0] === "container" && a[1] === "inspect" && c && a.some((x) => x.includes("|{{.Name}}|"))) { // the doctor's orphan listing
+        base.calls.push([...a]);
+        return out(`${c.ws}|/${c.name ?? c.id}|${c.image ?? "orcie-agent:1"}|${c.mounts.map((m) => `${m}\t`).join("")}|${c.state ?? "created"}\n`);
+      }
+      if (a[0] === "container" && a[1] === "inspect" && c) { base.calls.push([...a]); return out(`${c.ws}|${c.helper ?? "<no value>"}|${c.mounts.map((m) => `${m}\t`).join("")}|${c.state ?? "created"}\n`); }
       if (a[0] === "rm" && c) { base.calls.push([...a]); cs.splice(cs.indexOf(c), 1); return out(); }
       if (a[0] === "volume" && a[1] === "rm" && cs.some((x) => x.mounts.some((m) => m.startsWith(`${a.at(-1)}=`)))) { base.calls.push([...a]); return out("", 1, `Error response from daemon: remove ${a.at(-1)}: volume is in use - [${cs[0]!.id}]`); }
       if (a[0] === "run" && a.includes("--rm") && leave[n++]) {
@@ -198,14 +203,42 @@ describe("a leftover host-block helper never blocks later starts (#2700)", () =>
     expect(h).toEqual(expect.arrayContaining(["--name", `${hostBlockHelperName("default", "alice")}`, "--label", `${HOST_BLOCK_HELPER_LABEL}=alice`]));
     expect(hostBlockHelperName("default", "alice")).toBe("automapal-orcie-default-alice.hostblock");
   });
+  it("a leftover Created container of this agent (from an older agent image, never started) holding the volume doesn't block the next turn", async () => {
+    // lead, 2026-12-26: "volume ... remove <agent>-hostblock: volume is in use" on every turn.
+    const cs: C[] = [
+      { id: "01d1a6e00001", ws: "default", mounts: [`${VOL}=${HOST_BLOCK_DIR}`, "automapal-orcie-default-alice-browser-sock=/browser-sock"], state: "created" },
+      { id: "01d1a6e00002", ws: "default", mounts: [`${VOL}=${HOST_BLOCK_DIR}`], state: "exited" },
+    ];
+    const d = held(cs);
+    await rt(d.exec).ensure(spec);
+    expect(cs).toEqual([]);
+    const rmAt = d.calls.findIndex((c) => c[0] === "volume" && c[1] === "rm");
+    for (const id of ["01d1a6e00001", "01d1a6e00002"]) {
+      const at = d.calls.findIndex((c) => c[0] === "rm" && c.includes("--force") && c.at(-1) === id);
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(at).toBeLessThan(rmAt);
+    }
+    // and the turn after that starts too (nothing left holding the volume)
+    await rt(d.exec).ensure(spec);
+  });
+  it("only this agent's stale containers: another agent's, another workspace's, or one holding the volume elsewhere stay", async () => {
+    const cs: C[] = [
+      { id: "b0b000000002", ws: "default", mounts: ["automapal-orcie-default-bob-hostblock=" + HOST_BLOCK_DIR], state: "created" },
+      { id: "f0f0f0000002", ws: "other", mounts: [`${VOL}=${HOST_BLOCK_DIR}`], state: "created" },
+    ];
+    const d = held(cs);
+    await expect(rt(d.exec).ensure(spec)).rejects.toThrow(/volume/); // the other workspace's still holds it: this start fails, nothing of theirs removed
+    expect(cs.map((c) => c.id)).toEqual(["b0b000000002", "f0f0f0000002"]);
+    expect(d.calls.some((c) => c[0] === "rm")).toBe(false);
+  });
   it("D34: a container that isn't ours, or ours but not a helper, is never removed (the start fails as before)", async () => {
     const foreign: C[] = [{ id: "f0f0f0000001", ws: "other", helper: "alice", mounts: [`${VOL}=/out`] }];
     const a = held(foreign);
     await expect(rt(a.exec).ensure(spec)).rejects.toThrow(/volume/);
     expect(foreign).toHaveLength(1);
     expect(a.calls.some((c) => c[0] === "rm")).toBe(false);
-    // ours by label, but mounting the volume where the agent does, with no helper label: not a helper
-    const agentLike: C[] = [{ id: "a9e000000001", ws: "default", mounts: [`${VOL}=${HOST_BLOCK_DIR}`] }];
+    // ours by label and mounting the volume where the agent does, but running: never removed (only a stale one is, below)
+    const agentLike: C[] = [{ id: "a9e000000001", ws: "default", mounts: [`${VOL}=${HOST_BLOCK_DIR}`], state: "running" }];
     const b = held(agentLike);
     await expect(rt(b.exec).ensure(spec)).rejects.toThrow(/volume/);
     expect(agentLike).toHaveLength(1);
@@ -216,6 +249,58 @@ describe("a leftover host-block helper never blocks later starts (#2700)", () =>
     await rt(c.exec).ensure(spec);
     expect(bob).toHaveLength(1);
     expect(c.calls.some((x) => x[0] === "rm")).toBe(false);
+  });
+  // #1469 (the owner's Mac): two Created leftovers of orcie-agent:0.1.221 with random names (helpers from before they had a name
+  // and their own label) held the volume at /out, and every lead turn failed "volume is in use - [<two ids>]".
+  it("#1469: recreating an agent while orphans hold its volume removes them first (any mount point, never a running one), the doctor lists them, and the next turn works", async () => {
+    const cs: C[] = [
+      { id: "0ff1a9e00001", name: "nifty_ganguly", image: "orcie-agent:0.1.221", ws: "default", mounts: [`${VOL}=/out`], state: "created" },
+      { id: "0ff1a9e00002", name: "eager_hopper", image: "orcie-agent:0.1.221", ws: "default", mounts: [`${VOL}=/out`], state: "created" },
+      { id: "0ff1a9e00003", name: "dazzling_kare", image: "orcie-agent:0.1.221", ws: "default", mounts: [`${VOL}=/mnt/marker`], state: "exited" },
+      { id: "a11ce0000001", name: "automapal-orcie-default-alice", ws: "default", mounts: [`${VOL}=${HOST_BLOCK_DIR}`], state: "exited" }, // the agent's own, replaced by ensure
+    ];
+    const d = held(cs);
+    const r = rt(d.exec);
+    // the doctor's view before: the three orphans, not the agent's own container
+    expect(await r.hostBlockOrphans!()).toEqual([
+      { name: "nifty_ganguly", image: "orcie-agent:0.1.221", volume: VOL },
+      { name: "eager_hopper", image: "orcie-agent:0.1.221", volume: VOL },
+      { name: "dazzling_kare", image: "orcie-agent:0.1.221", volume: VOL },
+    ]);
+    await r.ensure(spec);
+    expect(cs.filter((c) => c.id.startsWith("0ff1a9e"))).toEqual([]);
+    const rmAt = d.calls.findIndex((c) => c[0] === "volume" && c[1] === "rm");
+    for (const id of ["0ff1a9e00001", "0ff1a9e00002", "0ff1a9e00003"]) {
+      const at = d.calls.findIndex((c) => c[0] === "rm" && c.at(-1) === id);
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(at).toBeLessThan(rmAt);
+    }
+    expect(await r.hostBlockOrphans!()).toEqual([]);
+    await r.ensure({ ...spec, image: "orcie-agent-codex:2" }); // the next turn (a recreate on a new image) starts too
+    expect(d.helperRuns()).toHaveLength(2);
+  });
+  it("#1469: a running container of ours that holds the volume (at /out or anywhere) is never removed: the start fails closed", async () => {
+    for (const dest of ["/out", "/mnt/marker"]) {
+      const cs: C[] = [{ id: "5a11e0000001", name: "busy_bee", ws: "default", mounts: [`${VOL}=${dest}`], state: "running" }];
+      const d = held(cs);
+      const r = rt(d.exec);
+      await expect(r.ensure(spec)).rejects.toThrow(/volume/);
+      expect(cs).toHaveLength(1);
+      expect(d.calls.some((c) => c[0] === "rm" && c.at(-1) === "5a11e0000001")).toBe(false);
+      expect(await r.hostBlockOrphans!()).toEqual([]); // running: not an orphan
+    }
+  });
+  it("#1469: the doctor's orphan listing reads only ours (D34), and skips one holding no host-block volume", async () => {
+    const cs: C[] = [
+      { id: "f0f0f0000003", name: "theirs", ws: "other", mounts: [`${VOL}=/out`], state: "created" },
+      { id: "0dd000000001", name: "no_marker", ws: "default", mounts: ["automapal-orcie-default-alice-data=/data"], state: "exited" },
+      { id: "b0b000000003", name: "old_bob_helper", ws: "default", mounts: ["automapal-orcie-default-bob-hostblock=/out"], state: "dead" },
+    ];
+    const d = held(cs);
+    expect(await rt(d.exec).hostBlockOrphans!()).toEqual([{ name: "old_bob_helper", image: "orcie-agent:1", volume: "automapal-orcie-default-bob-hostblock" }]);
+    const ps = d.calls.filter((c) => c[0] === "ps");
+    expect(ps.every((c) => c.includes(`label=${WORKSPACE_LABEL}=default`))).toBe(true);
+    expect(d.calls.some((c) => c[0] === "rm")).toBe(false); // read-only
   });
   it("a helper run that is cut off is removed at once: that start fails closed, the next one works", async () => {
     const cs: C[] = [];
@@ -280,11 +365,10 @@ describe("the agent waits for the host block (packages/agent/src/host-block.ts)"
 // or with no jump at all.
 describe("the helper script swaps the rules in one step (QA on 965202d7)", () => {
   it("never leaves a running agent with an empty chain or no jump, across repeated runs", async () => {
-    const { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
+    const { writeFileSync, readFileSync, chmodSync, mkdirSync } = await import("node:fs");
     const { join } = await import("node:path");
     const { execFileSync } = await import("node:child_process");
-    const dir = mkdtempSync(join(tmpdir(), "orcie-hb-")); const bin = join(dir, "bin"); const out = join(dir, "out"); mkdirSync(bin); mkdirSync(out);
+    const dir = tempDir("orcie-hb-"); const bin = join(dir, "bin"); const out = join(dir, "out"); mkdirSync(bin); mkdirSync(out);
     const state = join(dir, "state.json"), log = join(dir, "log.json");
     writeFileSync(state, JSON.stringify({ OUTPUT: [], chain: null })); writeFileSync(log, "[]");
     // A tiny iptables: OUTPUT rules, one user chain, -S, -I, -D by number, and -restore --noflush of that chain.

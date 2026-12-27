@@ -1,8 +1,7 @@
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createClaudeProvider } from "../../src/adapters/claude-provider.js";
@@ -11,6 +10,7 @@ import { allowedAnthropic, anthropicRules, allowedClaudeModel, betaRefusal, body
 import type { ContainerRuntime } from "../../src/ports.js";
 import { toolAllowed, withDecide, type TurnFn } from "@orcie/agent/claude";
 import { createAgentService } from "@orcie/agent/service";
+import { tempDir } from "../../test-support/temp-dir.js"; // removed when the test ends (lead #428)
 
 // D46 end to end: the real agent service (its CLI played by a runner that calls the tunnel with the key it was given), the real
 // Claude provider, and a fake Anthropic API that records what reached it.
@@ -59,7 +59,7 @@ async function agentWith(calls: Array<Call | Call[]>, opts: { onFirstChunk?: (i:
 }
 
 async function turnThrough(agentPort: number, upstream: string, audit: string[] = [], signal?: AbortSignal, web = false, webNow?: () => boolean) {
-  const credentials = openFileCredentials(mkdtempSync(join(tmpdir(), "orcie-d46-")), "default");
+  const credentials = openFileCredentials(tempDir("orcie-d46-"), "default");
   credentials.put("provider", "claude", OAUTH);
   const runtime = { inspect: async () => ({ state: "running", hostPort: agentPort }) } as unknown as ContainerRuntime;
   const provider = createClaudeProvider({ runtime, credentials, agentToken: () => AGENT_TOKEN, modelUpstream: upstream, modelAudit: (a, d) => audit.push(`${a}: ${d}`) });
@@ -92,6 +92,10 @@ describe("D46 model lock (QA and lead on c6bd3de)", () => {
     for (const m of ["claude-sonnet-5-5", "claude-sonnet-4-5-20250929", "claude-haiku-5-5", "claude-3-5-haiku-20241022"]) expect(allowedClaudeModel("sonnet", m), m).toBe(true);
     for (const m of ["claude-opus-5-5", "claude-fable-5-2", "gpt-5.5", "", 5, "claude-sonnet", "claude-opus-5-5-sonnet-"]) expect(allowedClaudeModel("sonnet", m), String(m)).toBe(false);
     expect(allowedClaudeModel("opus", "claude-opus-5-5")).toBe(true);
+    // #375: CLI 2.1.358 resolves the aliases to the 5.6 models; the family lock lets them through.
+    expect(allowedClaudeModel("opus", "claude-opus-5-6")).toBe(true);
+    expect(allowedClaudeModel("sonnet", "claude-sonnet-5-6")).toBe(true);
+    expect(allowedClaudeModel("sonnet", "claude-opus-5-6")).toBe(false);
     expect(allowedClaudeModel("claude-opus-5-5", "claude-opus-5-5")).toBe(true);
     expect(allowedClaudeModel("claude-opus-5-5", "claude-opus-4-1")).toBe(false);
   });
@@ -128,7 +132,7 @@ describe("D46 model lock (QA and lead on c6bd3de)", () => {
   it("lets through only the betas the pinned CLI sends", () => {
     expect(betaRefusal(undefined)).toBeUndefined();
     expect(betaRefusal("claude-code-20250219, interleaved-thinking-2025-05-14")).toBeUndefined();
-    expect(betaRefusal("claude-code-20250219,per-turn-control-2026-07-01")).toBeUndefined(); // sent by 2.1.335 since 2026-12-05
+    expect(betaRefusal("claude-code-20250219,per-turn-control-2026-07-01")).toBeUndefined(); // sent by the pinned CLI since 2026-12-05 (2.1.335, still on 2.1.358)
     for (const h of ["files-api-2025-04-14", "claude-code-20250219,mcp-client-2025-11-20", "code-execution-2025-08-25", 5]) expect(betaRefusal(h), String(h)).toBeDefined();
   });
   it("drops redact-thinking instead of refusing every turn, and never forwards it (commander's walk on eb578929)", () => {

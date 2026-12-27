@@ -1,10 +1,10 @@
 // D121 / Windows: the npm entry point (bin/orcie.cjs) and the Windows key-path default (audit N4).
 import { describe, it, expect } from "vitest";
 import { createRequire } from "node:module";
-import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, copyFileSync, readFileSync } from "node:fs";
 import { join, resolve, win32 } from "node:path";
 import { defaultKeyPath } from "../../src/adapters/server-key.js";
+import { tempDir } from "../../test-support/temp-dir.js"; // removed when the test ends (lead #428)
 
 const repo = resolve(__dirname, "../../../..");
 const entry = createRequire(import.meta.url)(join(repo, "bin/orcie.cjs")) as {
@@ -13,7 +13,7 @@ const entry = createRequire(import.meta.url)(join(repo, "bin/orcie.cjs")) as {
 };
 
 function release(built = true): string {
-  const root = mkdtempSync(join(tmpdir(), "orcie-entry-"));
+  const root = tempDir("orcie-entry-");
   copyFileSync(join(repo, "orcie"), join(root, "orcie"));
   writeFileSync(join(root, "RELEASE"), "1.2.3\nabcdef0123456\n");
   if (built) { mkdirSync(join(root, "packages/server/dist/cli"), { recursive: true }); writeFileSync(join(root, "packages/server/dist/cli/orcie.js"), ""); }
@@ -51,6 +51,7 @@ describe("bin/orcie.cjs on Windows", () => {
     expect(entry.planWindows(["status"], { ORCIE_DATA_DIR: "D:\\orcie" }, root, "22.13.0").env?.["ORCIE_DATA_DIR"]).toBe("D:\\orcie");
     expect(entry.planWindows(["uninstall"], { LOCALAPPDATA: LOCAL }, root, "22.13.0").mkdir).toBe(false);
     expect(entry.planWindows(["reset"], { LOCALAPPDATA: LOCAL }, root, "22.13.0").mkdir).toBe(false);
+    expect(entry.planWindows(["plugin", "keygen"], { LOCALAPPDATA: LOCAL }, root, "22.13.0").mkdir).toBe(false); // #1538: no Orcie data
     expect(entry.planWindows(["up"], { LOCALAPPDATA: "relative" }, root, "22.13.0")).toMatchObject({ exit: 1 });
   });
   it("sends signin and the 2FA commands to their own scripts", () => {

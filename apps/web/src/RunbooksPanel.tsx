@@ -24,7 +24,12 @@ export function runbookErrorText(e: unknown, action: "load" | "save" | "delete" 
 /** `saved`: the text as last loaded or saved, so Escape knows whether closing would throw typed work away. */
 interface Draft { readonly name: string; readonly text: string; readonly existing: boolean; readonly saved: string }
 
-export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; agentId: string; name: string; onSignedOut: () => void }) {
+export function RunbooksPanel({ api, agentId, name, onSignedOut, readOnly = false }: {
+  api: Api; agentId: string; name: string; onSignedOut: () => void;
+  /** #1324 [automapal-orcie-fe-2]: a member who manages this agent (D125) reads runbooks; writing them stays the owner's, so
+   *  there is no New, Save or Delete and the text cannot be typed in. */
+  readOnly?: boolean;
+}) {
   const tr = useT();
   const [list, setList] = useState<RunbookSummary[] | null | undefined>(null); // null loading; undefined failed
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
@@ -142,7 +147,7 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
   return (
     <section ref={root} className="self-edit-panel" data-testid="runbooks-panel" aria-labelledby={ids.title}>
       <h2 className="form-section" id={ids.title}>{tr("runbooks.title")}</h2>
-      <p className="hint">{tr("runbooks.lead", { name, max: RUNBOOK_LIMITS.perAgent, kb: RUNBOOK_LIMITS.bytes / 1024 })}</p>
+      <p className="hint">{readOnly ? tr("runbooks.managerLead", { name }) : tr("runbooks.lead", { name, max: RUNBOOK_LIMITS.perAgent, kb: RUNBOOK_LIMITS.bytes / 1024 })}</p>
       {notice ? <p className="notice" role="status" data-testid="runbooks-note" ref={noteEl} tabIndex={-1}>{notice}</p> : null}
       {error ? <p className="error" role="alert" id={ids.error} data-testid="runbooks-error" ref={errorEl} tabIndex={-1}>{error}</p> : null}
       {list === null ? <p className="hint" data-testid="runbooks-loading">{tr("runbooks.loading")}</p>
@@ -161,7 +166,7 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
             ))}
           </ul>
         )}
-      {list !== undefined ? (
+      {list !== undefined && !readOnly ? (
         <div className="row">
           <button type="button" data-testid="runbook-new" onClick={startNew}>{tr("runbooks.new")}</button>
         </div>
@@ -184,18 +189,18 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
               {/* The count is the field's description, not part of its name (else the name changes with every key). */}
               <div className="profile-field">
                 <span className="label-row"><label htmlFor={ids.text}>{tr("runbooks.text")}</label> <span className="counter" id={ids.bytes} data-testid="runbook-bytes" data-over={tooBig ? "true" : "false"}>{tr("runbooks.bytesCount", { bytes, max: RUNBOOK_LIMITS.bytes })}</span></span>
-                <textarea ref={textArea} id={ids.text} data-testid="runbook-text" rows={10} value={draft.text} placeholder={tr("runbooks.textPh")} spellCheck={false} aria-invalid={tooBig || undefined}
+                <textarea ref={textArea} id={ids.text} data-testid="runbook-text" rows={10} value={draft.text} placeholder={readOnly ? undefined : tr("runbooks.textPh")} spellCheck={false} aria-invalid={tooBig || undefined} readOnly={readOnly}
                   aria-describedby={tooBig ? `${ids.bytes} ${ids.tooBig}` : ids.bytes} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
                 {tooBig ? <span className="error" id={ids.tooBig} data-testid="runbook-too-big">{tr("runbooks.err.tooBig", { max: RUNBOOK_LIMITS.bytes })}</span> : null}
               </div>
               <div className="actions self-edit-actions">
                 {/* Lead #385 [automapal-orcie-fe-3]: a refusal (as well as why Save is off) describes Save, so moving back to it says why. */}
-                <button type="button" data-testid="runbook-save" disabled={tooBig || !badName} aria-disabled={busy}
-                  aria-describedby={[why ? ids.why : "", error && !confirmDelete ? ids.error : ""].filter(Boolean).join(" ") || undefined} onClick={() => void save()}>{busy ? tr("runbooks.saving") : tr("runbooks.save")}</button>
-                <button type="button" ref={cancelBtn} data-testid="runbook-cancel" aria-disabled={busy} onClick={closeEditor}>{tr("common.cancel")}</button>
-                {draft.existing && !confirmDelete ? <button type="button" ref={deleteBtn} className="danger" data-testid="runbook-delete" aria-disabled={busy} onClick={() => askDelete(true)}>{tr("runbooks.delete")}</button> : null}
+                {readOnly ? null : <button type="button" data-testid="runbook-save" disabled={tooBig || !badName} aria-disabled={busy}
+                  aria-describedby={[why ? ids.why : "", error && !confirmDelete ? ids.error : ""].filter(Boolean).join(" ") || undefined} onClick={() => void save()}>{busy ? tr("runbooks.saving") : tr("runbooks.save")}</button>}
+                <button type="button" ref={cancelBtn} data-testid="runbook-cancel" aria-disabled={busy} onClick={closeEditor}>{tr(readOnly ? "runbooks.close" : "common.cancel")}</button>
+                {draft.existing && !confirmDelete && !readOnly ? <button type="button" ref={deleteBtn} className="danger" data-testid="runbook-delete" aria-disabled={busy} onClick={() => askDelete(true)}>{tr("runbooks.delete")}</button> : null}
               </div>
-              {why ? <p className="hint" id={ids.why} data-testid="runbook-save-why">{why}</p> : null}
+              {why && !readOnly ? <p className="hint" id={ids.why} data-testid="runbook-save-why">{why}</p> : null}
               {draft.existing && confirmDelete ? (
                 <div className="provider-confirm" role="alertdialog" aria-labelledby={ids.ask} data-testid="runbook-delete-ask"
                   onKeyDown={(e) => { if (e.key === "Escape" && !busy) { e.preventDefault(); e.stopPropagation(); askDelete(false); } }}>

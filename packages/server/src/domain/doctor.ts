@@ -23,6 +23,11 @@ export interface DoctorFacts {
   readonly hostBlock?: { readonly waiting: readonly string[]; readonly failed: readonly string[]; readonly reachable: readonly string[] };
   /** Free space for the data folder in bytes; undefined when it can't be read. */
   readonly diskFreeBytes: number | undefined;
+  /**
+   * #1470: only with the disk limit on (each container agent's /data has a size): the agents whose disk is past
+   * DISK_FULL_PERCENT at the cleanup's last check, with the percent in use.
+   */
+  readonly agentDisks?: { readonly full: readonly { readonly name: string; readonly percent: number }[] };
   /** The server log's size in bytes; undefined when there is none. */
   readonly logBytes: number | undefined;
   /** D144 (#181): only when the home network is on. `notAfter` is the certificate's end; `readyBy` a queued order's date (epoch s). */
@@ -87,6 +92,7 @@ export function doctorChecks(f: DoctorFacts): DoctorCheck[] {
     out.push({ id: "disk", code: "disk.free", params: { gb: Math.round(gb * 10) / 10 }, name: "Disk", level: gb < 2 ? "fail" : gb < 10 ? "warn" : "ok", detail: `${gb.toFixed(1)} GB free for the data folder`,
       ...(gb < 10 ? { fix: "Free some disk space; agents and their browsers write under the data folder." } : {}) });
   }
+  if (f.agentDisks) out.push(agentDisksCheck(f.agentDisks.full));
   if (f.logBytes !== undefined && f.logBytes > 200 * MB) {
     out.push({ id: "server-log", code: "server-log.big", params: { mb: Math.round(f.logBytes / MB) }, name: "Server log", level: "warn", detail: `${Math.round(f.logBytes / MB)} MB`, fix: "It is safe to empty the server log in the data folder while Orcie is stopped." });
   }
@@ -169,6 +175,8 @@ export interface ReachFacts {
   probed: number;
   /** Containers left in Created that use Orcie's images but belong to no agent. */
   strays: Array<{ name: string; image: string }>;
+  /** #1469: stopped containers of ours still holding an agent's host-block volume; that agent's every start fails "volume is in use". */
+  orphans?: Array<{ name: string; image: string; volume: string }>;
 }
 
 export function reachChecks(r: ReachFacts): DoctorCheck[] {
@@ -181,10 +189,28 @@ export function reachChecks(r: ReachFacts): DoctorCheck[] {
   } else {
     out.push({ id: "agents-reach", name: "Agents reachable", level: "ok", detail: r.probed === 0 ? "no agent container running to reach" : `${r.probed} running agent${r.probed === 1 ? "" : "s"} answered the server` });
   }
-  if (r.strays.length > 0) {
+  const orphans = r.orphans ?? [];
+  // One row per container: an orphan is reported (and fixed) under its own row, not also as a stray.
+  const strays = r.strays.filter((s) => !orphans.some((o) => o.name === s.name));
+  if (strays.length > 0) {
     out.push({ id: "containers-stray", name: "Stray containers", level: "warn",
-      detail: `${r.strays.length} container${r.strays.length === 1 ? " is" : "s are"} stuck in Created and no agent owns ${r.strays.length === 1 ? "it" : "them"}: ${list(r.strays.map((s) => s.name))}`,
-      fix: `Remove ${r.strays.length === 1 ? "it" : "them"} with \`docker rm ${r.strays.map((s) => s.name).join(" ")}\`.` });
+      detail: `${strays.length} container${strays.length === 1 ? " is" : "s are"} stuck in Created and no agent owns ${strays.length === 1 ? "it" : "them"}: ${list(strays.map((s) => s.name))}`,
+      fix: `Remove ${strays.length === 1 ? "it" : "them"} with \`docker rm ${strays.map((s) => s.name).join(" ")}\`.` });
+  }
+  if (orphans.length > 0) {
+    const vols = [...new Set(orphans.map((o) => o.volume))];
+    out.push({ id: "containers-hostblock-orphan", name: "Orphan containers", level: "warn",
+      detail: `${orphans.length} stopped container${orphans.length === 1 ? " holds" : "s hold"} an agent's host-block volume (${list(vols)}), so that agent's next start fails with "volume is in use": ${list(orphans.map((o) => o.name))}`,
+      fix: `Remove ${orphans.length === 1 ? "it" : "them"} with \`docker rm ${orphans.map((o) => o.name).join(" ")}\`. The next start of the agent also removes ${orphans.length === 1 ? "it" : "them"}.` });
   }
   return out;
+}
+
+/** #1470 [automapal-orcie-be-3]: the agents' own disks; warn when one is past DISK_FULL_PERCENT (85%) after its cleanup. */
+export function agentDisksCheck(full: readonly { readonly name: string; readonly percent: number }[]): DoctorCheck {
+  if (full.length === 0) return { id: "agent-disks", code: "agent-disks.ok", params: {}, name: "Agent disks", level: "ok", detail: "every agent's disk is under 85% full" };
+  const percent = Math.max(...full.map((a) => a.percent));
+  return { id: "agent-disks", code: "agent-disks.full", params: { agents: full.map((a) => a.name), percents: full.map((a) => String(a.percent)), percent }, name: "Agent disks", level: "warn",
+    detail: `past 85% full: ${full.map((a) => `${a.name} (${a.percent}%)`).join(", ")}`,
+    fix: "Orcie already removed caches and build output; ask the agent to delete files it no longer needs, or give it a bigger disk in its Resources." };
 }

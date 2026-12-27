@@ -1,6 +1,6 @@
 // D78: the choice of what a new member may do. It starts with nothing ticked (read only, no rooms); the owner ticks each
 // room. D88: a room grant alone decides who an agent answers there, and a member may DM any agent, so there is no agent list. Used for approving a request and for an invite, so both ask the same way.
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { GrantsBody, OwnerScope } from "./api";
 import { OrgTreeList, withPeople } from "./OrgTreeList";
 import { useT } from "./i18n";
@@ -52,8 +52,10 @@ const toggle = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => { 
 
 /** Picker a11y [automapal-orcie-fe]: `busy` (the approval or invite is being sent) leaves every choice focusable but
  * aria-disabled, and ignores changes until it settles. The room and agent lists answer the arrow keys (see checklistKeys). */
-export function GrantsPicker({ name, rooms, state, onChange: change, allowOwner = false, agents, scopeAgents, busy = false }: {
+export function GrantsPicker({ name, rooms, state, onChange: change, allowOwner = false, agents, scopeAgents, busy = false, errorId }: {
   name: string;
+  /** #251 [automapal-orcie-fe]: the id of the caller's message saying the save failed, while it shows; every choice is described by it. */
+  errorId?: string | undefined;
   /** D153: with "Co-owner" chosen, offer to make them owner of only some agents or of an org group, from these agents. Leave
    *  out to offer a full co-owner only. */
   scopeAgents?: readonly GrantAgent[] | undefined;
@@ -71,13 +73,19 @@ export function GrantsPicker({ name, rooms, state, onChange: change, allowOwner 
   const nothing = state.rooms.size === 0;
   const onChange = (s: GrantsState) => { if (!busy) change(s); };
   const off = busy || undefined;
+  // #251 [automapal-orcie-fe]: each room and agent box is described by what ticking it grants (read, or read and post, as the
+  // role chosen says; or a DM), then by a failed save while one shows. Hidden text still counts for aria-describedby.
+  const uid = useId();
+  const roomWhatId = `${uid}-room`, agentWhatId = `${uid}-agent`;
+  const describe = (what: string) => [what, errorId].filter(Boolean).join(" ");
+  const roleDesc = errorId || undefined;
   // Board #232 [automapal-orcie-fe-4]: the warning a choice brings up (co-owner, or agents ticked) is said when it shows: an
   // always-mounted status holds it, and the visible copy is hidden from screen readers so it isn't read twice.
   const sc = state.scope ?? fullScope();
   const scopedOwner = state.choice === "owner" && scopeAgents !== undefined && sc.kind !== "full";
   const setScope = (next: Partial<OwnerScopeState>) => onChange({ ...state, scope: { ...sc, ...next } });
   const kindRadio = (kind: OwnerScopeState["kind"], label: string) => (
-    <label><input type="radio" name={`owner-kind-${name}`} data-testid={`access-owner-kind-${kind}`} checked={sc.kind === kind} aria-disabled={off} onChange={() => setScope({ kind })} /> {label}</label>
+    <label><input type="radio" name={`owner-kind-${name}`} data-testid={`access-owner-kind-${kind}`} checked={sc.kind === kind} aria-disabled={off} aria-describedby={roleDesc} onChange={() => setScope({ kind })} /> {label}</label>
   );
   const ownerNote = tr(scopedOwner ? "grants.ownerScopedNote" : "grants.ownerNote");
   const warning = state.choice === "owner" ? ownerNote : agents && state.agents.size > 0 ? tr(state.agents.size === 1 ? "grants.agentNote.one" : "grants.agentNote.many") : "";
@@ -85,9 +93,9 @@ export function GrantsPicker({ name, rooms, state, onChange: change, allowOwner 
     <>
       <fieldset>
         <legend>{tr("grants.legend.role")}</legend>
-        <label><input type="radio" name={`role-${name}`} data-testid="access-role-viewer" checked={state.choice === "viewer"} aria-disabled={off} onChange={() => onChange({ ...state, choice: "viewer" })} /> {tr("grants.role.viewer")}</label>
-        <label><input type="radio" name={`role-${name}`} data-testid="access-role-member" checked={state.choice === "member"} aria-disabled={off} onChange={() => onChange({ ...state, choice: "member" })} /> {tr("grants.role.member")}</label>
-        {allowOwner ? <label><input type="radio" name={`role-${name}`} data-testid="access-role-owner" checked={state.choice === "owner"} aria-disabled={off} onChange={() => onChange({ ...state, choice: "owner" })} /> {tr("grants.role.owner")}</label> : null}
+        <label><input type="radio" name={`role-${name}`} data-testid="access-role-viewer" checked={state.choice === "viewer"} aria-disabled={off} aria-describedby={roleDesc} onChange={() => onChange({ ...state, choice: "viewer" })} /> {tr("grants.role.viewer")}</label>
+        <label><input type="radio" name={`role-${name}`} data-testid="access-role-member" checked={state.choice === "member"} aria-disabled={off} aria-describedby={roleDesc} onChange={() => onChange({ ...state, choice: "member" })} /> {tr("grants.role.member")}</label>
+        {allowOwner ? <label><input type="radio" name={`role-${name}`} data-testid="access-role-owner" checked={state.choice === "owner"} aria-disabled={off} aria-describedby={roleDesc} onChange={() => onChange({ ...state, choice: "owner" })} /> {tr("grants.role.owner")}</label> : null}
       </fieldset>
       {state.choice === "owner" ? <>
       {scopeAgents ? (
@@ -103,11 +111,11 @@ export function GrantsPicker({ name, rooms, state, onChange: change, allowOwner 
           <legend>{tr(sc.kind === "agents" ? "grants.legend.ownerAgents" : "grants.legend.ownerGroups")}</legend>
           {scopeAgents.length === 0 ? <p className="admin-sub">{tr("grants.noAgents")}</p> : sc.kind === "agents" ? (
             <OrgTreeList items={withPeople(scopeAgents)} scope="owner-scope" keepOpen={sc.agents} renderItem={(it) => it.kind === "agent" ? (
-              <label><input type="checkbox" data-testid="access-scope-agent" data-id={it.id} checked={sc.agents.has(it.id)} aria-disabled={off} onChange={() => setScope({ agents: toggle(sc.agents, it.id) })} /> {it.name}</label>
+              <label><input type="checkbox" data-testid="access-scope-agent" data-id={it.id} checked={sc.agents.has(it.id)} aria-disabled={off} aria-describedby={roleDesc} onChange={() => setScope({ agents: toggle(sc.agents, it.id) })} /> {it.name}</label>
             ) : <span>{it.name}</span>} />
           ) : (
             <OrgTreeList items={withPeople(scopeAgents)} scope="owner-scope" keepOpen={sc.nodes} renderItem={(it) => it.kind === "agent" ? (
-              <label><input type="checkbox" data-testid="access-scope-group" data-id={it.id} checked={sc.nodes.has(it.id)} aria-disabled={off} onChange={() => setScope({ nodes: toggle(sc.nodes, it.id) })} /> {tr("grants.ownerGroupOf", { name: it.name })}</label>
+              <label><input type="checkbox" data-testid="access-scope-group" data-id={it.id} checked={sc.nodes.has(it.id)} aria-disabled={off} aria-describedby={roleDesc} onChange={() => setScope({ nodes: toggle(sc.nodes, it.id) })} /> {tr("grants.ownerGroupOf", { name: it.name })}</label>
             ) : <span>{it.name}</span>} />
           )}
           {scopeIncomplete(state) ? <p className="req-meta" data-testid="access-scope-empty">{tr(sc.kind === "agents" ? "grants.scopeEmpty.agents" : "grants.scopeEmpty.group")}</p> : null}
@@ -117,17 +125,19 @@ export function GrantsPicker({ name, rooms, state, onChange: change, allowOwner 
       </> : <>
       <fieldset onKeyDown={moveInChecklist}>
         <legend>{tr("grants.legend.rooms")}</legend>
+        <span hidden id={roomWhatId}>{tr(state.choice === "member" ? "grants.room.what.member" : "grants.room.what.viewer")}</span>
         {rooms.length === 0 ? <p className="admin-sub">{tr("grants.noRooms")}</p> : rooms.map((c) => (
-          <label key={c.id}><input type="checkbox" data-testid="access-room" checked={state.rooms.has(c.id)} aria-disabled={off} onChange={() => onChange({ ...state, rooms: toggle(state.rooms, c.id) })} /> {c.title}</label>
+          <label key={c.id}><input type="checkbox" data-testid="access-room" checked={state.rooms.has(c.id)} aria-disabled={off} aria-describedby={describe(roomWhatId)} onChange={() => onChange({ ...state, rooms: toggle(state.rooms, c.id) })} /> {c.title}</label>
         ))}
       </fieldset>
       {agents ? (
         <fieldset onKeyDown={moveInChecklist}>
           <legend>{tr("grants.legend.agents")}</legend>
+          <span hidden id={agentWhatId}>{tr("grants.agent.what")}</span>
           {agents.length === 0 ? <p className="admin-sub">{tr("grants.noAgents")}</p> : (
             // Owner request: agents in the org chart's order, each one's reports indented under it, with a fold per manager.
             <OrgTreeList items={withPeople(agents)} scope="grants" keepOpen={state.agents} renderItem={(it) => it.kind === "agent" ? (
-              <label><input type="checkbox" data-testid="access-agent" checked={state.agents.has(it.id)} aria-disabled={off} onChange={() => onChange({ ...state, agents: toggle(state.agents, it.id) })} /> {it.name}</label>
+              <label><input type="checkbox" data-testid="access-agent" checked={state.agents.has(it.id)} aria-disabled={off} aria-describedby={describe(agentWhatId)} onChange={() => onChange({ ...state, agents: toggle(state.agents, it.id) })} /> {it.name}</label>
             ) : <span>{it.name}</span>} />
           )}
           {state.agents.size > 0 ? <p className="req-meta warn" aria-hidden="true" data-testid="access-agent-note">{tr(state.agents.size === 1 ? "grants.agentNote.one" : "grants.agentNote.many")}</p> : null}

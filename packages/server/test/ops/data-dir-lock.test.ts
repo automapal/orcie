@@ -1,10 +1,9 @@
-import { mkdtempSync, writeFileSync, existsSync, utimesSync, readdirSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { writeFileSync, existsSync, utimesSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { acquireDataDirLock, DataDirLockedError, lockPath } from "../../src/adapters/data-dir-lock.js";
+import { tempDir } from "../../test-support/temp-dir.js"; // removed when the test ends (lead #428)
 
-const dir = () => mkdtempSync(join(tmpdir(), "orcie-lock-"));
+const dir = () => tempDir("orcie-lock-");
 
 describe("data directory lock (D87)", () => {
   it("a second server on the same directory refuses and names the first", () => {

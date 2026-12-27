@@ -61,7 +61,7 @@ export class FakeProvider implements AiProvider {
   constructor(readonly id = "fake") {}
   async signIn() { this.login = "ok"; }
   async checkLogin() { return this.login; }
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; connectorTools?: ConnectorTools; decide?: DecideTool; codeHost?: (host: string) => CodeHostAnswer }) {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; connectorTools?: ConnectorTools; decide?: DecideTool; codeHost?: (host: string, path?: string) => CodeHostAnswer }) {
     const session: SessionRef = input.sessionRef ?? { providerId: this.id, value: `fake-session-${++this.n}` };
     const toolResults: Array<{ name: string; ok: boolean; out: string }> = [];
     this.turns.push({ ...input, seq: ++this.turnCount, sessionOut: session.value, toolResults });
@@ -132,9 +132,9 @@ export class FakeProvider implements AiProvider {
           // D66: what git's credential helper does in a container: asks for the code-host credential for a host. The result
           // says only whether one came and its user name, never the token.
           if (c.name === "git_credential") {
-            const got = input.codeHost?.(String(c.args["host"] ?? ""));
+            const got = input.codeHost?.(String(c.args["host"] ?? ""), typeof c.args["path"] === "string" ? c.args["path"] : undefined);
             const given = got && "password" in got ? got : undefined;
-            toolResults.push({ name: c.name, ok: given !== undefined, out: given ? `credential for ${given.username}` : got && "refused" in got ? `no credential: ${got.refused}` : "no credential" });
+            toolResults.push({ name: c.name, ok: given !== undefined, out: given ? `credential for ${given.username}` : got && "refused" in got ? `no credential: ${got.refused}${got.entries?.length ? ` (${got.entries.join(", ")})` : ""}` : "no credential" });
             continue;
           }
           // A provider-own call that says how it ended (the agent service's tool_end), e.g. a ToolSearch the CLI refused.

@@ -34,7 +34,8 @@ describe.each(["en", "zh-CN"] as const)("#246 ProviderSetup (%s)", (locale) => {
     const bar = await screen.findByTestId("provider-setup-bar-openai");
     await waitFor(() => expect(screen.getByTestId("provider-setup-current-openai")).toHaveTextContent("40"));
     expect(bar).toHaveAccessibleName(t("settings.providers.setup.progress", { name: "OpenAI" }));
-    expect(bar).toHaveAccessibleDescription(screen.getByTestId("provider-setup-current-openai").textContent!);
+    // #459 [automapal-orcie-fe-4]: build is a long step, so the bar is described by the long-step hint after the current step.
+    expect(bar).toHaveAccessibleDescription(`${screen.getByTestId("provider-setup-current-openai").textContent!} ${t("settings.providers.setup.longStep")}`);
   });
 
   it("Retry is named for its provider, described by the failure, and keeps focus while it runs", async () => {

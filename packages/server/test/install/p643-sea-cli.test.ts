@@ -3,13 +3,13 @@
 // the watchdog) pass `__entry <name>` to process.execPath when that is the binary. The binary itself is built and run by
 // tools/test-build-sea.sh; this checks the pieces that decide what it runs. Step 3: the server-install part (serverPlan), the web
 // UI it writes to a cache folder (webCacheDir, extractWeb) and host agents' hooks (`__hook`).
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { launcherFrom } from "../../src/cli/autostart.js";
-import { entryName, runningAsBinary, selfArgs } from "../../src/cli/self-spawn.js";
+import { binaryIsTestBuild, entryName, runningAsBinary, selfArgs } from "../../src/cli/self-spawn.js";
 import { imageContextOf, obtainImage, type Deps } from "../../src/cli/ops.js";
 
 const root = join(__dirname, "../../../..");
@@ -33,6 +33,21 @@ const sea = createRequire(__filename)(join(root, "tools/sea-launcher.cjs")) as {
 
 describe("self-spawn: how Orcie starts its own scripts", () => {
   it("is not the binary under vitest", () => expect(runningAsBinary()).toBe(false));
+  // #643 step 5 [automapal-orcie-be-4]: a binary is a test build only if it carries the test-build asset; nothing else says so.
+  it("a binary is a test build only when it carries the test-build asset, and never outside one", () => {
+    expect(binaryIsTestBuild()).toBe(false);
+    process.env["ORCIE_TEST_BUILD"] = "1"; process.env["ORCIE_SEA_TEST_BUILD"] = "1";
+    try { expect(binaryIsTestBuild()).toBe(false); } finally { delete process.env["ORCIE_TEST_BUILD"]; delete process.env["ORCIE_SEA_TEST_BUILD"]; }
+    expect(binaryIsTestBuild((n) => { if (n === "test-build") return new ArrayBuffer(10); throw new Error("no asset"); })).toBe(true);
+    expect(binaryIsTestBuild(() => { throw new Error("no asset"); })).toBe(false);
+  });
+  it("orcie.ts takes a test build from a TEST-BUILD file or the binary's asset, for fake mode and the image registry", () => {
+    const src = readFileSync(join(root, "packages/server/src/cli/orcie.ts"), "utf8");
+    expect(src).toContain('const testBuild = existsSync(join(root, "TEST-BUILD")) || binaryIsTestBuild();');
+    expect(src).toContain('imageRegistryOf(process.env, existsSync(join(root, "RELEASE")), testBuild)');
+    expect(src).toMatch(/prebuilt: existsSync\(join\(root, "RELEASE"\)\), testBuild,/);
+    expect(src).not.toMatch(/ORCIE_(SEA_)?TEST_BUILD/);
+  });
   it("names a dist script by its path under dist, without .js", () => {
     expect(entryName("/r/packages/server/dist/main.js")).toBe("main");
     expect(entryName("/r/packages/server/dist/cli/orcie.js")).toBe("cli/orcie");
@@ -52,9 +67,42 @@ describe("self-spawn: how Orcie starts its own scripts", () => {
 });
 
 describe("autostart's launcher in the binary", () => {
-  it("is the binary itself (its units run `<binary> watch`), whatever ORCIE_LAUNCHER says", () => {
+  it("is the binary itself (its units run `<binary> watch`) when no wrapper of install.sh runs it", () => {
     expect(launcherFrom({}, "/r", "linux", "/opt/orcie/orcie-server-linux-x64")).toBe("/opt/orcie/orcie-server-linux-x64");
     expect(launcherFrom({ ORCIE_LAUNCHER: "/x/orcie" }, "/r", "darwin", "/opt/orcie/orcie")).toBe("/opt/orcie/orcie");
+  });
+  // Commander's --server run on dbd276b0: the unit ran `<releases/9.9.9/orcie> watch`, so after `orcie upgrade --version 9.9.10`
+  // its restart started 9.9.9 again. The wrapper (/usr/local/bin/orcie) is what an upgrade repoints. [automapal-orcie-be-4]
+  it("is install.sh's wrapper when it runs this binary, so a restart after an upgrade runs the new release", () => {
+    const d = mkdtempSync(join(tmpdir(), "orcie-launcher-"));
+    try {
+      const bin = join(d, "releases/9.9.9/orcie"), wrapper = join(d, "orcie");
+      const write = (target: string) => writeFileSync(wrapper, `#!/bin/sh\nORCIE_LAUNCHER="${wrapper}"; export ORCIE_LAUNCHER\nexec "${target}" "$@"\n`);
+      write(bin);
+      expect(launcherFrom({ ORCIE_LAUNCHER: wrapper }, "/r", "linux", bin)).toBe(wrapper);
+      // A wrapper of another install, or one that is not a script, is not this binary's: the binary.
+      write(join(d, "releases/1.0.0/orcie"));
+      expect(launcherFrom({ ORCIE_LAUNCHER: wrapper }, "/r", "linux", bin)).toBe(bin);
+      writeFileSync(wrapper, `exec "${bin}" "$@"\n`);
+      expect(launcherFrom({ ORCIE_LAUNCHER: wrapper }, "/r", "linux", bin)).toBe(bin);
+      expect(launcherFrom({ ORCIE_LAUNCHER: join(d, "missing") }, "/r", "linux", bin)).toBe(bin);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+  it("finds the wrapper through a symlink in the install path, since process.execPath is resolved", () => {
+    const d = mkdtempSync(join(tmpdir(), "orcie-launcher-"));
+    try {
+      const real = join(d, "real"), link = join(d, "link");
+      mkdirSync(join(real, "releases/9.9.9"), { recursive: true });
+      writeFileSync(join(real, "releases/9.9.9/orcie"), "");
+      symlinkSync(real, link);
+      // install.sh writes $dest as given (through the link); the running binary is the resolved path.
+      const wrapper = join(link, "orcie"), bin = realpathSync(join(real, "releases/9.9.9/orcie"));
+      writeFileSync(wrapper, `#!/bin/sh\nexec "${join(link, "releases/9.9.9/orcie")}" "$@"\n`);
+      expect(launcherFrom({ ORCIE_LAUNCHER: wrapper }, "/r", "linux", bin)).toBe(wrapper);
+      // Another release through the same link is still not this binary.
+      writeFileSync(wrapper, `#!/bin/sh\nexec "${join(link, "releases/1.0.0/orcie")}" "$@"\n`);
+      expect(launcherFrom({ ORCIE_LAUNCHER: wrapper }, "/r", "linux", bin)).toBe(bin);
+    } finally { rmSync(d, { recursive: true, force: true }); }
   });
   it("is unchanged out of the binary", () => {
     expect(launcherFrom({}, "/r", "linux", undefined)).toBe(join("/r", "orcie"));
@@ -141,6 +189,12 @@ describe("the binary's server-install part (tools/sea-launcher.cjs serverPlan)",
     expect(serverPlan(["up"], { ...owner, platform: "darwin", home: "/Users/ann" }).env.ORCIE_DATA_DIR).toBe("/Users/ann/Library/Application Support/automapal-orcie/default");
     expect(serverPlan(["status"], { ...owner, env: { ORCIE_DATA_DIR: "/d" } })).toEqual({ env: {}, mkdir: "/d" });
     for (const c of ["uninstall", "reset"]) expect(serverPlan([c], owner).mkdir).toBeUndefined();
+  });
+  // #1538 [automapal-orcie-be-2]: the plugin author tools touch no Orcie data, so they run as whoever typed them, even on a server box.
+  it("plugin: no data folder and no service user, on a server install too", () => {
+    for (const f of [owner, server(), server({ uid: 0, user: "root" }), server({ user: "orcie", home: "/var/lib/orcie" })]) {
+      expect(serverPlan(["plugin", "keygen"], f)).toEqual({ env: {} });
+    }
   });
   it("refuses upgrade where there is no server install", () => {
     expect(serverPlan(["upgrade"], owner)).toMatchObject({ exit: 1, err: expect.stringContaining("is for a server install") });

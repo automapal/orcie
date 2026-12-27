@@ -62,6 +62,9 @@ export function HostAgentBar({ host, onRestart, onUnlink, onSignedOut }: {
   // Unlink's hint (the session keeps running) is its description, not only a hover title.
   const errorId = `${folderId}-error`;
   const hintId = `${folderId}-hint`;
+  // #459 [automapal-orcie-fe-4]: Restart is described by why it is there (the crashed line), Unlink by the session it unlinks,
+  // each before the hint and the refusal.
+  const crashedId = `${folderId}-crashed`, sessionId = `${folderId}-session`;
   const [failed, setFailed] = useState<"restart" | "unlink" | undefined>(undefined);
   async function act(which: "restart" | "unlink", f: () => Promise<void>, words: (e: unknown) => string) {
     if (busyRef.current) return;
@@ -79,14 +82,14 @@ export function HostAgentBar({ host, onRestart, onUnlink, onSignedOut }: {
     <div className={`host-agent-bar${crashed || gone ? " warn" : ""}${host.off ? " off" : ""}`} data-testid="host-agent-bar" role="group" aria-labelledby={folderId} tabIndex={-1}>
       <p><span data-testid="host-agent-folder" id={folderId}>{tr("host.runsIn", { folder: host.folder })}</span>{" "}
         {host.off ? <span data-testid="host-agent-off">{tr("host.off")}</span>
-          : crashed ? <><span data-testid="host-agent-crashed">{tr("host.crashed")}</span>{onRestart ? <> <button type="button" className="link" data-testid="host-agent-restart" aria-describedby={error && failed === "restart" ? errorId : undefined} aria-disabled={busy !== undefined} onClick={() => void restart()}>{tr(busy === "restart" ? "host.restarting" : "host.restart")}</button></> : null}</>
+          : crashed ? <><span data-testid="host-agent-crashed" id={crashedId}>{tr("host.crashed")}</span>{onRestart ? <> <button type="button" className="link" data-testid="host-agent-restart" aria-describedby={error && failed === "restart" ? `${crashedId} ${errorId}` : crashedId} aria-disabled={busy !== undefined} onClick={() => void restart()}>{tr(busy === "restart" ? "host.restarting" : "host.restart")}</button></> : null}</>
           : null}
       </p>
       {linked ? (
         <p className="host-agent-link">
-          <span data-testid="host-agent-session">{tr("host.linked", { session: host.tmuxSession! })}</span>
+          <span data-testid="host-agent-session" id={sessionId}>{tr("host.linked", { session: host.tmuxSession! })}</span>
           {host.noHook ? <> <span data-testid="host-agent-nohook">{tr("host.noHook")}</span></> : null}
-          {onUnlink ? <> <button type="button" className="link" data-testid="host-agent-unlink" title={tr("host.unlinkHint")} aria-describedby={error && failed === "unlink" ? `${hintId} ${errorId}` : hintId} aria-disabled={busy !== undefined} onClick={() => void unlink()}>{tr(busy === "unlink" ? "host.unlinking" : "host.unlink")}</button><span id={hintId} hidden>{tr("host.unlinkHint")}</span></> : null}
+          {onUnlink ? <> <button type="button" className="link" data-testid="host-agent-unlink" title={tr("host.unlinkHint")} aria-describedby={error && failed === "unlink" ? `${sessionId} ${hintId} ${errorId}` : `${sessionId} ${hintId}`} aria-disabled={busy !== undefined} onClick={() => void unlink()}>{tr(busy === "unlink" ? "host.unlinking" : "host.unlink")}</button><span id={hintId} hidden>{tr("host.unlinkHint")}</span></> : null}
         </p>
       ) : null}
       {host.attention === "not_claude" ? <p className="notice warn" role="status" data-testid="host-agent-not-claude">{tr("host.attention.not_claude")}</p> : null}

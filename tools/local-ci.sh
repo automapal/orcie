@@ -115,6 +115,7 @@ tools/check-case-collisions.sh || fail "two tracked files collide on a case-inse
 # git status skips ignored files, so a stale src/x.js from a stray tsc run passes the dirty-tree check while vitest imports it
 # instead of src/x.ts (lead #294). The vitest configs refuse it too.
 node --test tools/stray-js.test.mjs > /dev/null || fail "the stale compiled file check's own tests failed"
+node --test tools/test-tmp-guard.test.mjs > /dev/null || fail "the leftover temp folder guard's own tests failed (lead #428)"
 node tools/stray-js.mjs || fail "stale compiled .js/.d.ts files sit next to their .ts sources; run node tools/stray-js.mjs --fix"
 tools/test-check-test-imports.sh || fail "the test-import check's own tests failed"
 tools/check-test-imports.sh || fail "a server test imports from outside its folder (#680); see the lines above"

@@ -81,13 +81,14 @@ describe("D153 a scoped owner's routes", () => {
 
   it("routes not on the allowlist are 403 full_owner_only for a scoped owner and still work for a full owner", async () => {
     const w = await world();
-    for (const [m, p] of [["GET", "/api/people"], ["GET", "/api/audit"], ["GET", "/api/exports"], ["POST", "/api/invite-links"], ["POST", "/api/vault"], ["DELETE", `/api/vault/${w.ids.inV}`]] as const) {
+    for (const [m, p] of [["GET", "/api/people"], ["GET", "/api/exports"], ["POST", "/api/invite-links"], ["POST", "/api/vault"], ["DELETE", `/api/vault/${w.ids.inV}`]] as const) {
       const r = await call(w.max, m, p, m === "GET" || m === "DELETE" ? undefined : {});
       expect([m, p, r.status, (await j(r)).code]).toEqual([m, p, 403, "full_owner_only"]);
     }
     expect((await call(w.owner, "GET", "/api/people")).status).toBe(200);
     const refused = (await audits(w.owner)).filter((e) => e.kind === "owner.refused" && e.detail.endsWith(`(by ${w.maxId})`) && !e.detail.includes("out of scope"));
-    expect(refused.length).toBeGreaterThanOrEqual(6);
+    expect(refused.length).toBeGreaterThanOrEqual(5);
+    expect((await call(w.max, "GET", "/api/audit")).status).toBe(200); // #1317 decision 6: in-scope rows only (d1317-scoped-audit) [automapal-orcie-be]
   });
 
   it("lists filter to the scope: agents, conversations, vault (grantedTo too)", async () => {
@@ -114,6 +115,11 @@ describe("D153 a scoped owner's routes", () => {
     expect((await j(ok)).grantedTo).toEqual([w.ids.bo]);
     const full = ((await j(await call(w.owner, "GET", "/api/vault"))).entries as any[]).find((e) => e.id === w.ids.inV);
     expect([...full.grantedTo].sort()).toEqual([w.ids.bo, w.ids.out].sort());
+    // #1704 [automapal-orcie-be-4]: "allow anyway" (allowUnscoped) is the entry's, like the repository limits: full owners only.
+    for (const allowUnscoped of [true, false]) {
+      const r = await call(w.max, "PUT", `/api/vault/${w.ids.inV}/grants`, { agentIds: [w.ids.bo], allowUnscoped });
+      expect([r.status, (await j(r)).code]).toEqual([403, "full_owner_only"]);
+    }
   });
 
   it("hiring: only with a manager under an org node in scope, audited", async () => {
@@ -215,5 +221,20 @@ describe("D153 the stream filter for a scoped owner", () => {
     expect(canSend(v, { type: "people" })).toBe(false);
     expect(canSend(v, { type: "resync" })).toBe(true);
     expect(canSend({ role: "owner" }, { type: "people" })).toBe(true);
+  });
+});
+
+// #484 follow-up [automapal-orcie-fe-2]: the session tells the page it is scoped, so the page skips the routes that would 403.
+describe("D153 a scoped owner's session", () => {
+  it("says scopedOwner and offers none of the full-owner route groups; the full owner's session is unchanged", async () => {
+    const w = await world();
+    const mine = await j(await call(w.max, "GET", "/api/session"));
+    expect(mine.role).toBe("owner");
+    expect(mine.scopedOwner).toBe(true);
+    for (const k of ["vm", "invites", "exports", "drain", "sharedAgents", "lan", "tailscale"]) expect([k, mine.features?.[k]]).not.toEqual([k, true]);
+    const full = await j(await call(w.owner, "GET", "/api/session"));
+    expect(full.scopedOwner).toBeUndefined();
+    expect(full.features.drain).toBe(true);
+    expect(full.features.exports).toBe(true);
   });
 });

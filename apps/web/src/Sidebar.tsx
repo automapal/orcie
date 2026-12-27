@@ -1,5 +1,5 @@
 import { agentReport, reportedWhen } from "./reportStatus";
-import { isArchivedRoom } from "./archived";
+import { inArchivedList, isArchivedRoom, isEndedRoom } from "./archived";
 import { addAccountUrl, heldLabel, type HeldSession, type Slot, type SwitcherProps } from "./sessions";
 import { hostTag } from "./HostAgent";
 import { orgCollapseKey, sidebarTree } from "./sidebarTree";
@@ -143,7 +143,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
 export const memberDmOwnersLine = (owners: unknown, coOwners?: unknown): string =>
   coOwners === true || (typeof owners === "number" && Number.isInteger(owners) && owners >= 2) ? t("side.memberDm.owners") : t("side.memberDm.owner");
 
-export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenAgents, agentsOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
+export function Sidebar({ noPeople = false, agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenAgents, agentsOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
   /** D94: who is signed in, shown at the top of the account menu. */
   me?: AccountView["me"];
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
@@ -153,7 +153,9 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   onChangePassword?: ((current: string, next: string) => Promise<void>) | undefined;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
-  onOpenPage?: ((page: "people" | "settings") => void) | undefined; page?: "people" | "settings" | undefined;
+  onOpenPage?: ((page: "people" | "settings") => void) | undefined;
+  /** D153: a scoped owner opens Settings (Usage) but not People (GET /api/people answers 403 full_owner_only). */
+  noPeople?: boolean; page?: "people" | "settings" | undefined;
   switcher?: SwitcherProps | undefined;
   onSignOut?: (() => void) | undefined;
   /** The org chart page (U3). */
@@ -209,16 +211,17 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   const shown = q ? conversations.filter((c) => c.title.toLowerCase().includes(q)) : conversations;
   // Owner: an archived room isn't listed with the others. The owner alone gets one folded "Archived (N)" link under Rooms;
   // it opens by itself while an archived room is the one open, so the open room is always in the list.
-  const archivedRooms = memberView ? [] : shown.filter(isArchivedRoom);
+  // #1537 [automapal-orcie-fe-2]: a room that has ended is listed there too, and a search opens the list so it still finds them.
+  const archivedRooms = memberView ? [] : shown.filter(inArchivedList);
   const [archivedOpen, setArchivedOpen] = useState(false);
-  const archivedShown = archivedOpen || (selectedId !== undefined && archivedRooms.some((c) => c.id === selectedId));
+  const archivedShown = archivedOpen || q !== "" || (selectedId !== undefined && archivedRooms.some((c) => c.id === selectedId));
   const byDm = new Map(agents.map((a) => [a.dmId, a]));
   // "Former agents" starts collapsed, unless one of them has unread messages (so the badges still add up to the title's count);
   // every other section starts open.
   const formerUnread = conversations.some((c) => c.unread > 0 && agentsLoaded && agents.length > 0 && c.kind === "owner-dm" && !byDm.has(c.id));
   const isCollapsed = (c: Record<string, boolean>, id: string) => (id === "section-former" ? (c[id] ?? !formerUnread) : !!c[id]);
   const toggle = (id: string) => setCollapsed((c) => { const next = { ...c, [id]: !isCollapsed(c, id) }; writeCollapsed(next); return next; });
-  const total = conversations.filter((c) => countsTowardOwnerUnread(c.kind)).reduce((n, c) => n + c.unread, 0);
+  const total = conversations.filter((c) => countsTowardOwnerUnread(c.kind) && !isEndedRoom(c)).reduce((n, c) => n + c.unread, 0);
   const row = (c: ConversationView) => (
     <Row key={c.id} c={c} selected={c.id === selectedId} pinned={c.kind === "owner-dm" && c.id === hrDmId} working={workingIn.has(c.id)}
       agent={c.kind === "owner-dm" ? byDm.get(c.id) : undefined} help={c.kind === "owner-dm" && helpAgents.has(byDm.get(c.id)?.id ?? "")} onSelect={onSelect}
@@ -257,7 +260,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   // A DM whose agent isn't known yet (the agent list still loading) stays listed, after the tree.
   for (const c of directAll) if (!byDm.has(c.id)) directShown.push(c);
   const sections: [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined][] = [
-    ["section-rooms", tr("side.rooms"), shown.filter((c) => c.kind === "room" && !isArchivedRoom(c)), onNewRoom ? { label: tr("gs.room.action"), testId: "new-room", onClick: onNewRoom } : undefined],
+    ["section-rooms", tr("side.rooms"), shown.filter((c) => c.kind === "room" && !(memberView ? isArchivedRoom(c) : inArchivedList(c))), onNewRoom ? { label: tr("gs.room.action"), testId: "new-room", onClick: onNewRoom } : undefined],
     // A member's DMs are their own section ("Agents", below); the owner's empty one would be a second "Agents" heading.
     ...(memberView && shown.some((c) => c.kind === "member-dm") ? [] : [["section-direct", tr("side.agents"), directShown, onNewAgent ? { label: tr("side.hireAgent"), testId: "new-agent", onClick: onNewAgent } : undefined] as [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined]]),
     // #194 [automapal-orcie-frontend]: a member has no empty "Agent chats" (a heading and toggle over an empty list, with nothing to say).
@@ -278,7 +281,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
         <input ref={search} className="search" data-testid="sidebar-search" type="search" placeholder={searchHint()} aria-label={tr("side.search.aria")} value={query} onChange={(e) => setQuery(e.target.value)}
           onFocus={(e) => { if (onQuickSwitch && touchFirst()) { e.currentTarget.blur(); onQuickSwitch(); } }} />
         {/* #194 [automapal-orcie-frontend]: a search that finds nothing is said, not only shown under each heading. */}
-        <p className="sr-only" role="status" data-testid="sidebar-search-status">{q && sections.every(([, , items]) => items.length === 0) ? tr("side.noMatches") : ""}</p>
+        <p className="sr-only" role="status" data-testid="sidebar-search-status">{q && archivedRooms.length === 0 && sections.every(([, , items]) => items.length === 0) ? tr("side.noMatches") : ""}</p>
       </div>
       <div className="sidebar-sections">
         <ul className="side-nav" aria-label={tr("side.pages")}>
@@ -296,9 +299,9 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
           {onOpenTasks ? <NavRow icon="list" label={tr("side.tasks")} testId="open-tasks" current={!!tasksOpen} onClick={onOpenTasks} hint={tr("side.tasks.hint")} /> : null}
           {onOpenOrg ? <NavRow icon="org" label={tr("side.org")} testId="open-org" current={!!orgOpen} onClick={onOpenOrg} hint={tr("side.org.hint")} /> : null}
           {onOpenPasswords ? <NavRow icon="key" label={tr("side.passwords")} testId="open-passwords" current={!!passwordsOpen} onClick={onOpenPasswords} hint={tr("side.passwords.hint")} /> : null}
-          {onOpenPage ? <NavRow icon="people" label={tr("side.people")} testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} ariaLabel={tr("side.people.aria")} hint={tr("side.people.hint")} /> : null}
+          {onOpenPage && !noPeople ? <NavRow icon="people" label={tr("side.people")} testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} ariaLabel={tr("side.people.aria")} hint={tr("side.people.hint")} /> : null}
           {onOpenAudit ? <NavRow icon="list" label={tr("side.audit")} testId="open-audit" current={!!auditOpen} onClick={onOpenAudit} hint={tr("side.audit.hint")} /> : null}
-          {onOpenPage ? <NavRow icon="gear" label={tr("side.settings")} testId="open-settings" current={page === "settings"} onClick={() => onOpenPage("settings")} hint={tr("side.settings.hint")} /> : null}
+          {onOpenPage ? <NavRow icon="gear" label={tr("side.settings")} testId="open-settings" current={page === "settings"} onClick={() => onOpenPage("settings")} hint={tr(memberView ? "side.settings.memberHint" : "side.settings.hint")} /> : null}
           {onSetUpTwoFactor ? <NavRow icon="shield" label={tr("gs.twofa.action")} testId="twofa-setup" onClick={onSetUpTwoFactor} attention hint={tr("side.twofa.hint")} /> : null}
         </ul>
         {sections.map(([id, label, items, add]) => (
