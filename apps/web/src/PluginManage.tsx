@@ -71,7 +71,7 @@ export function grantLines(id: string, g: PluginGrants, secrets: readonly Secret
 
 const escape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
 
-export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, onNote, onRow, onUpdating, onRemoved, signedOut, onNeeds2fa, markBusy, isBusy }: {
+export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, onNote, onRow, onUpdating, onRemoved, signedOut, onNeeds2fa, markBusy, isBusy, lead, tail }: {
   api: Api; row: PluginRow;
   /** The row's id base (`${idBase}-plugin-${i}`): the ids in here start with it. */
   rowId: string;
@@ -87,6 +87,8 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   onNeeds2fa: () => void;
   markBusy: (key: string, on: boolean) => boolean;
   isBusy: (key: string) => boolean;
+  /** The row's own buttons (Restart, Review) and its Activity, kept on the same line as Settings, Update and Remove. */
+  lead?: ReactNode; tail?: ReactNode;
 }) {
   const tr = useT();
   const focusAfter = useFocusAfter();
@@ -231,6 +233,7 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   return (
     <>
       <div className="row plugins-actions">
+        {lead}
         {approved ? (
           <button type="button" data-testid="plugins-settings" aria-expanded={settings} aria-controls={settings ? settingsId : undefined}
             aria-describedby={`${rowId}-name`} onClick={() => setSettings((s) => !s)}>{tr("plugins.settings")}</button>
@@ -245,6 +248,7 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
         ) : null}
         <button type="button" data-testid="plugins-remove" aria-disabled={needs2fa || undefined}
           aria-describedby={[`${rowId}-name`, blocked, noteFor(removeKey)].filter(Boolean).join(" ")} onClick={openRemove}>{tr("plugins.remove")}</button>
+        {tail}
       </div>
 
       {settings ? (
