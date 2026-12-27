@@ -79,7 +79,8 @@ test("Settings, Update and Remove on the real plugin routes, by keyboard", async
   const { request: api, csrf, cookies } = await srv.owner();
   await install(api, csrf, manifest("ntfy", "1.0.0"));
   await install(api, csrf, manifest("okta", "3.0.0"));
-  expect((await rows(api)).map((p) => [p.id, p.version, p.state])).toEqual([["ntfy", "1.0.0", "running"], ["okta", "3.0.0", "running"]]);
+  // No supervisor is wired on this server, so an enabled plugin reports starting (1490, plugins.ts:247).
+  expect((await rows(api)).map((p) => [p.id, p.version, p.state])).toEqual([["ntfy", "1.0.0", "starting"], ["okta", "3.0.0", "starting"]]);
 
   await page.context().addCookies(cookies);
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -132,7 +133,9 @@ test("Settings, Update and Remove on the real plugin routes, by keyboard", async
   await nt.getByTestId("plugins-update-confirm").focus(); await page.keyboard.press("Enter");
   await expect(nt.getByTestId("plugins-install-card")).toHaveCount(0);
   await expect.poll(async () => (await rowOn(api, "ntfy"))?.version).toBe("1.1.0");
-  await expect(page.getByTestId("plugins-note")).toBeVisible();
+  // "Updated" waits for running (§5); with no supervisor wired 1.1.0 stays starting, so the row shows it and no note says done yet.
+  await expect(nt).toContainText("1.1.0");
+  await expect(page.getByTestId("plugins-note")).toHaveCount(0);
   await check(page, "updated 1.1.0");
 
   // Update with more grants (a second host): Not now keeps the upload held on the server; after a reload Review update brings it
