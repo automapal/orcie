@@ -9,16 +9,31 @@ import { CSRF, ECHO_DM, raw, serviceToken, signInAsOwner, unreadRows } from "./h
 const control = (method: string, route: string, body?: unknown) => raw(method, route, { authorization: `Bearer ${serviceToken()}` }, body === undefined ? undefined : JSON.stringify(body));
 const letters = () => Array.from({ length: 6 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
 
-/** The test script takes at most 5 calls a reply; a real turn runs dozens, so the rows are cloned to 30 of them. */
+/** The test script takes at most 5 calls a reply; a real turn runs dozens, so the rows are cloned to 30 of them.
+ * The script queue is shared by every echo turn, so under load a turn left over from an earlier spec can take the scripted
+ * reply and this turn comes back as a plain echo (5 calls never showed, 15.6 s, bb5e2dc4). The script and the message are
+ * sent again after a reset, up to 3 times; the failure names the turns the fake saw [automapal-orcie-be-3]. */
 async function longTurn(page: Page): Promise<void> {
-  expect((await control("POST", "/api/test/script", { replies: [{ text: "done", tools: [
-    { name: "recall", args: { query: "one" } }, { name: "web_search", args: { query: "two" } },
-    { name: "recall", args: { query: "three" } }, { name: "read_room", args: { room: "general" } },
-    { name: "web_search", args: { query: "still working" }, hold: true },
-  ] }] })).status).toBe(200);
-  await page.getByTestId("composer-input").fill(`a long turn please ${letters()}`);
-  await page.getByTestId("composer-send").click();
-  await expect(page.getByTestId("activity-call")).toHaveCount(5);
+  let seen = "";
+  for (let attempt = 1; ; attempt++) {
+    expect((await control("POST", "/api/test/script", { replies: [{ text: "done", tools: [
+      { name: "recall", args: { query: "one" } }, { name: "web_search", args: { query: "two" } },
+      { name: "recall", args: { query: "three" } }, { name: "read_room", args: { room: "general" } },
+      { name: "web_search", args: { query: "still working" }, hold: true },
+    ] }] })).status).toBe(200);
+    const ask = `a long turn please ${letters()}`;
+    await page.getByTestId("composer-input").fill(ask);
+    await page.getByTestId("composer-send").click();
+    try {
+      await expect(page.getByTestId("activity-call")).toHaveCount(5, { timeout: 15_000 });
+      break;
+    } catch (e) {
+      const turns = JSON.parse((await control("GET", "/api/test/turns")).body) as { turns: { seq: number; agentId: string; prompt: string }[] };
+      seen += `\nattempt ${attempt}, asked "${ask}": ${turns.turns.slice(-4).map((t) => `#${t.seq} ${t.agentId} "${t.prompt.slice(-40)}"`).join("; ")}`;
+      if (attempt >= 3) throw new Error(`the scripted 5-call turn never showed${seen}\n${String(e)}`);
+      expect((await control("POST", "/api/test/reset")).status).toBe(200);
+    }
+  }
   await growCalls(page);
 }
 
@@ -49,6 +64,7 @@ async function manyRooms(page: Page): Promise<void> {
 
 for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }]) {
   test(`${vp.name} ${vp.width}px: a long call list scrolls inside the live transcript and does not push the page`, async ({ page }) => {
+    test.setTimeout(120_000); // room for longTurn's 3 tries of 15 s plus the 15 s layout wait
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await manyRooms(page);
     await page.goto(`/c/${ECHO_DM}`);

@@ -20,7 +20,6 @@ async function axeClean(page: Page, label: string) {
   });
   expect(v, label).toEqual([]);
 }
-const focused = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.testid ?? document.activeElement?.tagName.toLowerCase());
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const letters = () => Array.from({ length: 6 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
 const TEXT = {
@@ -61,14 +60,15 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) for (const lang of ["en
       const status = page.getByTestId("skills-settings-status");
       await expect(status).toHaveAttribute("role", "status");
       await expect(status).toHaveText("");
-      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      // Layout and focus are read until they hold: one read raced the page's re-render under load [automapal-orcie-be-3].
+      await expect.poll(() => overflow(page)).toBeLessThanOrEqual(0);
       await axeClean(page, `${at} error`);
 
       hold = true;
       await retry.focus(); await page.keyboard.press("Enter");
       await expect(retry).toHaveAttribute("aria-disabled", "true");
       await expect(retry).not.toHaveAttribute("disabled"); // Playwright counts aria-disabled as disabled; the native attribute must stay off
-      await expect.poll(() => focused(page)).toBe("skills-settings-retry");
+      await expect(retry).toBeFocused();
       await expect(status).toHaveText(TEXT[lang].loading);
       await expect.poll(() => waiting.length).toBeGreaterThan(0);
       const held = waiting.length;
@@ -78,9 +78,9 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) for (const lang of ["en
 
       for (const r of waiting.splice(0)) await r.fulfill({ json: skillsBody });
       await expect(page.getByRole("list", { name: TEXT[lang].skills })).toBeVisible();
-      await expect.poll(() => focused(page)).toBe("skills-settings-heading");
+      await expect(page.getByTestId("skills-settings-heading")).toBeFocused();
       await expect(status).toHaveText("");
-      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await expect.poll(() => overflow(page)).toBeLessThanOrEqual(0);
       await axeClean(page, `${at} list`);
     });
 
@@ -111,7 +111,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) for (const lang of ["en
       await expect(mark).not.toHaveAttribute("title");
       await expect(mark).toHaveAttribute("aria-describedby", (await note.getAttribute("id"))!);
       await expect(mark).toHaveAccessibleDescription(title!);
-      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await expect.poll(() => overflow(page)).toBeLessThanOrEqual(0);
       await axeClean(page, `${at} mark open`);
       await page.keyboard.press("Enter");
       await expect(note).toHaveCount(0);
