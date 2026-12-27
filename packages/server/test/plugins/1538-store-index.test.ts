@@ -1,9 +1,12 @@
-// #1538 step 2 [automapal-orcie-be]: the store index, its downloads and auto-update (docs/design/plugin-store.md §2, §3, §5, §7).
+// #1538 step 2 [automapal-orcie-be]: the store index, and the install and auto-update over it (docs/design/plugin-store.md §2, §3, §5, §7).
+// Install is be-4's installer (domain/plugin-store-install.ts) and auto-update be-4's runner (domain/plugin-store-update.ts), fed by the index.
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openPluginStore } from "../../src/adapters/plugin-store.js";
+import { openStoreSettings } from "../../src/adapters/plugin-store-settings.js";
+import { createStoreInstaller } from "../../src/domain/plugin-store-install.js";
 import { createStoreFetch, STORE_HOSTS, StoreFetchError } from "../../src/adapters/plugin-store-fetch.js";
 import { createPluginHost, type PluginHooks } from "../../src/domain/plugins.js";
 import { createPluginStoreIndex, validateIndex } from "../../src/domain/plugin-store-index.js";
@@ -103,12 +106,18 @@ function world(k: Keys, o: { failStart?: string[]; key?: boolean; at?: () => Dat
   });
   const files = new Map<string, Uint8Array>();
   const mf = memFetch(files);
-  const mk = () => createPluginStoreIndex({
-    dataDir: dir!, prefsDir: join(dir!, "plugins", "w1"), url: INDEX_URL, ...(o.key === false ? {} : { key: k.indexPub }), hosts: [...STORE_HOSTS],
-    fetch: mf.fetch, now, audit: (kind, detail) => { audit.push({ kind, detail } as AuditEvent); }, plugins: host, records: () => store.list(), orcieKeys: k.orcieKeys,
-  });
+  const settings = openStoreSettings(dir, "w1");
+  /** The index, plus the install route's installer over its index and download, as the server wires them. */
+  const mk = () => {
+    const ix = createPluginStoreIndex({
+      dataDir: dir!, url: INDEX_URL, ...(o.key === false ? {} : { key: k.indexPub }), hosts: [...STORE_HOSTS],
+      fetch: mf.fetch, now, audit: (kind, detail) => { audit.push({ kind, detail } as AuditEvent); }, plugins: host, store, settings, orcieKeys: k.orcieKeys,
+    });
+    const inst = createStoreInstaller({ host, index: ix.current, download: ix.download, now: () => now().getTime(), audit: { record: (e) => { audit.push(e as AuditEvent); } } });
+    return Object.assign(ix, { install: inst.install });
+  };
   const lines = (kind: string) => audit.filter((e) => e.kind === kind).map((e) => e.detail);
-  return { store, host, files, asked: mf.asked, mk, audit, lines, starts };
+  return { store, host, files, asked: mf.asked, mk, audit, lines, starts, settings };
 }
 /** Puts the releases at their URLs and an index of them at INDEX_URL. */
 function publish(w: ReturnType<typeof world>, k: Keys, seq: number, rels: ReturnType<typeof release>[], over: Record<string, unknown> = {}, life?: number) {
@@ -243,7 +252,7 @@ describe("#1538 auto-update (§5.1, §5.2)", () => {
       if (!up.ok) throw new Error(up.code);
       await w.host.approve("acme-chat", { pendingId: up.value.pendingId, secrets: { ACME_TOKEN: "x" } }, "owner");
     }
-    if (o.auto === false) s.setAutoUpdate({ on: false });
+    if (o.auto === false) w.settings.setAutoUpdate(false);
     t += 6 * 3600_000 + (o.after ?? 0);
     const r2 = release(k, o.next);
     publish(w, k, 2, o.authorKeyOf === "other" ? [r2] : [r2, r1], {}, o.life);
@@ -308,21 +317,11 @@ describe("#1538 auto-update (§5.1, §5.2)", () => {
     expect(rec().current?.version).toBe("1.0.0");
     expect(rec().pending).toBeUndefined();
     expect(w.starts).toEqual(["1.0.0", "1.1.0", "1.0.0"]);
-    expect(JSON.parse(readFileSync(join(dir!, "plugins", "w1", "store.json"), "utf8")).failed).toEqual(["acme-chat@1.1.0"]);
+    expect(JSON.parse(readFileSync(join(dir!, "plugins", "w1", "store.json"), "utf8")).failed).toEqual({ "acme-chat": ["1.1.0"] });
     const n = w.starts.length;
     setT(t() + 7 * 3600_000);
     await s.tick(); await s.settled();
     expect(w.starts.length).toBe(n);
     expect((await s.view(false)).plugins[0]!.update).toEqual({ version: "1.1.0", auto: false });
-  });
-  it("PUT auto-update writes the switch and audits a change once", () => {
-    const k = keys();
-    const w = world(k);
-    const s = w.mk();
-    expect(s.setAutoUpdate({ on: "no" })).toMatchObject({ status: 400, code: "bad_body" });
-    expect(s.setAutoUpdate({ on: false })).toEqual({ ok: true, status: 200, value: { autoUpdate: false } });
-    expect(s.setAutoUpdate({ on: false }).ok).toBe(true);
-    expect(w.lines("plugin.store.auto_update")).toEqual(["off"]);
-    expect(w.mk().setAutoUpdate({ on: true })).toEqual({ ok: true, status: 200, value: { autoUpdate: true } });
   });
 });

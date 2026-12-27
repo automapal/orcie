@@ -59,11 +59,11 @@ export const LAN_SECRET: ReadonlySet<string> = new Set([
 export const LAN_POWER: ReadonlySet<string> = new Set([
   "POST /api/plugins/packages", // #1440: uploading, enabling, removing a plugin or clearing its secret is owner power
   "DELETE /api/plugins/packages/:pendingId",
-  "POST /api/plugins/store/:id/install", // #1538: installing from the store is an upload
-  "PUT /api/plugins/store/auto-update",
   "POST /api/plugins/:id/enable",
   "DELETE /api/plugins/:id",
   "DELETE /api/plugins/:id/secrets/:name",
+  "PUT /api/plugins/store/auto-update", // #1538 [automapal-orcie-be-4]: the store's automatic-updates switch installs code
+  "POST /api/plugins/store/:id/install", // #1538 [automapal-orcie-be-4]: installing from the store is an upload
   "POST /api/agents/:id/browser/downloads/clear",
   "PUT /api/browser/download-cap",
   "POST /api/imports/:id/apply",
@@ -170,7 +170,7 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/plugins", // #1440: no secret values in these three
   "GET /api/plugins/packages/:pendingId",
   "GET /api/plugins/:id/audit",
-  "GET /api/plugins/store", // #1538: the public store index, plus installed versions
+  "GET /api/plugins/store", // #1538 [automapal-orcie-be]: the public store index, plus installed versions
   "POST /api/plugins/:id/disable", // #1440: the kill switch, like pausing
   "PUT /api/cloud/access",
   "POST /api/cloud/link-notice/seen",

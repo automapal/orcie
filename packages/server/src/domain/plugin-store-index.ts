@@ -1,21 +1,24 @@
 /**
  * #1538 step 2 [automapal-orcie-be]: the plugin store's index on the server (docs/design/plugin-store.md §2–§7).
  * The index is fetched from the store (an allowlisted host), checked against the index key and the §2.2 rules, and cached under
- * `<dataDir>/plugin-store/`. A refused or failed refresh keeps the last good index. Install downloads a listed package, checks its
- * size and SHA-256 against the index and hands it to the same upload path as a sideload. The update check (§5.1) and the
- * auto-update rule (§5.2) run after each refresh.
+ * `<dataDir>/plugin-store/`. A refused or failed refresh keeps the last good index. It serves `GET /api/plugins/store` and hands
+ * the install route (domain/plugin-store-install.ts) its index and download; the update check and auto-update rule (§5.1, §5.2)
+ * are domain/plugin-store-update.ts's, run after each good refresh and on the server's 6-hour tick.
  */
 import { verify, type KeyObject } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
-import type { PluginBadge, PluginGrants, PluginSignatureFile } from "@orcie/contract";
+import type { PluginBadge, PluginSignatureFile } from "@orcie/contract";
 import { PLUGIN_API_VERSION, PLUGIN_ID, PLUGIN_ID_MAX, PLUGIN_ID_MIN, PLUGIN_LIMITS, PLUGIN_UNSAFE_TEXT, pluginIndexMessage } from "@orcie/contract";
 import {
   apiSatisfies, encodeSignatureFile, isSemver, parseApiRange, parseSignatureFile, sha256Hex, verifyPackageSignatures, type OrciePluginKey,
 } from "@orcie/plugin-sdk";
-import { writeAtomic, type PluginRecord } from "../adapters/plugin-store.js";
+import { writeAtomic, type PluginStore } from "../adapters/plugin-store.js";
+import type { StoreSettings } from "../adapters/plugin-store-settings.js";
 import { STORE_FETCH_LIMITS, StoreFetchError, storeUrlHost, type StoreFetch } from "../adapters/plugin-store-fetch.js";
-import { compareVersions, requestedGrants, type PluginFailure, type PluginHost, type PluginResult, type PluginUpload } from "./plugins.js";
+import { compareVersions, type PluginHost } from "./plugins.js";
+import { StoreDownloadError, type StoreDownload } from "./plugin-store-install.js";
+import { runAutoUpdates, storeRowUpdate } from "./plugin-store-update.js";
 
 export const STORE_DEFAULT_URL = "https://github.com/automapal/orcie-plugins/releases/download/store/index.json";
 export const STORE_TIMING = { dueMs: 6 * 3600_000, throttleMs: 60_000, maxLifeMs: 14 * 86400_000 } as const;
@@ -156,50 +159,31 @@ export function validateIndex(o: {
 }
 
 const fits = (v: StoreVersion) => { const r = parseApiRange(v.orcieApi); return !!r && apiSatisfies(r, PLUGIN_API_VERSION); };
-const major = (v: string) => v.split(".")[0];
-
-/** The approve ticks for an auto-update: what the new version asks for that the current version already has (§5.2). */
-export function currentTicks(want: PluginGrants, cur: PluginGrants) {
-  const keep = (a: readonly string[], b: readonly string[]) => a.filter((x) => b.includes(x));
-  const ids = (k: "signin" | "notify") => keep((want.ports[k] ?? []).map((e) => e.id), (cur.ports[k] ?? []).map((e) => e.id));
-  return {
-    net: keep(want.net, cur.net), secrets: keep(want.secrets, cur.secrets), people: keep(want.people as string[], cur.people as string[]),
-    ports: { signin: ids("signin"), notify: ids("notify"), hooks: keep((want.ports.hooks ?? []).map((e) => e.path), (cur.ports.hooks ?? []).map((e) => e.path)) },
-  };
-}
 
 export interface PluginStoreIndex {
   view(refresh: boolean): Promise<StoreView>;
-  install(id: string, body: unknown): Promise<PluginResult<PluginUpload & { store: { version: string; seq: number } }>>;
-  setAutoUpdate(body: unknown): PluginResult<{ autoUpdate: boolean }>;
-  /** A refresh if one is due, then the update check; the server calls it every 6 hours. */
+  /** The install route's index (domain/plugin-store-install.ts): a refresh if one is due, then the current index, stale or not. */
+  current(): Promise<StoreIndex | undefined>;
+  /** The install route's download: the store fetch, its failures as the installer's StoreDownloadError. */
+  readonly download: StoreDownload;
+  /** A refresh if one is due, then §5.2's auto-updates (domain/plugin-store-update.ts); the server calls it every 6 hours. */
   tick(): Promise<void>;
   /** The refresh in flight and the auto-updates it started, for tests. */
   settled(): Promise<void>;
 }
 
-interface Prefs { autoUpdate: boolean; failed: string[] }
-
 export function createPluginStoreIndex(o: {
-  dataDir: string; prefsDir: string; url?: string; key?: KeyObject; hosts: readonly string[]; fetch: StoreFetch;
-  now: () => Date; audit: (kind: string, detail: string) => void; plugins: PluginHost; records: () => PluginRecord[];
+  dataDir: string; url?: string; key?: KeyObject; hosts: readonly string[]; fetch: StoreFetch;
+  now: () => Date; audit: (kind: string, detail: string) => void; plugins: PluginHost; store: PluginStore; settings: StoreSettings;
   orcieKeys?: readonly OrciePluginKey[]; log?: (line: string) => void;
 }): PluginStoreIndex {
   const url = o.url ?? STORE_DEFAULT_URL;
   const root = join(o.dataDir, "plugin-store");
-  const indexPath = join(root, "index.json"), sigPath = join(root, "index.json.sig"), prefsPath = join(o.prefsDir, "store.json");
+  const indexPath = join(root, "index.json"), sigPath = join(root, "index.json.sig");
   const hosts = new Set(o.hosts.map((h) => h.toLowerCase()));
   const log = o.log ?? (() => undefined);
   let index: StoreIndex | undefined, fetchedAt: number | undefined, lastError: string | undefined, lastTry = -Infinity;
   let inflight: Promise<void> | undefined, updating: Promise<void> | undefined;
-  let prefs: Prefs = { autoUpdate: true, failed: [] };
-  try {
-    if (existsSync(prefsPath)) {
-      const p = JSON.parse(readFileSync(prefsPath, "utf8")) as Partial<Prefs>;
-      prefs = { autoUpdate: p.autoUpdate !== false, failed: Array.isArray(p.failed) ? p.failed.filter((x) => typeof x === "string") : [] };
-    }
-  } catch { /* a broken prefs file reads as the defaults */ }
-  const savePrefs = () => { mkdirSync(o.prefsDir, { recursive: true, mode: 0o700 }); writeAtomic(prefsPath, JSON.stringify(prefs)); };
 
   if (o.key && existsSync(indexPath) && existsSync(sigPath)) {
     const c = validateIndex({ bytes: readFileSync(indexPath), sigBytes: readFileSync(sigPath), key: o.key, hosts, orcieKeys: o.orcieKeys });
@@ -210,6 +194,7 @@ export function createPluginStoreIndex(o: {
   const nowMs = () => o.now().getTime();
   const stale = () => !!index && nowMs() > Date.parse(index.expiresAt);
   const due = () => fetchedAt === undefined || nowMs() - fetchedAt >= STORE_TIMING.dueMs;
+  const settingsFor = (id: string) => ({ autoUpdate: o.settings.autoUpdate(), failed: o.settings.failed(id) });
 
   async function doRefresh(): Promise<void> {
     const key = o.key!;
@@ -243,123 +228,72 @@ export function createPluginStoreIndex(o: {
     return inflight;
   }
 
-  /** The newest version that fits this server's plugin API. */
-  const newest = (p: StorePlugin, pred: (v: StoreVersion) => boolean = () => true) => p.versions.find((v) => fits(v) && pred(v));
-  const updateFor = (p: StorePlugin, r: PluginRecord | undefined) =>
-    r?.current && r.authorKey === p.authorKey ? newest(p, (v) => compareVersions(v.version, r.current!.version) > 0) : undefined;
-  /** §5.2 less the grants check, which only the upload can answer. */
-  const autoFits = (r: PluginRecord, v: StoreVersion) =>
-    prefs.autoUpdate && !stale() && r.source === "store" && v.badge === "verified" && major(v.version) === major(r.current!.version)
-    && !prefs.failed.includes(`${r.id}@${v.version}`);
-
-  async function download(id: string, v: StoreVersion): Promise<Uint8Array | PluginFailure> {
+  const download: StoreDownload = async (u, maxBytes) => {
+    try {
+      return await o.fetch(u, maxBytes);
+    } catch (e) {
+      if (e instanceof StoreFetchError) throw new StoreDownloadError(e.code, e.host);
+      throw e;
+    }
+  };
+  /** §5.2's download: the package, checked against the index's size and SHA-256 like an install, and the index's signature. */
+  async function fetchPackage(id: string, version: string) {
+    const v = index?.plugins.find((p) => p.id === id)?.versions.find((x) => x.version === version);
+    if (!v) return undefined;
     let got;
     try {
-      got = await o.fetch(v.url, PLUGIN_LIMITS.packageBytes);
+      got = await download(v.url, v.size);
     } catch (e) {
-      const code = e instanceof StoreFetchError ? e.code : "unreachable";
-      o.audit("plugin.store.download", `${id} ${v.version} ${storeUrlHost(v.url) ?? "-"} ${code} -`);
-      return { ok: false, status: 502, code };
+      const code = e instanceof StoreDownloadError ? e.code : "unreachable";
+      o.audit("plugin.store.download", `${id} ${version} ${(e instanceof StoreDownloadError && e.host) || storeUrlHost(v.url) || "-"} ${code} -`);
+      return undefined;
     }
-    o.audit("plugin.store.download", `${id} ${v.version} ${got.host} ${got.status} ${got.ms}`);
+    o.audit("plugin.store.download", `${id} ${version} ${got.host} ${got.status} ${got.ms}`);
     if (got.bytes.byteLength !== v.size || sha256Hex(got.bytes) !== v.sha256) {
       o.audit("plugin.refused", `${id} digest_mismatch`);
-      return { ok: false, status: 502, code: "digest_mismatch" };
+      return undefined;
     }
-    return got.bytes;
-  }
-
-  async function autoUpdate(r: PluginRecord, v: StoreVersion) {
-    const mark = (code?: string) => {
-      if (code === "busy" || code === "needs_docker") return; // not this version's fault; the next check tries again
-      prefs.failed = [...prefs.failed.filter((x) => x !== `${r.id}@${v.version}`), `${r.id}@${v.version}`].slice(-200);
-      savePrefs();
-    };
-    const bytes = await download(r.id, v);
-    if (!(bytes instanceof Uint8Array)) return;
-    const up = await o.plugins.upload(bytes, Buffer.from(encodeSignatureFile(v.sig)), { source: "store", auto: true });
-    if (!up.ok) { mark(up.code); return; }
-    // The package's own check is the badge that counts; a held update (more grants) waits for the owner.
-    if (up.value.badge !== "verified") { await o.plugins.cancel(up.value.pendingId); mark(); return; }
-    if (!up.value.update || up.value.update.moreGrants) return;
-    const want = o.records().find((x) => x.id === r.id)?.pending;
-    if (!want?.manifest || !r.current?.grants) return;
-    const ticks = currentTicks(requestedGrants(want.manifest), r.current.grants);
-    const ok = await o.plugins.approve(r.id, { pendingId: up.value.pendingId, grants: ticks }, "auto");
-    if (!ok.ok) {
-      // A failed swap rolled back to the running version (the existing update path); this version isn't tried again by itself.
-      await o.plugins.cancel(up.value.pendingId);
-      mark(ok.code);
-    }
+    return { bytes: got.bytes, signature: encodeSignatureFile(v.sig) };
   }
   async function runUpdates() {
-    if (!index || stale() || !prefs.autoUpdate) return;
-    for (const r of o.records()) {
-      if (r.source !== "store" || !r.current || r.pending) continue;
-      const p = index.plugins.find((x) => x.id === r.id);
-      const v = p && updateFor(p, r);
-      if (!v || !autoFits(r, v)) continue;
-      try { await autoUpdate(r, v); } catch (e) { log(`plugin store: auto-update ${r.id} ${v.version} failed: ${String(e)}`); }
-    }
+    if (!index) return;
+    const out = await runAutoUpdates({ host: o.plugins, store: o.store, settings: o.settings, index: { stale: stale(), plugins: index.plugins }, fetchPackage });
+    for (const r of out) if (r.outcome === "failed") log(`plugin store: auto-update ${r.id} ${r.version} failed: ${r.reason}`);
   }
   function kickUpdates() {
     if (updating) return;
-    updating = runUpdates().finally(() => { updating = undefined; });
+    updating = runUpdates().catch((e) => log(`plugin store: auto-update failed: ${String(e)}`)).finally(() => { updating = undefined; });
   }
 
   return {
     async view(force) {
       await refresh(force);
-      const recs = new Map(o.records().map((r) => [r.id, r]));
-      const head = { autoUpdate: prefs.autoUpdate, fetchedAt: fetchedAt === undefined ? null : new Date(fetchedAt).toISOString() };
+      const head = { autoUpdate: o.settings.autoUpdate(), fetchedAt: fetchedAt === undefined ? null : new Date(fetchedAt).toISOString() };
       if (!index) {
         return { seq: null, generatedAt: null, ...head, stale: false, offline: true, lastError: o.key ? lastError : "store_disabled", plugins: [] };
       }
+      const recs = new Map(o.store.list().map((r) => [r.id, r]));
+      const ix = { stale: stale(), plugins: index.plugins };
       const rows: StoreRow[] = [];
       for (const p of index.plugins) {
-        const v = newest(p);
+        const v = p.versions.find(fits);
         if (!v) continue;
         const r = recs.get(p.id);
-        const u = updateFor(p, r);
+        const u = r && storeRowUpdate(r, ix, settingsFor(r.id));
         rows.push({
           id: p.id, name: p.name, author: p.author, summary: p.summary, categories: p.categories, source: p.source,
           latest: { version: v.version, badge: v.badge, grants: v.grants, size: v.size, publishedAt: v.publishedAt },
           ...(r?.current ? { installed: { version: r.current.version, badge: r.current.badge } } : {}),
-          ...(u && r ? { update: { version: u.version, auto: autoFits(r, u) } } : {}),
+          ...(u ? { update: u } : {}),
         });
       }
-      return { seq: index.seq, generatedAt: index.generatedAt, ...head, stale: stale(), ...(lastError ? { lastError } : {}), plugins: rows };
+      return { seq: index.seq, generatedAt: index.generatedAt, ...head, stale: ix.stale, ...(lastError ? { lastError } : {}), plugins: rows };
     },
-
-    async install(id, body) {
-      if (body !== undefined && (!isObj(body) || !only(body, [], ["version"]) || (body.version !== undefined && typeof body.version !== "string"))) {
-        return { ok: false, status: 400, code: "bad_body" };
-      }
+    async current() {
       await refresh(false);
-      if (!index) return { ok: false, status: 503, code: "store_offline" };
-      const p = index.plugins.find((x) => x.id === id);
-      const want = (body as { version?: string } | undefined)?.version;
-      const listed = p && (want === undefined ? p.versions[0] : p.versions.find((v) => v.version === want));
-      if (!p || !listed) return { ok: false, status: 404, code: "not_in_store" };
-      const v = want === undefined ? newest(p) : fits(listed) ? listed : undefined;
-      if (!v) return { ok: false, status: 400, code: "api_mismatch" };
-      const bytes = await download(id, v);
-      if (!(bytes instanceof Uint8Array)) return bytes;
-      const up = await o.plugins.upload(bytes, Buffer.from(encodeSignatureFile(v.sig)), { source: "store" });
-      if (!up.ok) return up;
-      return { ok: true, status: up.status, value: { ...up.value, store: { version: v.version, seq: index.seq } } };
+      return index;
     },
-
-    setAutoUpdate(body) {
-      if (!isObj(body) || !only(body, ["on"]) || typeof body.on !== "boolean") return { ok: false, status: 400, code: "bad_body" };
-      if (prefs.autoUpdate !== body.on) {
-        prefs = { ...prefs, autoUpdate: body.on };
-        savePrefs();
-        o.audit("plugin.store.auto_update", body.on ? "on" : "off");
-      }
-      return { ok: true, status: 200, value: { autoUpdate: prefs.autoUpdate } };
-    },
-
+    download,
     async tick() {
       await refresh(false);
       kickUpdates();

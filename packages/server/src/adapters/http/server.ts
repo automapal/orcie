@@ -38,6 +38,8 @@ import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
 import { openPluginStore } from "../plugin-store.js";
+import { openStoreSettings } from "../plugin-store-settings.js";
+import { createStoreInstaller } from "../../domain/plugin-store-install.js";
 import { createStoreFetch, STORE_HOSTS, storeUrlHost, type StoreFetch } from "../plugin-store-fetch.js";
 import { createPluginStoreIndex, STORE_DEFAULT_URL, STORE_TIMING } from "../../domain/plugin-store-index.js";
 import { ed25519PublicKey } from "@orcie/plugin-sdk";
@@ -242,6 +244,11 @@ export interface ServerOptions {
   readonly pluginHooks?: import("../../domain/plugins.js").PluginHooks;
   /** #1440: the Orcie publisher keys a package's "verified" badge is checked against (plugin-host.md §8). */
   readonly pluginOrcieKeys?: import("@orcie/plugin-sdk").CheckOptions["orcieKeys"];
+  /**
+   * #1538 [automapal-orcie-be-4] (plugin-store.md §5): the store index and package download `POST /api/plugins/store/:id/install`
+   * uses (domain/plugin-store-install.ts). When unset the store index module supplies both [automapal-orcie-be].
+   */
+  readonly pluginStoreInstall?: Pick<import("../../domain/plugin-store-install.js").StoreInstallerOptions, "index" | "download">;
   /**
    * #1538 [automapal-orcie-be]: the plugin store (plugin-store.md §3.1). Unset reads ORCIE_PLUGIN_STORE_URL and ORCIE_PLUGIN_STORE_KEY
    * (both or neither); with no index key the store is offline. Tests inject the fetcher.
@@ -1602,6 +1609,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   for (const ch of opts.notificationChannels ?? []) notifier.register(ch);
   // #1440 slice 5: the plugin host (domain/plugins.ts). Secrets are sealed with a key derived from the server key, only when one is set.
   const pluginStore = openPluginStore(opts.dataDir, workspaceId, () => derive(serverKey.load(true)!, "plugin-secrets"));
+  // #1538 [automapal-orcie-be-4]: the plugin store's settings (plugin-store.md §5.2): the automatic-updates switch and failed versions.
+  const pluginStoreSettings = openStoreSettings(opts.dataDir, workspaceId);
   const pluginResolve = opts.plugins?.resolve ?? (async (h: string) => (await dnsLookup(h, { all: true })).map((a) => a.address));
   // #1440 slice 2 [automapal-orcie-be]: the plugin supervisor (domain/plugin-host.ts). With no plugins it starts nothing, but
   // forgetPerson still runs on every person-delete path, so a later plugin gets the queue.
@@ -1628,17 +1637,23 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // #6728 [automapal-orcie-be]: a URL slot's checks (at approve and in the secrets PUT) use the same lookup as a plugin's fetch.
   const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(), urlSlot: { resolve: pluginResolve },
     ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}), ...(pluginHooks ? { hooks: pluginHooks } : {}) });
-  // #1538 [automapal-orcie-be]: the plugin store's index, its install path and the auto-update (domain/plugin-store-index.ts).
+  // #1538 [automapal-orcie-be]: the plugin store's index and its auto-update tick (domain/plugin-store-index.ts).
   const storeConf = pluginStoreConfig(opts.pluginStoreIndex);
   const storeIndex = createPluginStoreIndex({
-    dataDir: opts.dataDir, prefsDir: join(opts.dataDir, "plugins", workspaceId), url: storeConf.url, hosts: storeConf.hosts,
+    dataDir: opts.dataDir, url: storeConf.url, hosts: storeConf.hosts,
     ...(storeConf.key ? { key: storeConf.key } : {}), ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}),
     fetch: opts.pluginStoreIndex?.fetch ?? createStoreFetch({ hosts: storeConf.hosts, resolve: pluginResolve }),
-    now: () => clock.now(), audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), plugins, records: () => pluginStore.list(),
-    log: (line) => console.warn(line),
+    now: () => clock.now(), audit: (kind, detail) => audit.record({ kind, detail }, clock.now()),
+    plugins, store: pluginStore, settings: pluginStoreSettings, log: (line) => console.warn(line),
   });
   const storeTimer = setInterval(() => { void storeIndex.tick().catch(() => undefined); }, STORE_TIMING.dueMs);
   storeTimer.unref();
+  // #1538 [automapal-orcie-be-4]: installing from the store goes through the same upload, with the store index's index and download.
+  const storeInstaller = createStoreInstaller({
+    host: plugins, audit, now: () => clock.now().getTime(),
+    index: opts.pluginStoreInstall ? () => opts.pluginStoreInstall!.index() : () => storeIndex.current(),
+    download: opts.pluginStoreInstall?.download ?? storeIndex.download,
+  });
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);
   const passwords = openSqlitePasswords(opts.dataDir, workspaceId);
@@ -8566,24 +8581,6 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (sig && (sig.length === 0 || sig.length > PLUGIN_LIMITS.signatureBytes)) return send(res, 400, { error: "bad_signature", code: "bad_signature" });
           return pluginSend(res, await plugins.upload(file, sig));
         }
-        // #1538 (plugin-store.md §7): install and the switch need two-step; install is then the upload path above.
-        case "GET /api/plugins/store": {
-          req.resume();
-          return send(res, 200, await storeIndex.view(new URL(req.url ?? "/", "http://x").searchParams.get("refresh") === "1"));
-        }
-        case "POST /api/plugins/store/:id/install": {
-          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
-          const empty = !req.headers["content-type"] && (req.headers["content-length"] ?? "0") === "0" && !req.headers["transfer-encoding"];
-          const body = empty ? (req.resume(), { ok: true as const, value: undefined }) : await readJson(req, 4 * 1024);
-          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
-          return pluginSend(res, await storeIndex.install(id!, body.value));
-        }
-        case "PUT /api/plugins/store/auto-update": {
-          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, undefined); }
-          const body = await readJson(req, 1024);
-          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
-          return pluginSend(res, storeIndex.setAutoUpdate(body.value));
-        }
         case "GET /api/plugins/packages/:pendingId": return pluginSend(res, plugins.getPending(hit.params["pendingId"] ?? ""));
         case "DELETE /api/plugins/packages/:pendingId": {
           req.resume();
@@ -8623,6 +8620,32 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return pluginSend(res, plugins.clearSecret(id!, hit.params["name"] ?? ""));
         }
         case "GET /api/plugins/:id/audit": return send(res, 200, plugins.audit(id!));
+        // #1538 [automapal-orcie-be] (plugin-store.md §7): the store's rows; `?refresh=1` refreshes now (at most once a minute).
+        case "GET /api/plugins/store": {
+          req.resume();
+          return send(res, 200, await storeIndex.view(new URL(req.url ?? "/", "http://x").searchParams.get("refresh") === "1"));
+        }
+        // #1538 [automapal-orcie-be-4] (plugin-store.md §5.2): the Automatic updates switch. Body exactly {on: boolean}.
+        case "PUT /api/plugins/store/auto-update": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, undefined); }
+          const body = await readJson(req, 1024);
+          const b = body.ok ? (body.value as Record<string, unknown> | null) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "on" || typeof b["on"] !== "boolean") {
+            return send(res, 400, { error: "bad_body", code: "bad_body" });
+          }
+          const on = b["on"];
+          pluginStoreSettings.setAutoUpdate(on);
+          audit.record({ kind: "plugin.store.auto_update", detail: `${on ? "on" : "off"} by ${pluginBy(session!)}` }, clock.now());
+          return send(res, 200, { autoUpdate: on });
+        }
+        // #1538 [automapal-orcie-be-4] (plugin-store.md §5): body {version?} or none; answers the upload's {pendingId, ...} plus store.
+        case "POST /api/plugins/store/:id/install": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
+          const empty = !req.headers["content-type"] && (req.headers["content-length"] ?? "0") === "0" && !req.headers["transfer-encoding"];
+          const body = empty ? (req.resume(), { ok: true as const, value: undefined }) : await readJson(req, 4 * 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          return pluginSend(res, await storeInstaller.install(id!, body.value));
+        }
         case "GET /api/lan": {
           const st = lanManager?.status();
           // D144: how the HTTPS name is coming along (setup and `orcie lan status` show it).

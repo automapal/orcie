@@ -69,12 +69,13 @@ export interface PluginUpload {
   readonly update?: { readonly from: string; readonly moreGrants: boolean; readonly newGrants: PluginGrants };
 }
 
-export interface PluginUploadFrom { readonly source: "store"; readonly auto?: boolean }
-
 export interface PluginHost {
   list(): { docker: boolean; plugins: PluginRow[] };
-  /** `from` marks a plugin-store download (#1538, plugin-store.md §5): the audit lines say ` store` (or ` store auto`). */
-  upload(bytes: Uint8Array, signature?: Uint8Array, from?: PluginUploadFrom): Promise<PluginResult<PluginUpload>>;
+  /**
+   * `via` is how the package came (#1538, plugin-store.md §5): `"store"` for a store install, `"store auto"` for §5.2's auto-update.
+   * It marks the pending version `source: "store"` and ends the audit line.
+   */
+  upload(bytes: Uint8Array, signature?: Uint8Array, via?: "store" | "store auto"): Promise<PluginResult<PluginUpload>>;
   getPending(pendingId: string): PluginResult<PluginUpload>;
   cancel(pendingId: string): Promise<PluginResult<undefined>>;
   approve(id: string, body: unknown, by: string): Promise<PluginResult<PluginRow>>;
@@ -349,7 +350,7 @@ export function createPluginHost(o: {
   return {
     list: () => { expire(); return { docker: docker(), plugins: store.list().map(row) }; },
 
-    upload: async (bytes, signature, from) => {
+    upload: async (bytes, signature, via) => {
       expire();
       const c = check(bytes, signature);
       if (!c.ok) {
@@ -371,16 +372,16 @@ export function createPluginHost(o: {
         store.savePackage(m.id, m.version, bytes, signature);
         const pending: PendingVersion = {
           version: m.version, digest: c.digest, badge: c.badge, manifest: m,
-          pendingId: randomBytes(16).toString("base64url"), uploadedAt: o.now().toISOString(), ...(from ? { source: "store" as const } : {}),
+          pendingId: randomBytes(16).toString("base64url"), uploadedAt: o.now().toISOString(), ...(via ? { source: "store" as const } : {}),
         };
-        const via = from ? (from.auto ? " store auto" : " store") : "";
         const keys = c.authorKey && !(r?.current && r.authorKey) ? { authorKey: c.authorKey } : {};
         const next: PluginRecord = r?.current
           ? { ...r, ...keys, pending }
           : { id: m.id, installId: r?.installId ?? randomBytes(16).toString("base64url"), ...keys, pending, enabled: false };
         store.put(next);
-        if (r?.current) audit("plugin.updated", `${m.id} ${m.version} ${c.badge}${isHeld(next) ? " held" : ""}${via}`);
-        else audit("plugin.installed", `${m.id} ${m.version} ${c.badge}${via}`);
+        const how = via ? ` ${via}` : "";
+        if (r?.current) audit("plugin.updated", `${m.id} ${m.version} ${c.badge}${isHeld(next) ? " held" : ""}${how}`);
+        else audit("plugin.installed", `${m.id} ${m.version} ${c.badge}${how}`);
         return { ok: true, status: r?.current ? 200 : 201, value: uploadView(next, pending) };
       });
     },
@@ -448,7 +449,7 @@ export function createPluginHost(o: {
         if (r.current && r.enabled && !(await swap(r, next, undo))) return refuse(id, 502, "start_failed");
         for (const name of Object.keys(secrets)) audit("plugin.secret.set", `${id} ${name}`);
         const first = !r.current;
-        // #1538: the record's source follows the version approved, so a sideload over a store plugin stops its auto-update.
+        // #1538: the record's `source` follows the version approved, so a file upload over a store install stops auto-updates.
         const { source: _was, ...rest } = r;
         let done: PluginRecord = { ...rest, current: next, pending: undefined, ...(p.source ? { source: p.source } : {}) };
         store.put(done);

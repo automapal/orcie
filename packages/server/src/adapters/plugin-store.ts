@@ -29,7 +29,7 @@ export interface PendingVersion extends PluginVersion {
   readonly pendingId: string;
   /** ISO time of the upload; an unapproved upload expires 30 minutes after it (§8). */
   readonly uploadedAt: string;
-  /** #1538 [automapal-orcie-be]: set when the upload came from the plugin store (plugin-store.md §5); approve copies it to the record. */
+  /** #1538 [automapal-orcie-be-4]: downloaded from the plugin store (plugin-store.md §5); approve copies it to the record. */
   readonly source?: "store";
 }
 export interface PluginRecord {
@@ -43,7 +43,7 @@ export interface PluginRecord {
   /** Uploaded and not approved yet (plugins-settings-ui.md §8): the first install, or an update. Approve names its `pendingId`. */
   readonly pending?: PendingVersion;
   readonly enabled: boolean;
-  /** #1538: "store" when the approved version came from the plugin store; absent for a sideload. Only a store plugin auto-updates (§5.2). */
+  /** #1538 [automapal-orcie-be-4]: the approved version came from the plugin store, so §5.2's auto-update may apply. */
   readonly source?: "store";
 }
 
@@ -74,14 +74,13 @@ export interface PluginStore {
 
 const VAULT_NS = (id: string) => `plugin:${id}`;
 
-/** Writes to a temp file (0600) and renames it over `path`. */
 export function writeAtomic(path: string, data: string | Uint8Array) {
   const t = `${path}.${process.pid}.tmp`;
   writeFileSync(t, data, { mode: 0o600 });
   chmodSync(t, 0o600);
   renameSync(t, path);
 }
-function readJsonFile<T>(path: string, empty: T): T {
+export function readJsonFile<T>(path: string, empty: T): T {
   if (!existsSync(path)) return empty;
   return JSON.parse(readFileSync(path, "utf8")) as T;
 }

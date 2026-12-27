@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { ApiError, SignedOutError, type Api, type PluginRow, type PluginState, type PluginsView } from "./api";
+import { ApiError, SignedOutError, type Api, type PluginPackage, type PluginRow, type PluginState, type PluginsView } from "./api";
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
 import { PluginManage, type PluginNote } from "./PluginManage";
@@ -20,7 +20,7 @@ const ON: ReadonlySet<PluginState> = new Set<PluginState>(["starting", "running"
  * Slice 3 [automapal-orcie-fe-3] adds each row's Settings (secrets), Update and Remove (PluginManage.tsx). Install and approve
  * come in slice 2.
  */
-export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, twoFactor, onReview, reloadKey }: {
+export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, twoFactor, onReview, reloadKey, storeUpdate }: {
   api: Api; onSignedOut: () => void;
   /** Opens two-step set-up. Left out where the page already offers it, so there is one Set up button. */
   onSetUpTwoFactor?: (() => void) | undefined;
@@ -30,6 +30,8 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
   onReview?: ((pendingId: string) => void) | undefined;
   /** Grows when the install card changed what the server holds (an upload expired, was dropped or approved): read the list again. */
   reloadKey?: number | undefined;
+  /** #1538 step 4 [automapal-orcie-frontend]: Browse → Update's package; its row opens the update card with it. */
+  storeUpdate?: { pkg: PluginPackage; seq: number } | undefined;
 }) {
   const tr = useT();
   const [view, setView] = useState<PluginsView | undefined>(undefined);
@@ -281,7 +283,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
                     ) : null}
                     <PluginManage api={api} row={p} rowId={rowId} needs2fa={needs2fa} needs2faId={needs2faId} noteFor={noteFor} onNote={setNote}
                       onRow={onRow} onUpdating={onUpdating} onRemoved={onRemoved} signedOut={signedOut} onNeeds2fa={() => setNeeds2fa(true)}
-                      markBusy={markBusy} isBusy={(k) => busy.has(k)}
+                      markBusy={markBusy} isBusy={(k) => busy.has(k)} storeUpdate={storeUpdate?.pkg.id === p.id ? storeUpdate : undefined}
                       lead={<>
                         {p.state === "failing" ? (
                           <button type="button" data-testid="plugins-restart" aria-disabled={isBusy || needs2fa || undefined}

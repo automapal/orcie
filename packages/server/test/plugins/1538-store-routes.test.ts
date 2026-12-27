@@ -97,7 +97,7 @@ describe("#1538 the store routes (§5)", () => {
     const off = await call(w.owner, "PUT", "/api/plugins/store/auto-update", { on: false });
     expect({ status: off.status, body: await j(off) }).toEqual({ status: 200, body: { autoUpdate: false } });
     expect((await j(await call(w.owner, "GET", "/api/plugins/store"))).autoUpdate).toBe(false);
-    expect(await auditOf(w.owner, "plugin.store.auto_update")).toEqual(["plugin.store.auto_update off"]);
+    expect(await auditOf(w.owner, "plugin.store.auto_update")).toEqual(["plugin.store.auto_update off by owner"]);
     await srv!.stop(); srv = undefined;
     rmSync(dir!, { recursive: true, force: true }); rmSync(keyDir!, { recursive: true, force: true });
 

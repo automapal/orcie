@@ -122,14 +122,11 @@ const ROUTES: Array<[string, string, unknown?]> = [
   ["GET", "/api/plugins/packages/abc"], ["DELETE", "/api/plugins/packages/abc"],
   ["POST", "/api/plugins/acme-chat/approve", { pendingId: "x" }], ["POST", "/api/plugins/acme-chat/enable", {}], ["POST", "/api/plugins/acme-chat/disable", {}],
   ["DELETE", "/api/plugins/acme-chat"], ["PUT", "/api/plugins/acme-chat/secrets/ACME_TOKEN", { value: "x" }], ["DELETE", "/api/plugins/acme-chat/secrets/ACME_TOKEN"],
-  // #1538 [automapal-orcie-be]: the store routes (plugin-store.md §5).
-  ["GET", "/api/plugins/store"], ["POST", "/api/plugins/store/acme-chat/install", {}], ["PUT", "/api/plugins/store/auto-update", { on: false }],
 ];
 const PATTERNS = [
   "GET /api/plugins", "GET /api/plugins/:id/audit", "POST /api/plugins/packages", "GET /api/plugins/packages/:pendingId", "DELETE /api/plugins/packages/:pendingId",
   "POST /api/plugins/:id/approve", "POST /api/plugins/:id/enable", "POST /api/plugins/:id/disable", "DELETE /api/plugins/:id",
   "PUT /api/plugins/:id/secrets/:name", "DELETE /api/plugins/:id/secrets/:name",
-  "GET /api/plugins/store", "POST /api/plugins/store/:id/install", "PUT /api/plugins/store/auto-update",
 ];
 
 describe("#1440 slice 5: only a full owner reaches the plugin routes (§10 item 5)", () => {
