@@ -9,7 +9,7 @@ see [Write your first plugin](first-plugin.md) first.
 
 ## How the store works
 
-- Every plugin in the store has its source in a folder `plugins/<id>/` of orcie-plugins. Plugins hosted anywhere else aren't
+- Every plugin in the store has its source in its own folder `plugins/<folder>/` of orcie-plugins. Plugins hosted anywhere else aren't
   listed. You can still hand owners a `.orcieplugin` file to upload, as before.
 - A version is in the store when its folder has `releases/<version>.sig`, signed with your **author key**. Unsigned versions are
   never listed.
@@ -33,14 +33,16 @@ orcie plugin keygen
 ```
 
 This makes an Ed25519 key at `~/.config/orcie/plugin-author.key`, readable only by you (mode 0600), and prints its public key.
-If a key is already there, it stops and doesn't overwrite it.
+If a key is already there, it stops with `refused (key_exists)` and doesn't overwrite it. To keep the key somewhere else, add
+`--key <file>`, and pass the same `--key <file>` to `publish`.
 
 You need **one key for all your plugins**. Keep it safe and private:
 
 - The first time you publish a plugin, its folder gets `author.json` with your public key. Every later version of that plugin
   must be signed by the same key. orcie-plugins CI refuses any other key.
 - Orcie servers pin the key too. An installed plugin can only be updated by a version signed with the same key. Anything else
-  is refused with "This plugin is signed by a different author than the one installed before."
+  is refused with "This plugin is signed by a different author than the one installed before. Remove the old one first if you
+  trust the new author."
 - So if you lose the key, you can't publish new versions of your plugins. If someone else gets it, they can sign versions as
   you. Back it up somewhere only you can reach.
 
@@ -63,35 +65,56 @@ by hand.
 ## 3. Pack it
 
 ```sh
-orcie plugin pack plugins/<id>
+orcie plugin pack plugins/<folder>
 ```
 
-This writes `<id>-<version>.orcieplugin`. The packer is deterministic: files in a fixed order, with fixed owner and time, and
-without the dev-only files (`README*.md`, `try.mjs`, `test/`, `package.json`, `package-lock.json`, `node_modules/`). The same
-folder gives the same bytes on any machine. orcie-plugins CI relies on that (see [step 4](#4-publish-it)). Use the same Node
-major as CI (Node 22), because another zlib can compress differently.
+This checks the package as an Orcie server does at install, then writes `<id>-<version>.orcieplugin` in the folder you run it
+from, or the file you name with `--out <file>`, and prints its size. The packer is deterministic: files in a fixed order, with
+fixed owner and time, and without the dev-only files (`README*.md`, `try.mjs`, `test/`, `package.json`, `package-lock.json`,
+`node_modules/`). The same folder gives the same bytes on any machine. orcie-plugins CI relies on that (see [step
+4](#4-publish-it)). Use the same Node major as CI (Node 22), because another zlib can compress differently.
 
 You don't need to run `pack` yourself before publishing. `publish` packs too. Run it when you want the file to try out, for
 example to upload it to your own server.
 
 ## 4. Publish it
 
-Work in a fork or a branch of orcie-plugins, with your plugin's folder in `plugins/<id>/`:
+Work in a fork or a branch of orcie-plugins, with your plugin's folder in `plugins/<folder>/`. The folder name
+is yours to pick; the id comes from `orcie-plugin.json`.
 
 ```sh
-orcie plugin publish plugins/<id>
+orcie plugin publish plugins/<folder>
 ```
 
 Add `--key <file>` if your key isn't at the default path. `publish`:
 
-1. checks the package exactly as an Orcie server does at install;
-2. checks the version rules above against the versions already in `plugins/<id>/releases/`;
-3. packs the folder and signs it with your key;
-4. writes `plugins/<id>/releases/<version>.sig`, and on the first publish `plugins/<id>/author.json`;
-5. prints the `git` and `gh` commands to commit and open the pull request, or runs them when `gh` is installed. Add
-   `--no-pr` to only print them.
+1. packs the folder and checks the package exactly as an Orcie server does at install;
+2. checks that the folder is in `plugins/` of an orcie-plugins checkout;
+3. checks the version rules above against the versions already in `plugins/<folder>/releases/`;
+4. signs the package with your key, after checking it is the key in `author.json` if the plugin is already published;
+5. writes `plugins/<folder>/releases/<version>.sig`, and on the first publish `plugins/<folder>/author.json`;
+6. prints the `git` and `gh` commands to commit and open the pull request, or runs them when `gh` is installed. Add
+   `--no-pr` to only print them. They make the branch `publish/<id>-<version>`, commit the folder as `<id> <version>`, push
+   it to `origin` and open the pull request. If one fails, `publish` prints it and the ones still to run.
 
 It never uploads a package. The only thing you send is the pull request, with your source and the `.sig`.
+
+### When publish refuses
+
+`publish` stops before it writes anything, with `refused (<code>): <detail>`. The commands print in English.
+
+| Code | What to do |
+| --- | --- |
+| `no_key` | There is no key at the default path or at `--key <file>`. Make one with `orcie plugin keygen`, or fix the path. |
+| `key_invalid` | The file isn't an Ed25519 private key. Point `--key` at the file `keygen` wrote. |
+| `not_in_checkout` | Move the folder to `plugins/` of your orcie-plugins checkout and run it on `plugins/<folder>`. |
+| `version_invalid` | Use a plain `X.Y.Z`, with no `-beta.1` or `+build` tag. |
+| `version_exists` | That version is already published. Raise `version`. |
+| `version_backwards` | The version is lower than one already published (see [step 2](#2-pick-the-version-number)). Raise it. |
+| `author_key_changed` | The plugin is published with another key. Use the key you published it with. |
+| `author_json_missing`, `author_json_invalid` | `author.json` is gone or edited. Restore it from `origin/main`. |
+
+Any other code comes from the package check, with the same message an Orcie server gives at install.
 
 ### What orcie-plugins CI checks
 
@@ -128,7 +151,7 @@ owners' servers (see [step 2](#2-pick-the-version-number)). Others show **Update
 
 ## 6. Pull a version
 
-To take a version out of the store, open a pull request that deletes `plugins/<id>/releases/<version>.sig`. Once it merges:
+To take a version out of the store, open a pull request that deletes `plugins/<folder>/releases/<version>.sig`. Once it merges:
 
 - the version is gone from the next index, so owners can't install it from the store, and no server updates to it;
 - servers that already installed it **keep it**. Pulling a version doesn't remove it from anyone's server. If it has a security
@@ -137,5 +160,5 @@ To take a version out of the store, open a pull request that deletes `plugins/<i
 Publish the fix as a higher version, not by reusing the pulled number, so servers that have the pulled version see the fix as
 an update.
 
-<!-- [automapal-orcie-fe-2] Follows docs/design/plugin-store.md §2, §4, §5.2 and §6, and the orcie-plugins README. The commands
-are from the design; re-check their output and flags against @orcie/plugin-sdk when be-2's CLI merges. -->
+<!-- [automapal-orcie-fe-2] Follows docs/design/plugin-store.md §2, §4, §5.2 and §6, and the orcie-plugins README. The commands,
+flags and refusal codes were checked against `orcie plugin` (@orcie/plugin-sdk src/cli.ts) on 2026-12-27. -->
