@@ -67,10 +67,10 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-/** An orcie-plugins checkout with one plugin folder, `plugins/<id>`. */
-function checkout(over: Record<string, unknown> = {}, extra: Record<string, string> = {}): string {
+/** An orcie-plugins checkout with one plugin folder, `plugins/<folder>` (the id unless named otherwise). */
+function checkout(over: Record<string, unknown> = {}, extra: Record<string, string> = {}, folder?: string): string {
   const m = goodManifest(over);
-  const dir = join(root, "orcie-plugins", "plugins", String(m["id"]));
+  const dir = join(root, "orcie-plugins", "plugins", folder ?? String(m["id"]));
   const files = { "orcie-plugin.json": JSON.stringify(m), "dist/main.js": "export {};\n", "README.md": "dev", ...extra };
   for (const [p, data] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, p)), { recursive: true });
@@ -241,7 +241,7 @@ describe("orcie plugin publish", () => {
     expect(existsSync(join(dir, "releases"))).toBe(false);
   });
 
-  it("refuses a folder that isn't plugins/<id> of a checkout", () => {
+  it("refuses a folder whose parent isn't plugins/ of a checkout", () => {
     keyAt(keyFile());
     const dir = checkout();
     const elsewhere = join(root, "loose", "acme-chat");
@@ -250,11 +250,31 @@ describe("orcie plugin publish", () => {
     mkdirSync(join(elsewhere, "dist"));
     writeFileSync(join(elsewhere, "dist", "main.js"), "export {};\n");
     expect(cli("publish", elsewhere, "--no-pr")).toBe(1);
-    expect(text()).toMatch(/plugins\/acme-chat/);
-    // and a folder whose name isn't the manifest id
-    const misnamed = checkout({ id: "acme-other" });
-    writeFileSync(join(misnamed, "orcie-plugin.json"), JSON.stringify(goodManifest()));
-    expect(cli("publish", misnamed, "--no-pr")).toBe(1);
+    expect(text()).toMatch(/not_in_checkout/);
+    expect(existsSync(join(elsewhere, "releases"))).toBe(false);
+  });
+
+  // #1575: orcie-plugins folders aren't named after the id (hello-notify holds id "hello").
+  it("publishes a folder whose name isn't the manifest id, and adds that folder", () => {
+    const dir = checkout({ id: "hello" }, {}, "hello-notify");
+    keyAt(keyFile());
+    expect(cli("publish", dir, "--no-pr")).toBe(0);
+    expect(existsSync(join(dir, "releases", "1.0.0.sig"))).toBe(true);
+    expect(existsSync(join(dir, "author.json"))).toBe(true);
+    expect(text()).toContain("plugins/hello-notify/releases/1.0.0.sig");
+    expect(text()).toContain("git add plugins/hello-notify");
+    expect(text()).toContain("git checkout -b publish/hello-1.0.0");
+    expect(text()).not.toContain("plugins/hello/");
+    expect(text()).not.toMatch(/git add plugins\/hello$/m);
+  });
+
+  it("with gh, runs git add on the real folder name", () => {
+    const dir = checkout({ id: "hello" }, {}, "hello-notify");
+    keyAt(keyFile());
+    gh = true;
+    expect(cli("publish", dir)).toBe(0);
+    expect(ran[1]!.args).toEqual(["add", "--", "plugins/hello-notify"]);
+    expect(ran[0]!.args).toEqual(["checkout", "-b", "publish/hello-1.0.0"]);
   });
 
   it("refuses when releases/ has versions but there is no author.json", () => {
