@@ -7,11 +7,6 @@ This guide is for plugin authors. It shows how to put a plugin in the Orcie plug
 and open a pull request to [automapal/orcie-plugins](https://github.com/automapal/orcie-plugins). To build the plugin itself,
 see [Write your first plugin](first-plugin.md) first.
 
-> **Coming soon:** the `orcie plugin keygen`, `pack` and `publish` commands below are not released yet (#1538). Until they
-> are, a store version is a `releases/<version>.sig` file you make with `signPackage` from `@orcie/plugin-sdk`, as in
-> [Sign it](first-plugin.md#sign-it-optional), and `node tools/check-all.mjs <name>` in orcie-plugins packs and checks the
-> folder. The rules in this guide already apply. [automapal-orcie-fe-2]
-
 ## How the store works
 
 - Every plugin in the store has its source in a folder `plugins/<id>/` of orcie-plugins. Plugins hosted anywhere else aren't
@@ -27,7 +22,8 @@ see [Write your first plugin](first-plugin.md) first.
 
 - A plugin folder that passes `node tools/check-all.mjs <name>` in an orcie-plugins checkout. The
   [orcie-plugins README](https://github.com/automapal/orcie-plugins#add-a-plugin) explains the folder.
-- **Node 20.11 or later.** The commands live in `@orcie/plugin-sdk`, so you don't need an Orcie server to run them.
+- **Node 20.11 or later**, and the `orcie` command. `orcie plugin` runs as you and touches no Orcie data, so it works on
+  any machine with Orcie installed, with no server running. [automapal-orcie-be-2]
 - A GitHub account, and `gh` if you want `publish` to open the pull request for you.
 
 ## 1. Make your author key
@@ -89,10 +85,11 @@ orcie plugin publish plugins/<id>
 Add `--key <file>` if your key isn't at the default path. `publish`:
 
 1. checks the package exactly as an Orcie server does at install;
-2. checks the version rules above against the store's current index;
+2. checks the version rules above against the versions already in `plugins/<id>/releases/`;
 3. packs the folder and signs it with your key;
 4. writes `plugins/<id>/releases/<version>.sig`, and on the first publish `plugins/<id>/author.json`;
-5. prints the `git` and `gh` commands to commit and open the pull request, or runs them when `gh` is installed.
+5. prints the `git` and `gh` commands to commit and open the pull request, or runs them when `gh` is installed. Add
+   `--no-pr` to only print them.
 
 It never uploads a package. The only thing you send is the pull request, with your source and the `.sig`.
 

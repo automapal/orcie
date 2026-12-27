@@ -19,3 +19,4 @@ export {
 } from "./signature.js";
 export { checkPackage, type CheckOptions, type CheckedPackage, type PackageCheck, type RefusedPackage } from "./package.js";
 export { packPlugin, packTar, pluginFiles, PLUGIN_DEV_ONLY } from "./pack.js";
+export { runPluginCli, versionRule, publishedState, AUTHOR_KEY_FILE, PLUGIN_CLI_USAGE, type PluginCliIo, type PublishedState } from "./cli.js";
