@@ -131,7 +131,8 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
       if (p.state === "failing") said.push(tr("plugins.live.failing", { name: p.name }));
       else if (p.state === "running" && was === "starting") said.push(tr("plugins.live.running", { name: p.name }));
     }
-    for (const p of next.plugins) { const s = settledRef.current(p); if (s) said.push(s.text); }
+    // #1550 bug 2 [automapal-orcie-fe-2]: an update that settles on a later poll says so in the note too, as one that settles at once does.
+    for (const p of next.plugins) { const s = settledRef.current(p); if (s) { said.push(s.text); setNote(s); } }
     if (said.length) setLive(said.join(" "));
   }, [api]);
 

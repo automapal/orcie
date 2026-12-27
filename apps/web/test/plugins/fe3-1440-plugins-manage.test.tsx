@@ -164,6 +164,9 @@ describe.each(["en", "zh-CN"] as const)("#1440 manage an installed plugin (%s)",
     server.plugins = [ntfy({ version: "1.3.0", state: "running" })];
     act(() => { vi.advanceTimersByTime(PLUGINS_POLL_MS); });
     await waitFor(() => expect(screen.getByTestId("plugins-live").textContent).toContain(t("plugins.update.done", { name: "ntfy", version: "1.3.0" })));
+    // #1550 bug 2 [automapal-orcie-fe-2]: settling on a later poll shows in the visible note as well, not only the live region.
+    expect(note().getAttribute("role")).toBe("status");
+    expect(note().textContent).toBe(t("plugins.update.done", { name: "ntfy", version: "1.3.0" }));
   });
 
   it("an unsigned update needs the unsigned tick: Confirm waits and focuses it, then sends acceptUnsigned; a signed one never sends it", async () => {
