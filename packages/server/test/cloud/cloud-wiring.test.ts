@@ -104,6 +104,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   browserAvailable: "defaults to BROWSER_AVAILABLE (on)",
   browserReadyMs: "defaults to 20 s",
   clock: "test injection; production uses the system clock (test login adds only the /api/test/clock offset)",
+  pluginStoreInstall: "#1538 step 2 [automapal-orcie-be-4]: unset until the store index fetch (PR 1574) is wired in main.ts; without it there is no index, so store install answers 503 store_offline and downloads nothing",
   credentials: "defaults to the file store in the data folder (openFileCredentials), the same one main.ts gives the providers",
 };
 
