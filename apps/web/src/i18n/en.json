@@ -3710,6 +3710,7 @@
  "plugins.activity.loadFailed": "Activity couldn't be loaded. Try again.",
  "plugins.kind.installed": "Installed",
  "plugins.kind.updated": "Updated",
+ "plugins.kind.updated.storeAuto": "Updated automatically from the store",
  "plugins.kind.removed": "Removed",
  "plugins.kind.approved": "Approved",
  "plugins.kind.enabled": "Turned on",
