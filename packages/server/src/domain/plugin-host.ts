@@ -29,6 +29,8 @@ export type PluginStatus = "stopped" | "starting" | "running" | "failing" | "dis
 export const PLUGIN_RESTART = { firstMs: 1000, maxMs: 5 * 60_000, failCrashes: 5, failWindowMs: 10 * 60_000 } as const;
 /** §4: stderr and `log` share 64 KB a minute; the rolling log keeps the last 256 KB. */
 export const PLUGIN_STDERR = { bytesPerMinute: 64 * 1024, keepBytes: 256 * 1024 } as const;
+/** §4 `kv.*`: a key is 1–256 UTF-8 bytes. A `kv.put` that would take the plugin's total over `PLUGIN_LIMITS.kvBytes` is `kv_full`. */
+export const PLUGIN_KV = { keyBytes: 256 } as const;
 export const LINK_STATE = { ttlMs: 10 * 60_000, max: 1000 } as const;
 const PERSON_REF_PURPOSE = "orcie-plugin-person-ref/v1";
 /** A stderr line longer than this is written as its own record, so one endless line can't stay buffered. */
@@ -61,7 +63,7 @@ export interface PluginHost {
   start(pluginId: string): void;
   /** Stops it and takes its channels out; members' on/off choices stay. */
   disable(pluginId: string): void;
-  /** Disable, then drop its channels' choices, its forget queue and its install id (§7). */
+  /** Disable, then drop its channels' choices, its forget queue, its kv and its install id (§7). */
   remove(pluginId: string): void;
   stopAll(): void;
   status(pluginId: string): PluginStatus | undefined;
@@ -230,8 +232,18 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         if (!f) throw new PluginRpcError("not_implemented");
         return f(params);
       }
-      case "kv.get": case "kv.put": case "kv.delete":
-        throw new PluginRpcError("not_implemented"); // slice 3
+      case "kv.get": case "kv.put": case "kv.delete": {
+        // [automapal-orcie-be-4] §4: one store per plugin, 1 MB in total (keys and values, UTF-8), wiped by remove (§7).
+        if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
+        const key = p.key;
+        if (typeof key !== "string" || key === "" || Buffer.byteLength(key, "utf8") > PLUGIN_KV.keyBytes) throw new PluginRpcError("bad_key");
+        const id = s.plugin.pluginId;
+        if (method === "kv.get") return { value: deps.store.kvGet(id, key) ?? null };
+        if (method === "kv.delete") { deps.store.kvDelete(id, key); return { ok: true }; }
+        if (typeof p.value !== "string") throw new PluginRpcError("bad_value");
+        if (!deps.store.kvPut(id, key, p.value, PLUGIN_LIMITS.kvBytes)) throw new PluginRpcError("kv_full");
+        return { ok: true };
+      }
       default:
         throw new PluginRpcError("unknown_method");
     }
@@ -337,6 +349,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       }
       for (const [k, v] of states) if (v.pluginId === pluginId) states.delete(k);
       deps.store.dropLinks(pluginId);
+      deps.store.dropKv(pluginId);
       deps.store.dropQueue(pluginId);
       deps.store.dropInstall(pluginId);
       slots.delete(pluginId);
