@@ -336,6 +336,14 @@ export interface PluginRow {
   pendingId?: string;
 }
 export interface PluginsView { docker: boolean; plugins: PluginRow[] }
+/** #1440 step 3 slice 3 [automapal-orcie-fe-3]: an uploaded update not approved yet (§8 upload answer), as much of it as Update
+ * uses: which plugin and version it is, and for an installed plugin what it asks for beyond the grants already approved. */
+export interface PluginPackage {
+  pendingId: string; id: string; name: string; version: string; badge: PluginBadge;
+  update?: { from: string; moreGrants: boolean; newGrants: PluginGrants };
+  /** The manifest's secret slots, so a new `secret:<NAME>` grant can be shown with its label and hosts. */
+  secrets: { name: string; label: string; hosts: string[] }[];
+}
 /** #1440 step 3 slice 2 [automapal-orcie-fe-4]: an uploaded package waiting for approval (§8 `POST /api/plugins/packages`).
  * Nothing in it runs yet. `manifest` keeps only well-formed entries; every string in it is plugin-supplied and shown as text. */
 export interface PluginPending { pendingId: string; manifest: PluginManifest; badge: PluginBadge }
@@ -367,6 +375,10 @@ export class ApiError extends Error {
 /** A refused upload (§3 step 2). `manifestField` and `range` are the server's short words, shown inside the sentence, never its free text. */
 export class PluginRefusedError extends ApiError {
   constructor(status: number, code: string | undefined, readonly manifestField?: string, readonly range?: string) { super(status, code); this.name = "PluginRefusedError"; }
+}
+/** #1440 step 3 slice 3 [automapal-orcie-fe-3]: a refused update upload (§8 400 `{code, field?, range?}`), told apart from an install refusal. */
+export class PluginUpdateRefusedError extends PluginRefusedError {
+  constructor(status: number, code: string | undefined, manifestField?: string, range?: string) { super(status, code, manifestField, range); this.name = "PluginUpdateRefusedError"; }
 }
 
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
@@ -1658,6 +1670,67 @@ export class Api {
   async disablePlugin(id: string): Promise<PluginRow | undefined> {
     return pluginRowOf(await this.call<unknown>("POST", `/api/plugins/${encodeURIComponent(id)}/disable`, {}));
   }
+  /** #1440 step 3 slice 3 [automapal-orcie-fe-3]: set one secret slot (PUT /api/plugins/:id/secrets/:name {value}). The value goes
+   * in the body only, never the URL, and the answer never carries it back: only whether it is set, and when. */
+  async setPluginSecret(id: string, name: string, value: string): Promise<{ set: boolean; setAt?: string }> {
+    const r = await this.call<{ set?: unknown; setAt?: unknown }>("PUT", `${Api.pluginPath(id)}/secrets/${Api.slotName(name)}`, { value });
+    return { set: r?.set !== false, ...(typeof r?.setAt === "string" ? { setAt: r.setAt } : {}) };
+  }
+  /** Clear one secret slot (DELETE /api/plugins/:id/secrets/:name). */
+  async clearPluginSecret(id: string, name: string): Promise<void> {
+    await this.call<unknown>("DELETE", `${Api.pluginPath(id)}/secrets/${Api.slotName(name)}`);
+  }
+  /** Remove a plugin (DELETE /api/plugins/:id): 204, or ApiError 404 when it was already gone. */
+  async removePlugin(id: string): Promise<void> {
+    await this.call<unknown>("DELETE", Api.pluginPath(id));
+  }
+  /** Upload a package to update an installed plugin (POST /api/plugins/packages, multipart `file` and `sig?`, §8). */
+  async uploadPluginUpdate(file: Blob, sig?: Blob): Promise<PluginPackage> {
+    if (file.size > PLUGIN_LIMITS.packageBytes) throw new ApiError(413, "too_big");
+    if (this.csrf === undefined) throw new Error("session not loaded");
+    const form = new FormData();
+    form.append("file", file);
+    if (sig) form.append("sig", sig);
+    const res = await this.doFetch("/api/plugins/packages", {
+      method: "POST", credentials: "same-origin", body: form, headers: { Accept: "application/json", "X-CSRF-Token": this.csrf },
+    });
+    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (!res.ok) {
+      const body = (await res.json().catch(() => undefined)) as Record<string, unknown> | undefined;
+      const word = (v: unknown, re: RegExp) => (typeof v === "string" && re.test(v) ? v : undefined);
+      throw new PluginUpdateRefusedError(res.status, word(body?.code, /^[a-z0-9_]{1,40}$/),
+        word(body?.field, /^[A-Za-z0-9_.[\]-]{1,64}$/), word(body?.range, /^[0-9A-Za-z.^~<>=| *-]{1,40}$/));
+    }
+    const p = pluginPackageOf(await res.json());
+    if (!p) throw new ApiError(500, "bad_answer");
+    return p;
+  }
+  /** An upload not approved yet (GET /api/plugins/packages/:pendingId): ApiError 410 once it has expired. Review uses it. */
+  async pluginPackage(pendingId: string): Promise<PluginPackage> {
+    const p = pluginPackageOf(await this.call<unknown>("GET", `/api/plugins/packages/${Api.pendingPath(pendingId)}`));
+    if (!p) throw new ApiError(500, "bad_answer");
+    return p;
+  }
+  /** Approve an update (POST /api/plugins/:id/approve): the current grants, plus any new ones the owner kept ticked. */
+  async approvePluginUpdate(id: string, pendingId: string, grants: PluginGrants): Promise<PluginRow | undefined> {
+    return pluginRowOf(await this.call<unknown>("POST", `${Api.pluginPath(id)}/approve`, { pendingId, grants, secrets: {} }));
+  }
+  /** Drop an upload (DELETE /api/plugins/packages/:pendingId). */
+  async cancelPluginPackage(pendingId: string): Promise<void> {
+    await this.call<unknown>("DELETE", `/api/plugins/packages/${Api.pendingPath(pendingId)}`);
+  }
+  private static pluginPath(id: string): string {
+    if (!PLUGIN_ID.test(id)) throw new Error("invalid plugin id");
+    return `/api/plugins/${id}`;
+  }
+  private static slotName(name: string): string {
+    if (!PLUGIN_SECRET_NAME.test(name)) throw new Error("invalid secret name");
+    return name;
+  }
+  private static pendingPath(pendingId: string): string {
+    if (!PENDING_ID.test(pendingId)) throw new Error("invalid pending id");
+    return pendingId;
+  }
   /**
    * #1440 step 3 slice 2 [automapal-orcie-fe-4]: upload a package and its optional `.sig` (POST /api/plugins/packages, multipart).
    * Nothing runs yet; the answer is what the approval form is built from. A file over `PLUGIN_LIMITS.packageBytes` is refused
@@ -1683,6 +1756,14 @@ export class Api {
     return pluginRowOf(await this.call<unknown>("POST", `/api/plugins/${id}/approve`, approval));
   }
   /** Drop an upload that wasn't approved (DELETE /api/plugins/packages/:pendingId). */
+  /** #1440 [automapal-orcie-fe-4]: an unapproved row's pending upload, for Review (GET /api/plugins/packages/:pendingId, the upload's
+   *  shape). 410 `{code: "expired"}` once it has expired: the server has then dropped the package and its row. */
+  async pluginUpload(pendingId: string): Promise<PluginPending> {
+    if (!PENDING_ID.test(pendingId)) throw new Error("invalid pending id");
+    const p = pluginPendingOf(await this.call<unknown>("GET", `/api/plugins/packages/${pendingId}`));
+    if (!p) throw new Error("bad upload answer");
+    return p;
+  }
   async cancelPluginUpload(pendingId: string): Promise<void> {
     if (!PENDING_ID.test(pendingId)) throw new Error("invalid pending id");
     await this.call("DELETE", `/api/plugins/packages/${pendingId}`);
@@ -3136,6 +3217,32 @@ export function updateStatusOf(raw: unknown): UpdateStatus {
   return { latest: r.latest, command: typeof r.command === "string" && UPDATE_COMMANDS.has(r.command) ? r.command : "orcie update" };
 }
 
+const words = (x: unknown) => (Array.isArray(x) ? x.filter((w): w is string => typeof w === "string") : []);
+const grantsOf = (x: unknown): PluginGrants => {
+  const g = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+  const ports = (typeof g.ports === "object" && g.ports !== null ? g.ports : {}) as PluginGrants["ports"];
+  return { ports, net: words(g.net), secrets: words(g.secrets), people: words(g.people).flatMap((p) => PLUGIN_PEOPLE_GRANTS.filter((k) => k === p)) };
+};
+/** #1440 step 3 slice 3 [automapal-orcie-fe-3]: the upload answer (§8) as Update reads it, or undefined when it isn't one. */
+export function pluginPackageOf(v: unknown): PluginPackage | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  const m = (typeof o.manifest === "object" && o.manifest !== null ? o.manifest : {}) as Record<string, unknown>;
+  const str = (x: unknown, max: number) => (typeof x === "string" && x.length > 0 ? x.slice(0, max) : undefined);
+  const id = typeof m.id === "string" && PLUGIN_ID.test(m.id) ? m.id : undefined, name = str(m.name, 64), version = str(m.version, 64);
+  if (typeof o.pendingId !== "string" || !PENDING_ID.test(o.pendingId) || !id || !name || !version) return undefined;
+  const badge = PLUGIN_BADGES.find((b) => b === o.badge) ?? "unsigned";
+  const u = (typeof o.update === "object" && o.update !== null ? o.update : undefined) as Record<string, unknown> | undefined;
+  const update = u && typeof u.from === "string"
+    ? { from: u.from.slice(0, 64), moreGrants: u.moreGrants === true, newGrants: grantsOf(u.newGrants) } : undefined;
+  const secrets = Array.isArray(m.secrets) ? m.secrets.flatMap((x) => {
+    const s = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+    return typeof s.name === "string" && PLUGIN_SECRET_NAME.test(s.name) && typeof s.label === "string"
+      ? [{ name: s.name, label: s.label.slice(0, 64), hosts: words(s.hosts) }] : [];
+  }) : [];
+  return { pendingId: o.pendingId, id, name, version, badge, secrets, ...(update ? { update } : {}) };
+}
+
 /** #1440 step 3 slice 1 [automapal-orcie-fe-3]: one `PluginRow` from the server, or undefined when it isn't one. */
 export function pluginRowOf(v: unknown): PluginRow | undefined {
   if (typeof v !== "object" || v === null) return undefined;
@@ -3147,12 +3254,6 @@ export function pluginRowOf(v: unknown): PluginRow | undefined {
   // An unknown badge is shown as the least trusted one, never as Verified.
   const badge = PLUGIN_BADGES.find((b) => b === o.badge) ?? "unsigned";
   const count = (x: unknown) => (typeof x === "number" && Number.isInteger(x) && x >= 0 ? x : undefined);
-  const words = (x: unknown) => (Array.isArray(x) ? x.filter((w): w is string => typeof w === "string") : []);
-  const grantsOf = (x: unknown): PluginGrants => {
-    const g = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
-    const ports = (typeof g.ports === "object" && g.ports !== null ? g.ports : {}) as PluginGrants["ports"];
-    return { ports, net: words(g.net), secrets: words(g.secrets), people: words(g.people).flatMap((p) => PLUGIN_PEOPLE_GRANTS.filter((k) => k === p)) };
-  };
   const slots = Array.isArray(o.slots) ? o.slots.flatMap((x): PluginSlot[] => {
     const s = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
     if (typeof s.name !== "string" || typeof s.label !== "string") return [];
@@ -3161,7 +3262,7 @@ export function pluginRowOf(v: unknown): PluginRow | undefined {
   const held = typeof o.held === "object" && o.held !== null && typeof (o.held as { version?: unknown }).version === "string"
     ? { version: (o.held as { version: string }).version.slice(0, 64), newGrants: grantsOf((o.held as { newGrants?: unknown }).newGrants) } : undefined;
   const restartTry = count(o.restartTry), exitCode = typeof o.exitCode === "number" && Number.isInteger(o.exitCode) ? o.exitCode : undefined;
-  const pendingId = typeof o.pendingId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(o.pendingId) ? o.pendingId : undefined;
+  const pendingId = typeof o.pendingId === "string" && PENDING_ID.test(o.pendingId) ? o.pendingId : undefined;
   return {
     id, name, version, author: str(o.author, 128) ?? "", badge, state, signInOnly: count(o.signInOnly) ?? 0, grants: grantsOf(o.grants), slots,
     ...(restartTry !== undefined ? { restartTry } : {}), ...(exitCode !== undefined ? { exitCode } : {}),

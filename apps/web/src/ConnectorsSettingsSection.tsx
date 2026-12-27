@@ -41,6 +41,9 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, 
    * it to try again says why. [automapal-orcie-fe] */
   const [note, setNote] = useState<{ ok: boolean; text: string; server?: string; signIn?: true } | undefined>(undefined);
   const [confirm, setConfirm] = useState<string | undefined>(undefined);
+  /** #1440 [automapal-orcie-fe-4]: the unapproved row whose Review reopens the approval card, and a key that reads the list again. */
+  const [review, setReview] = useState<{ pendingId: string; seq: number } | undefined>(undefined);
+  const [pluginsReload, setPluginsReload] = useState(0);
   const [busy, setBusy] = useState(false);
   /** [automapal-orcie-fe-2] Settings → Connectors a11y: busy buttons stay focusable (aria-disabled, as in #858); this ref stops a second
    * click or Enter while a Remove or Forget is still running. */
@@ -220,10 +223,12 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, 
 
   const heading = <><h2>{tr("connectors.settings.heading")}</h2><p className="admin-sub">{tr("connectors.settings.lead")}</p></>;
   // #1440 step 3 [automapal-orcie-fe-3]: the installed plugins block sits below the list in every state, with its own load and errors.
-  // #1440 slice 2 [automapal-orcie-fe-4]: Install a plugin sits under the installed list.
+  // #1440 slice 2 [automapal-orcie-fe-4]: Install a plugin sits under the installed list; an unapproved row's Review reopens its card.
   const plugins = (setUp: boolean) => <>
-    <PluginsInstalledSection api={api} onSignedOut={onSignedOut} twoFactor={twoFactor} onSetUpTwoFactor={setUp ? onSetUpTwoFactor : undefined} />
-    <PluginInstall api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={setUp ? onSetUpTwoFactor : undefined} />
+    <PluginsInstalledSection api={api} onSignedOut={onSignedOut} twoFactor={twoFactor} onSetUpTwoFactor={setUp ? onSetUpTwoFactor : undefined}
+      onReview={(pendingId) => setReview((r) => ({ pendingId, seq: (r?.seq ?? 0) + 1 }))} reloadKey={pluginsReload} />
+    <PluginInstall api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={setUp ? onSetUpTwoFactor : undefined}
+      review={review} onChanged={() => setPluginsReload((n) => n + 1)} />
   </>;
   if (state === "unserved") return <>{heading}<p className="admin-sub" data-testid="connectors-settings-unserved">{tr("connectors.settings.unserved")}</p>{plugins(true)}</>;
   if (state === "needs2fa") {

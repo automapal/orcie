@@ -82,6 +82,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   restricted: "C3/C4: set by the peer DM store once C3 lands; tests set it to exercise the router's restricted turn",
   peerTimers: "default on",
   notificationChannels: "#1444 [automapal-orcie-be]: outside channels plug in here; production has only the built-in inbox channel until one is added",
+  plugins: "#1440 [automapal-orcie-be]: installed plugins and their runtime; production has none until the install routes land (slice 5)",
   pendingSweepMs: "test-only: retry sweep period (default 30 s)",
   accountFlowTtlMs: "#474: default 20 minutes; tests shorten it to exercise the pending sign-in drop",
   localResolve: "#558: test injection; production resolves the local endpoint host with the system resolver (and pins the answer)",
