@@ -38,6 +38,9 @@ import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
 import { openPluginStore } from "../plugin-store.js";
+import { createStoreFetch, STORE_HOSTS, storeUrlHost, type StoreFetch } from "../plugin-store-fetch.js";
+import { createPluginStoreIndex, STORE_DEFAULT_URL, STORE_TIMING } from "../../domain/plugin-store-index.js";
+import { ed25519PublicKey } from "@orcie/plugin-sdk";
 import { createPluginHost, type PluginFailure, type PluginResult } from "../../domain/plugins.js";
 import { multipartBoundary, parseMultipart } from "./multipart.js";
 
@@ -235,6 +238,14 @@ export interface ServerOptions {
   readonly pluginHooks?: import("../../domain/plugins.js").PluginHooks;
   /** #1440: the Orcie publisher keys a package's "verified" badge is checked against (plugin-host.md §8). */
   readonly pluginOrcieKeys?: import("@orcie/plugin-sdk").CheckOptions["orcieKeys"];
+  /**
+   * #1538 [automapal-orcie-be]: the plugin store (plugin-store.md §3.1). Unset reads ORCIE_PLUGIN_STORE_URL and ORCIE_PLUGIN_STORE_KEY
+   * (both or neither); with no index key the store is offline. Tests inject the fetcher.
+   */
+  readonly pluginStoreIndex?: {
+    readonly url?: string; readonly key?: import("node:crypto").KeyObject | string;
+    readonly fetch?: StoreFetch; readonly hosts?: readonly string[];
+  };
   /**
    * #1440 slice 2 [automapal-orcie-be]: the installed plugins and how each one runs (adapters/plugin-docker.ts in production, a fake in
    * tests). Install, enable and remove routes come in slice 5; until then this list is the whole set.
@@ -1590,6 +1601,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // #6728 [automapal-orcie-be]: a URL slot's checks (at approve and in the secrets PUT) use the same lookup as a plugin's fetch.
   const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(), urlSlot: { resolve: pluginResolve },
     ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}), ...(opts.pluginHooks ? { hooks: opts.pluginHooks } : {}) });
+  // #1538 [automapal-orcie-be]: the plugin store's index, its install path and the auto-update (domain/plugin-store-index.ts).
+  const storeConf = pluginStoreConfig(opts.pluginStoreIndex);
+  const storeIndex = createPluginStoreIndex({
+    dataDir: opts.dataDir, prefsDir: join(opts.dataDir, "plugins", workspaceId), url: storeConf.url, hosts: storeConf.hosts,
+    ...(storeConf.key ? { key: storeConf.key } : {}), ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}),
+    fetch: opts.pluginStoreIndex?.fetch ?? createStoreFetch({ hosts: storeConf.hosts, resolve: pluginResolve }),
+    now: () => clock.now(), audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), plugins, records: () => pluginStore.list(),
+    log: (line) => console.warn(line),
+  });
+  const storeTimer = setInterval(() => { void storeIndex.tick().catch(() => undefined); }, STORE_TIMING.dueMs);
+  storeTimer.unref();
   // #1440 slice 2 [automapal-orcie-be]: the plugin supervisor (domain/plugin-host.ts). With no plugins it starts nothing, but
   // forgetPerson still runs on every person-delete path, so a later plugin gets the queue.
   const pluginRuntimeStore = openSqlitePlugins(opts.dataDir, workspaceId);
@@ -8527,6 +8549,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (sig && (sig.length === 0 || sig.length > PLUGIN_LIMITS.signatureBytes)) return send(res, 400, { error: "bad_signature", code: "bad_signature" });
           return pluginSend(res, await plugins.upload(file, sig));
         }
+        // #1538 (plugin-store.md §7): install and the switch need two-step; install is then the upload path above.
+        case "GET /api/plugins/store": {
+          req.resume();
+          return send(res, 200, await storeIndex.view(new URL(req.url ?? "/", "http://x").searchParams.get("refresh") === "1"));
+        }
+        case "POST /api/plugins/store/:id/install": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
+          const empty = !req.headers["content-type"] && (req.headers["content-length"] ?? "0") === "0" && !req.headers["transfer-encoding"];
+          const body = empty ? (req.resume(), { ok: true as const, value: undefined }) : await readJson(req, 4 * 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          return pluginSend(res, await storeIndex.install(id!, body.value));
+        }
+        case "PUT /api/plugins/store/auto-update": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, undefined); }
+          const body = await readJson(req, 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          return pluginSend(res, storeIndex.setAutoUpdate(body.value));
+        }
         case "GET /api/plugins/packages/:pendingId": return pluginSend(res, plugins.getPending(hit.params["pendingId"] ?? ""));
         case "DELETE /api/plugins/packages/:pendingId": {
           req.resume();
@@ -9405,6 +9445,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       await stopLan("stopped", true);
       if (publicServer) { const ps = publicServer; ps.closeAllConnections(); await new Promise<void>((ok) => ps.close(() => ok())); }
       await stopTs("stopped");
+      clearInterval(storeTimer);
       pluginHost.stopAll();
       // Turns still running finish (or give up) before their stores close: up to 2 s, then the stores close anyway.
       let waited: NodeJS.Timeout | undefined;
@@ -9455,4 +9496,21 @@ function isSafeStaticPath(path: string): boolean {
     try { d = decodeURIComponent(s); } catch { return true; }
     return d === ".." || d === "." || d.includes("\\") || d.includes("\0") || d.includes("/") || d.startsWith(".");
   });
+}
+
+/**
+ * #1538 [automapal-orcie-be]: the store's index URL, key and hosts (plugin-store.md §3.1). The env pair must come together; a mirror's
+ * host joins the allowlist. No key leaves the store offline (the real index key isn't published yet).
+ */
+export function pluginStoreConfig(o: ServerOptions["pluginStoreIndex"], env: NodeJS.ProcessEnv = process.env) {
+  const eu = env["ORCIE_PLUGIN_STORE_URL"], ek = env["ORCIE_PLUGIN_STORE_KEY"];
+  if (!o && (eu === undefined) !== (ek === undefined)) throw new Error("ORCIE_PLUGIN_STORE_URL and ORCIE_PLUGIN_STORE_KEY must be set together");
+  const url = o?.url ?? eu ?? STORE_DEFAULT_URL;
+  const rawKey = o ? o.key : ek;
+  const key = rawKey === undefined ? undefined : typeof rawKey === "string" ? ed25519PublicKey(rawKey) : rawKey;
+  if (rawKey !== undefined && !key) throw new Error("plugin store key is not an Ed25519 public key");
+  const host = storeUrlHost(url);
+  if (!host) throw new Error("plugin store URL must be https on 443");
+  const hosts = [...new Set([...STORE_HOSTS, ...(o?.hosts ?? []), host])];
+  return { url, key, hosts };
 }

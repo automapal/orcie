@@ -69,9 +69,12 @@ export interface PluginUpload {
   readonly update?: { readonly from: string; readonly moreGrants: boolean; readonly newGrants: PluginGrants };
 }
 
+export interface PluginUploadFrom { readonly source: "store"; readonly auto?: boolean }
+
 export interface PluginHost {
   list(): { docker: boolean; plugins: PluginRow[] };
-  upload(bytes: Uint8Array, signature?: Uint8Array): Promise<PluginResult<PluginUpload>>;
+  /** `from` marks a plugin-store download (#1538, plugin-store.md §5): the audit lines say ` store` (or ` store auto`). */
+  upload(bytes: Uint8Array, signature?: Uint8Array, from?: PluginUploadFrom): Promise<PluginResult<PluginUpload>>;
   getPending(pendingId: string): PluginResult<PluginUpload>;
   cancel(pendingId: string): Promise<PluginResult<undefined>>;
   approve(id: string, body: unknown, by: string): Promise<PluginResult<PluginRow>>;
@@ -345,7 +348,7 @@ export function createPluginHost(o: {
   return {
     list: () => { expire(); return { docker: docker(), plugins: store.list().map(row) }; },
 
-    upload: async (bytes, signature) => {
+    upload: async (bytes, signature, from) => {
       expire();
       const c = check(bytes, signature);
       if (!c.ok) {
@@ -367,15 +370,16 @@ export function createPluginHost(o: {
         store.savePackage(m.id, m.version, bytes, signature);
         const pending: PendingVersion = {
           version: m.version, digest: c.digest, badge: c.badge, manifest: m,
-          pendingId: randomBytes(16).toString("base64url"), uploadedAt: o.now().toISOString(),
+          pendingId: randomBytes(16).toString("base64url"), uploadedAt: o.now().toISOString(), ...(from ? { source: "store" as const } : {}),
         };
+        const via = from ? (from.auto ? " store auto" : " store") : "";
         const keys = c.authorKey && !(r?.current && r.authorKey) ? { authorKey: c.authorKey } : {};
         const next: PluginRecord = r?.current
           ? { ...r, ...keys, pending }
           : { id: m.id, installId: r?.installId ?? randomBytes(16).toString("base64url"), ...keys, pending, enabled: false };
         store.put(next);
-        if (r?.current) audit("plugin.updated", `${m.id} ${m.version} ${c.badge}${isHeld(next) ? " held" : ""}`);
-        else audit("plugin.installed", `${m.id} ${m.version} ${c.badge}`);
+        if (r?.current) audit("plugin.updated", `${m.id} ${m.version} ${c.badge}${isHeld(next) ? " held" : ""}${via}`);
+        else audit("plugin.installed", `${m.id} ${m.version} ${c.badge}${via}`);
         return { ok: true, status: r?.current ? 200 : 201, value: uploadView(next, pending) };
       });
     },
@@ -443,7 +447,9 @@ export function createPluginHost(o: {
         if (r.current && r.enabled && !(await swap(r, next, undo))) return refuse(id, 502, "start_failed");
         for (const name of Object.keys(secrets)) audit("plugin.secret.set", `${id} ${name}`);
         const first = !r.current;
-        let done: PluginRecord = { ...r, current: next, pending: undefined };
+        // #1538: the record's source follows the version approved, so a sideload over a store plugin stops its auto-update.
+        const { source: _was, ...rest } = r;
+        let done: PluginRecord = { ...rest, current: next, pending: undefined, ...(p.source ? { source: p.source } : {}) };
         store.put(done);
         audit("plugin.approved", grantsLine(id, next.version, g, urlHosts));
         // A first install is "Approve and turn on" (§3); a failed start keeps the approval and leaves it off.
