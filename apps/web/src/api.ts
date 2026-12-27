@@ -3298,9 +3298,11 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
   const hooks = uniq(list(p.hooks).flatMap((h) => (typeof h.path === "string" && PLUGIN_HOOK_PATH.test(h.path) ? [{ path: h.path }] : [])).slice(0, PLUGIN_LIMITS.portsPerKind), (h) => h.path);
   const ports: PluginPorts = { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}) };
   const net = uniq((Array.isArray(m.net) ? (m.net as unknown[]) : []).flatMap((h) => { const x = host(h); return x ? [x] : []; }), (h) => h).slice(0, PLUGIN_LIMITS.netHosts);
-  // A slot whose hosts aren't all in `net` is malformed (§2), so it isn't offered.
+  // A slot whose hosts aren't all in `net` is malformed (§2), so it isn't offered. A §2 URL slot [automapal-orcie-be] is exactly
+  // `"url": true` with no `hosts`: the owner's URL gives the host.
   const secrets = uniq(list(m.secrets).flatMap((x): PluginSecretSlot[] => {
     const label = str(x.label, PLUGIN_LIMITS.labelChars);
+    if ("url" in x) return x.url === true && !("hosts" in x) && typeof x.name === "string" && PLUGIN_SECRET_NAME.test(x.name) && label ? [{ name: x.name, label, url: true }] : [];
     const hosts = Array.isArray(x.hosts) ? (x.hosts as unknown[]).filter((h): h is string => typeof h === "string") : [];
     return typeof x.name === "string" && PLUGIN_SECRET_NAME.test(x.name) && label && hosts.length > 0 && hosts.every((h) => net.includes(h)) ? [{ name: x.name, label, hosts: uniq(hosts, (h) => h) }] : [];
   }), (x) => x.name).slice(0, PLUGIN_LIMITS.secrets);

@@ -52,7 +52,7 @@ export function setGrant(m: PluginManifest, s: GrantState, key: GrantKey, tick: 
       const host = key.slice(4);
       for (const x of m.secrets ?? []) {
         const k = secretKey(x.name);
-        if (x.hosts.includes(host) && on.has(k)) { on.delete(k); autoOff.set(k, host); }
+        if (x.hosts?.includes(host) && on.has(k)) { on.delete(k); autoOff.set(k, host); }
       }
     }
   }

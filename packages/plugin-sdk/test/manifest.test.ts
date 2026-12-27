@@ -69,6 +69,17 @@ describe("validateManifest", () => {
     expect(codes(goodManifest({ secrets: [{ name: "T", label: "t", hosts: ["api.acme.example"], value: "x" }] }))).toContain("secrets[0].value:unknown_field");
   });
 
+  // #1440 slice 3b [automapal-orcie-be]: an owner-set URL slot (plugin-host.md §2 "Owner-set URL slots").
+  it("accepts a URL slot: url exactly true, no hosts, at most 4 of them", () => {
+    const url = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `HOOK_${i}`, label: `Hook ${i}`, url: true }));
+    expect(codes(goodManifest({ secrets: [{ name: "WEBHOOK_URL", label: "Webhook URL", url: true }] }))).toEqual([]);
+    expect(codes(goodManifest({ secrets: [...url(4), { name: "T", label: "t", hosts: ["api.acme.example"] }] }))).toEqual([]);
+    expect(codes(goodManifest({ secrets: url(5) }))).toContain("secrets[4].url:too_many_url_slots");
+    expect(codes(goodManifest({ secrets: [{ name: "W", label: "w", url: true, hosts: ["api.acme.example"] }] }))).toContain("secrets[0].hosts:hosts_with_url");
+    for (const v of [false, "true", 1, null]) expect(codes(goodManifest({ secrets: [{ name: "W", label: "w", url: v }] })), String(v)).toContain("secrets[0].url:url_invalid");
+    expect(codes(goodManifest({ secrets: [{ name: "W", label: "w" }] }))).toContain("secrets[0].hosts:not_list");
+  });
+
   it("checks people, entry and text fields", () => {
     expect(codes(goodManifest({ people: ["read"] }))).toContain("people[0]:people_invalid");
     for (const entry of ["/main.js", "../main.js", "./main.js", "main.ts", "a//b.js"]) expect(codes(goodManifest({ entry })), entry).toContain("entry:entry_invalid");
