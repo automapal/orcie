@@ -96,6 +96,9 @@ const WORDS: Readonly<Record<string, TKey>> = {
   "browser.download_asked": "audit.kind.browser.download_asked",
   "browser.download_allowed": "audit.kind.browser.download_allowed",
   "browser.download_allowance_used": "audit.kind.browser.download_allowance_used",
+  // #1538 [automapal-orcie-frontend]: the plugin store's Automatic updates switch (plugin-store.md §5.2). Its detail is "on by …" /
+  // "off by …" with no plugin id, so it shows here and never in one plugin's Activity.
+  "plugin.store.auto_update": "audit.kind.plugin.store.auto_update",
 };
 
 /**

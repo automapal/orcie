@@ -19,6 +19,7 @@ const KIND_KEYS: Readonly<Record<string, TKey>> = {
   "plugin.hook": "plugins.kind.hook", "plugin.signin": "plugins.kind.signin", "plugin.link": "plugins.kind.link",
   "plugin.forget": "plugins.kind.forget", "notify.sent": "plugins.kind.notify.sent", "notify.failed": "plugins.kind.notify.failed",
   "notify.limited": "plugins.kind.notify.limited",
+  "plugin.store.auto_update": "plugins.kind.store.auto_update", // #1538 [automapal-orcie-frontend]: the workspace switch (§5.2)
 };
 
 /** The kind in words, or the raw kind when this page has no words for it. */
