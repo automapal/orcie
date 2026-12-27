@@ -194,7 +194,9 @@ index key as a CI secret, is an owner step (§9, choice 2).
    version whose `orcieApi` this server satisfies. Owner only, with two-step passed, like every other plugin change (plugin-host.md §7).
 3. The server downloads the `url` (§3.1) and checks its `size` and `sha256` against the index (`502 digest_mismatch` otherwise, audited).
    It then calls the same `upload(bytes, sig)` as `POST /api/plugins/packages`, with the index's `sig` as the `.sig` file. Every package
-   check, the badge, `author_changed`, `same_version`, `id_taken` and `update.moreGrants` work exactly as for a file.
+   check, the badge, `author_changed`, `same_version`, `id_taken` and `update.moreGrants` work exactly as for a file. If the package's
+   manifest is another `id` or `version` than the index entry, the pending upload is cancelled and it is `502 digest_mismatch` too
+   (audited). [automapal-orcie-be-4]
 4. The answer is the upload's answer, `{pendingId, manifest, badge, update?}`, plus `store: {version, seq}`. The web opens the existing
    approval card (plugins-settings-ui.md §3, step 3) with it. Nothing new is approved differently: unsigned packages never reach the
    store (CI refuses them), and an unverified one shows the same card as an unverified upload.
