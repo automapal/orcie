@@ -134,8 +134,7 @@ A URL slot's block has a **New URL for …** field instead. Above it, the block 
 to …"), or "No URL yet: it sends nowhere until you enter one." Under **What you approved**, a URL slot with no URL reads "no URL
 entered yet, so it sends nowhere".
 
-> **Still being built:** approving a held host, and saving the host of a URL you enter on the approval card
-> ([#1542](https://github.com/automapal/orcie/pull/1542)). Until both land, every URL you save in Settings is held.
+> **Still being built:** approving a held host. Until it lands, a URL on a new host stays held and the old URL stays in use.
 > [automapal-orcie-fe-2]
 
 ## 5. Update a plugin
