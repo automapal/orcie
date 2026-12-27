@@ -3660,6 +3660,7 @@
  "plugins.update.moreGrants": "This version asks for more than the one installed. The installed version keeps running until you approve.",
  "plugins.update.newGrants": "New in this version",
  "plugins.update.notNow": "Not now",
+ "plugins.update.secretLater": "Leave it empty to set it later in Settings.",
  "plugins.update.review": "Review update",
  "plugins.update.done": "{name} is now version {version}.",
  "plugins.update.rolledBack": "{name} {version} didn't start, so the previous version is running again.",
