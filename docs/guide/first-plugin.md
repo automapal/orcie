@@ -216,6 +216,9 @@ Fix the problem and package it again.
 If it doesn't reach Running, choose **Activity** on Hello's row. It shows **Crashed** each time the plugin exits or misses `ready`.
 Run `node try.mjs` again to see the error.
 
+For everything on the approval card and in Settings → Plugins (secrets, updates, removing), see
+[Install a plugin](install-plugin.md).
+
 ## 7. Turn it on and see a notice go out
 
 Channels are off for every member until they turn them on.
@@ -311,6 +314,8 @@ res = await call("fetch", { url: WEBHOOK, method: "POST", headers: { "content-ty
 
 - **Reach a real service.** Add its host to `net` and a slot to `secrets` (see [Ask for a secret](#ask-for-a-secret-optional)),
   then send the notice there with `fetch` in `notify.send`. Use `kv` to store small values between runs.
+- **Hand it to an owner.** [Install a plugin](install-plugin.md) shows them the approval card, secrets, updates and
+  removing, so you know what they see.
 - **Read the protocol.** [docs/design/plugin-host.md](../design/plugin-host.md) has every method, limit and error code.
 
 The example can't drift from Orcie without a test failing. `packages/plugin-sdk/test/guide-example.test.ts` checks and signs
