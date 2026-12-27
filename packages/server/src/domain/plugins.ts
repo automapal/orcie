@@ -244,7 +244,7 @@ export function createPluginHost(o: {
     const v: PluginVersion = r.current ?? r.pending!;
     const m = v.manifest;
     const st = r.current && r.enabled ? hooks.status?.(r.id) : undefined;
-    const state: PluginState = !docker() ? "needsDocker" : !r.current ? "unapproved" : !r.enabled ? "off" : (st?.state ?? "running");
+    const state: PluginState = !docker() ? "needsDocker" : !r.current ? "unapproved" : !r.enabled ? "off" : (st?.state ?? "starting");
     const grants = r.current?.grants ?? requestedGrants(m);
     const filled = new Set(store.secretNames(r.id));
     const slots = (m.secrets ?? []).filter((s) => grants.secrets.includes(s.name)).map((s): PluginSlotView => {
