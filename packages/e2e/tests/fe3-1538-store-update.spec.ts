@@ -14,12 +14,15 @@
 //   seq 5  2.0.0, verified, the same grants as 1.1.0: not automatic, a major (rule 5).
 // Rule 7 (stale) is left to the server's unit tests: it needs the index to expire, 14 days on the test clock.
 //
-// This fails on main until #1538 step 2 (the store routes and the update check) and step 4 (the Browse tab) land. It assumes:
+// This fails on main until #1538 step 2 (the store routes and the update check) and step 4 (the Browse tab, PR 1548) land.
+// The page side follows PR 1548 @3d774e2e: the testids in docs/spec/08 §1.2 (plugins-tab-browse, plugins-store,
+// plugins-store-row, -badge, -install, -installed, -update) and the GET /api/plugins/store shape in apps/web/src/api.ts
+// (PluginStoreView, StoreRow). Install switches to Installed and opens plugins-approve; Update opens the row's update card.
+// Server test settings still to be confirmed by step 2:
 //   - ORCIE_PLUGIN_STORE_URL / ORCIE_PLUGIN_STORE_KEY (§3.1) point the server at the local mirror;
 //   - ORCIE_TEST_PLUGIN_STORE_LOOPBACK=1 (with ORCIE_TEST_LOGIN=1) lets that mirror be https://localhost:<port>;
 //   - ORCIE_TEST_PLUGIN_ORCIE_KEY=<kid>:<raw base64url> (with ORCIE_TEST_LOGIN=1) adds one Orcie counter-sign key;
-//   - Browse testids: plugins-tab-browse, plugins-browse, store-row[data-plugin], store-badge[data-badge], store-install,
-//     store-update.
+//   - GET /api/plugins rows carry source "store" for a store install.
 import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -131,8 +134,9 @@ test.afterAll(async () => {
 });
 
 // ---- the server's view ----
-type StoreRow = { id: string; source: string; latest: { version: string; badge: string }; installed?: { version: string; badge: string }; update?: { version: string; auto: boolean } };
-type StoreAnswer = { seq: number; stale: boolean; autoUpdate: boolean; plugins: StoreRow[] };
+// As apps/web/src/api.ts reads it (PR 1548 PluginStoreView / StoreRow), cut to what this test checks.
+type StoreRow = { id: string; latest: { version: string; badge: "verified" | "unverified" }; installed?: { version: string }; update?: { version: string; auto: boolean } };
+type StoreAnswer = { stale: boolean; offline: boolean; autoUpdate: boolean; plugins: StoreRow[] };
 type Row = { id: string; version: string; source?: string; grants: { net: string[] }; held?: { version: string } };
 /** The store answer; `refresh` asks for a new fetch, at most once a minute (§3.2), so the test clock moves 61 s first. */
 async function storeOf(api: APIRequestContext, refresh = false): Promise<StoreAnswer> {
@@ -161,7 +165,7 @@ async function check(page: Page, label: string, focus?: string) {
   await page.addScriptTag({ content: AXE });
   const v = await page.evaluate(async () => {
     const w = window as unknown as { axe: { run: (c: object, o: object) => Promise<{ violations: { id: string; nodes: { target: string[]; html: string }[] }[] }> } };
-    const r = await w.axe.run({ include: [['[data-testid="plugins-browse"]']] }, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] } });
+    const r = await w.axe.run({ include: [['[data-testid="plugins-tabs"]']] }, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] } });
     return r.violations.map((x) => `${x.id}: ${x.nodes.map((n) => n.target.join(" ") + " " + n.html.slice(0, 120)).join(" | ")}`);
   });
   expect(v, `${label}: axe`).toEqual([]);
@@ -170,8 +174,9 @@ async function openBrowse(page: Page) {
   await page.goto(`${srv.base()}/settings/connectors`);
   const tab = page.getByTestId("plugins-tab-browse");
   await tab.focus(); await page.keyboard.press("Enter");
-  await expect(page.getByTestId("plugins-browse")).toBeVisible();
-  return page.locator('[data-testid="store-row"][data-plugin="ntfy"]');
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("plugins-store")).toBeVisible();
+  return page.locator('[data-testid="plugins-store-row"][data-plugin="ntfy"]');
 }
 
 test("install from the store, then Update available and the §5.2 auto-update rule, on a local index", async ({ page }) => {
@@ -184,12 +189,13 @@ test("install from the store, then Update available and the §5.2 auto-update ru
   const v100 = pkg("1.0.0");
   expect(publish("1.0.0", v100, true)).toEqual({ seq: 1, versions: ["1.0.0"] });
   const s1 = await storeOf(api, true);
-  expect([s1.seq, s1.stale, s1.autoUpdate]).toEqual([1, false, true]);
+  expect([s1.stale, s1.offline, s1.autoUpdate]).toEqual([false, false, true]);
   expect(s1.plugins.map((p) => [p.id, p.latest.version, p.latest.badge, p.installed])).toEqual([["ntfy", "1.0.0", "verified", undefined]]);
   let row = await openBrowse(page);
-  await expect(row.getByTestId("store-badge")).toHaveAttribute("data-badge", "verified");
+  await expect(row.getByTestId("plugins-store-badge")).toHaveAttribute("data-badge", "verified");
   await check(page, "browse");
-  await row.getByTestId("store-install").focus(); await page.keyboard.press("Enter");
+  await row.getByTestId("plugins-store-install").focus(); await page.keyboard.press("Enter");
+  await expect(page.getByTestId("plugins-tab-installed")).toHaveAttribute("aria-selected", "true");
   const submit = page.getByTestId("plugins-approve-submit");
   await expect(page.getByTestId("plugins-approve")).toBeVisible();
   await expect(page.getByTestId("plugins-approve").getByTestId("plugins-badge")).toHaveAttribute("data-badge", "verified");
@@ -198,7 +204,7 @@ test("install from the store, then Update available and the §5.2 auto-update ru
   await expect(page.getByTestId("plugins-approve")).toHaveCount(0);
   await expect.poll(async () => { const n = await ntfyOf(api); return [n?.version, n?.source]; }).toEqual(["1.0.0", "store"]);
   expect(hits).toContain("/download/ntfy-v1.0.0/ntfy-1.0.0.orcieplugin");
-  expect((await storeOf(api)).plugins[0]?.installed).toEqual({ version: "1.0.0", badge: "verified" });
+  expect((await storeOf(api)).plugins[0]?.installed).toEqual({ version: "1.0.0" });
   await check(page, "installed");
 
   // seq 2: 1.1.0, author-signed only. Update available, and nothing is installed (§5.2 rule 3: only Verified is automatic).
@@ -208,8 +214,9 @@ test("install from the store, then Update available and the §5.2 auto-update ru
   expect(s2.plugins[0]?.update).toEqual({ version: "1.1.0", auto: false });
   expect((await ntfyOf(api))?.version).toBe("1.0.0");
   row = await openBrowse(page);
-  await expect(row.getByTestId("store-update")).toContainText("Update available");
-  await expect(row.getByTestId("store-update")).toContainText("1.1.0");
+  await expect(row.getByTestId("plugins-store-installed")).toContainText("1.0.0");
+  await expect(row).toContainText("Update available: version 1.1.0");
+  await expect(row.getByTestId("plugins-store-update")).toHaveAccessibleDescription(/Update available: version 1\.1\.0/);
   await check(page, "update available, unverified");
   expect(await updatedLines(api)).not.toContain("ntfy 1.1.0");
 
@@ -220,7 +227,8 @@ test("install from the store, then Update available and the §5.2 auto-update ru
   expect(await updatedLines(api)).toContain("ntfy 1.1.0 verified store auto");
   expect((await storeOf(api)).plugins[0]?.update).toBeUndefined();
   row = await openBrowse(page);
-  await expect(row.getByTestId("store-update")).toHaveCount(0);
+  await expect(row.getByTestId("plugins-store-installed")).toContainText("1.1.0");
+  await expect(row.getByTestId("plugins-store-update")).toHaveCount(0);
   await check(page, "auto-updated");
 
   // seq 4: 1.2.0, verified, with a second host. moreGrants, so not automatic (rule 6); Update opens the card with the new grant.
@@ -230,9 +238,10 @@ test("install from the store, then Update available and the §5.2 auto-update ru
   expect((await ntfyOf(api))?.version).toBe("1.1.0");
   expect(await updatedLines(api)).not.toContain("ntfy 1.2.0");
   row = await openBrowse(page);
-  await expect(row.getByTestId("store-update")).toContainText("1.2.0");
+  await expect(row).toContainText("Update available: version 1.2.0");
   await check(page, "update available, more grants");
-  await row.getByTestId("store-update").focus(); await page.keyboard.press("Enter");
+  await row.getByTestId("plugins-store-update").focus(); await page.keyboard.press("Enter");
+  await expect(page.getByTestId("plugins-update-confirm")).toBeVisible();
   await expect(page.locator('[data-testid="plugins-grant"][data-grant="net:api.ntfy.sh"]')).toBeVisible();
   await page.getByTestId("plugins-update-cancel").focus(); await page.keyboard.press("Enter");
   const kept = await ntfyOf(api);
@@ -246,7 +255,8 @@ test("install from the store, then Update available and the §5.2 auto-update ru
   expect(await updatedLines(api)).not.toContain("ntfy 2.0.0");
   expect((await updatedLines(api)).match(/ auto/g)).toHaveLength(1);
   row = await openBrowse(page);
-  await expect(row.getByTestId("store-update")).toContainText("2.0.0");
+  await expect(row).toContainText("Update available: version 2.0.0");
+  await expect(row.getByTestId("plugins-store-update")).toBeVisible();
   await check(page, "major at 1280");
   await page.setViewportSize({ width: 390, height: 800 });
   await check(page, "major at 390");
