@@ -39,6 +39,7 @@ import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
 import { openPluginStore } from "../plugin-store.js";
 import { openStoreSettings } from "../plugin-store-settings.js";
+import { createStoreInstaller, StoreDownloadError } from "../../domain/plugin-store-install.js";
 import { supervisorHooks } from "../../domain/plugin-supervisor-hooks.js";
 import { createPluginHost, type PluginFailure, type PluginResult } from "../../domain/plugins.js";
 import { multipartBoundary, parseMultipart } from "./multipart.js";
@@ -74,6 +75,7 @@ import { DiskTooSmall } from "../agent-disks.js";
 import { DiskBusy } from "../../domain/agent-containers.js";
 import { cpus, homedir, totalmem } from "node:os";
 import { expandHome, hostFolderRefusal, isClaudeCommand, linkableName, type FolderRefusal } from "../../domain/host-agents.js";
+import { CHECK_EVERY_MS, EMPTY_STATE as EMPTY_DISK_CLEANUP, createDiskCleanup, parseState as parseDiskCleanupState } from "../../domain/disk-cleanup.js";
 import { HOST_FOLDER_UNSAFE, HOST_PROVIDER } from "../host-provider.js";
 import { hostModelCall, type HostTunnelDeps } from "../host-tunnel.js";
 import { hostHookDecide } from "../host-hook.js";
@@ -228,6 +230,8 @@ export interface ProviderKeys {
 
 export interface ServerOptions {
   readonly port: number;
+  /** #1470: false when the owner turned the weekly agent-disk cleanup off (`orcie disk-cleanup off`); the 85% line is still watched. */
+  readonly diskCleanup?: boolean;
   /**
    * #1444: more ways to tell a member something, after the built-in in-app one ("inbox"). Each keeps its own secrets in its
    * constructor, here on the server; none is passed to an agent or a container. Ids must be unique (domain/notifications.ts).
@@ -240,6 +244,11 @@ export interface ServerOptions {
   readonly pluginHooks?: import("../../domain/plugins.js").PluginHooks;
   /** #1440: the Orcie publisher keys a package's "verified" badge is checked against (plugin-host.md §8). */
   readonly pluginOrcieKeys?: import("@orcie/plugin-sdk").CheckOptions["orcieKeys"];
+  /**
+   * #1538 [automapal-orcie-be-4] (plugin-store.md §5): the store index and package download `POST /api/plugins/store/:id/install`
+   * uses (domain/plugin-store-install.ts). The store index module supplies both; when unset the route answers 503 store_offline.
+   */
+  readonly pluginStoreInstall?: Pick<import("../../domain/plugin-store-install.js").StoreInstallerOptions, "index" | "download">;
   /**
    * #1440 slice 2 [automapal-orcie-be]: how each plugin runs (adapters/plugin-docker.ts in production, a fake in tests). The plugins
    * installed through the routes (slice 5) are added at start, each running if it was on [automapal-orcie-be-2]; `installed` adds
@@ -1620,6 +1629,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // #6728 [automapal-orcie-be]: a URL slot's checks (at approve and in the secrets PUT) use the same lookup as a plugin's fetch.
   const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(), urlSlot: { resolve: pluginResolve },
     ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}), ...(pluginHooks ? { hooks: pluginHooks } : {}) });
+  // #1538 [automapal-orcie-be-4]: installing from the store goes through the same upload; with no index wired it is store_offline.
+  const storeInstaller = createStoreInstaller({
+    host: plugins, audit, now: () => clock.now().getTime(),
+    index: opts.pluginStoreInstall ? () => opts.pluginStoreInstall!.index() : () => undefined,
+    download: opts.pluginStoreInstall?.download ?? (async () => { throw new StoreDownloadError("unreachable"); }),
+  });
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);
   const passwords = openSqlitePasswords(opts.dataDir, workspaceId);
@@ -2221,6 +2236,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         reachable: agents.filter((a) => starts.hostBlock(a.id) === "reachable").map((a) => a.name),
       } } : {}),
       diskFreeBytes, logBytes,
+      ...(agents.some((a) => hasContainer(a) && opts.containers?.diskInfo?.(a.id)) ? { agentDisks: { full: diskCleanup.full().flatMap((x) => { const a = store.agent(x.id); return a ? [{ name: a.name, percent: x.percent }] : []; }) } } : {}),
       ...((() => { const lanTls = lanTlsFacts(); return lanTls ? { lanTls } : {}; })()),
       ...(vm ? { vm } : {}),
     };
@@ -2772,6 +2788,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const reminderTimer = setInterval(() => { fireDue(); try { refreshRequests(); } catch (e) { console.error("requests check failed:", e instanceof Error ? e.message : "unknown error"); } try { router.tick(); } catch (e) { console.error("limits check failed:", e instanceof Error ? e.message : "unknown error"); } }, 5000);
   reminderTimer.unref();
   fireDue(); // reminders that fell due while the server was down
+  // #1470 [automapal-orcie-be-3]: each container agent's disk, cleaned weekly (caches, ignored build and test output in clean
+  // checkouts; domain/disk-cleanup.ts), and the owner told when one passes 85%. Checked hourly; the state is a file in the data folder.
+  const cleanupFile = join(opts.dataDir, "disk-cleanup.json");
+  const diskCleanup = createDiskCleanup({
+    enabled: opts.diskCleanup !== false,
+    agents: () => store.agents().filter(hasContainer),
+    busy: (id) => control.paused() || control.agentPausedSince(id) !== undefined || router.workingIn(id).length > 0 || ["working", "browsing", "queued"].includes(router.status(id)),
+    clean: async (id) => opts.containers?.cleanDisk?.(id),
+    space: async (id) => {
+      const info = opts.containers?.diskInfo?.(id);
+      return info ? { diskGb: info.diskGb, diskUsedGb: await opts.containers?.diskUsedGb?.(id) } : undefined;
+    },
+    load: () => { try { return parseDiskCleanupState(JSON.parse(readFileSync(cleanupFile, "utf8"))); } catch { return EMPTY_DISK_CLEANUP; } },
+    save: (s) => { try { writeFileSync(cleanupFile, JSON.stringify(s) + "\n", { mode: 0o600 }); } catch (e) { console.error("disk cleanup state not saved:", e instanceof Error ? e.message.slice(0, 200) : "unknown error"); } },
+    now: () => Date.now(),
+    onCleaned: (id, removed) => { audit.record({ kind: "agent.disk_cleaned", agentId: id, detail: `weekly cleanup: ${removed.length} folders removed` }, clock.now()); },
+    onFull: (id, percent) => {
+      const a = store.agent(id);
+      audit.record({ kind: "agent.disk_nearly_full", agentId: id, detail: `disk ${percent}% full` }, clock.now());
+      if (a) store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(["agent.disk_nearly_full", { agent: a.name, percent }]),
+        text: `${a.name}'s disk is ${percent}% full. Orcie already removed caches and build output; ask ${a.name} to delete files it no longer needs, or give it a bigger disk in its Resources.` });
+    },
+  });
+  const diskCleanupTimer = setInterval(() => { void diskCleanup.tick(); }, CHECK_EVERY_MS);
+  diskCleanupTimer.unref();
   router.recover(); // G4: turns a restart interrupted are retried (at most twice) or given up with a notice
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
@@ -8599,6 +8640,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "plugin.store.auto_update", detail: `${on ? "on" : "off"} by ${pluginBy(session!)}` }, clock.now());
           return send(res, 200, { autoUpdate: on });
         }
+        // #1538 [automapal-orcie-be-4] (plugin-store.md §5): body {version?} or none; answers the upload's {pendingId, ...} plus store.
+        case "POST /api/plugins/store/:id/install": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
+          const empty = !req.headers["content-type"] && (req.headers["content-length"] ?? "0") === "0" && !req.headers["transfer-encoding"];
+          const body = empty ? (req.resume(), { ok: true as const, value: undefined }) : await readJson(req, 4 * 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          return pluginSend(res, await storeInstaller.install(id!, body.value));
+        }
         case "GET /api/lan": {
           const st = lanManager?.status();
           // D144: how the HTTPS name is coming along (setup and `orcie lan status` show it).
@@ -9426,7 +9475,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(connectorSweep); clearInterval(providerPoll); clearInterval(gitlabRecheck); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
-      clearInterval(reminderTimer); clearInterval(fileSweep); clearInterval(appliedSweep);
+      clearInterval(reminderTimer); clearInterval(diskCleanupTimer); clearInterval(fileSweep); clearInterval(appliedSweep);
       await peers?.stop();
       roomFiles.close(); offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
       peerStore.close();

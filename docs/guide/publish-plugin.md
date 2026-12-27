@@ -9,7 +9,8 @@ see [Write your first plugin](first-plugin.md) first.
 
 ## How the store works
 
-- Every plugin in the store has its source in its own folder `plugins/<folder>/` of orcie-plugins. Plugins hosted anywhere else aren't
+- Every plugin in the store has its source in a folder `plugins/<folder>/` of orcie-plugins. The folder name doesn't have to be the
+  plugin id (`hello-notify` holds id `hello`); the id always comes from `orcie-plugin.json`. Plugins hosted anywhere else aren't
   listed. You can still hand owners a `.orcieplugin` file to upload, as before.
 - A version is in the store when its folder has `releases/<version>.sig`, signed with your **author key**. Unsigned versions are
   never listed.
@@ -79,8 +80,7 @@ example to upload it to your own server.
 
 ## 4. Publish it
 
-Work in a fork or a branch of orcie-plugins, with your plugin's folder in `plugins/<folder>/`. The folder name
-is yours to pick; the id comes from `orcie-plugin.json`.
+Work in a fork or a branch of orcie-plugins, with your plugin's folder in `plugins/<folder>/`:
 
 ```sh
 orcie plugin publish plugins/<folder>

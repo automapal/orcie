@@ -172,10 +172,12 @@ function publish(dir: string, keyFile: string, pr: boolean, io: PluginCliIo): nu
   const b = build(dir);
   if (!b.ok) return refuse(io, b);
   const { id, version, bytes } = b;
-  // The store's CI rebuilds plugins/<id> (§4.3), so the .sig has to land next to that source.
-  if (basename(dir) !== id || basename(dirname(dir)) !== "plugins") {
-    return refuse(io, { code: "not_in_checkout", detail: `publish runs on plugins/${id} in an orcie-plugins checkout, and ${dir} isn't that folder` });
+  // The store's CI rebuilds each plugins/<folder> (§4.3), so the .sig has to land next to that source. The folder name needn't be
+  // the id (hello-notify holds id "hello", #1575): the id is read from the manifest.
+  if (basename(dirname(dir)) !== "plugins") {
+    return refuse(io, { code: "not_in_checkout", detail: `publish runs on a plugins/<folder> in an orcie-plugins checkout, and ${dir} isn't one` });
   }
+  const folder = basename(dir);
   const repo = dirname(dirname(dir));
   const state = publishedState(dir);
   if (!state.ok) return refuse(io, state);
@@ -194,18 +196,18 @@ function publish(dir: string, keyFile: string, pr: boolean, io: PluginCliIo): nu
   mkdirSync(join(dir, "releases"), { recursive: true });
   writeFileSync(join(dir, "releases", `${version}.sig`), sig);
   if (state.authorKey === undefined) writeFileSync(join(dir, "author.json"), `${JSON.stringify({ v: 1, key: pub })}\n`);
-  io.out(`Signed ${id} ${version} (sha256 ${c.digest}) and wrote plugins/${id}/releases/${version}.sig${state.authorKey === undefined ? ` and plugins/${id}/author.json` : ""}.`);
+  io.out(`Signed ${id} ${version} (sha256 ${c.digest}) and wrote plugins/${folder}/releases/${version}.sig${state.authorKey === undefined ? ` and plugins/${folder}/author.json` : ""}.`);
 
   const branch = `publish/${id}-${version}`;
   const title = `${id} ${version}`;
   const steps: [string, string[]][] = [
     ["git", ["checkout", "-b", branch]],
-    ["git", ["add", "--", `plugins/${id}`]],
+    ["git", ["add", "--", `plugins/${folder}`]],
     ["git", ["commit", "-m", title]],
     ["git", ["push", "-u", "origin", branch]],
     ["gh", ["pr", "create", "--title", title, "--body", `Publishes ${id} ${version}. CI rebuilds the package from this source and checks the signature (plugin-store.md §4.3).`]],
   ];
-  // The printed form drops the "--" guard (a plugins/<id> path never starts with "-"), so it reads as one would type it.
+  // The printed form drops the "--" guard (a plugins/<folder> path never starts with "-"), so it reads as one would type it.
   const show = (s: [string, string[]]): string => [s[0], ...s[1].filter((a) => a !== "--").map(quote)].join(" ");
   const printRest = (from: number): void => {
     io.out(`In ${repo}, run:`);

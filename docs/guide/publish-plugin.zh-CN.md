@@ -8,8 +8,8 @@
 
 ## 商店如何运作
 
-- 商店中的每个插件，源代码都在 orcie-plugins 中它自己的 `plugins/<folder>/` 文件夹里。托管在其他地方的插件不会被列出。你仍然可以像以前
-  一样，把 `.orcieplugin` 文件交给所有者上传。
+- 商店中的每个插件，源代码都在 orcie-plugins 的 `plugins/<folder>/` 文件夹里。文件夹名不必是插件 id（`hello-notify` 中的
+  id 是 `hello`），id 总是来自 `orcie-plugin.json`。托管在其他地方的插件不会被列出。你仍然可以像以前一样，把 `.orcieplugin` 文件交给所有者上传。
 - 当插件文件夹中有用你的 **作者密钥** 签名的 `releases/<version>.sig` 时，该版本就进入商店。未签名的版本永远不会被列出。
 - 拉取请求合并后，orcie-plugins 的 CI 会用该提交中的源代码构建包，作为 GitHub release 发布，并加入商店的签名索引。Orcie
   服务器大约每 6 小时获取一次索引。
@@ -70,7 +70,7 @@ orcie-plugins 的 CI 依赖这一点（见 [第 4 步](#4-发布)）。请使用
 
 ## 4. 发布
 
-在 orcie-plugins 的 fork 或分支中操作，插件文件夹放在 `plugins/<folder>/`。文件夹名由你决定，id 来自 `orcie-plugin.json`。
+在 orcie-plugins 的 fork 或分支中操作，插件文件夹放在 `plugins/<folder>/`：
 
 ```sh
 orcie plugin publish plugins/<folder>
