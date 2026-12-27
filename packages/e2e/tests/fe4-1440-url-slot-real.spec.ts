@@ -192,18 +192,23 @@ for (const [w, h, zh] of [[1280, 800, false], [390, 844, true]] as const) {
       }
       expect((await rowOf(request))?.slots.find((s) => s.name === SLOT.name)).toMatchObject({ set: true, urlHost: HOST });
 
-      // A new host from Settings is held for approval (202 {held: true}) or saved; either way the URL is not shown back.
+      // A new host from Settings is held for approval: 202 {held: true}, the held note names the new host, nothing is saved,
+      // and the URL is not shown back. After a reload the approved host is still the old one. (#1533 follow-up [automapal-orcie-fe-4])
       await input.fill(URL_NEW);
       const put2 = page.waitForResponse((r) => r.url().endsWith(`/api/plugins/${ID}/secrets/${SLOT.name}`) && r.request().method() === "PUT");
       await box.getByTestId("plugins-secret-save").click();
-      const ok = await put2;
-      expect([200, 202]).toContain(ok.status());
-      await expect(page.getByTestId("plugins-note")).toHaveText(ok.status() === 202
-        ? tr("plugins.secret.held", { host: `www.${HOST}` }) : tr("plugins.secret.saved", label));
+      const heldPut = await put2;
+      expect(heldPut.status()).toBe(202);
+      const heldBody = await heldPut.text();
+      expect(heldBody).not.toMatch(CANARY);
+      expect(JSON.parse(heldBody)).toEqual({ held: true });
+      await expect(page.getByTestId("plugins-note")).toHaveText(tr("plugins.secret.held", { host: `www.${HOST}` }));
       await expect(input).toHaveValue("");
+      expect((await rowOf(request))?.slots.find((s) => s.name === SLOT.name)).toMatchObject({ set: true, urlHost: HOST });
       await page.reload();
+      await expect(page.getByTestId("plugins-note")).toHaveCount(0);
       await row.getByTestId("plugins-settings").click();
-      await expect(hostLine).toHaveAttribute("data-host", ok.status() === 202 ? HOST : `www.${HOST}`);
+      await expect(hostLine).toHaveAttribute("data-host", HOST);
       await noTraces(page, "after reload");
       await rowOf(request);
     });
