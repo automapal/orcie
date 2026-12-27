@@ -345,12 +345,20 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/imports/:id/apply", access: "owner" },
   { method: "DELETE", pattern: "/api/imports/:id", access: "owner" },
   { method: "GET", pattern: "/api/files/:id", access: "viewer" },
-  // #1440 slice 5: the plugin host's owner actions (docs/design/plugin-host.md §7); a co-owner may, a member or scoped owner gets 403.
+  // #1440 slice 5: the plugin host's owner actions (docs/design/plugin-host.md §7); a co-owner may; a member gets the unknown-route 404 and a scoped owner 403 full_owner_only, both audited owner.refused (lead #6439).
+  // The routes as plugins-settings-ui.md §8 lists them (lead #6501). Every change but disable needs two-step passed (403 needs_2fa).
   { method: "GET", pattern: "/api/plugins", access: "owner" },
-  { method: "POST", pattern: "/api/plugins", access: "owner" },
+  // Before packages/:pendingId: a pendingId is 22 characters, so "audit" is never one, while a plugin may be called "packages".
+  { method: "GET", pattern: "/api/plugins/:id/audit", access: "owner" },
+  /** Multipart `file` and optional `sig`; answers {pendingId, manifest, badge, update?}. Nothing is applied until approve. */
+  { method: "POST", pattern: "/api/plugins/packages", access: "owner" },
+  { method: "GET", pattern: "/api/plugins/packages/:pendingId", access: "owner" },
+  { method: "DELETE", pattern: "/api/plugins/packages/:pendingId", access: "owner" },
+  /** Body {pendingId, grants?, secrets?, acceptUnsigned?}; 410 expired when pendingId isn't the upload waiting. */
   { method: "POST", pattern: "/api/plugins/:id/approve", access: "owner" },
   { method: "POST", pattern: "/api/plugins/:id/enable", access: "owner" },
   { method: "POST", pattern: "/api/plugins/:id/disable", access: "owner" },
-  { method: "POST", pattern: "/api/plugins/:id/update", access: "owner" },
   { method: "DELETE", pattern: "/api/plugins/:id", access: "owner" },
+  { method: "PUT", pattern: "/api/plugins/:id/secrets/:name", access: "owner" },
+  { method: "DELETE", pattern: "/api/plugins/:id/secrets/:name", access: "owner" },
 ];

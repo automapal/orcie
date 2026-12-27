@@ -206,20 +206,24 @@ counts, never bodies, secrets, notice text or identity claims.
 
 | Kind | Detail |
 |---|---|
-| `plugin.installed` / `plugin.updated` / `plugin.removed` | `<id> <version>` plus `verified` or `unverified` |
+| `plugin.installed` / `plugin.updated` / `plugin.removed` | `<id> <version>` plus `verified`, `unverified` or `unsigned`; a held update ends in `held` |
 | `plugin.approved` | `<id> <version>`, and the grants as a short list (`net: open.feishu.cn; secrets: 1; ports: signin, notify, hooks`) |
-| `plugin.enabled` / `plugin.disabled` | `<id>`, plus who did it |
+| `plugin.enabled` / `plugin.disabled` | `<id> by owner` or `<id> by co-owner <person id>` |
 | `plugin.started` / `plugin.crashed` / `plugin.failing` | `<id>`, plus the exit code (crashes) |
 | `plugin.fetch` | `<id> <METHOD> <host> <status> <ms>` (no path or query, since they can carry ids) |
-| `plugin.refused` | `<id> <reason code>` (host not granted, secret not allowed on this host, rate limit, port not granted) |
-| `plugin.secret.set` | `<id> <NAME>`, never the value |
+| `plugin.refused` | `<id> <reason code>` (host not granted, secret not allowed on this host, rate limit, port not granted, `needs_2fa`, `same_version`, `start_failed`); `-` for the id when the upload never got as far as one, then the package check's own code |
+| `plugin.secret.set` / `plugin.secret.cleared` | `<id> <NAME>`, never the value; cleared only when the slot was set |
+| `plugin.cancelled` / `plugin.expired` | `<id> <version>`: the owner cancelled a pending upload, or it waited 30 minutes unapproved |
 | `plugin.hook` | `<id> <path> <status>` |
 | `plugin.signin` | `<id> ok` or `<id> refused <code>` (not the `sub` or email) |
 | `plugin.link` | `<id> ok` or `<id> refused <code>` (not the `personRef` or the vendor account) |
 | `plugin.forget` | `<id> ok`, `<id> queued` or `<id> failed <code>` (not the `personRef`) |
 | `notify.sent` / `notify.failed` / `notify.limited` | as in PR #1452, with the namespaced channel id |
 
-Settings → Plugins (step 3) shows the last 100 lines for each plugin.
+Settings → Plugins (step 3) shows the last 100 lines for each plugin (`GET /api/plugins/:id/audit`, newest first).
+
+The routes are the ones plugins-settings-ui.md §8 lists. Every change except Disable needs an owner who has passed two-step
+(`403 needs_2fa` otherwise, audited), so a stolen session without the second step can still use the kill switch but nothing else.
 
 **Install** (owner only, and the plugin stays off until approved):
 
@@ -227,12 +231,16 @@ Settings → Plugins (step 3) shows the last 100 lines for each plugin.
 2. The host checks the tar: no absolute paths, no `..`, no links, 20 MB at most unpacked. It validates the manifest and `orcieApi`, and
    checks the signatures (§8).
 3. The owner sees the approval screen: the ports, hosts, secret slots and `people` grant in plain words, plus verified or unverified.
-4. The owner approves (any grant can be left unticked) and fills the secrets.
+4. The owner approves (any grant can be left unticked) and fills the secrets. The upload answers a `pendingId` and Approve names it, so
+   it approves exactly the bytes the owner reviewed. Uploading again replaces the pending upload and gives it a new `pendingId`, and the
+   old one answers `410 expired`. Uploading the version that is already installed is refused (`same_version`). Cancel
+   (`DELETE /api/plugins/packages/:pendingId`) drops the pending upload. One that waits 30 minutes unapproved expires the same way,
+   except a held update (below), which waits for the owner.
 5. The plugin is enabled and started. Unpacked packages are kept by version under the data folder, so an update can roll back.
 
 **Update.**
 
-- **Same or fewer grants needed:** the host swaps the version, which means stopping the old container, starting the new one, and
+- **Same or fewer grants needed:** the update still goes through Approve with its `pendingId` (§8 shows it as an update). Then the host swaps the version, which means stopping the old container, starting the new one, and
   rolling back to the old one if `ready` doesn't arrive. The old version's channels are unregistered from the notifier before the new
   version's `register` calls, so registering `feishu--bot` again doesn't throw. Members' on/off choices for a channel id that the new
   version registers again are kept, because it is the same install.
@@ -240,7 +248,7 @@ Settings → Plugins (step 3) shows the last 100 lines for each plugin.
   approves again.
 - **Store installs, step 6:** patch and minor versions update automatically only when no new grants are needed and the new version is
   signed by the same author key. Anything else needs a click.
-- Downgrades need the owner.
+- Downgrades are allowed and go through Approve like any update.
 
 **Disable and remove (the kill switch).** Disable does the following:
 

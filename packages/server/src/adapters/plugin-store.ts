@@ -1,7 +1,7 @@
 // #1440 slice 5: where installed plugins live on disk (docs/design/plugin-host.md §6, §7) [automapal-orcie-be-2].
 // <dataDir>/plugins/<workspaceId>/
 //   state.json            the records (ids, install ids, author keys, versions, grants, on/off); mode 0600
-//   secrets.json          the secret slots' values, each sealed like a vault item under vault id `plugin:<id>`; mode 0600
+//   secrets.json          the secret slots' values, each sealed like a vault item under vault id `plugin:<id>`, with when it was set; mode 0600
 //   <id>/<version>.orcieplugin (+ .sig)   each version's package, kept so an update can roll back
 // Every file is written to a temporary name and renamed, so a crash leaves the old file or the new one, never half of one.
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -18,6 +18,12 @@ export interface PluginVersion {
   /** What the owner approved; absent until then. */
   readonly grants?: PluginGrants;
 }
+/** An upload waiting for approve: `pendingId` is random per upload, so a newer upload of the same id makes the old one stale. */
+export interface PendingVersion extends PluginVersion {
+  readonly pendingId: string;
+  /** ISO time of the upload; an unapproved upload expires 30 minutes after it (§8). */
+  readonly uploadedAt: string;
+}
 export interface PluginRecord {
   readonly id: string;
   /** Random per install, so a later install of the same id gets new personRefs (§4, §7). */
@@ -26,8 +32,8 @@ export interface PluginRecord {
   readonly authorKey?: string;
   /** The approved version that runs when enabled. */
   readonly current?: PluginVersion;
-  /** Uploaded and not approved yet: the first install, or an update that needs more grants or is unsigned. */
-  readonly pending?: PluginVersion;
+  /** Uploaded and not approved yet (plugins-settings-ui.md §8): the first install, or an update. Approve names its `pendingId`. */
+  readonly pending?: PendingVersion;
   readonly enabled: boolean;
 }
 
@@ -38,10 +44,14 @@ export interface PluginStore {
   /** Writes one version's package (and its `.sig`); returns the package's path. */
   savePackage(id: string, version: string, bytes: Uint8Array, signature?: Uint8Array): string;
   packagePath(id: string, version: string): string;
-  setSecret(id: string, name: string, value: string): void;
+  /** Deletes one version's package and `.sig` (an upload that was dropped or replaced). */
+  dropPackage(id: string, version: string): void;
+  setSecret(id: string, name: string, value: string, at: Date): void;
   /** The plaintext, for the host's fetch (slice 3). Never sent to a client. */
   secret(id: string, name: string): string | undefined;
   secretNames(id: string): string[];
+  /** When each filled slot was set (ISO), for the Settings row. */
+  secretSetAt(id: string, name: string): string | undefined;
   dropSecret(id: string, name: string): void;
   /** Remove: the record, the packages and the secrets. */
   remove(id: string): void;
@@ -66,7 +76,7 @@ export function openPluginStore(dataDir: string, workspaceId: string, key: () =>
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const statePath = join(root, "state.json"), secretsPath = join(root, "secrets.json");
   const recs = new Map<string, PluginRecord>(readJsonFile<PluginRecord[]>(statePath, []).map((r) => [r.id, r]));
-  const sealed = readJsonFile<Record<string, Record<string, string>>>(secretsPath, {});
+  const sealed = readJsonFile<Record<string, Record<string, { v: string; at: string }>>>(secretsPath, {});
   const saveState = () => writeAtomic(statePath, JSON.stringify([...recs.values()]));
   const saveSecrets = () => writeAtomic(secretsPath, JSON.stringify(sealed));
   const dirOf = (id: string) => join(root, id);
@@ -84,15 +94,20 @@ export function openPluginStore(dataDir: string, workspaceId: string, key: () =>
       else rmSync(`${p}.sig`, { force: true });
       return p;
     },
-    setSecret(id, name, value) {
-      (sealed[id] ??= {})[name] = sealSecret(key(), VAULT_NS(id), name, value);
+    dropPackage(id, version) {
+      const p = join(dirOf(id), `${version}.orcieplugin`);
+      rmSync(p, { force: true }); rmSync(`${p}.sig`, { force: true });
+    },
+    setSecret(id, name, value, at) {
+      (sealed[id] ??= {})[name] = { v: sealSecret(key(), VAULT_NS(id), name, value), at: at.toISOString() };
       saveSecrets();
     },
     secret(id, name) {
       const s = sealed[id]?.[name];
-      return s === undefined ? undefined : openSecret(key(), VAULT_NS(id), name, s);
+      return s === undefined ? undefined : openSecret(key(), VAULT_NS(id), name, s.v);
     },
     secretNames: (id) => Object.keys(sealed[id] ?? {}).sort(),
+    secretSetAt: (id, name) => sealed[id]?.[name]?.at,
     dropSecret(id, name) {
       if (!sealed[id] || !(name in sealed[id]!)) return;
       delete sealed[id]![name];

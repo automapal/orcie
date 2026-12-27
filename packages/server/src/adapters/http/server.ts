@@ -38,7 +38,9 @@ import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
 import { openPluginStore } from "../plugin-store.js";
-import { createPluginHost } from "../../domain/plugins.js";
+import { createPluginHost, type PluginFailure, type PluginResult } from "../../domain/plugins.js";
+import { multipartBoundary, parseMultipart } from "./multipart.js";
+
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
 import type { MemberStatus, ConversationView } from "@orcie/contract";
 import { openSqlitePeople, OWNER_ID, LOCALES, type Locale, type OwnerScope, type Person } from "../sqlite-people.js";
@@ -196,6 +198,9 @@ import { createRoomGuest } from "../../domain/room-guest.js";
 import { guestRestricted } from "../../domain/guest-restricted.js";
 import { createRoomHost } from "../../domain/room-host.js";
 import { connectErrorText, isRoomLabel, parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
+
+/** #1440 slice 5: a plugin upload's whole multipart body: the package, its signature and the part headers. */
+const PLUGIN_UPLOAD_BODY_MAX = PLUGIN_LIMITS.packageBytes + PLUGIN_LIMITS.signatureBytes + 64 * 1024;
 
 /** One provider's web sign-in (P1): save a key (checked with the provider first), delete it, and the stored kind. */
 export interface ProviderKeys {
@@ -3034,19 +3039,30 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     });
 
   const notFound = (res: ServerResponse) => send(res, 404, { error: "not_found" });
-  /** #1440 slice 5: a plugin package as the raw body; undefined once it passes PLUGIN_LIMITS.packageBytes (the caller refuses it). */
-  const readPackage = (req: IncomingMessage): Promise<Uint8Array | undefined> =>
+  /** #1440 slice 5: an upload's multipart body (plugins-settings-ui.md §8); undefined once it passes PLUGIN_UPLOAD_BODY_MAX (the caller refuses it). */
+  const readPackage = (req: IncomingMessage): Promise<Buffer | undefined> =>
     new Promise((done) => {
       const chunks: Buffer[] = [];
       let size = 0, settled = false;
       const onData = (c: Buffer) => {
         size += c.length;
-        if (size > PLUGIN_LIMITS.packageBytes) { settled = true; req.off("data", onData); done(undefined); } else chunks.push(c);
+        if (size > PLUGIN_UPLOAD_BODY_MAX) { settled = true; req.off("data", onData); done(undefined); } else chunks.push(c);
       };
       req.on("data", onData);
       req.on("end", () => { if (!settled) { settled = true; done(Buffer.concat(chunks)); } });
-      req.on("error", () => { if (!settled) { settled = true; done(new Uint8Array()); } });
+      req.on("error", () => { if (!settled) { settled = true; done(Buffer.alloc(0)); } });
     });
+  /** §8: every plugin change but Disable needs two-step passed; the refusal is audited like the others. */
+  const pluginNeeds2fa = (res: ServerResponse, id: string | undefined) => {
+    audit.record({ kind: "plugin.refused", detail: `${id ?? "-"} needs_2fa` }, clock.now());
+    return send(res, 403, { error: "needs_2fa", code: "needs_2fa" });
+  };
+  const pluginFail = (res: ServerResponse, r: PluginFailure) =>
+    r.code === "not_found" ? notFound(res)
+      : send(res, r.status, { error: r.code, code: r.code, ...(r.field ? { field: r.field } : {}), ...(r.range ? { range: r.range } : {}) });
+  const pluginBy = (s: { person: { id: string } }) => (s.person.id === OWNER_ID ? "owner" : `co-owner ${s.person.id}`);
+  const pluginSend = <T>(res: ServerResponse, r: PluginResult<T>) =>
+    !r.ok ? pluginFail(res, r) : r.status === 204 ? (res.writeHead(204), res.end()) : send(res, r.status, r.value);
 
   function serveStatic(req: IncomingMessage, res: ServerResponse, path: string) {
     if (!webRoot || (req.method !== "GET" && req.method !== "HEAD")) return notFound(res);
@@ -8403,45 +8419,64 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const r = imports.delete(id!);
           return r.ok ? send(res, 200, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
         }
-        // #1440 slice 5 (plugin-host.md §7): owner only; the gate above answered anyone else 403 owner_only.
-        case "GET /api/plugins": return send(res, 200, { plugins: plugins.list() });
-        case "POST /api/plugins":
-        case "POST /api/plugins/:id/update": {
+        // #1440 slice 5 (plugin-host.md §7): full owners and co-owners only; the gate above answered a member the unknown-route 404 and a scoped owner 403 full_owner_only.
+        case "GET /api/plugins": return send(res, 200, plugins.list());
+        case "POST /api/plugins/packages": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, undefined); }
+          const tooBig = { error: "the package is too large", code: "too_big" };
           const declared = Number(req.headers["content-length"]);
-          const tooLarge = { error: "the package is too large", code: "too_large" };
-          if (Number.isFinite(declared) && declared > PLUGIN_LIMITS.packageBytes) return refuseUpload(req, res, 413, tooLarge);
-          const sigHeader = req.headers["x-orcie-plugin-signature"];
-          let signature: Uint8Array | undefined;
-          if (sigHeader !== undefined) {
-            const raw = Array.isArray(sigHeader) ? "" : sigHeader.trim();
-            const bytes = /^[A-Za-z0-9+/]+={0,2}$/.test(raw) ? Buffer.from(raw, "base64") : Buffer.alloc(0);
-            if (bytes.length === 0 || bytes.length > PLUGIN_LIMITS.signatureBytes) { req.resume(); return send(res, 400, { error: "bad_signature_header", code: "bad_signature_header" }); }
-            signature = bytes;
-          }
+          if (Number.isFinite(declared) && declared > PLUGIN_UPLOAD_BODY_MAX) return refuseUpload(req, res, 413, tooBig);
+          const boundary = multipartBoundary(req.headers["content-type"]);
+          if (!boundary) { req.resume(); return send(res, 400, { error: "bad_body", code: "bad_body" }); }
           const body = await readPackage(req);
-          if (!body) return refuseUpload(req, res, 413, tooLarge);
-          const r = key === "POST /api/plugins" ? await plugins.install(body, signature)
-            : await plugins.update(id!, body, signature, { downgrade: url.searchParams.get("downgrade") === "1" });
-          return r.ok ? send(res, r.status, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
+          if (!body) return refuseUpload(req, res, 413, tooBig);
+          const parts = parseMultipart(body, boundary);
+          const file = parts?.get("file");
+          if (!parts || !file) return send(res, 400, { error: "bad_body", code: "bad_body" });
+          if (file.length > PLUGIN_LIMITS.packageBytes) return send(res, 413, tooBig);
+          const sig = parts.get("sig");
+          if (sig && (sig.length === 0 || sig.length > PLUGIN_LIMITS.signatureBytes)) return send(res, 400, { error: "bad_signature", code: "bad_signature" });
+          return pluginSend(res, await plugins.upload(file, sig));
+        }
+        case "GET /api/plugins/packages/:pendingId": return pluginSend(res, plugins.getPending(hit.params["pendingId"] ?? ""));
+        case "DELETE /api/plugins/packages/:pendingId": {
+          req.resume();
+          if (!secondStepPassed(session!)) return pluginNeeds2fa(res, undefined);
+          return pluginSend(res, await plugins.cancel(hit.params["pendingId"] ?? ""));
         }
         case "POST /api/plugins/:id/approve": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
           const body = await readJson(req, 64 * 1024);
           if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
-          const r = await plugins.approve(id!, body.value);
-          return r.ok ? send(res, r.status, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
+          return pluginSend(res, await plugins.approve(id!, body.value, pluginBy(session!)));
         }
-        case "POST /api/plugins/:id/enable":
+        case "POST /api/plugins/:id/enable": {
+          req.resume();
+          if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
+          return pluginSend(res, await plugins.enable(id!, pluginBy(session!)));
+        }
+        // The kill switch: never behind two-step (§8).
         case "POST /api/plugins/:id/disable": {
           req.resume();
-          const by = session!.person.id === OWNER_ID ? "owner" : `co-owner ${session!.person.id}`;
-          const r = key.endsWith("/enable") ? await plugins.enable(id!, by) : await plugins.disable(id!, by);
-          return r.ok ? send(res, r.status, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
+          return pluginSend(res, await plugins.disable(id!, pluginBy(session!)));
         }
         case "DELETE /api/plugins/:id": {
           req.resume();
-          const r = await plugins.remove(id!);
-          return r.ok ? send(res, r.status, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
+          if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
+          return pluginSend(res, await plugins.remove(id!));
         }
+        case "PUT /api/plugins/:id/secrets/:name": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
+          const body = await readJson(req, 16 * 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          return pluginSend(res, plugins.setSecret(id!, hit.params["name"] ?? "", body.value));
+        }
+        case "DELETE /api/plugins/:id/secrets/:name": {
+          req.resume();
+          if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
+          return pluginSend(res, plugins.clearSecret(id!, hit.params["name"] ?? ""));
+        }
+        case "GET /api/plugins/:id/audit": return send(res, 200, plugins.audit(id!));
         case "GET /api/lan": {
           const st = lanManager?.status();
           // D144: how the HTTPS name is coming along (setup and `orcie lan status` show it).

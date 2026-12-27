@@ -1,15 +1,19 @@
-// #1440 slice 5: the plugin host's owner actions — install, approve, enable, disable, update and remove — and their audit lines
-// (docs/design/plugin-host.md §7, §8, §10 item 5) [automapal-orcie-be-2]. The routes in server.ts call these after the owner gate.
-// The supervisor (slice 2) plugs in through `PluginHooks`: this file never runs a container itself, it only decides what may run,
-// with which grants, and keeps the notifier and the stored state in step with it.
+// #1440 slice 5: the plugin host's owner actions and their audit lines (docs/design/plugin-host.md §7, §8, §10 item 5), in the
+// shape the Settings UI reads (plugins-settings-ui.md §8) [automapal-orcie-be-2]. The routes in server.ts call these after the
+// owner and two-step gates. An upload never applies anything: it is kept as the record's `pending` version under a random
+// `pendingId`, and only approve with that id installs or swaps it. The supervisor (slice 2) plugs in through `PluginHooks`: this
+// file never runs a container itself, it only decides what may run, with which grants, and keeps the notifier and the store in step.
 import { randomBytes } from "node:crypto";
-import type { PluginBadge, PluginGrants, PluginManifest, PluginPeopleGrant, PluginPorts, PluginSecretSlot } from "@orcie/contract";
-import { PLUGIN_SECRET_NAME } from "@orcie/contract";
-import { checkPackage, type CheckOptions } from "@orcie/plugin-sdk";
+import type { PluginBadge, PluginGrants, PluginManifest, PluginPeopleGrant, PluginPorts } from "@orcie/contract";
+import { PLUGIN_API_VERSION, PLUGIN_SECRET_NAME } from "@orcie/contract";
+import { checkPackage, type CheckOptions, type RefusedPackage } from "@orcie/plugin-sdk";
 import type { AuditLog, NotificationPrefs } from "../ports.js";
 import type { Notifier } from "./notifications.js";
 import { pluginChannelId } from "./plugin-channel.js";
-import type { PluginRecord, PluginStore, PluginVersion } from "../adapters/plugin-store.js";
+import type { PendingVersion, PluginRecord, PluginStore, PluginVersion } from "../adapters/plugin-store.js";
+
+/** What the supervisor reports for a plugin that is on (§3); absent means it is running. */
+export interface PluginRunStatus { readonly state: "starting" | "running" | "restarting" | "failing"; readonly restartTry?: number; readonly exitCode?: number }
 
 /** What the supervisor does for the host. Every hook is optional, so the routes work (and are tested) before the supervisor lands. */
 export interface PluginHooks {
@@ -23,30 +27,50 @@ export interface PluginHooks {
   signinOnly?(id: string): string[];
   /** Remove: drops the plugin's kv, people links and queued forgets. */
   remove?(p: { id: string; installId: string }): Promise<void> | void;
+  /** False when Docker isn't there, so nothing can run (plugins-settings-ui.md §9.1). Absent means it is. */
+  docker?(): boolean;
+  /** The supervisor's state for an enabled plugin. */
+  status?(id: string): PluginRunStatus | undefined;
 }
 
-export type PluginResult<T> = { ok: true; status: number; value: T } | { ok: false; status: number; code: string };
+export type PluginFailure = { ok: false; status: number; code: string; field?: string; range?: string };
+export type PluginResult<T> = { ok: true; status: number; value: T } | PluginFailure;
 
-export interface PluginVersionView {
-  readonly version: string; readonly digest: string; readonly badge: PluginBadge; readonly name: string; readonly author: string;
-  readonly ports: PluginPorts; readonly net: readonly string[]; readonly secrets: readonly PluginSecretSlot[];
-  readonly people: readonly PluginPeopleGrant[]; readonly grants?: PluginGrants;
+export type PluginState = "off" | "starting" | "running" | "restarting" | "failing" | "needsDocker" | "unapproved";
+export interface PluginSlotView { readonly name: string; readonly label: string; readonly hosts: readonly string[]; readonly set: boolean; readonly setAt?: string }
+/** One row of the Settings list (plugins-settings-ui.md §8). Never a secret value: only which slots are filled, and when. */
+export interface PluginRow {
+  readonly id: string; readonly name: string; readonly version: string; readonly author: string; readonly badge: PluginBadge;
+  readonly state: PluginState; readonly restartTry?: number; readonly exitCode?: number; readonly signInOnly: number;
+  readonly grants: PluginGrants; readonly slots: readonly PluginSlotView[];
+  /** An update that asks for more grants, waiting for the owner; the old version keeps running. */
+  readonly held?: { readonly version: string; readonly newGrants: PluginGrants };
+  /** The upload waiting for approve, for **Review** and **Review update**. */
+  readonly pendingId?: string;
 }
-/** What an owner sees. Never a secret value: only which slots are filled. */
-export interface PluginView {
-  readonly id: string; readonly enabled: boolean; readonly authorKey?: string;
-  readonly current?: PluginVersionView; readonly pending?: PluginVersionView; readonly secretsSet: readonly string[];
+/** What an upload answers, and what `GET packages/:pendingId` answers again. */
+export interface PluginUpload {
+  readonly pendingId: string; readonly manifest: PluginManifest; readonly badge: PluginBadge;
+  readonly update?: { readonly from: string; readonly moreGrants: boolean; readonly newGrants: PluginGrants };
 }
 
 export interface PluginHost {
-  list(): PluginView[];
-  install(bytes: Uint8Array, signature?: Uint8Array): Promise<PluginResult<PluginView>>;
-  approve(id: string, body: unknown): Promise<PluginResult<PluginView>>;
-  enable(id: string, by: string): Promise<PluginResult<PluginView>>;
-  disable(id: string, by: string): Promise<PluginResult<PluginView & { noOtherSignin: string[] }>>;
-  update(id: string, bytes: Uint8Array, signature: Uint8Array | undefined, opts: { downgrade: boolean }): Promise<PluginResult<PluginView & { held: boolean }>>;
-  remove(id: string): Promise<PluginResult<{ id: string }>>;
+  list(): { docker: boolean; plugins: PluginRow[] };
+  upload(bytes: Uint8Array, signature?: Uint8Array): Promise<PluginResult<PluginUpload>>;
+  getPending(pendingId: string): PluginResult<PluginUpload>;
+  cancel(pendingId: string): Promise<PluginResult<undefined>>;
+  approve(id: string, body: unknown, by: string): Promise<PluginResult<PluginRow>>;
+  enable(id: string, by: string): Promise<PluginResult<PluginRow>>;
+  disable(id: string, by: string): Promise<PluginResult<PluginRow>>;
+  remove(id: string): Promise<PluginResult<undefined>>;
+  setSecret(id: string, name: string, body: unknown): PluginResult<{ name: string; set: true; setAt: string }>;
+  clearSecret(id: string, name: string): PluginResult<{ name: string; set: false }>;
+  audit(id: string): { lines: { at: string; kind: string; detail: string }[] };
 }
+
+/** An upload that isn't approved within this long is dropped (§8), unless it is a held update (§3: "Not now" keeps it). */
+export const PLUGIN_PENDING_MS = 30 * 60_000;
+export const PLUGIN_AUDIT_LINES = 100;
 
 // ---- semver order (the SDK only validates) ----
 const parseV = (v: string) => {
@@ -85,6 +109,17 @@ export function grantsWithin(a: PluginGrants, b: PluginGrants): boolean {
   const pa = portKeys(a.ports), pb = portKeys(b.ports);
   return sub(a.net, b.net) && sub(a.secrets, b.secrets) && sub(a.people, b.people) && sub(pa.signin, pb.signin) && sub(pa.notify, pb.notify) && sub(pa.hooks, pb.hooks);
 }
+/** What `a` asks for that `b` doesn't hold: the update card's "new" list. */
+export function grantsBeyond(a: PluginGrants, b: PluginGrants): PluginGrants {
+  const pb = portKeys(b.ports);
+  const signin = (a.ports.signin ?? []).filter((e) => !pb.signin.includes(e.id));
+  const notify = (a.ports.notify ?? []).filter((e) => !pb.notify.includes(`${e.id}${e.link ? "+link" : ""}`));
+  const hooks = (a.ports.hooks ?? []).filter((e) => !pb.hooks.includes(e.path));
+  return {
+    ports: { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}) },
+    net: a.net.filter((x) => !b.net.includes(x)), secrets: a.secrets.filter((x) => !b.secrets.includes(x)), people: a.people.filter((x) => !b.people.includes(x)),
+  };
+}
 const notifyChannels = (id: string, g: PluginGrants | undefined) => (g?.ports.notify ?? []).map((e) => pluginChannelId(id, e.id));
 /** `<id> <version> net: a, b; secrets: N; ports: signin, notify, hooks[; people: link]` (§7). */
 function grantsLine(id: string, version: string, g: PluginGrants): string {
@@ -93,12 +128,35 @@ function grantsLine(id: string, version: string, g: PluginGrants): string {
   return `${id} ${version} net: ${list(g.net)}; secrets: ${g.secrets.length}; ports: ${list(ports)}${g.people.length ? `; people: ${g.people.join(", ")}` : ""}`;
 }
 
-const APPROVE_KEYS = new Set(["version", "grants", "secrets", "acceptUnsigned"]);
+// ---- refusal codes ----
+const BAD_TAR = new Set(["gzip_invalid", "duplicate_path", "path_case_conflict", "path_conflict", "path_invalid", "link", "too_many_entries"]);
+const BAD_MANIFEST = new Set(["manifest_missing", "manifest_json", "manifest_too_large", "entry_missing", "manifest_invalid"]);
+const BAD_SIGNATURE = new Set(["signature_malformed", "author_signature_invalid", "author_key_missing"]);
+/** The SDK's precise code as the UI's few (plugins-settings-ui.md §3). The precise one stays in the `plugin.refused` audit line. */
+export function uploadRefusal(c: Pick<RefusedPackage, "code" | "problems">): { code: string; field?: string; range?: string } {
+  if (c.code === "too_large") return { code: "too_big" };
+  if (c.code.startsWith("tar_") || BAD_TAR.has(c.code)) return { code: "bad_tar" };
+  if (c.code === "manifest_invalid" && c.problems?.some((p) => p.code === "api_unsupported" || p.code === "api_invalid"))
+    return { code: "api_mismatch", range: `^${PLUGIN_API_VERSION.split(".")[0]}` };
+  if (BAD_MANIFEST.has(c.code)) {
+    const field = c.code === "entry_missing" ? "entry" : c.problems?.[0]?.path;
+    return { code: "bad_manifest", ...(field ? { field } : {}) };
+  }
+  if (BAD_SIGNATURE.has(c.code)) return { code: "bad_signature" };
+  if (c.code === "author_key_changed") return { code: "author_changed" };
+  return { code: c.code };
+}
+
+const APPROVE_KEYS = new Set(["pendingId", "grants", "secrets", "acceptUnsigned"]);
 const GRANT_KEYS = new Set(["net", "secrets", "people", "ports"]);
 const PORT_KEYS = new Set(["signin", "notify", "hooks"]);
-const SECRET_VALUE_MAX = 8192;
+export const SECRET_VALUE_MAX = 8192;
+const PENDING_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const strList = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 64 && v.every((x) => typeof x === "string");
+/** A port tick: its id (or hook path) as a word, or the manifest entry itself as the UI sends it back. */
+const portTick = (k: string, v: unknown): string | undefined =>
+  typeof v === "string" ? v : isObj(v) ? ((k === "hooks" ? v.path : v.id) as unknown as string | undefined) : undefined;
 
 /** Turns the owner's ticks into grants; undefined fields mean "all it asks for". A code when the body is bad or asks for more. */
 function pickGrants(m: PluginManifest, raw: unknown): PluginGrants | string {
@@ -112,10 +170,18 @@ function pickGrants(m: PluginManifest, raw: unknown): PluginGrants | string {
   let ports: PluginPorts = m.ports;
   if (raw.ports !== undefined) {
     const p = raw.ports;
-    if (!isObj(p) || Object.keys(p).some((k) => !PORT_KEYS.has(k)) || Object.values(p).some((v) => !strList(v))) return "bad_body";
+    if (!isObj(p) || Object.keys(p).some((k) => !PORT_KEYS.has(k))) return "bad_body";
+    const ticks: Record<string, string[] | undefined> = {};
+    for (const [k, v] of Object.entries(p)) {
+      if (!Array.isArray(v) || v.length > 64) return "bad_body";
+      const ids = v.map((x) => portTick(k, x));
+      if (ids.some((x) => typeof x !== "string")) return "bad_body";
+      ticks[k] = ids as string[];
+    }
     const pick = <E extends { id?: string; path?: string }>(k: "signin" | "notify" | "hooks", entries: readonly E[] | undefined): E[] | string => {
-      const ids = p[k] as string[] | undefined;
-      if (ids === undefined) return [...(entries ?? [])];
+      const ids = ticks[k];
+      // A kind the body leaves out is not granted: the UI sends every kind it shows (§3).
+      if (ids === undefined) return [];
       const key = (e: E) => (k === "hooks" ? e.path : e.id) as string;
       if (!sub(ids, (entries ?? []).map(key))) return "grant_not_requested";
       return (entries ?? []).filter((e) => ids.includes(key(e)));
@@ -140,20 +206,70 @@ export function createPluginHost(o: {
   const hooks = o.hooks ?? {};
   const busy = new Set<string>();
   const audit = (kind: string, detail: string) => { o.audit.record({ kind, detail }, o.now()); };
-  const fail = (status: number, code: string): { ok: false; status: number; code: string } => ({ ok: false, status, code });
-  const refuse = (id: string | undefined, status: number, code: string) => { audit("plugin.refused", `${id ?? "-"} ${code}`); return fail(status, code); };
+  const fail = (status: number, code: string, extra?: { field?: string; range?: string }): PluginFailure => ({ ok: false, status, code, ...extra });
+  const refuse = (id: string | undefined, status: number, code: string, extra?: { field?: string; range?: string }) => {
+    audit("plugin.refused", `${id ?? "-"} ${code}`);
+    return fail(status, code, extra);
+  };
+  const docker = () => hooks.docker?.() !== false;
 
-  const vview = (v: PluginVersion): PluginVersionView => ({
-    version: v.version, digest: v.digest, badge: v.badge, name: v.manifest.name, author: v.manifest.author, ports: v.manifest.ports,
-    net: v.manifest.net, secrets: v.manifest.secrets ?? [], people: v.manifest.people ?? [], ...(v.grants ? { grants: v.grants } : {}),
-  });
-  const view = (r: PluginRecord): PluginView => ({
-    id: r.id, enabled: r.enabled, ...(r.authorKey ? { authorKey: r.authorKey } : {}),
-    ...(r.current ? { current: vview(r.current) } : {}), ...(r.pending ? { pending: vview(r.pending) } : {}), secretsSet: store.secretNames(r.id),
-  });
+  /** A pending update that asks for more than the running version holds: it waits for the owner and doesn't expire (§3 "Not now"). */
+  const isHeld = (r: PluginRecord): boolean => !!(r.pending && r.current?.grants && !grantsWithin(requestedGrants(r.pending.manifest), r.current.grants));
+  /** Takes the pending upload off the record: the whole record when nothing was approved yet, else only its package. */
+  const dropPending = (r: PluginRecord) => {
+    if (!r.pending) return;
+    if (!r.current) { store.remove(r.id); return; }
+    if (r.pending.version !== r.current.version) store.dropPackage(r.id, r.pending.version);
+    store.put({ ...r, pending: undefined });
+  };
+  /** Lazily, on each call: drops every upload past its 30 minutes (§8). */
+  const expire = () => {
+    const t = o.now().getTime();
+    for (const r of store.list()) {
+      if (!r.pending || isHeld(r) || busy.has(r.id) || t - Date.parse(r.pending.uploadedAt) < PLUGIN_PENDING_MS) continue;
+      dropPending(r);
+      audit("plugin.expired", `${r.id} ${r.pending.version}`);
+    }
+  };
+  const byPendingId = (pendingId: string) => (PENDING_ID.test(pendingId) ? store.list().find((r) => r.pending?.pendingId === pendingId) : undefined);
+
+  const uploadView = (r: PluginRecord, p: PendingVersion): PluginUpload => {
+    const want = requestedGrants(p.manifest), held = r.current?.grants;
+    return {
+      pendingId: p.pendingId, manifest: p.manifest, badge: p.badge,
+      ...(r.current && held ? { update: { from: r.current.version, moreGrants: !grantsWithin(want, held), newGrants: grantsBeyond(want, held) } } : {}),
+    };
+  };
+  const row = (r: PluginRecord): PluginRow => {
+    const v: PluginVersion = r.current ?? r.pending!;
+    const m = v.manifest;
+    const st = r.current && r.enabled ? hooks.status?.(r.id) : undefined;
+    const state: PluginState = !docker() ? "needsDocker" : !r.current ? "unapproved" : !r.enabled ? "off" : (st?.state ?? "running");
+    const grants = r.current?.grants ?? requestedGrants(m);
+    const filled = new Set(store.secretNames(r.id));
+    const slots = (m.secrets ?? []).filter((s) => grants.secrets.includes(s.name)).map((s): PluginSlotView => {
+      const at = filled.has(s.name) ? store.secretSetAt(r.id, s.name) : undefined;
+      return { name: s.name, label: s.label, hosts: s.hosts, set: filled.has(s.name), ...(at ? { setAt: at } : {}) };
+    });
+    return {
+      id: r.id, name: m.name, version: v.version, author: m.author, badge: v.badge, state,
+      ...(st?.restartTry !== undefined ? { restartTry: st.restartTry } : {}), ...(st?.exitCode !== undefined ? { exitCode: st.exitCode } : {}),
+      signInOnly: hooks.signinOnly?.(r.id).length ?? 0, grants, slots,
+      ...(r.pending && r.current?.grants && isHeld(r) ? { held: { version: r.pending.version, newGrants: grantsBeyond(requestedGrants(r.pending.manifest), r.current.grants) } } : {}),
+      ...(r.pending ? { pendingId: r.pending.pendingId } : {}),
+    };
+  };
   const startArgs = (r: PluginRecord, v: PluginVersion) => ({
     id: r.id, installId: r.installId, version: v.version, manifest: v.manifest, grants: v.grants!, packagePath: store.packagePath(r.id, v.version),
   });
+  /** Starts the approved version; on a throw takes back any channel it registered. */
+  const start = async (r: PluginRecord, v: PluginVersion): Promise<boolean> => {
+    try { await hooks.start?.(startArgs(r, v)); return true; } catch {
+      for (const ch of notifyChannels(r.id, v.grants)) notifier.unregister(ch);
+      await hooks.stop?.(r.id);
+      return false;
+    }
+  };
   /** Stops the running version and takes its channels off the notifier (members' choices stay). */
   const stopRunning = async (r: PluginRecord) => {
     await hooks.stop?.(r.id);
@@ -162,12 +278,9 @@ export function createPluginHost(o: {
   /** Swaps a running plugin to `next`: stop the old, start the new, and on a failed start bring the old one back (§7 Update). */
   const swap = async (r: PluginRecord, next: PluginVersion): Promise<boolean> => {
     await stopRunning(r);
-    try { await hooks.start?.(startArgs(r, next)); return true; } catch {
-      for (const ch of notifyChannels(r.id, next.grants)) notifier.unregister(ch);
-      await hooks.stop?.(r.id);
-      try { await hooks.start?.(startArgs(r, r.current!)); } catch { store.put({ ...r, enabled: false }); }
-      return false;
-    }
+    if (await start(r, next)) return true;
+    if (!(await start(r, r.current!))) store.put({ ...r, enabled: false });
+    return false;
   };
   /** Runs `fn` with the id marked busy, so two owner tabs can't interleave a swap. */
   const exclusive = async <T>(id: string, fn: () => Promise<PluginResult<T>>): Promise<PluginResult<T>> => {
@@ -175,127 +288,183 @@ export function createPluginHost(o: {
     busy.add(id);
     try { return await fn(); } finally { busy.delete(id); }
   };
-  const check = (bytes: Uint8Array, signature: Uint8Array | undefined, pinnedAuthorKey?: string) =>
-    checkPackage(bytes, { ...(signature ? { signature } : {}), ...(o.orcieKeys ? { orcieKeys: o.orcieKeys } : {}), ...(pinnedAuthorKey ? { pinnedAuthorKey } : {}) });
+  const check = (bytes: Uint8Array, signature: Uint8Array | undefined) =>
+    checkPackage(bytes, { ...(signature ? { signature } : {}), ...(o.orcieKeys ? { orcieKeys: o.orcieKeys } : {}) });
 
   return {
-    list: () => store.list().map(view),
+    list: () => { expire(); return { docker: docker(), plugins: store.list().map(row) }; },
 
-    install: async (bytes, signature) => {
+    upload: async (bytes, signature) => {
+      expire();
       const c = check(bytes, signature);
-      if (!c.ok) return refuse(undefined, 400, c.code);
+      if (!c.ok) {
+        audit("plugin.refused", `- ${c.code}`);
+        return fail(c.code === "too_large" ? 413 : 400, uploadRefusal(c).code, uploadRefusal(c));
+      }
       const m = c.manifest;
+      if (!docker()) return refuse(m.id, 400, "needs_docker");
       return exclusive(m.id, async () => {
-        if (store.get(m.id)) return refuse(m.id, 409, "already_installed");
+        const r = store.get(m.id);
+        // The key pinned by the approved version (§8): an update must carry a signature by the same key.
+        if (r?.current && r.authorKey && c.authorKey !== r.authorKey) {
+          audit("plugin.refused", `${m.id} ${c.authorKey ? "author_key_changed" : "author_key_missing"}`);
+          return fail(400, c.authorKey ? "author_changed" : "bad_signature");
+        }
+        if (r?.current && compareVersions(m.version, r.current.version) === 0) return refuse(m.id, 409, "same_version");
+        // A newer upload replaces the one waiting, so only the latest pendingId approves (lead #6496).
+        if (r?.pending && r.pending.version !== m.version && r.pending.version !== r.current?.version) store.dropPackage(m.id, r.pending.version);
         store.savePackage(m.id, m.version, bytes, signature);
-        const r: PluginRecord = {
-          id: m.id, installId: randomBytes(16).toString("base64url"), ...(c.authorKey ? { authorKey: c.authorKey } : {}),
-          pending: { version: m.version, digest: c.digest, badge: c.badge, manifest: m }, enabled: false,
+        const pending: PendingVersion = {
+          version: m.version, digest: c.digest, badge: c.badge, manifest: m,
+          pendingId: randomBytes(16).toString("base64url"), uploadedAt: o.now().toISOString(),
         };
-        store.put(r);
-        audit("plugin.installed", `${m.id} ${m.version} ${c.badge}`);
-        return { ok: true, status: 201, value: view(r) };
+        const keys = c.authorKey && !(r?.current && r.authorKey) ? { authorKey: c.authorKey } : {};
+        const next: PluginRecord = r?.current
+          ? { ...r, ...keys, pending }
+          : { id: m.id, installId: r?.installId ?? randomBytes(16).toString("base64url"), ...keys, pending, enabled: false };
+        store.put(next);
+        if (r?.current) audit("plugin.updated", `${m.id} ${m.version} ${c.badge}${isHeld(next) ? " held" : ""}`);
+        else audit("plugin.installed", `${m.id} ${m.version} ${c.badge}`);
+        return { ok: true, status: r?.current ? 200 : 201, value: uploadView(next, pending) };
       });
     },
 
-    approve: (id, body) => exclusive(id, async () => {
-      const r = store.get(id);
-      if (!r) return fail(404, "not_found");
-      if (!isObj(body) || Object.keys(body).some((k) => !APPROVE_KEYS.has(k))) return fail(400, "bad_body");
-      if (typeof body.version !== "string") return fail(400, "bad_body");
-      if (body.acceptUnsigned !== undefined && typeof body.acceptUnsigned !== "boolean") return fail(400, "bad_body");
-      const p = r.pending;
-      if (!p) return fail(409, "nothing_pending");
-      if (p.version !== body.version) return fail(409, "version_mismatch");
-      if (p.badge === "unsigned" && body.acceptUnsigned !== true) return fail(400, "unsigned_not_accepted");
-      const g = pickGrants(p.manifest, body.grants);
-      if (typeof g === "string") return fail(400, g);
-      const secrets = body.secrets ?? {};
-      if (!isObj(secrets)) return fail(400, "bad_body");
-      for (const [name, v] of Object.entries(secrets)) {
-        if (!PLUGIN_SECRET_NAME.test(name) || typeof v !== "string" || v === "" || v.length > SECRET_VALUE_MAX) return fail(400, "bad_body");
-        if (!g.secrets.includes(name)) return fail(400, "secret_not_granted");
-      }
-      const next: PluginVersion = { ...p, grants: g };
-      if (r.enabled && r.current && !(await swap(r, next))) return refuse(id, 502, "start_failed");
-      for (const [name, v] of Object.entries(secrets)) { store.setSecret(id, name, v as string); audit("plugin.secret.set", `${id} ${name}`); }
-      for (const name of store.secretNames(id)) if (!g.secrets.includes(name)) store.dropSecret(id, name);
-      const done: PluginRecord = { ...r, current: next, pending: undefined };
-      store.put(done);
-      audit("plugin.approved", grantsLine(id, next.version, g));
-      return { ok: true, status: 200, value: view(done) };
-    }),
+    getPending: (pendingId) => {
+      expire();
+      const r = byPendingId(pendingId);
+      if (!r?.pending) return fail(410, "expired");
+      return { ok: true, status: 200, value: uploadView(r, r.pending) };
+    },
+
+    cancel: async (pendingId) => {
+      expire();
+      const r = byPendingId(pendingId);
+      if (!r?.pending) return { ok: true, status: 204, value: undefined };
+      return exclusive(r.id, async () => {
+        const now = store.get(r.id);
+        if (now?.pending?.pendingId === pendingId) {
+          dropPending(now);
+          audit("plugin.cancelled", `${now.id} ${now.pending.version}`);
+        }
+        return { ok: true, status: 204, value: undefined };
+      });
+    },
+
+    approve: async (id, body, by) => {
+      expire();
+      return exclusive(id, async () => {
+        const r = store.get(id);
+        if (!r) return fail(404, "not_found");
+        if (!isObj(body) || Object.keys(body).some((k) => !APPROVE_KEYS.has(k)) || typeof body.pendingId !== "string") return fail(400, "bad_body");
+        if (body.acceptUnsigned !== undefined && typeof body.acceptUnsigned !== "boolean") return fail(400, "bad_body");
+        const p = r.pending;
+        // The owner approves the upload they reviewed, not whatever was uploaded since (lead #6496).
+        if (!p || p.pendingId !== body.pendingId) return fail(410, "expired");
+        if (!docker()) return refuse(id, 409, "needs_docker");
+        if (p.badge === "unsigned" && body.acceptUnsigned !== true) return fail(400, "unsigned_not_accepted");
+        const g = pickGrants(p.manifest, body.grants);
+        if (typeof g === "string") return fail(400, g);
+        const secrets = body.secrets ?? {};
+        if (!isObj(secrets)) return fail(400, "bad_body");
+        for (const [name, v] of Object.entries(secrets)) {
+          if (!PLUGIN_SECRET_NAME.test(name) || typeof v !== "string" || v === "" || v.length > SECRET_VALUE_MAX) return fail(400, "bad_body");
+          if (!g.secrets.includes(name)) return fail(400, "secret_not_granted");
+        }
+        const next: PluginVersion = { version: p.version, digest: p.digest, badge: p.badge, manifest: p.manifest, grants: g };
+        if (r.current && r.enabled && !(await swap(r, next))) return refuse(id, 502, "start_failed");
+        for (const [name, v] of Object.entries(secrets)) { store.setSecret(id, name, v as string, o.now()); audit("plugin.secret.set", `${id} ${name}`); }
+        for (const name of store.secretNames(id)) if (!g.secrets.includes(name)) store.dropSecret(id, name);
+        const first = !r.current;
+        let done: PluginRecord = { ...r, current: next, pending: undefined };
+        store.put(done);
+        audit("plugin.approved", grantsLine(id, next.version, g));
+        // A first install is "Approve and turn on" (§3); a failed start keeps the approval and leaves it off.
+        if (first) {
+          if (!(await start(done, next))) return refuse(id, 502, "start_failed");
+          done = { ...done, enabled: true };
+          store.put(done);
+          audit("plugin.enabled", `${id} by ${by}`);
+        }
+        return { ok: true, status: 200, value: row(done) };
+      });
+    },
 
     enable: (id, by) => exclusive(id, async () => {
       const r = store.get(id);
       if (!r) return fail(404, "not_found");
       if (!r.current) return fail(409, "not_approved");
-      if (r.enabled) return { ok: true, status: 200, value: view(r) };
-      try { await hooks.start?.(startArgs(r, r.current)); } catch {
-        for (const ch of notifyChannels(id, r.current.grants)) notifier.unregister(ch);
+      if (!docker()) return refuse(id, 409, "needs_docker");
+      // Enable on a failing plugin is **Start again** (§2): stop what is left and start, which clears the crash count.
+      const failing = r.enabled && hooks.status?.(id)?.state === "failing";
+      if (r.enabled && !failing) return { ok: true, status: 200, value: row(r) };
+      if (failing) await stopRunning(r);
+      if (!(await start(r, r.current))) {
+        if (r.enabled) store.put({ ...r, enabled: false });
         return refuse(id, 502, "start_failed");
       }
       const on = { ...r, enabled: true };
       store.put(on);
       audit("plugin.enabled", `${id} by ${by}`);
-      return { ok: true, status: 200, value: view(on) };
+      return { ok: true, status: 200, value: row(on) };
     }),
 
-    disable: (id, by) => exclusive<PluginView & { noOtherSignin: string[] }>(id, async () => {
+    disable: (id, by) => exclusive(id, async () => {
       const r = store.get(id);
       if (!r) return fail(404, "not_found");
-      const noOtherSignin = hooks.signinOnly?.(id) ?? [];
-      if (!r.enabled) return { ok: true, status: 200, value: { ...view(r), noOtherSignin } };
+      if (!r.enabled) return { ok: true, status: 200, value: row(r) };
       await stopRunning(r);
       hooks.revokeSessions?.(id);
       const off = { ...r, enabled: false };
       store.put(off);
       audit("plugin.disabled", `${id} by ${by}`);
-      return { ok: true, status: 200, value: { ...view(off), noOtherSignin } };
-    }),
-
-    update: (id, bytes, signature, opts) => exclusive<PluginView & { held: boolean }>(id, async () => {
-      const r = store.get(id);
-      if (!r) return fail(404, "not_found");
-      const c = check(bytes, signature, r.authorKey);
-      if (!c.ok) return refuse(id, 400, c.code);
-      const m = c.manifest;
-      if (m.id !== id) return refuse(id, 400, "id_mismatch");
-      const base = r.current ?? r.pending!;
-      const order = compareVersions(m.version, base.version);
-      if (order === 0) return fail(409, "same_version");
-      if (order < 0 && !opts.downgrade) return fail(409, "downgrade");
-      store.savePackage(id, m.version, bytes, signature);
-      const v: PluginVersion = { version: m.version, digest: c.digest, badge: c.badge, manifest: m };
-      const want = requestedGrants(m);
-      const keys = c.authorKey && !r.authorKey ? { authorKey: c.authorKey } : {};
-      // Held: nothing approved yet, an unsigned package, or a new host, slot, port or people grant (§7, §8).
-      if (!r.current?.grants || c.badge === "unsigned" || !grantsWithin(want, r.current.grants)) {
-        const held: PluginRecord = { ...r, ...keys, pending: v };
-        store.put(held);
-        audit("plugin.updated", `${id} ${m.version} ${c.badge} held`);
-        return { ok: true, status: 202, value: { ...view(held), held: true } };
-      }
-      const next: PluginVersion = { ...v, grants: want };
-      if (r.enabled && !(await swap(r, next))) return refuse(id, 502, "start_failed");
-      for (const name of store.secretNames(id)) if (!want.secrets.includes(name)) store.dropSecret(id, name);
-      const done: PluginRecord = { ...r, ...keys, current: next, pending: undefined };
-      store.put(done);
-      audit("plugin.updated", `${id} ${m.version} ${c.badge}`);
-      return { ok: true, status: 200, value: { ...view(done), held: false } };
+      return { ok: true, status: 200, value: row(off) };
     }),
 
     remove: (id) => exclusive(id, async () => {
       const r = store.get(id);
       if (!r) return fail(404, "not_found");
-      if (r.enabled) { await stopRunning(r); hooks.revokeSessions?.(id); }
+      if (r.enabled) { await hooks.stop?.(id); hooks.revokeSessions?.(id); } // the channels go just below
       // Every channel id either version could have registered, so a later install of the same id starts off for everyone (§7).
       const channels = new Set([r.current, r.pending].flatMap((v) => (v ? (v.manifest.ports.notify ?? []).map((e) => pluginChannelId(id, e.id)) : [])));
       for (const ch of channels) { notifier.unregister(ch); prefs.forgetChannel(ch); }
       await hooks.remove?.({ id, installId: r.installId });
       store.remove(id);
-      audit("plugin.removed", `${id} ${(r.current ?? r.pending)!.version} ${(r.current ?? r.pending)!.badge}`);
-      return { ok: true, status: 200, value: { id } };
+      const v = (r.current ?? r.pending)!;
+      audit("plugin.removed", `${id} ${v.version} ${v.badge}`);
+      return { ok: true, status: 204, value: undefined };
     }),
+
+    setSecret: (id, name, body) => {
+      const r = store.get(id);
+      if (!r) return fail(404, "not_found");
+      if (!r.current?.grants?.secrets.includes(name)) return fail(404, "not_found");
+      const value = isObj(body) && Object.keys(body).length === 1 ? body.value : undefined;
+      if (typeof value !== "string" || value === "" || value.length > SECRET_VALUE_MAX) return fail(400, "bad_body");
+      const at = o.now();
+      store.setSecret(id, name, value, at);
+      audit("plugin.secret.set", `${id} ${name}`);
+      return { ok: true, status: 200, value: { name, set: true, setAt: at.toISOString() } };
+    },
+
+    clearSecret: (id, name) => {
+      const r = store.get(id);
+      if (!r) return fail(404, "not_found");
+      if (!PLUGIN_SECRET_NAME.test(name)) return fail(404, "not_found");
+      if (store.secretNames(id).includes(name)) { store.dropSecret(id, name); audit("plugin.secret.cleared", `${id} ${name}`); }
+      return { ok: true, status: 200, value: { name, set: false } };
+    },
+
+    audit: (id) => {
+      const lines: { at: string; kind: string; detail: string }[] = [];
+      let before: number | undefined;
+      // Every plugin line starts with its id (§7); scan back a bounded number of pages for this one's.
+      for (let pages = 0; pages < 20 && lines.length < PLUGIN_AUDIT_LINES; pages++) {
+        const page = o.audit.page({ limit: 200, kind: "plugin.", ...(before !== undefined ? { before } : {}) });
+        for (const e of page) if (e.detail.startsWith(`${id} `) && lines.length < PLUGIN_AUDIT_LINES) lines.push({ at: e.at, kind: e.kind, detail: e.detail });
+        if (page.length < 200) break;
+        before = page[page.length - 1]!.id;
+      }
+      return { lines };
+    },
   };
 }
