@@ -988,6 +988,23 @@ export function originOf(url: string | undefined): string | undefined {
 
 const ISO = (v: unknown): v is string => typeof v === "string" && !Number.isNaN(Date.parse(v));
 
+/** #1440 slice 4 [automapal-orcie-frontend]: one line of a plugin's activity (plugins-settings-ui.md §6, §8). */
+export interface PluginAuditLine { readonly at: string; readonly kind: string; readonly detail: string }
+export const PLUGIN_AUDIT_MAX = 100;
+/** The audit answer as the page may trust it: {lines} of string at (a time), kind and detail; anything else dropped, at most 100. */
+export function pluginAuditOf(v: unknown): PluginAuditLine[] {
+  const lines = (v as { lines?: unknown } | null)?.lines;
+  if (!Array.isArray(lines)) return [];
+  const out: PluginAuditLine[] = [];
+  for (const l of lines) {
+    if (out.length >= PLUGIN_AUDIT_MAX) break;
+    const r = l as Record<string, unknown> | null;
+    if (!r || typeof r !== "object" || !ISO(r["at"]) || typeof r["kind"] !== "string" || r["kind"] === "" || typeof r["detail"] !== "string") continue;
+    out.push({ at: r["at"], kind: r["kind"], detail: r["detail"] });
+  }
+  return out;
+}
+
 /** Requests as the page may trust them (U6): known kind, state and urgency, valid ids and times, text cut to the contract limits. */
 /** #633 [automapal-orcie-fe-2]: a big-download approval's facts, or undefined when any part is off (the card then shows the title and body). */
 export function requestDownloadOf(v: unknown): RequestDownload | undefined {
@@ -1588,6 +1605,11 @@ export class Api {
     const r = await this.call<{ channels?: unknown }>("GET", "/api/me/notifications");
     return (Array.isArray(r.channels) ? r.channels : []).filter((c): c is NotificationChannel =>
       typeof c === "object" && c !== null && typeof (c as NotificationChannel).id === "string" && typeof (c as NotificationChannel).label === "string" && typeof (c as NotificationChannel).on === "boolean");
+  }
+  /** #1440 slice 4 [automapal-orcie-frontend]: a plugin's last audit lines (GET /api/plugins/:id/audit), newest first, at most 100.
+   * Owner only. Lines that are not {at, kind, detail} strings are dropped. */
+  async pluginAudit(id: string): Promise<readonly PluginAuditLine[]> {
+    return pluginAuditOf(await this.call<unknown>("GET", `/api/plugins/${encodeURIComponent(id)}/audit`));
   }
   /** #1444: turn one channel on or off (PUT /api/me/notifications/:id {on}); the server's answer is what is kept. */
   async setNotificationChannel(id: string, on: boolean): Promise<boolean> {
