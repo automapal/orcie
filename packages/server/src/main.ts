@@ -318,6 +318,8 @@ const server = await startServer({
   ...(env["ORCIE_TEST_BLOCK_FIRST_TURN"] === "1" ? { fakeBlockFirstTurn: true } : {}),
   ...(testMaxAgents !== undefined || testPerHour !== undefined ? { hireCaps: { ...HIRE_CAPS, ...(testMaxAgents !== undefined ? { maxAgents: testMaxAgents } : {}), ...(testPerHour !== undefined ? { perHour: testPerHour } : {}) } } : {}),
   publicMode: env["ORCIE_PUBLIC_MODE"] === "1",
+  // #1470: `orcie disk-cleanup off` (or ORCIE_DISK_CLEANUP=off in a server install's env file) skips the agents' weekly disk cleanup.
+  ...(env["ORCIE_DISK_CLEANUP"] === "off" ? { diskCleanup: false } : {}),
   // L2.5: the public name and the loopback port a tunnel points at; both or neither (the server refuses one without the other).
   ...(env["ORCIE_PUBLIC_HOST"] ? { publicHost: env["ORCIE_PUBLIC_HOST"] } : {}),
   ...(env["ORCIE_PUBLIC_PORT"] ? { publicPort: Number(env["ORCIE_PUBLIC_PORT"]) } : {}),
