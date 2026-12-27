@@ -15,9 +15,11 @@ const KIND_KEYS: Readonly<Record<string, TKey>> = {
   "plugin.approved": "plugins.kind.approved", "plugin.enabled": "plugins.kind.enabled", "plugin.disabled": "plugins.kind.disabled",
   "plugin.started": "plugins.kind.started", "plugin.crashed": "plugins.kind.crashed", "plugin.failing": "plugins.kind.failing",
   "plugin.fetch": "plugins.kind.fetch", "plugin.refused": "plugins.kind.refused", "plugin.secret.set": "plugins.kind.secret.set",
+  "plugin.secret.held": "plugins.kind.secret.held", // #1550 item 7 [automapal-orcie-fe-4]
   "plugin.hook": "plugins.kind.hook", "plugin.signin": "plugins.kind.signin", "plugin.link": "plugins.kind.link",
   "plugin.forget": "plugins.kind.forget", "notify.sent": "plugins.kind.notify.sent", "notify.failed": "plugins.kind.notify.failed",
   "notify.limited": "plugins.kind.notify.limited",
+  "plugin.store.auto_update": "plugins.kind.store.auto_update", // #1538 [automapal-orcie-frontend]: the workspace switch (§5.2)
 };
 
 /** The kind in words, or the raw kind when this page has no words for it. */
@@ -70,7 +72,7 @@ export function PluginActivity({ api, pluginId, nameId }: {
             {shown.map((l, i) => (
               <li key={`${l.at}\n${l.kind}\n${i}`} data-testid="plugins-activity-line">
                 <time dateTime={l.at} title={formatDate(l.at, FULL)}>{ago(l.at)}</time>
-                {" "}<span className="plugin-activity-kind" data-kind={l.kind}>{pluginKindWords(l.kind, tr)}</span>
+                {" "}<span className="plugin-activity-kind" data-kind={l.kind}>{pluginLineWords(l.kind, l.detail, tr)}</span>
                 {l.detail !== "" ? <>{" "}<code className="plugin-activity-detail">{l.detail}</code></> : null}
               </li>
             ))}
@@ -79,4 +81,14 @@ export function PluginActivity({ api, pluginId, nameId }: {
       </div>
     </div>
   );
+}
+
+/**
+ * #1538 [automapal-orcie-frontend] (plugin-store.md §5.2): the line's kind in words, reading the detail where it changes the words.
+ * An update the server made under the Automatic updates switch is audited as plugin.updated with detail
+ * "<id> <version> verified store auto"; it reads "Updated automatically from the store", not as a plain update.
+ */
+export function pluginLineWords(kind: string, detail: string, tr: (k: TKey) => string): string {
+  if (kind === "plugin.updated" && /^\S+ \S+ verified store auto$/.test(detail)) return tr("plugins.kind.updated.storeAuto");
+  return pluginKindWords(kind, tr);
 }

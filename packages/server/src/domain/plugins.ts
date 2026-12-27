@@ -21,8 +21,8 @@ export interface PluginRunStatus { readonly state: "starting" | "running" | "res
  * owner approved for it (#6728), and no `urlHost` until one is. [automapal-orcie-be-4]
  */
 export interface PluginStartArgs {
-  readonly id: string; readonly installId: string; readonly version: string; readonly manifest: PluginManifest; readonly grants: PluginGrants;
-  readonly packagePath: string;
+  readonly id: string; readonly installId: string; readonly version: string; readonly digest: string; readonly manifest: PluginManifest;
+  readonly grants: PluginGrants; readonly packagePath: string;
   readonly secretSlots: readonly { readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string }[];
 }
 
@@ -71,7 +71,11 @@ export interface PluginUpload {
 
 export interface PluginHost {
   list(): { docker: boolean; plugins: PluginRow[] };
-  upload(bytes: Uint8Array, signature?: Uint8Array): Promise<PluginResult<PluginUpload>>;
+  /**
+   * `via` is how the package came (#1538, plugin-store.md §5): `"store"` for a store install, `"store auto"` for §5.2's auto-update.
+   * It marks the pending version `source: "store"` and ends the audit line.
+   */
+  upload(bytes: Uint8Array, signature?: Uint8Array, via?: "store" | "store auto"): Promise<PluginResult<PluginUpload>>;
   getPending(pendingId: string): PluginResult<PluginUpload>;
   cancel(pendingId: string): Promise<PluginResult<undefined>>;
   approve(id: string, body: unknown, by: string): Promise<PluginResult<PluginRow>>;
@@ -245,11 +249,22 @@ export function createPluginHost(o: {
     if (r.pending.version !== r.current.version) store.dropPackage(r.id, r.pending.version);
     store.put({ ...r, pending: undefined });
   };
+  /**
+   * pendingId → plugin id of first installs that expired, so a late approve is 410 "expired" (the page's
+   * "This upload expired" copy) rather than 404 once the record is gone (#1592). In memory and capped:
+   * expiry is lazy, so the process that drops the record is the one that answers the approve.
+   */
+  const expiredFirst = new Map<string, string>();
+  const EXPIRED_FIRST_MAX = 100;
   /** Lazily, on each call: drops every upload past its 30 minutes (§8). */
   const expire = () => {
     const t = o.now().getTime();
     for (const r of store.list()) {
       if (!r.pending || isHeld(r) || busy.has(r.id) || t - Date.parse(r.pending.uploadedAt) < PLUGIN_PENDING_MS) continue;
+      if (!r.current) {
+        expiredFirst.set(r.pending.pendingId, r.id);
+        if (expiredFirst.size > EXPIRED_FIRST_MAX) expiredFirst.delete(expiredFirst.keys().next().value!);
+      }
       dropPending(r);
       audit("plugin.expired", `${r.id} ${r.pending.version}`);
     }
@@ -287,7 +302,8 @@ export function createPluginHost(o: {
     };
   };
   const startArgs = (r: PluginRecord, v: PluginVersion): PluginStartArgs => ({
-    id: r.id, installId: r.installId, version: v.version, manifest: v.manifest, grants: v.grants!, packagePath: store.packagePath(r.id, v.version),
+    id: r.id, installId: r.installId, version: v.version, digest: v.digest, manifest: v.manifest, grants: v.grants!,
+    packagePath: store.packagePath(r.id, v.version),
     secretSlots: (v.manifest.secrets ?? []).filter((s) => v.grants!.secrets.includes(s.name)).map((s) => {
       const host = s.url === true ? v.urlHosts?.[s.name] : undefined;
       return { name: s.name, hosts: s.hosts ?? [], ...(host ? { urlHost: host } : {}) };
@@ -345,7 +361,7 @@ export function createPluginHost(o: {
   return {
     list: () => { expire(); return { docker: docker(), plugins: store.list().map(row) }; },
 
-    upload: async (bytes, signature) => {
+    upload: async (bytes, signature, via) => {
       expire();
       const c = check(bytes, signature);
       if (!c.ok) {
@@ -367,15 +383,16 @@ export function createPluginHost(o: {
         store.savePackage(m.id, m.version, bytes, signature);
         const pending: PendingVersion = {
           version: m.version, digest: c.digest, badge: c.badge, manifest: m,
-          pendingId: randomBytes(16).toString("base64url"), uploadedAt: o.now().toISOString(),
+          pendingId: randomBytes(16).toString("base64url"), uploadedAt: o.now().toISOString(), ...(via ? { source: "store" as const } : {}),
         };
         const keys = c.authorKey && !(r?.current && r.authorKey) ? { authorKey: c.authorKey } : {};
         const next: PluginRecord = r?.current
           ? { ...r, ...keys, pending }
           : { id: m.id, installId: r?.installId ?? randomBytes(16).toString("base64url"), ...keys, pending, enabled: false };
         store.put(next);
-        if (r?.current) audit("plugin.updated", `${m.id} ${m.version} ${c.badge}${isHeld(next) ? " held" : ""}`);
-        else audit("plugin.installed", `${m.id} ${m.version} ${c.badge}`);
+        const how = via ? ` ${via}` : "";
+        if (r?.current) audit("plugin.updated", `${m.id} ${m.version} ${c.badge}${isHeld(next) ? " held" : ""}${how}`);
+        else audit("plugin.installed", `${m.id} ${m.version} ${c.badge}${how}`);
         return { ok: true, status: r?.current ? 200 : 201, value: uploadView(next, pending) };
       });
     },
@@ -405,7 +422,7 @@ export function createPluginHost(o: {
       expire();
       return exclusive(id, async () => {
         const r = store.get(id);
-        if (!r) return fail(404, "not_found");
+        if (!r) return isObj(body) && typeof body.pendingId === "string" && expiredFirst.get(body.pendingId) === id ? fail(410, "expired") : fail(404, "not_found");
         if (!isObj(body) || Object.keys(body).some((k) => !APPROVE_KEYS.has(k)) || typeof body.pendingId !== "string") return fail(400, "bad_body");
         if (body.acceptUnsigned !== undefined && typeof body.acceptUnsigned !== "boolean") return fail(400, "bad_body");
         const p = r.pending;
@@ -443,7 +460,9 @@ export function createPluginHost(o: {
         if (r.current && r.enabled && !(await swap(r, next, undo))) return refuse(id, 502, "start_failed");
         for (const name of Object.keys(secrets)) audit("plugin.secret.set", `${id} ${name}`);
         const first = !r.current;
-        let done: PluginRecord = { ...r, current: next, pending: undefined };
+        // #1538: the record's `source` follows the version approved, so a file upload over a store install stops auto-updates.
+        const { source: _was, ...rest } = r;
+        let done: PluginRecord = { ...rest, current: next, pending: undefined, ...(p.source ? { source: p.source } : {}) };
         store.put(done);
         audit("plugin.approved", grantsLine(id, next.version, g, urlHosts));
         // A first install is "Approve and turn on" (§3); a failed start keeps the approval and leaves it off.

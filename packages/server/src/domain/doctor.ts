@@ -23,6 +23,11 @@ export interface DoctorFacts {
   readonly hostBlock?: { readonly waiting: readonly string[]; readonly failed: readonly string[]; readonly reachable: readonly string[] };
   /** Free space for the data folder in bytes; undefined when it can't be read. */
   readonly diskFreeBytes: number | undefined;
+  /**
+   * #1470: only with the disk limit on (each container agent's /data has a size): the agents whose disk is past
+   * DISK_FULL_PERCENT at the cleanup's last check, with the percent in use.
+   */
+  readonly agentDisks?: { readonly full: readonly { readonly name: string; readonly percent: number }[] };
   /** The server log's size in bytes; undefined when there is none. */
   readonly logBytes: number | undefined;
   /** D144 (#181): only when the home network is on. `notAfter` is the certificate's end; `readyBy` a queued order's date (epoch s). */
@@ -87,6 +92,7 @@ export function doctorChecks(f: DoctorFacts): DoctorCheck[] {
     out.push({ id: "disk", code: "disk.free", params: { gb: Math.round(gb * 10) / 10 }, name: "Disk", level: gb < 2 ? "fail" : gb < 10 ? "warn" : "ok", detail: `${gb.toFixed(1)} GB free for the data folder`,
       ...(gb < 10 ? { fix: "Free some disk space; agents and their browsers write under the data folder." } : {}) });
   }
+  if (f.agentDisks) out.push(agentDisksCheck(f.agentDisks.full));
   if (f.logBytes !== undefined && f.logBytes > 200 * MB) {
     out.push({ id: "server-log", code: "server-log.big", params: { mb: Math.round(f.logBytes / MB) }, name: "Server log", level: "warn", detail: `${Math.round(f.logBytes / MB)} MB`, fix: "It is safe to empty the server log in the data folder while Orcie is stopped." });
   }
@@ -198,4 +204,13 @@ export function reachChecks(r: ReachFacts): DoctorCheck[] {
       fix: `Remove ${orphans.length === 1 ? "it" : "them"} with \`docker rm ${orphans.map((o) => o.name).join(" ")}\`. The next start of the agent also removes ${orphans.length === 1 ? "it" : "them"}.` });
   }
   return out;
+}
+
+/** #1470 [automapal-orcie-be-3]: the agents' own disks; warn when one is past DISK_FULL_PERCENT (85%) after its cleanup. */
+export function agentDisksCheck(full: readonly { readonly name: string; readonly percent: number }[]): DoctorCheck {
+  if (full.length === 0) return { id: "agent-disks", code: "agent-disks.ok", params: {}, name: "Agent disks", level: "ok", detail: "every agent's disk is under 85% full" };
+  const percent = Math.max(...full.map((a) => a.percent));
+  return { id: "agent-disks", code: "agent-disks.full", params: { agents: full.map((a) => a.name), percents: full.map((a) => String(a.percent)), percent }, name: "Agent disks", level: "warn",
+    detail: `past 85% full: ${full.map((a) => `${a.name} (${a.percent}%)`).join(", ")}`,
+    fix: "Orcie already removed caches and build output; ask the agent to delete files it no longer needs, or give it a bigger disk in its Resources." };
 }

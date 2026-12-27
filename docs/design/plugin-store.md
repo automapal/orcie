@@ -153,16 +153,17 @@ installing an Orcie server:
   (fixed order, owner and time, the same dev-only exclusions), moved into `@orcie/plugin-sdk` as `packPlugin(dir)`. The same folder
   always gives the same bytes on any machine, which §4.3 relies on.
 - `orcie plugin publish <dir> [--key <file>]`: runs `checkPackage` on the result exactly as a server would, checks the version rules
-  (§4.2) against the current index, packs, signs with `signPackage`, and writes `plugins/<id>/releases/<version>.sig` into the
-  orcie-plugins checkout. It then prints the commit and PR commands, or runs them with `gh` when it is installed. It never uploads a
-  package itself.
+  (§4.2) against the current index, packs, signs with `signPackage`, and writes `plugins/<folder>/releases/<version>.sig` into the
+  orcie-plugins checkout. `<dir>` must be a folder directly under `plugins/`; its name needn't match the plugin id (`hello-notify`
+  holds id `hello`), which is always read from the manifest. It then prints the commit and PR commands, or runs them with `gh` when it
+  is installed. It never uploads a package itself.
 
 ### 4.2 Version rules
 
 - The manifest `version` is strict semver with no prerelease, and is new for that id: a version that is already in the index is refused.
 - It must be higher than every published version in the same major. A new major must be higher than every published version. So a
   1.4.1 fix after 2.0.0 is allowed, but nothing goes backwards inside a major.
-- The first publish of an id writes `plugins/<id>/author.json` with the public key. Every later version of that id must be signed by
+- The first publish of an id writes `plugins/<folder>/author.json` with the public key. Every later version of that id must be signed by
   that key (the repo-side twin of the server's author pin).
 - `orcieApi` must be a range the current SDK understands (`parseApiRange`).
 
@@ -194,22 +195,28 @@ index key as a CI secret, is an owner step (§9, choice 2).
    version whose `orcieApi` this server satisfies. Owner only, with two-step passed, like every other plugin change (plugin-host.md §7).
 3. The server downloads the `url` (§3.1) and checks its `size` and `sha256` against the index (`502 digest_mismatch` otherwise, audited).
    It then calls the same `upload(bytes, sig)` as `POST /api/plugins/packages`, with the index's `sig` as the `.sig` file. Every package
-   check, the badge, `author_changed`, `same_version`, `id_taken` and `update.moreGrants` work exactly as for a file.
+   check, the badge, `author_changed`, `same_version`, `id_taken` and `update.moreGrants` work exactly as for a file. If the package's
+   manifest is another `id` or `version` than the index entry, the pending upload is cancelled and it is `502 digest_mismatch` too
+   (audited). [automapal-orcie-be-4]
 4. The answer is the upload's answer, `{pendingId, manifest, badge, update?}`, plus `store: {version, seq}`. The web opens the existing
    approval card (plugins-settings-ui.md §3, step 3) with it. Nothing new is approved differently: unsigned packages never reach the
    store (CI refuses them), and an unverified one shows the same card as an unverified upload.
 5. On approve, the plugin's record in `state.json` gets `source: "store"`. That is all the store adds to the record, and §5.2 reads it.
 
 New refusal codes: `not_in_store` (404), `store_offline` (503), `digest_mismatch` (502), `store_host_refused` (502, a redirect left the
-allowlist), `api_mismatch` (400, no listed version fits this server).
+allowlist), `api_mismatch` (400, no listed version fits this server), `download_failed` (502, the download failed any other way: timeout,
+unreachable, bad status). [automapal-orcie-be-4]
 
 New audit lines, in the plugin-host.md §7 style (no URLs, only hosts):
 
 | Kind | Detail |
 |---|---|
 | `plugin.store.refreshed` | `seq <n>`, or `failed <code>` |
-| `plugin.store.download` | `<id> <version> <host> <status> <ms>` |
+| `plugin.store.download` | `<id> <version> <host> <status> <ms>`; a failed download has its code for `<status>` and `-` for an unknown host |
+| `plugin.refused` | `<id> digest_mismatch` when the package isn't the one the index lists |
+| `plugin.store.auto_update` | `on by <who>` or `off by <who>` (§5.2) |
 | `plugin.installed` / `plugin.updated` | as now, plus `store`; an auto-update also ends in `auto` |
+| `plugin.store.auto_update` | `on by <who>` or `off by <who>` (the Automatic updates switch, §5.2) |
 
 ### 5.1 The update check
 
@@ -220,6 +227,8 @@ On each index refresh, and at least every 6 hours, the server compares each inst
   fail with `author_changed` anyway. The row's **Update** button is `POST /api/plugins/store/:id/install` with that version, which
   opens the card as an update (plugins-settings-ui.md §5).
 - A version that failed to start (`start_failed`) isn't offered again by the automatic path; the button still offers it.
+- A version whose downloaded package answered `update.moreGrants: true` although the index's `grants` hint didn't ask for more is
+  cancelled and remembered the same way (`moreGrants` in `store.json`), so later runs don't download it again; the button still offers it.
 
 ### 5.2 The §9.8 auto-update rule
 
@@ -236,8 +245,10 @@ A plugin updates by itself only when **all** of these hold:
 The server then does what an owner's click would: `upload`, then `approve` with the plugin's current grants (the same ticks) and no new
 secret values, since no new slot exists. The swap, rollback and `start_failed` handling are the existing update path. The approve is
 done by the server under the owner's standing choice, so it needs no session; the audit line says `plugin.updated <id> <version>
-verified store auto`. If any condition fails, nothing is installed and the row shows "Update available" (or the held update when
-`moreGrants` is true). Downgrades and major versions are never automatic.
+verified store auto`. If any condition fails, nothing is installed and the row shows "Update available". When the upload answers
+`moreGrants: true`, the server cancels it (nothing is held) and remembers the version (§5.1); the owner applies it from the row's
+**Update** button. Only the highest eligible version is tried: a lower one within the current grants isn't installed in its place.
+Downgrades and major versions are never automatic.
 
 ## 6. Search, categories and the badge
 

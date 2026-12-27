@@ -15,6 +15,17 @@ import { startServer } from "../../src/adapters/http/server.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
 import type { AuditEvent, PluginProcess, PluginProcessSpec } from "../../src/ports.js";
 
+/** Set to make the next 32-byte randomBytes (the link state) these bytes; every other call stays random. */
+let forcedState: Buffer | undefined;
+vi.mock("node:crypto", async (orig) => {
+  const real = await orig<typeof import("node:crypto")>();
+  const randomBytes = ((n: number, ...rest: unknown[]) => {
+    if (n === 32 && forcedState && rest.length === 0) { const b = forcedState; forcedState = undefined; return b; }
+    return (real.randomBytes as (...a: unknown[]) => unknown)(n, ...rest);
+  }) as typeof real.randomBytes;
+  return { ...real, default: { ...real, randomBytes }, randomBytes };
+});
+
 type Handler = (params: Record<string, unknown>, fp: FakePlugin) => unknown;
 /** A fake plugin: answers the host's calls from `handlers` and can call the host. */
 class FakePlugin implements PluginProcess {
@@ -389,6 +400,14 @@ describe("#1440 Link my account (§4)", () => {
     "link.forget": () => ({ ok: true }),
     "person.forget": () => ({ ok: true }),
   });
+  /** link.begin must not carry the session or person: only the plugin's id, the random state and the redirect. */
+  const expectNoIds = (begin: Record<string, unknown>) => {
+    // The state is 43 random base64url chars, so it alone may contain "s1" or "p1" by chance (~2% of runs): check it by shape, the rest by text.
+    expect(Object.keys(begin).sort()).toEqual(["id", "redirect", "state"]);
+    expect(String(begin.state)).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const { state: _state, ...rest } = begin;
+    expect(JSON.stringify(rest)).not.toMatch(/s1|p1/);
+  };
   const stateOf = (procs: FakePlugin[]) => String(procs[0]!.calls.filter((c) => c.method === "link.begin").at(-1)!.params.state);
 
   it("only a running plugin's channel with link: true is linkable", async () => {
@@ -410,13 +429,25 @@ describe("#1440 Link my account (§4)", () => {
     expect(url).toBe("https://open.example.com/oauth?x=1");
     const begin = procs[0]!.calls.find((c) => c.method === "link.begin")!.params;
     expect(begin).toMatchObject({ id: "bot", redirect: "/plugins/feishu/link/callback" });
-    expect(JSON.stringify(begin)).not.toMatch(/s1|p1/);
+    expectNoIds(begin);
     const state = stateOf(procs);
     const q = `state=${state}&code=abc`;
     expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: q })).toEqual({ channelId: "feishu--bot", ok: true });
     expect(procs[0]!.calls.find((c) => c.method === "link.complete")!.params).toEqual({ id: "bot", personRef: host.personRef("feishu", "p1"), query: q });
     expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: q })).toEqual({ channelId: "feishu--bot", ok: false, code: "state_used" });
     expect(lines("plugin.link")).toEqual(["feishu ok", "feishu refused state_used"]);
+  });
+
+  it("the no-ids check holds when the random state happens to contain the ids", async () => {
+    const { host, procs } = linker();
+    host.add(plugin());
+    await settle();
+    forcedState = Buffer.from("s1p1" + "A".repeat(39), "base64url");
+    await host.linkBegin({ channelId: "feishu--bot", sessionKey: "s1", personId: "p1" });
+    expect(forcedState).toBeUndefined();
+    const begin = procs[0]!.calls.find((c) => c.method === "link.begin")!.params;
+    expect(String(begin.state)).toMatch(/^s1p1/);
+    expectNoIds(begin);
   });
 
   it("refuses another session, person or plugin, an expired or missing state, and the plugin never hears of it", async () => {

@@ -38,6 +38,12 @@ import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
 import { openPluginStore } from "../plugin-store.js";
+import { openStoreSettings } from "../plugin-store-settings.js";
+import { createStoreInstaller } from "../../domain/plugin-store-install.js";
+import { createStoreFetch, STORE_HOSTS, storeUrlHost, type StoreFetch } from "../plugin-store-fetch.js";
+import { createPluginStoreIndex, STORE_DEFAULT_URL, STORE_TIMING } from "../../domain/plugin-store-index.js";
+import { ed25519PublicKey } from "@orcie/plugin-sdk";
+import { supervisorHooks } from "../../domain/plugin-supervisor-hooks.js";
 import { createPluginHost, type PluginFailure, type PluginResult } from "../../domain/plugins.js";
 import { multipartBoundary, parseMultipart } from "./multipart.js";
 
@@ -72,6 +78,7 @@ import { DiskTooSmall } from "../agent-disks.js";
 import { DiskBusy } from "../../domain/agent-containers.js";
 import { cpus, homedir, totalmem } from "node:os";
 import { expandHome, hostFolderRefusal, isClaudeCommand, linkableName, type FolderRefusal } from "../../domain/host-agents.js";
+import { CHECK_EVERY_MS, EMPTY_STATE as EMPTY_DISK_CLEANUP, createDiskCleanup, parseState as parseDiskCleanupState } from "../../domain/disk-cleanup.js";
 import { HOST_FOLDER_UNSAFE, HOST_PROVIDER } from "../host-provider.js";
 import { hostModelCall, type HostTunnelDeps } from "../host-tunnel.js";
 import { hostHookDecide } from "../host-hook.js";
@@ -168,6 +175,7 @@ import { createConnectorSidecars } from "../../domain/connector-sidecars.js";
 import { buildOpenApiCall, diffOpenApiImport, OpenApiCallError, OpenApiError, OPENAPI_LIMITS, parseOpenApi, pickOperations, readOpenApiResponse, type OpenApiParsed, type OpenApiStoredOp } from "../../domain/mcp-openapi.js";
 import { checkMcpAddress, pinnedMcpFetch, type EgressTls } from "../mcp-egress.js";
 import type { TestMcpEgress } from "../test-mcp-egress.js";
+import type { TestPluginStore } from "../test-plugin-store.js";
 import { CONNECTOR_SERVER, CONNECTOR_TOOL, RESERVED_CONNECTORS } from "../../domain/activity.js";
 import { CONNECTOR_TIMEOUT_MS } from "../../domain/tool-gate.js";
 import { buildSnapshot, claudeConfigDir, diffFiles, discoverSkills, pickFiles, pruneSnapshots, skillsRoot, SkillsRefused, snapshotDir, snapshotFiles, type FoundSkill, type SkillRefusal } from "../../domain/skills.js";
@@ -226,21 +234,40 @@ export interface ProviderKeys {
 
 export interface ServerOptions {
   readonly port: number;
+  /** #1470: false when the owner turned the weekly agent-disk cleanup off (`orcie disk-cleanup off`); the 85% line is still watched. */
+  readonly diskCleanup?: boolean;
   /**
    * #1444: more ways to tell a member something, after the built-in in-app one ("inbox"). Each keeps its own secrets in its
    * constructor, here on the server; none is passed to an agent or a container. Ids must be unique (domain/notifications.ts).
    */
   readonly notificationChannels?: readonly import("../../ports.js").NotificationChannel[];
-  /** #1440 slice 5: the plugin supervisor's side of install, enable, disable, update and remove; unset runs no containers. */
+  /**
+   * #1440 slice 5: the plugin supervisor's side of install, enable, disable, update and remove. Tests only: when unset and `plugins`
+   * is set, the routes drive the supervisor below (domain/plugin-supervisor-hooks.ts); when both are unset nothing runs.
+   */
   readonly pluginHooks?: import("../../domain/plugins.js").PluginHooks;
   /** #1440: the Orcie publisher keys a package's "verified" badge is checked against (plugin-host.md §8). */
   readonly pluginOrcieKeys?: import("@orcie/plugin-sdk").CheckOptions["orcieKeys"];
   /**
-   * #1440 slice 2 [automapal-orcie-be]: the installed plugins and how each one runs (adapters/plugin-docker.ts in production, a fake in
-   * tests). Install, enable and remove routes come in slice 5; until then this list is the whole set.
+   * #1538 [automapal-orcie-be-4] (plugin-store.md §5): the store index and package download `POST /api/plugins/store/:id/install`
+   * uses (domain/plugin-store-install.ts). When unset the store index module supplies both [automapal-orcie-be].
+   */
+  readonly pluginStoreInstall?: Pick<import("../../domain/plugin-store-install.js").StoreInstallerOptions, "index" | "download">;
+  /**
+   * #1538 [automapal-orcie-be]: the plugin store (plugin-store.md §3.1). Unset reads ORCIE_PLUGIN_STORE_URL and ORCIE_PLUGIN_STORE_KEY
+   * (both or neither); with no index key the store is offline. Tests inject the fetcher.
+   */
+  readonly pluginStoreIndex?: {
+    readonly url?: string; readonly key?: import("node:crypto").KeyObject | string;
+    readonly fetch?: StoreFetch; readonly hosts?: readonly string[];
+  };
+  /**
+   * #1440 slice 2 [automapal-orcie-be]: how each plugin runs (adapters/plugin-docker.ts in production, a fake in tests). The plugins
+   * installed through the routes (slice 5) are added at start, each running if it was on [automapal-orcie-be-2]; `installed` adds
+   * more by hand, for the supervisor's own tests.
    */
   readonly plugins?: {
-    readonly installed: readonly InstalledPlugin[];
+    readonly installed?: readonly InstalledPlugin[];
     readonly processes: import("../../ports.js").PluginProcessFactory;
     /** #1440 [automapal-orcie-be-4]: core's half of a plugin sign-in. Until the IdentityProvider port lands, every one is refused
      *  as `not_available` (the plugin's begin and complete still run; no person is found or signed in). Tests pass their own. */
@@ -289,6 +316,11 @@ export interface ServerOptions {
    * on one of these `.test` hosts is reached at 127.0.0.1 with the test CA; every other host keeps the address check.
    */
   readonly testMcpEgress?: TestMcpEgress;
+  /**
+   * #1538 e2e [automapal-orcie-be]: test login only (ORCIE_TEST_PLUGIN_STORE_LOOPBACK, ORCIE_TEST_PLUGIN_ORCIE_KEY). Store URLs may
+   * be https://localhost:<port>, and the Orcie counter-sign key joins pluginOrcieKeys (adapters/test-plugin-store.ts).
+   */
+  readonly testPluginStore?: TestPluginStore;
   /**
    * #1364 OAuth e2e [automapal-orcie-be]: test login only (ORCIE_TEST_FAKE_CLAUDE=1). The scripted fake provider answers as
    * "claude", so a turn is offered the agent's connector tools (they are offered to Claude, OpenAI and Gemini turns only); a plain
@@ -692,6 +724,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const host = opts.host ?? "127.0.0.1";
   const limitsOn = opts.enforceDailyLimits ?? process.env["ORCIE_DAILY_LIMITS"] === "1"; // #421: off by default for now
   if (opts.testMcpEgress && !opts.testLogin) throw new Error("refusing to start: test MCP hosts need test login");
+  if (opts.testPluginStore && !opts.testLogin) throw new Error("refusing to start: the test plugin store hooks need test login");
   if (opts.testFakeClaude && !opts.testLogin) throw new Error("refusing to start: a fake Claude needs test login");
   if (!LOOPBACK_BIND.has(host)) throw new Error(`refusing to bind ${host}: only a loopback address is allowed until auth lands (M3)`);
   /** The public name: fixed by ORCIE_PUBLIC_HOST (L2.5), or set at run time by C1 when the cloud confirms this instance's name. */
@@ -1586,10 +1619,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   for (const ch of opts.notificationChannels ?? []) notifier.register(ch);
   // #1440 slice 5: the plugin host (domain/plugins.ts). Secrets are sealed with a key derived from the server key, only when one is set.
   const pluginStore = openPluginStore(opts.dataDir, workspaceId, () => derive(serverKey.load(true)!, "plugin-secrets"));
+  // #1538 [automapal-orcie-be-4]: the plugin store's settings (plugin-store.md §5.2): the automatic-updates switch and failed versions.
+  const pluginStoreSettings = openStoreSettings(opts.dataDir, workspaceId);
   const pluginResolve = opts.plugins?.resolve ?? (async (h: string) => (await dnsLookup(h, { all: true })).map((a) => a.address));
-  // #6728 [automapal-orcie-be]: a URL slot's checks (at approve and in the secrets PUT) use the same lookup as a plugin's fetch.
-  const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(), urlSlot: { resolve: pluginResolve },
-    ...(opts.pluginOrcieKeys ? { orcieKeys: opts.pluginOrcieKeys } : {}), ...(opts.pluginHooks ? { hooks: opts.pluginHooks } : {}) });
   // #1440 slice 2 [automapal-orcie-be]: the plugin supervisor (domain/plugin-host.ts). With no plugins it starts nothing, but
   // forgetPerson still runs on every person-delete path, so a later plugin gets the queue.
   const pluginRuntimeStore = openSqlitePlugins(opts.dataDir, workspaceId);
@@ -1600,6 +1632,42 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     fetcher: pluginFetcher({ audit, secretValue: () => undefined,
       resolve: pluginResolve }) });
   for (const p of opts.plugins?.installed ?? []) pluginHost.add(p);
+  // #1440 slice 6 [automapal-orcie-be-2]: with a runtime, the routes start and stop the plugins through the supervisor, and every
+  // approved plugin is added now, running if it was on. One that can't be unpacked is left out and shows as failing.
+  const pluginHooks = opts.pluginHooks ?? (opts.plugins ? supervisorHooks({ host: pluginHost, unpack: pluginStore.unpack }) : undefined);
+  if (opts.plugins && !opts.pluginHooks) {
+    for (const r of pluginStore.list()) {
+      if (!r.current?.grants) continue;
+      try {
+        const packageDir = pluginStore.unpack(r.id, r.current.version, r.current.digest);
+        pluginHost.add({ pluginId: r.id, packageDir, entry: r.current.manifest.entry, grants: r.current.grants }, r.enabled);
+      } catch { audit.record({ kind: "plugin.failing", detail: `${r.id} unpack_failed` }, clock.now()); }
+    }
+  }
+  // #6728 [automapal-orcie-be]: a URL slot's checks (at approve and in the secrets PUT) use the same lookup as a plugin's fetch.
+  // #1538 e2e [automapal-orcie-be]: the test counter-sign key (test login only, checked above) joins the injected ones.
+  const testStore = opts.testLogin ? opts.testPluginStore : undefined;
+  const orcieKeys = [...(opts.pluginOrcieKeys ?? []), ...(testStore?.orcieKey ? [testStore.orcieKey] : [])];
+  const loopback = testStore?.loopback === true;
+  const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(), urlSlot: { resolve: pluginResolve },
+    ...(orcieKeys.length ? { orcieKeys } : {}), ...(pluginHooks ? { hooks: pluginHooks } : {}) });
+  // #1538 [automapal-orcie-be]: the plugin store's index and its 6-hour refresh (domain/plugin-store-index.ts).
+  const storeConf = pluginStoreConfig(opts.pluginStoreIndex, process.env, loopback);
+  const storeIndex = createPluginStoreIndex({
+    dataDir: opts.dataDir, url: storeConf.url, hosts: storeConf.hosts, ...(loopback ? { loopback } : {}),
+    ...(storeConf.key ? { key: storeConf.key } : {}), ...(orcieKeys.length ? { orcieKeys } : {}),
+    fetch: opts.pluginStoreIndex?.fetch ?? createStoreFetch({ hosts: storeConf.hosts, resolve: pluginResolve, ...(loopback ? { loopback } : {}) }),
+    now: () => clock.now(), audit: (kind, detail) => audit.record({ kind, detail }, clock.now()),
+    store: pluginStore, settings: pluginStoreSettings, log: (line) => console.warn(line), host: plugins,
+  });
+  const storeTimer = setInterval(() => { void storeIndex.tick().catch(() => undefined); }, STORE_TIMING.dueMs);
+  storeTimer.unref();
+  // #1538 [automapal-orcie-be-4]: installing from the store goes through the same upload, with the store index's index and download.
+  const storeInstaller = createStoreInstaller({
+    host: plugins, audit, now: () => clock.now().getTime(),
+    index: opts.pluginStoreInstall ? () => opts.pluginStoreInstall!.index() : () => storeIndex.current(),
+    download: opts.pluginStoreInstall?.download ?? storeIndex.download,
+  });
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);
   const passwords = openSqlitePasswords(opts.dataDir, workspaceId);
@@ -2201,6 +2269,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         reachable: agents.filter((a) => starts.hostBlock(a.id) === "reachable").map((a) => a.name),
       } } : {}),
       diskFreeBytes, logBytes,
+      ...(agents.some((a) => hasContainer(a) && opts.containers?.diskInfo?.(a.id)) ? { agentDisks: { full: diskCleanup.full().flatMap((x) => { const a = store.agent(x.id); return a ? [{ name: a.name, percent: x.percent }] : []; }) } } : {}),
       ...((() => { const lanTls = lanTlsFacts(); return lanTls ? { lanTls } : {}; })()),
       ...(vm ? { vm } : {}),
     };
@@ -2752,6 +2821,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const reminderTimer = setInterval(() => { fireDue(); try { refreshRequests(); } catch (e) { console.error("requests check failed:", e instanceof Error ? e.message : "unknown error"); } try { router.tick(); } catch (e) { console.error("limits check failed:", e instanceof Error ? e.message : "unknown error"); } }, 5000);
   reminderTimer.unref();
   fireDue(); // reminders that fell due while the server was down
+  // #1470 [automapal-orcie-be-3]: each container agent's disk, cleaned weekly (caches, ignored build and test output in clean
+  // checkouts; domain/disk-cleanup.ts), and the owner told when one passes 85%. Checked hourly; the state is a file in the data folder.
+  const cleanupFile = join(opts.dataDir, "disk-cleanup.json");
+  const diskCleanup = createDiskCleanup({
+    enabled: opts.diskCleanup !== false,
+    agents: () => store.agents().filter(hasContainer),
+    busy: (id) => control.paused() || control.agentPausedSince(id) !== undefined || router.workingIn(id).length > 0 || ["working", "browsing", "queued"].includes(router.status(id)),
+    clean: async (id) => opts.containers?.cleanDisk?.(id),
+    space: async (id) => {
+      const info = opts.containers?.diskInfo?.(id);
+      return info ? { diskGb: info.diskGb, diskUsedGb: await opts.containers?.diskUsedGb?.(id) } : undefined;
+    },
+    load: () => { try { return parseDiskCleanupState(JSON.parse(readFileSync(cleanupFile, "utf8"))); } catch { return EMPTY_DISK_CLEANUP; } },
+    save: (s) => { try { writeFileSync(cleanupFile, JSON.stringify(s) + "\n", { mode: 0o600 }); } catch (e) { console.error("disk cleanup state not saved:", e instanceof Error ? e.message.slice(0, 200) : "unknown error"); } },
+    now: () => Date.now(),
+    onCleaned: (id, removed) => { audit.record({ kind: "agent.disk_cleaned", agentId: id, detail: `weekly cleanup: ${removed.length} folders removed` }, clock.now()); },
+    onFull: (id, percent) => {
+      const a = store.agent(id);
+      audit.record({ kind: "agent.disk_nearly_full", agentId: id, detail: `disk ${percent}% full` }, clock.now());
+      if (a) store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(["agent.disk_nearly_full", { agent: a.name, percent }]),
+        text: `${a.name}'s disk is ${percent}% full. Orcie already removed caches and build output; ask ${a.name} to delete files it no longer needs, or give it a bigger disk in its Resources.` });
+    },
+  });
+  const diskCleanupTimer = setInterval(() => { void diskCleanup.tick(); }, CHECK_EVERY_MS);
+  diskCleanupTimer.unref();
   router.recover(); // G4: turns a restart interrupted are retried (at most twice) or given up with a notice
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
@@ -8566,6 +8660,32 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return pluginSend(res, plugins.clearSecret(id!, hit.params["name"] ?? ""));
         }
         case "GET /api/plugins/:id/audit": return send(res, 200, plugins.audit(id!));
+        // #1538 [automapal-orcie-be] (plugin-store.md §7): the store's rows; `?refresh=1` refreshes now (at most once a minute).
+        case "GET /api/plugins/store": {
+          req.resume();
+          return send(res, 200, await storeIndex.view(new URL(req.url ?? "/", "http://x").searchParams.get("refresh") === "1"));
+        }
+        // #1538 [automapal-orcie-be-4] (plugin-store.md §5.2): the Automatic updates switch. Body exactly {on: boolean}.
+        case "PUT /api/plugins/store/auto-update": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, undefined); }
+          const body = await readJson(req, 1024);
+          const b = body.ok ? (body.value as Record<string, unknown> | null) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "on" || typeof b["on"] !== "boolean") {
+            return send(res, 400, { error: "bad_body", code: "bad_body" });
+          }
+          const on = b["on"];
+          pluginStoreSettings.setAutoUpdate(on);
+          audit.record({ kind: "plugin.store.auto_update", detail: `${on ? "on" : "off"} by ${pluginBy(session!)}` }, clock.now());
+          return send(res, 200, { autoUpdate: on });
+        }
+        // #1538 [automapal-orcie-be-4] (plugin-store.md §5): body {version?} or none; answers the upload's {pendingId, ...} plus store.
+        case "POST /api/plugins/store/:id/install": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
+          const empty = !req.headers["content-type"] && (req.headers["content-length"] ?? "0") === "0" && !req.headers["transfer-encoding"];
+          const body = empty ? (req.resume(), { ok: true as const, value: undefined }) : await readJson(req, 4 * 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          return pluginSend(res, await storeInstaller.install(id!, body.value));
+        }
         case "GET /api/lan": {
           const st = lanManager?.status();
           // D144: how the HTTPS name is coming along (setup and `orcie lan status` show it).
@@ -9393,7 +9513,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(connectorSweep); clearInterval(providerPoll); clearInterval(gitlabRecheck); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
-      clearInterval(reminderTimer); clearInterval(fileSweep); clearInterval(appliedSweep);
+      clearInterval(reminderTimer); clearInterval(diskCleanupTimer); clearInterval(fileSweep); clearInterval(appliedSweep);
       await peers?.stop();
       roomFiles.close(); offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
       peerStore.close();
@@ -9405,6 +9525,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       await stopLan("stopped", true);
       if (publicServer) { const ps = publicServer; ps.closeAllConnections(); await new Promise<void>((ok) => ps.close(() => ok())); }
       await stopTs("stopped");
+      clearInterval(storeTimer);
       pluginHost.stopAll();
       // Turns still running finish (or give up) before their stores close: up to 2 s, then the stores close anyway.
       let waited: NodeJS.Timeout | undefined;
@@ -9455,4 +9576,22 @@ function isSafeStaticPath(path: string): boolean {
     try { d = decodeURIComponent(s); } catch { return true; }
     return d === ".." || d === "." || d.includes("\\") || d.includes("\0") || d.includes("/") || d.startsWith(".");
   });
+}
+
+/**
+ * #1538 [automapal-orcie-be]: the store's index URL, key and hosts (plugin-store.md §3.1). The env pair must come together; a mirror's
+ * host joins the allowlist. No key leaves the store offline (the real index key isn't published yet).
+ */
+export function pluginStoreConfig(o: ServerOptions["pluginStoreIndex"], env: NodeJS.ProcessEnv = process.env, loopback = false) {
+  const eu = env["ORCIE_PLUGIN_STORE_URL"], ek = env["ORCIE_PLUGIN_STORE_KEY"];
+  if (!o && (eu === undefined) !== (ek === undefined)) throw new Error("ORCIE_PLUGIN_STORE_URL and ORCIE_PLUGIN_STORE_KEY must be set together");
+  const url = o?.url ?? eu ?? STORE_DEFAULT_URL;
+  const rawKey = o ? o.key : ek;
+  const key = rawKey === undefined ? undefined : typeof rawKey === "string" ? ed25519PublicKey(rawKey) : rawKey;
+  if (rawKey !== undefined && !key) throw new Error("plugin store key is not an Ed25519 public key");
+  const host = storeUrlHost(url, loopback);
+  if (!host) throw new Error("plugin store URL must be https on 443");
+  // #1538 e2e: with the loopback hook (test login only) the test's mirror on localhost serves the packages too.
+  const hosts = [...new Set([...STORE_HOSTS, ...(o?.hosts ?? []), host, ...(loopback ? ["localhost"] : [])])];
+  return { url, key, hosts };
 }

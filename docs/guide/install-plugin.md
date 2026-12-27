@@ -2,9 +2,10 @@
 
 Author: automapal-orcie-fe-2. [简体中文](install-plugin.zh-CN.md)
 
-This guide is for workspace owners. It shows how to install a plugin, how to read what it asks for before you approve it,
-and how to look after it in **Settings → Plugins**: set its secrets, update it, and remove it. To build a plugin of your own,
-see [Write your first plugin](first-plugin.md).
+This guide is for workspace owners. It shows how to install a plugin, from the plugin store or from a file, how to read what
+it asks for before you approve it, and how to look after it in **Settings → Plugins**: set its secrets, update it, and remove
+it. To build a plugin of your own, see [Write your first plugin](first-plugin.md). To put one in the store, see
+[Publish a plugin to the store](publish-plugin.md).
 
 The screenshots show **Acme Chat**, a made-up notification plugin. It connects to `api.acme.example`, keeps a bot token for
 that host, and has one URL slot, **Alerts webhook URL**.
@@ -16,11 +17,112 @@ that host, and has one URL slot, **Alerts webhook URL**.
   Set it up, then come back here."
 - The server needs **Docker**. Each plugin runs in its own locked-down container. Without Docker, the page says "Plugins need
   Docker. Install or start Docker on this server, and installed plugins will start."
-- You need the plugin's `.orcieplugin` file, and its `.sig` file if it has one. Get both from someone you trust.
+- To install from a file, you need the plugin's `.orcieplugin` file, and its `.sig` file if it has one. Get both from someone
+  you trust. To install from the store, you need nothing else: see [Install from the store](#install-from-the-store).
+
+## Install from the store
+
+In **Settings → Plugins**, scroll down to the two tabs, **Installed** and **Browse**. **Browse** shows **Browse plugins**:
+"Plugins from the Orcie plugin store. Installing one opens the same approval card as a file: nothing runs until you approve
+it."
+
+> **Still being built:** this server doesn't serve the store yet, so **Browse** says "This server doesn't offer the plugin
+> store." The rest of this section describes the tab as it will work. [automapal-orcie-fe-2]
+
+### Find a plugin
+
+Type in **Search plugins** to filter by name, id, author or summary. Under **Category**, choose **All**, **Notifications**,
+**Sign-in** or **Web hooks**. If nothing fits, the list says "No plugins match."
+
+Each row shows:
+
+- the plugin's name, id and badge. **Verified**: "Orcie reviewed this version's code and grants." **Unverified**: "Signed by
+  its author. Orcie hasn't reviewed this version." See [Counter-signing](publish-plugin.md#5-counter-signing) for how a
+  version becomes Verified.
+- "by Acme", "As the author states it." Orcie doesn't check the name.
+- a short summary and its categories.
+- **It will ask to:**, a short list such as "Send notifications", "Connect to api.acme.example (HTTPS only)", "Keep a secret
+  (ACME_TOKEN)" or "Keep a web address you enter (ALERTS_URL)". This is a preview. "The approval card lists exactly what the
+  package asks for."
+- "Version 1.0.0" and the package size.
+
+![Browse: the store list with Acme Chat, Kook (installed, update available) and Git hooks](images/install-plugin-store-browse.png)
+
+### Install it
+
+Choose **Install** on the row. The row says "Checking the package…" while the server downloads the package and checks it,
+just as it checks a file you upload. Then the page goes back to **Installed** and opens the approval card. Go on with
+[Read the approval card](#2-read-the-approval-card).
+
+![The approval card for Acme Chat 1.0.0, opened from the store](images/install-plugin-store-install.png)
+
+If the server refuses the package, the row says why, for example:
+
+- "This plugin isn't in the store any more."
+- "The plugin store can't be reached. Try again later."
+- "The downloaded package doesn't match the store's record, so it wasn't installed."
+- "The download went to a host the store doesn't allow, so it was stopped."
+- "No version of this plugin works with this Orcie version."
+
+### Update from the store
+
+![Kook on Installed, asking to update from 1.0.0 to 1.1.0](images/install-plugin-store-update.png)
+
+A plugin you installed shows "Installed (version 1.0.0)". When the store has a newer version, the row also says "Update
+available: version 1.1.0" and has an **Update** button. Choose it, and the page goes back to **Installed** and opens the
+update card for that plugin. From there it works as in [Update a plugin](#5-update-a-plugin).
+
+### Automatic updates
+
+**Browse** has an **Automatic updates** switch for the whole workspace. It is on by default. "When on, a plugin installed from
+the store updates by itself only if the new version is Verified, a minor or patch release by the same author, and asks for
+nothing new. Any other update waits for you." Only an owner with two-step sign-in can change it. If the change fails, you see
+"Automatic updates couldn't be changed. Try again."
+
+A plugin updates by itself only when all of these are true:
+
+- you installed it **from the store**. A plugin you uploaded as a file never updates by itself. If you upload a file over a
+  store install, that plugin stops updating by itself too.
+- the new version is signed by the **same author key** as the installed one.
+- it has the **same major version** and is higher: 1.2.0 to 1.3.0 or 1.2.1, but never 1.x to 2.0.0, and never down.
+- it is **Verified**. Until the store has a counter-sign key, no version is Verified, so nothing updates by itself yet
+  (see [Counter-signing](publish-plugin.md#5-counter-signing)).
+- it asks for **no new permissions**: no new host, secret or port. It keeps exactly what you ticked before.
+
+Anything else waits for you. The row shows "Update available: version …", and you choose **Update** as in
+[Update from the store](#update-from-the-store). A version that asks for more opens the update card with its new lines
+marked **New**.
+
+An automatic update uses the same path as yours. If the new version fails to start, Orcie goes back to the previous version
+("… didn't start, so the previous version is running again.") and doesn't try that version by itself again.
+**Update** still offers it, if you want to try it by hand.
+
+The plugin's **Activity** shows an automatic update as "Updated automatically from the store", and one you made as
+"Updated". [automapal-orcie-fe-2]
+
+Automatic updates pause while the list is out of date, that is, while the store can't be reached (see below). They start
+again after the next successful check.
+
+### When the store can't be reached
+
+Above the list, "Checked …" says when the server last read the store. Choose **Check the store again** to read it now.
+If that fails, you see one of these:
+
+- "The store couldn't be checked just now. This is the list from the last check."
+- "This list is out of date because the store couldn't be reached. You can still install from it; automatic updates are
+  paused."
+- "The plugin store can't be reached, and this server has no saved copy of it. Try again later." There is no list, and you
+  can't install from the store until it is back.
+
+![Browse with the out-of-date note: the list from the last check](images/install-plugin-store-stale.png)
 
 ## 1. Install it
 
-1. Open **Settings → Plugins** and choose **Install a plugin**.
+To install from the store instead, see [Install from the store](#install-from-the-store).
+
+1. Open **Settings → Plugins**. The page starts with the plugins that give agents tools ("Plugins give agents tools…", **Add
+   a plugin by address**). Its "No MCP servers connected yet." is about those only. Scroll down to **Installed plugins** and **Install a
+   plugin**, on the **Installed** tab, and choose **Install a plugin**.
 2. Under **Plugin file (.orcieplugin)**, choose the package. If you have a `.sig` file, choose it under **Signature file
    (.sig), if you have one**.
 3. Choose **Check**.
@@ -76,9 +178,11 @@ the secret is allowed to go to.
 A URL must start with `https://`. It can't name a port, a user name or password, or a `#` part. Its host must be a full domain
 name, not an IP address, and not one that points to a private or local address.
 
-The card checks the URL as you type, and shows its host as "Sends notices to hooks.example.com (from the URL you entered)".
-A bad URL shows why, such as "The URL for Alerts webhook URL was refused: The URL must start with https://.", and you can't
-approve until you fix it or untick it ("Fix the URL for Alerts webhook URL, or untick it, to approve.").
+Under the field the card says "Leave it empty to enter it later in Settings." As you type, it checks the URL and shows its
+host as "Sends notices to hooks.example.com (from the URL you entered)". A bad URL shows only the reason, such as "The URL must
+start with https://.", and you can't approve until you fix it or untick it ("Fix the URL for Alerts webhook URL, or untick it,
+to approve."). If the server refuses the URL when you approve, the card says "The URL for Alerts webhook URL was refused: …"
+with the reason.
 
 **If the plugin is unsigned,** tick "I understand this plugin is unverified and unsigned".
 
@@ -124,9 +228,13 @@ confirm "Clear Bot token? Requests that need it will be refused until you set it
 
 You can change a URL slot at any time. A new URL on the **same host** works straight away. A URL on a **new host** is
 **held**: you approved the old host, not this one, so the new one needs your approval too. Until you approve it, the plugin
-keeps sending to the old URL and never to the new one, and the block says:
+keeps sending to the old URL and never to the new one. When you save, a note at the top of **Installed plugins**, above
+the rows, says:
 
 > "The new host hooks.new.example needs your approval. The old URL stays in use until then."
+
+The note is shown only once. After you reload the page it is gone, and the block still shows the old host. The plugin's
+**Activity** keeps a **New host held for approval** line. [automapal-orcie-fe-4]
 
 This way, a changed URL can't quietly send your notices to a host you never approved.
 
@@ -134,9 +242,8 @@ A URL slot's block has a **New URL for …** field instead. Above it, the block 
 to …"), or "No URL yet: it sends nowhere until you enter one." Under **What you approved**, a URL slot with no URL reads "no URL
 entered yet, so it sends nowhere".
 
-> **Still being built:** approving a held host, and saving the host of a URL you enter on the approval card
-> ([#1542](https://github.com/automapal/orcie/pull/1542)). Until both land, every URL you save in Settings is held.
-> [automapal-orcie-fe-2]
+> **Still being built:** approving a held host. Until it lands, a URL on a new host stays held, and the plugin keeps sending to
+> the old URL. [automapal-orcie-fe-2]
 
 ## 5. Update a plugin
 
@@ -174,5 +281,6 @@ and can't sign in with it again.
 Choose **Remove Acme Chat** to remove it, or **Cancel**. You can't undo this. To use it again, install it again and type its
 secrets again.
 
-<!-- [automapal-orcie-fe-2] UI wording from apps/web/src/i18n/en.json on main, and from PR #1529 where marked. Screenshots: main at
+<!-- [automapal-orcie-fe-2] UI wording from apps/web/src/i18n/en.json on main, from PR #1529 where marked, and from PR #1548
+for "Install from the store". Screenshots: main at
 1280 px wide, taken on a local server with a signed test package. -->

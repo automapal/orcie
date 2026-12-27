@@ -4,7 +4,7 @@
 export {
   PLUGIN_MANIFEST_FILE, PLUGIN_SIGNATURE_SUFFIX, PLUGIN_ID, PLUGIN_ID_MIN, PLUGIN_ID_MAX, PLUGIN_PORT_ID, PLUGIN_CHANNEL_ID,
   PLUGIN_CHANNEL_SEPARATOR, pluginChannelId, PLUGIN_API_VERSION, PLUGIN_RUNTIMES, PLUGIN_PEOPLE_GRANTS, PLUGIN_LIMITS,
-  PLUGIN_SECRET_NAME, PLUGIN_HOOK_PATH, PLUGIN_UNSAFE_TEXT, PLUGIN_KEY_LIST_TYP, pluginAuthorMessage, pluginOrcieMessage,
+  PLUGIN_SECRET_NAME, PLUGIN_HOOK_PATH, PLUGIN_UNSAFE_TEXT, PLUGIN_KEY_LIST_TYP, pluginAuthorMessage, pluginOrcieMessage, pluginIndexMessage,
   type PluginRuntime, type PluginPeopleGrant, type PluginPortEntry, type PluginNotifyEntry, type PluginHookEntry, type PluginPorts,
   type PluginSecretSlot, type PluginHostSecretSlot, type PluginUrlSecretSlot, type PluginManifest, type PluginSignatureFile, type PluginBadge, type PluginGrants, type PluginNotice,
   type PluginHostCalls, type PluginPluginCalls, type PluginHostMethod, type PluginPluginMethod,
@@ -18,3 +18,5 @@ export {
   ed25519PublicKey, ed25519Raw, type OrciePluginKey, type SignatureCheck,
 } from "./signature.js";
 export { checkPackage, type CheckOptions, type CheckedPackage, type PackageCheck, type RefusedPackage } from "./package.js";
+export { packPlugin, packTar, pluginFiles, PLUGIN_DEV_ONLY } from "./pack.js";
+export { runPluginCli, versionRule, publishedState, AUTHOR_KEY_FILE, PLUGIN_CLI_USAGE, type PluginCliIo, type PublishedState } from "./cli.js";
