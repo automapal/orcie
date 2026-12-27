@@ -76,10 +76,9 @@ the secret is allowed to go to.
 A URL must start with `https://`. It can't name a port, a user name or password, or a `#` part. Its host must be a full domain
 name, not an IP address, and not one that points to a private or local address.
 
-> **Coming with [#1529](https://github.com/automapal/orcie/pull/1529):** the card checks the URL as you type, and shows its host
-> as "Sends notices to hooks.example.com (from the URL you entered)". A bad URL shows why, such as "The URL for Alerts webhook
-> URL was refused: The URL must start with https://.", and you can't approve until you fix it or untick it ("Fix the URL for
-> Alerts webhook URL, or untick it, to approve."). [automapal-orcie-fe-2]
+The card checks the URL as you type, and shows its host as "Sends notices to hooks.example.com (from the URL you entered)".
+A bad URL shows why, such as "The URL for Alerts webhook URL was refused: The URL must start with https://.", and you can't
+approve until you fix it or untick it ("Fix the URL for Alerts webhook URL, or untick it, to approve.").
 
 **If the plugin is unsigned,** tick "I understand this plugin is unverified and unsigned".
 
@@ -131,11 +130,13 @@ keeps sending to the old URL and never to the new one, and the block says:
 
 This way, a changed URL can't quietly send your notices to a host you never approved.
 
-> **Coming with [#1529](https://github.com/automapal/orcie/pull/1529) and
-> [#1536](https://github.com/automapal/orcie/pull/1536):** the URL field ("New URL for Alerts webhook URL"), its host line
-> ("Sends notices to …", or "No URL yet: it sends nowhere until you enter one.") and the held note. Approving a held host is
-> still being built. Until then, the screenshot above shows the URL slot as a plain secret, and its line under **What you
-> approved** ends in "send it only to" with no host. [automapal-orcie-fe-2]
+A URL slot's block has a **New URL for …** field instead. Above it, the block shows the host it sends to ("Sends notices
+to …"), or "No URL yet: it sends nowhere until you enter one." Under **What you approved**, a URL slot with no URL reads "no URL
+entered yet, so it sends nowhere".
+
+> **Still being built:** approving a held host, and saving the host of a URL you enter on the approval card
+> ([#1542](https://github.com/automapal/orcie/pull/1542)). Until both land, every URL you save in Settings is held.
+> [automapal-orcie-fe-2]
 
 ## 5. Update a plugin
 

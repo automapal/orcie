@@ -67,10 +67,9 @@ Orcie 会先检查安装包，此时还不会安装任何东西。检查失败�
 URL 必须以 `https://` 开头，不能指定端口，不能包含用户名或密码，也不能包含 `#` 部分。主机必须是完整的域名，不能是 IP 地址，
 也不能指向私有或本地地址。
 
-> **随 [#1529](https://github.com/automapal/orcie/pull/1529) 推出：** 卡片会在你输入时检查 URL，并把主机显示为“向
-> hooks.example.com 发送通知（来自你填写的 URL）”。URL 不合格时会说明原因，例如“Alerts webhook URL 的 URL 被拒绝：URL 必须以
-> https:// 开头。”，修正或取消勾选之前无法批准（“请修正 Alerts webhook URL 的 URL，或取消勾选，才能批准。”）。
-> [automapal-orcie-fe-2]
+卡片会在你输入时检查 URL，并把主机显示为“向 hooks.example.com 发送通知（来自你填写的 URL）”。URL 不合格时会说明原因，
+例如“Alerts webhook URL 的 URL 被拒绝：URL 必须以 https:// 开头。”，修正或取消勾选之前无法批准（“请修正 Alerts webhook URL 的
+URL，或取消勾选，才能批准。”）。
 
 **如果插件未签名，** 请勾选“我了解此插件未经验证且未签名”。
 
@@ -121,10 +120,12 @@ URL 必须以 `https://` 开头，不能指定端口，不能包含用户名或�
 
 这样，更改后的 URL 就无法悄悄把你的通知发到一个你从未批准过的主机。
 
-> **随 [#1529](https://github.com/automapal/orcie/pull/1529) 和 [#1536](https://github.com/automapal/orcie/pull/1536)
-> 推出：** URL 输入框（“Alerts webhook URL 的新 URL”）、主机行（“向 … 发送通知”，或“尚无 URL：在你填写之前不会发送到任何
-> 地方。”）以及暂扣提示。批准暂扣的主机的功能仍在开发中。在此之前，上面的截图把 URL 槽位显示为普通密钥，且它在
-> **你已批准的权限** 中的那一行以“并只发送到”结尾，后面没有主机。[automapal-orcie-fe-2]
+URL 槽位的块里则是 **… 的新 URL** 输入框。输入框上方显示它发往的主机（“向 … 发送通知”），或“尚无 URL：在你填写之前不会
+发送到任何地方。”在 **你已批准的权限** 中，尚无 URL 的 URL 槽位显示为“尚未填写 URL，因此不会发送到任何地方”。
+
+> **仍在开发中：** 批准暂扣的主机，以及保存你在批准卡片上填写的 URL 的主机
+> （[#1542](https://github.com/automapal/orcie/pull/1542)）。两者都上线之前，你在“设置”中保存的每个 URL 都会被暂扣。
+> [automapal-orcie-fe-2]
 
 ## 5. 更新插件
 
