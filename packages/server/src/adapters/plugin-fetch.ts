@@ -7,16 +7,12 @@
 // The 10 s covers the whole call, DNS lookup included. Refusals throw PluginFetchError with a fixed code and audit
 // `plugin.refused <id> <code>` (rate_limited at most once a minute, so a looping plugin can't flood the audit); a reply audits
 // `plugin.fetch <id> <METHOD> <host> <status> <ms>` (no path or query). `pluginFetcher` plugs it into the supervisor's JSON-RPC.
-// #1440 slice 3b [automapal-orcie-be]: an owner-set URL slot is reached only by a `url` that is exactly `{{secret:NAME}}`. The value
-// gets every URL check again (plugin-url-slot.ts) and its host must still be the approved `urlHost`; that host is not a `net` grant.
-// The value is redacted from the reply like any secret, a 3xx from it comes back without Location, and it counts in the same 60.
 import { isIP } from "node:net";
 import type { AuditLog } from "../ports.js";
 import type { InstalledPlugin, PluginFetcher } from "../domain/plugin-host.js";
 import { PluginRpcError } from "../domain/plugin-rpc.js";
 import { httpsHost } from "../domain/vault-egress.js";
 import { pinnedRequest, type LocalFetchInit } from "./local-fetch.js";
-import { urlSlotSyntax } from "./plugin-url-slot.js";
 import { ownAddresses, refusedAddress, type EgressTls, type Resolve } from "./mcp-egress.js";
 
 export const PLUGIN_FETCH_LIMITS = { perMinute: 60, timeoutMs: 10_000, requestMaxBytes: 1024 * 1024, responseMaxBytes: 5 * 1024 * 1024 } as const;
@@ -35,8 +31,7 @@ export class PluginFetchError extends Error {
 export interface PluginFetchRequest { readonly url: string; readonly method?: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string }
 export interface PluginFetchResponse { readonly status: number; readonly headers: Record<string, string>; readonly body: string }
 
-/** `urlHost` (slice 3b): a URL slot's approved host; such a slot has no `hosts`, so it can't go in a header or the body. */
-export interface PluginSecretSlot { readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string }
+export interface PluginSecretSlot { readonly name: string; readonly hosts: readonly string[] }
 /** What the owner approved (§4 `initialize`): may be less than the manifest asked for. */
 export interface PluginFetchGrants { readonly net: readonly string[]; readonly secrets: readonly PluginSecretSlot[] }
 
@@ -67,7 +62,6 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
   const now = o.now ?? Date.now;
   const net = new Set(o.grants.net.map((h) => h.toLowerCase()));
   const slots = new Map(o.grants.secrets.map((s) => [s.name, new Set(s.hosts.map((h) => h.toLowerCase()))]));
-  const urlHosts = new Map(o.grants.secrets.flatMap((s) => (s.urlHost ? [[s.name, s.urlHost.toLowerCase()] as const] : [])));
   const send = o.request ?? pinnedRequest;
   let calls: number[] = [];
   let rateAuditedAt = -Infinity;
@@ -103,32 +97,15 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
       const method = (req.method ?? "GET").toUpperCase();
       if (!METHODS.has(method)) refuse("bad_method");
 
-      // Slice 3b: a URL that is exactly `{{secret:NAME}}` of a URL slot becomes the owner's URL, checked again and held to its approved host.
-      let target = req.url;
-      let urlHost: string | undefined;
-      const whole = /^\{\{secret:([A-Za-z0-9_]{1,64})\}\}$/.exec(req.url);
-      if (whole) {
-        const name = whole[1]!;
-        if (!slots.has(name)) refuse("unknown_secret");
-        urlHost = urlHosts.get(name);
-        if (urlHost === undefined) refuse("bad_url"); // a host slot is never a URL
-        const v = o.secretValue(name);
-        if (v === undefined || v === "") refuse("secret_not_set");
-        const c = urlSlotSyntax(v);
-        if (!c.ok) refuse(c.reason === "not_https" || c.reason === "bad_port" || c.reason === "userinfo" ? c.reason : "bad_url");
-        if (c.ok && c.host !== urlHost) refuse("secret_not_allowed");
-        target = v!;
-      }
-
       // The URL: checked before anything is resolved. A placeholder in it is refused, so a secret can never land in a path or query.
       let u: URL;
-      try { u = new URL(target); } catch { return refuse("bad_url"); }
+      try { u = new URL(req.url); } catch { return refuse("bad_url"); }
       if (u.protocol !== "https:") refuse("not_https");
       if (u.username !== "" || u.password !== "") refuse("userinfo");
       if (u.port !== "") refuse("bad_port"); // "https://x:443" normalises to "", so only 443 gets through
-      if (/\{\{secret:|%7B%7Bsecret:/i.test(target) || /%7B%7Bsecret:/i.test(u.href)) refuse("bad_url");
+      if (/\{\{secret:|%7B%7Bsecret:/i.test(req.url) || /%7B%7Bsecret:/i.test(u.href)) refuse("bad_url");
       const host = httpsHost(u.href);
-      if (!host || isIP(host.replace(/^\[|\]$/g, "")) || (urlHost === undefined ? !net.has(host) : host !== urlHost)) refuse(urlHost === undefined ? "host_not_granted" : "secret_not_allowed");
+      if (!host || isIP(host.replace(/^\[|\]$/g, "")) || !net.has(host)) refuse("host_not_granted");
       const h = host!;
 
       // Secrets: every placeholder must name one of this plugin's own slots, be set, and allow this host. Filled in only after the checks.
@@ -185,7 +162,6 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
       }
       const out: Record<string, string> = {};
       res.headers.forEach((v, k) => { out[k] = redact(v, secrets); });
-      if (urlHost !== undefined && res.status >= 300 && res.status < 400) delete out["location"]; // slice 3b: where the owner's URL points next stays hidden
       const text = redact(Buffer.concat(chunks).toString("utf8"), secrets);
       o.audit.record({ kind: "plugin.fetch", detail: `${o.pluginId} ${method} ${h} ${res.status} ${now() - t0}` }, new Date(now()));
       return { status: res.status, headers: out, body: text };
@@ -195,7 +171,7 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
 
 /**
  * The supervisor's `fetcher` (plugin-host.ts): one createPluginFetch per installed plugin, its grants the owner's `net` and only the
- * slots both granted by name and given hosts (or, slice 3b, an approved `urlHost`). A refusal answers the plugin with its code; anything else is `unreachable`.
+ * slots both granted by name and given hosts. A refusal answers the plugin with its code; anything else is `unreachable`.
  */
 export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue"> & {
   /** The value of a plugin's own slot (the `plugin:<id>` namespace), or undefined when unset. */
