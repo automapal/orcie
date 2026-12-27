@@ -3740,6 +3740,10 @@
  "plugins.tabs": "Plugins",
  "plugins.tab.installed": "Installed",
  "plugins.tab.browse": "Browse",
+ "plugins.tab.heldCount": {
+  "one": "{count} update needs approval",
+  "other": "{count} updates need approval"
+ },
  "plugins.store.heading": "Browse plugins",
  "plugins.store.lead": "Plugins from the Orcie plugin store. Installing one opens the same approval card as a file: nothing runs until you approve it.",
  "plugins.store.search": "Search plugins",
