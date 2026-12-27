@@ -1,14 +1,14 @@
 // #1440 slice 2 [automapal-orcie-be]: the plugin supervisor, JSON-RPC link, Docker flags, personRef, person.forget queue and
 // "Link my account" (docs/design/plugin-host.md §3, §4, §7). A fake process stands in for the container.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PluginGrants } from "@orcie/contract";
 import { createNotifier } from "../../src/domain/notifications.js";
-import { createPluginHost, PLUGIN_STDERR, type InstalledPlugin } from "../../src/domain/plugin-host.js";
+import { createPluginHost, escapeLogText, PLUGIN_STDERR, type InstalledPlugin } from "../../src/domain/plugin-host.js";
 import { createPluginRpc, PluginRpcError } from "../../src/domain/plugin-rpc.js";
-import { pluginDockerArgs } from "../../src/adapters/plugin-docker.js";
+import { dockerPluginProcesses, pluginDockerArgs } from "../../src/adapters/plugin-docker.js";
 import { openSqlitePlugins } from "../../src/adapters/sqlite-plugins.js";
 import { openSqliteNotificationPrefs } from "../../src/adapters/sqlite-notification-prefs.js";
 import type { AuditEvent, PluginProcess, PluginProcessSpec } from "../../src/ports.js";
@@ -131,16 +131,16 @@ describe("#1440 plugin JSON-RPC link (§4)", () => {
 
 describe("#1440 plugin container flags (§3)", () => {
   it("runs with no network, no capabilities, a read-only root, caps, the package read-only and two env vars", () => {
-    const a = pluginDockerArgs({ pluginId: "feishu", packageDir: "/srv/p/feishu", entry: "dist/index.js" }, { workspaceId: "w1" });
+    const a = pluginDockerArgs({ pluginId: "feishu", packageDir: "/srv/p/feishu", entry: "dist/index.js" }, { workspaceId: "w1" }, "a1b2c3d4");
     const s = a.join(" ");
-    for (const f of ["run -i --rm --init", "--name orcie-plugin-feishu", "--network none", "--user 1000:1000", "--cap-drop ALL",
+    for (const f of ["run -i --rm --init", "--name orcie-plugin-feishu-a1b2c3d4", "--network none", "--user 1000:1000", "--cap-drop ALL",
       "--security-opt no-new-privileges", "--read-only", "--tmpfs /tmp:rw,nosuid,nodev,size=16m", "--cpus 1", "--memory 256m",
       "--memory-swap 256m", "--pids-limit 64", "--mount type=bind,source=/srv/p/feishu,target=/plugin,readonly"]) expect(s).toContain(f);
     expect(a.filter((x, i) => a[i - 1] === "--env")).toEqual(["ORCIE_PLUGIN_ID=feishu", expect.stringMatching(/^ORCIE_API=/)]);
     expect(s).not.toMatch(/docker\.sock|--privileged|-v |--volume|--cap-add/);
     expect(a.slice(-3)).toEqual(["node:20-bookworm-slim", "node", "/plugin/dist/index.js"]);
-    expect(() => pluginDockerArgs({ pluginId: "x1", packageDir: "/p", entry: "../etc/passwd" }, { workspaceId: "w1" })).toThrow();
-    expect(() => pluginDockerArgs({ pluginId: "x1", packageDir: "/p", entry: "/etc/passwd" }, { workspaceId: "w1" })).toThrow();
+    expect(() => pluginDockerArgs({ pluginId: "x1", packageDir: "/p", entry: "../etc/passwd" }, { workspaceId: "w1" }, "r")).toThrow();
+    expect(() => pluginDockerArgs({ pluginId: "x1", packageDir: "/p", entry: "/etc/passwd" }, { workspaceId: "w1" }, "r")).toThrow();
   });
 });
 
@@ -244,9 +244,42 @@ describe("#1440 plugin supervisor (§3, §4)", () => {
     expect(l).not.toContain("uuu");
     expect(l).toContain("over 64 KB");
     clock = new Date(clock.getTime() + 60_000);
-    procs[0]!.stderr("v");
-    expect(host.stderrLog("feishu").endsWith("v")).toBe(true);
+    procs[0]!.stderr("v\n");
+    expect(host.stderrLog("feishu").endsWith("v\n")).toBe(true);
     expect(JSON.stringify(log)).not.toContain("sss");
+  });
+
+  it("escapes each log and stderr record onto one line under a host prefix, so a plugin can't forge a line (#6426)", async () => {
+    const { host, procs } = setup();
+    host.add(plugin());
+    await settle();
+    await procs[0]!.call("log", { level: "info", text: "x\n[error] fake\r[orcie: fake]\u001b[2J\u202e\\u000a" });
+    procs[0]!.stderr("ab");
+    procs[0]!.stderr("c\r\n[orcie: stderr over 64 KB this minute, dropped until the next]\nde\u2028f");
+    procs[0]!.die(1); // the unfinished line is written at exit
+    const lines = host.stderrLog("feishu").split("\n");
+    expect(lines.pop()).toBe("");
+    expect(lines).toEqual([
+      "[info] x\\u000a[error] fake\\u000d[orcie: fake]\\u001b[2J\\u202e\\\\u000a",
+      "[stderr] abc",
+      "[stderr] [orcie: stderr over 64 KB this minute, dropped until the next]",
+      "[stderr] de\\u2028f",
+    ]);
+    expect(escapeLogText("\u0000\u007f\u0085\u061c\u200f\u2066\t")).toBe("\\u0000\\u007f\\u0085\\u061c\\u200f\\u2066\\u0009");
+  });
+
+  it("writes an endless stderr line in 4 KB records, and a record cut at the cap still ends its line", async () => {
+    const { host, procs } = setup();
+    host.add(plugin());
+    await settle();
+    procs[0]!.stderr("y".repeat(10_000));
+    expect(host.stderrLog("feishu").split("\n").slice(0, -1).map((l) => l.length)).toEqual([4105, 4105]);
+    procs[0]!.stderr(`${"z".repeat(70 * 1024)}\n`);
+    procs[0]!.stderr("after\n");
+    const l = host.stderrLog("feishu");
+    expect(l.split("\n").every((x) => x === "" || x.startsWith("[stderr] ") || x.startsWith("[orcie: "))).toBe(true);
+    expect(Math.max(...l.split("\n").map((x) => x.length))).toBe(4105);
+    expect(l.endsWith("z\n[orcie: stderr over 64 KB this minute, dropped until the next]\n")).toBe(true);
   });
 
   it("disable stops it, keeps members' choices, and remove drops them, its queue and install id", async () => {
@@ -432,5 +465,38 @@ describe("#1440 Link my account (§4)", () => {
     const q = `state=${stateOf(procs)}`;
     host.remove("feishu");
     expect(await host.linkComplete({ pluginId: "feishu", sessionKey: "s1", personId: "p1", query: q })).toEqual({ ok: false, code: "bad_state" });
+  });
+});
+
+describe("#1440 the Docker plugin process (§3, #6431)", () => {
+  let d = "";
+  beforeEach(() => { vi.useRealTimers(); }); // real child processes: the file's fake setTimeout would never fire
+  afterEach(() => { if (d) rmSync(d, { recursive: true, force: true }); d = ""; });
+  it("names each run's container on its own, removes only that one on kill, and reports the exit after the removal", async () => {
+    d = mkdtempSync(join(tmpdir(), "orcie-plugdock-"));
+    const docker = join(d, "docker");
+    // A fake docker: `run` records its --name and waits; `rm` records its target, then takes a moment.
+    writeFileSync(docker, `#!/bin/sh\nif [ "$1" = run ]; then\n  while [ "$1" != --name ]; do shift; done\n  echo "$2" >> "${d}/runs"\n  exec sleep 30\nfi\nsleep 0.3\necho "$3" >> "${d}/rms"\n`);
+    chmodSync(docker, 0o755);
+    const make = dockerPluginProcesses({ workspaceId: "w1", docker });
+    const spec = { pluginId: "feishu", packageDir: d, entry: "index.js" };
+    const waitFor = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 25)); };
+    const a = make(spec);
+    await waitFor(() => existsSync(join(d, "runs")));
+    let exited = false;
+    a.onExit(() => { exited = true; });
+    a.kill();
+    const b = make(spec); // the restart, while the old container is still being removed
+    await waitFor(() => readFileSync(join(d, "runs"), "utf8").trim().split("\n").length === 2);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(exited).toBe(false); // not before `docker rm` finished
+    await waitFor(() => exited);
+    expect(exited).toBe(true);
+    const runs = readFileSync(join(d, "runs"), "utf8").trim().split("\n");
+    expect(runs[0]).toMatch(/^orcie-plugin-feishu-[0-9a-f]{8}$/);
+    expect(runs[1]).not.toBe(runs[0]);
+    expect(readFileSync(join(d, "rms"), "utf8").trim().split("\n")).toEqual([runs[0]]);
+    b.kill();
+    await waitFor(() => readFileSync(join(d, "rms"), "utf8").trim().split("\n").length === 2);
   });
 });

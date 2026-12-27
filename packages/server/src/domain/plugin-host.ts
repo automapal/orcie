@@ -25,6 +25,16 @@ export const PLUGIN_RESTART = { firstMs: 1000, maxMs: 5 * 60_000, failCrashes: 5
 export const PLUGIN_STDERR = { bytesPerMinute: 64 * 1024, keepBytes: 256 * 1024 } as const;
 export const LINK_STATE = { ttlMs: 10 * 60_000, max: 1000 } as const;
 const PERSON_REF_PURPOSE = "orcie-plugin-person-ref/v1";
+/** A stderr line longer than this is written as its own record, so one endless line can't stay buffered. */
+const STDERR_LINE_MAX = 4096;
+
+/** Control characters (C0, DEL, C1), the line and paragraph separators, and bidi controls: written as \uXXXX. */
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\\]/g;
+/** One plugin record as one log line: a backslash and every unsafe character escaped, so a plugin can never start a new line,
+ *  move the cursor, or write a line that looks like the host's own `[orcie: ...]` lines. Exported for the test. */
+export function escapeLogText(text: string): string {
+  return text.replace(UNSAFE, (c) => (c === "\\" ? "\\\\" : `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`));
+}
 
 export interface PluginHostDeps {
   readonly notifier: Notifier;
@@ -66,6 +76,8 @@ interface Running {
   readyTimer?: ReturnType<typeof setTimeout>;
   crashReason?: string;
   ready: boolean;
+  /** stderr after its last newline, until the line ends (at most STDERR_LINE_MAX). */
+  stderrTail: string;
 }
 interface Slot {
   readonly plugin: InstalledPlugin;
@@ -105,6 +117,17 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     return createHmac("sha256", sub).update(`${pluginId}\n${deps.store.installId(pluginId)}\n${personId}`).digest("base64url");
   };
 
+  /** One plugin record (a `log` call or one stderr line): escaped, prefixed by the host, then counted against the 64 KB. */
+  const appendRecord = (s: Slot, prefix: string, text: string) => appendLog(s, `${prefix} ${escapeLogText(text)}\n`);
+  const appendStderr = (s: Slot, r: Running, chunk: string, flush = false) => {
+    const parts = (r.stderrTail + chunk).split("\n");
+    let tail = parts.pop()!;
+    const line = (l: string) => { let i = 0; do appendRecord(s, "[stderr]", l.slice(i, i + STDERR_LINE_MAX)); while ((i += STDERR_LINE_MAX) < l.length); };
+    for (const l of parts) line(l.endsWith("\r") ? l.slice(0, -1) : l);
+    while (tail.length > STDERR_LINE_MAX) { line(tail.slice(0, STDERR_LINE_MAX)); tail = tail.slice(STDERR_LINE_MAX); }
+    if (flush && tail) { line(tail); tail = ""; }
+    r.stderrTail = tail;
+  };
   const appendLog = (s: Slot, text: string) => {
     const t = now();
     if (t - s.window.start >= 60_000) s.window = { start: t, bytes: 0, capped: false };
@@ -114,10 +137,14 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       return;
     }
     const buf = Buffer.from(text);
-    const kept = buf.length > room ? buf.subarray(0, room).toString() : text;
+    // A record cut at the budget still ends its line, so the host's marker after it starts a line of its own.
+    const kept = buf.length > room ? `${buf.subarray(0, Math.max(room - 1, 0)).toString()}\n` : text;
     s.window.bytes += Math.min(buf.length, room);
     s.log += kept;
-    if (s.log.length > PLUGIN_STDERR.keepBytes) s.log = s.log.slice(s.log.length - PLUGIN_STDERR.keepBytes);
+    if (s.log.length > PLUGIN_STDERR.keepBytes) {
+      const cut = s.log.slice(s.log.length - PLUGIN_STDERR.keepBytes);
+      s.log = cut.slice(cut.indexOf("\n") + 1); // drop the partial first line too
+    }
   };
 
   const dropChannels = (r: Running) => { for (const id of r.channels) deps.notifier.unregister(id); r.channels.clear(); };
@@ -172,7 +199,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       }
       case "log": {
         const level = ["debug", "info", "warn", "error"].includes(p.level as string) ? (p.level as string) : "info";
-        appendLog(s, `[${level}] ${typeof p.text === "string" ? p.text : ""}\n`);
+        appendRecord(s, `[${level}]`, typeof p.text === "string" ? p.text : "");
         return { ok: true };
       }
       case "fetch": case "kv.get": case "kv.put": case "kv.delete":
@@ -208,11 +235,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       onCall: (m, params) => onCall(s, r)(m, params),
       onProtocolError: (code) => { r.crashReason = code; proc.kill(); },
     });
-    r = { proc, rpc, channels: new Set(), ready: false };
+    r = { proc, rpc, channels: new Set(), ready: false, stderrTail: "" };
     s.run = r;
     proc.onStdout((c) => rpc.feed(c));
-    proc.onStderr((c) => appendLog(s, c));
+    proc.onStderr((c) => appendStderr(s, r, c));
     proc.onExit((code) => {
+      appendStderr(s, r, "", true);
       if (s.run !== r) return;
       if (r.readyTimer) clearTimeout(r.readyTimer);
       rpc.close();

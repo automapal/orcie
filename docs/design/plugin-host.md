@@ -58,7 +58,7 @@ stdio only (§4).
 
 ## 3. Each plugin in its own Docker container
 
-Each enabled plugin runs as one long-lived container (`orcie-plugin-<id>`), started and supervised by the server. The flags reuse what
+Each enabled plugin runs as one long-lived container (`orcie-plugin-<id>-<run>`, a new name for each run so a restart never meets the old container), started and supervised by the server. The flags reuse what
 agent containers and agent disks already do in `docker-runtime.ts` and `agent-disks.ts`:
 
 - `--network none`. The plugin has no network at all. Outbound HTTP goes only through the host's `fetch` call over stdio (§5). This is
