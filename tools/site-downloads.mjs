@@ -26,6 +26,8 @@ export const START = "<!-- downloads:start (written by tools/site-downloads.mjs;
 export const END = "<!-- downloads:end -->";
 // #186: the mirror line, as on /download and in INSTALL.md, for a server that can't reach GitHub. [automapal-orcie-frontend], ported from #975 by [automapal-orcie-fe-4]
 export const MIRROR = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo ORCIE_MIRROR=automapal sh";
+// #186 (lead #578) [automapal-orcie-fe-4]: the words before it, as on /download (its heading, then its sentence).
+export const MIRROR_LEAD = "Where GitHub can't be reached, the installer falls back to the Orcie mirror by itself. To use the mirror from the start:";
 /** The machines, in the order the page shows them, with install.sh's platform-arch names. */
 export const MACHINES = [
   { id: "darwin-arm64", label: "macOS, Apple silicon" },
@@ -79,7 +81,7 @@ export function render(files) {
     `      </ul>`,
     `      <p class="soon">Check a file with <code>sha256sum &lt;file&gt;</code>. ` +
       `<a href="https://github.com/${REPO}/releases/tag/v${esc(version)}">All files in ${esc(version)}</a> · <a href="/download">Install details</a></p>`,
-    `      <p class="soon">Where GitHub can't be reached, as in mainland China, the installer falls back to the Orcie mirror by itself. To use the mirror from the start:</p>`,
+    `      <p class="soon">${esc(MIRROR_LEAD)}</p>`,
     `      <pre tabindex="0" aria-label="Mirror install command"><code>${esc(MIRROR)}</code></pre>`,
     `    </div>`,
     `  </div>`,

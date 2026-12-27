@@ -6,7 +6,7 @@ import { END, INSTALL, MACHINES, NPM, START, filesOf, latest, render, splice } f
 
 const REL = "https://github.com/automapal/orcie-releases/releases/download/v1.2.3/";
 const sum = (c) => c.repeat(64);
-import { MIRROR } from "./site-downloads.mjs"; // #186
+import { MIRROR, MIRROR_LEAD } from "./site-downloads.mjs"; // #186
 const release = (names) => ({ tag_name: "v1.2.3", assets: names.flatMap((n) => [n, `${n}.sha256`]).map((name) => ({ name, browser_download_url: REL + name })) });
 const ALL = MACHINES.map((m) => `orcie-1.2.3-${m.id}`);
 const SUMS = Object.fromEntries(ALL.map((n, i) => [n, sum("abcdef0123"[i])]));
@@ -39,6 +39,22 @@ test("a full release: a button and a sha256 for each Linux server, and no Mac ro
   assert.doesNotMatch(html, /No single binary/);
   assert.ok(html.includes(`<code>${MIRROR}</code>`)); // #186: the sudo mirror line, as on /download
   assert.equal(MIRROR, "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo ORCIE_MIRROR=automapal sh");
+});
+
+// #186 (lead #578) [automapal-orcie-fe-4]: the home page says the mirror line the way /download and both INSTALL.md files do.
+test("the mirror line: same command and words as /download and INSTALL.md, right after the server install's details", () => {
+  const html = render(filesOf(release(ALL), SUMS));
+  assert.ok(html.includes(`<p class="soon">${MIRROR_LEAD}</p>`));
+  assert.ok(html.indexOf("Install details") < html.indexOf(MIRROR));
+  const dl = readFileSync(new URL("../site/download.html", import.meta.url), "utf8");
+  assert.ok(dl.includes(`<code>${MIRROR}</code>`));
+  assert.ok(dl.includes("Where GitHub can't be reached") && dl.includes("The installer falls back to the Orcie mirror by itself. To use the mirror from the start:"));
+  for (const f of ["../docs/INSTALL.md", "../docs/publish/INSTALL.md"]) {
+    const md = readFileSync(new URL(f, import.meta.url), "utf8");
+    const server = md.indexOf("install.sh | sudo sh\nsudo orcie setup");
+    assert.ok(server > 0, f);
+    assert.ok(md.indexOf(`${MIRROR_LEAD}\n\n\`\`\`sh\n${MIRROR}\nsudo orcie setup\n\`\`\``, server) > server, f);
+  }
 });
 
 test("a release without binaries: no buttons, each Linux row points to npm, the one-liner still there", () => {
