@@ -249,7 +249,7 @@ export function createPluginHost(o: {
     const filled = new Set(store.secretNames(r.id));
     const slots = (m.secrets ?? []).filter((s) => grants.secrets.includes(s.name)).map((s): PluginSlotView => {
       const at = filled.has(s.name) ? store.secretSetAt(r.id, s.name) : undefined;
-      return { name: s.name, label: s.label, hosts: s.hosts, set: filled.has(s.name), ...(at ? { setAt: at } : {}) };
+      return { name: s.name, label: s.label, hosts: s.hosts ?? [], set: filled.has(s.name), ...(at ? { setAt: at } : {}) };
     });
     return {
       id: r.id, name: m.name, version: v.version, author: m.author, badge: v.badge, state,
