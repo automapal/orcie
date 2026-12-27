@@ -181,6 +181,8 @@ problem, such as `ports.notify.0.id: …`. Fix the problem and package it again.
 ## 6. Install it in Orcie
 
 > The install screen needs the owner plugin routes from PR #1490. Until that is merged, the screen loads but can't install.
+> Even after that, the server doesn't start installed plugins until the plugin supervisor is wired in (#1440), so Hello
+> stays at **Starting…** until then.
 
 1. As an owner, open **Settings → Plugins** and choose **Install a plugin**.
 2. Under **Plugin file (.orcieplugin)**, pick `hello-1.0.0.orcieplugin`. Leave **Signature file (.sig), if you have one**
