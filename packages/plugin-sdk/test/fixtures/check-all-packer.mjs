@@ -1,10 +1,11 @@
 // Verbatim copy of packTar, listFiles and DEV_ONLY from orcie-plugins tools/check-all.mjs (at the #1538 move), kept as the
 // reference packPlugin must match byte for byte. Do not edit. [automapal-orcie-be-2]
+// DEV_ONLY is check-all.mjs's after orcie-plugins PR 10, which leaves out releases/ and author.json. [automapal-orcie-be-4]
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { gzipSync } from "node:zlib";
 
-export const DEV_ONLY = [/^README(\..+)?\.md$/, /^try\.mjs$/, /^test\//, /^node_modules\//, /^package(-lock)?\.json$/, /\.orcieplugin$/, /\.sig$/];
+export const DEV_ONLY = [/^README(\..+)?\.md$/, /^try\.mjs$/, /^test\//, /^node_modules\//, /^package(-lock)?\.json$/, /\.orcieplugin$/, /\.sig$/, /^releases\//, /^author\.json$/];
 
 export function packTar(dir, files) {
   const blocks = [];

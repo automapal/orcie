@@ -35,6 +35,8 @@ const full = folder("full", {
   [longPath]: "long",
   "README.md": "dev", "README.fr.md": "dev", "try.mjs": "dev", "test/a.test.mjs": "dev", "node_modules/m/index.js": "dev",
   "package.json": "{}", "package-lock.json": "{}", "old-1.0.0.orcieplugin": "dev", "dist/1.0.0.sig": "dev",
+  // The store's own files, written by publish after it signs. [automapal-orcie-be-4]
+  "releases/1.0.0.sig": "store", "releases/notes.txt": "store", "author.json": "{}",
 }, ["bin/run"]);
 
 describe("packPlugin", () => {
@@ -51,6 +53,18 @@ describe("packPlugin", () => {
   it("leaves out the dev-only files and sorts the rest", () => {
     expect(pluginFiles(full)).toEqual(["bin/run", longPath, "dist/main.js", "orcie-plugin.json"].sort());
     expect(pluginFiles(plain)).toEqual(["Alpha.txt", "dist/main.js", "orcie-plugin.json", "zeta.txt"]);
+  });
+
+  it("leaves out releases/ and author.json, so publishing doesn't change the bytes it signed", () => {
+    // publish signs packPlugin(dir), then writes releases/<v>.sig and, the first time, author.json. [automapal-orcie-be-4]
+    const dir = folder("published", { "orcie-plugin.json": JSON.stringify(goodManifest()), "dist/main.js": "console.log('hi')\n" });
+    const before = packPlugin(dir);
+    folder("published", { "releases/1.0.0.sig": "sig", "author.json": "{}" });
+    expect(pluginFiles(dir)).toEqual(["dist/main.js", "orcie-plugin.json"]);
+    expect(Buffer.from(packPlugin(dir)).equals(Buffer.from(before))).toBe(true);
+    // Only at the folder's top: a plugin's own files of those names still go in.
+    folder("published", { "dist/releases/a.js": "a", "dist/author.json": "{}" });
+    expect(pluginFiles(dir)).toEqual(["dist/author.json", "dist/main.js", "dist/releases/a.js", "orcie-plugin.json"]);
   });
 
   it("is a package checkPackage accepts, with modes, owner and time fixed", () => {
