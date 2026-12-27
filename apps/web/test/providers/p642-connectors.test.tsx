@@ -227,7 +227,7 @@ describe("#642 slice 3: local (stdio) connectors", () => {
     fireEvent.click(within(row).getByTestId("connector-remap-cancel"));
     answer = json({ error: "x", code: "connector_failed" }, 502);
     fireEvent.click(within(row).getByTestId("connector-refresh"));
-    await waitFor(() => expect(within(row).getByTestId("connector-error").textContent).toContain("connector container"));
+    await waitFor(() => expect(within(row).getByTestId("connector-error").textContent).toContain("plugin container"));
   });
 
   it("change secrets starts from the env mapping; a pin whose server is gone says so", async () => {
