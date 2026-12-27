@@ -3653,6 +3653,7 @@
  "plugins.activity.loadFailed": "无法加载活动记录。请重试。",
  "plugins.kind.installed": "已安装",
  "plugins.kind.updated": "已更新",
+ "plugins.kind.updated.storeAuto": "已从商店自动更新",
  "plugins.kind.removed": "已移除",
  "plugins.kind.approved": "已批准",
  "plugins.kind.enabled": "已开启",
