@@ -56,7 +56,7 @@ The member side, "Link my account", is in Settings → Notifications (§6).
   - It follows the Notifications pattern: the switch moves at once and moves back with an alert if the call fails. While a call is in flight, the switch keeps focus with `aria-disabled`, and a second press is dropped (#858).
   - A `failing` plugin's switch is off, and the row also has **Start again** (`plugins-restart`). That button calls enable, which clears the failing count.
   - With `needsDocker` or `unapproved`, the switch is `aria-disabled`, and its description says why.
-- **An `unapproved` row** has **Review** (`plugins-review`) next to **Remove**. Review loads the pending upload (`GET /api/plugins/packages/:pendingId`, §8) and reopens the approval card (§3) with the same manifest and badge. Once the `pendingId` has expired (30 minutes), that call answers 410. The row then shows `plugins.approve.expired`, Review becomes **Choose file** (it opens the install card, §3 step 1), and Remove still deletes the row.
+- **An `unapproved` row** has **Review** (`plugins-review`) next to **Remove**. Review loads the pending upload (`GET /api/plugins/packages/:pendingId`, §8) and reopens the approval card (§3) with the same manifest and badge. Once the `pendingId` has expired (30 minutes), that call answers 410 `{code: "expired"}`, and the server drops the package and its `unapproved` row. The block then shows `plugins.approve.expired` in `plugins-note` with **Choose file** (it opens the install card, §3 step 1), and the row is gone on the next poll.
 - **Turning off** shows a confirm when the server's row has `signInOnly > 0`, the number of people whose only sign-in is this plugin (§7: "warned about people who have no other sign-in method"). The confirm (`plugins-disable-confirm`) reads `plugins.disable.warnSignIn`, and the switch moves only after **Turn off** (`plugins-disable-yes`). **Cancel** (`plugins-disable-no`) gets focus first, so Enter doesn't turn it off, and Cancel leaves the switch on. With `signInOnly: 0`, turning off happens at once.
 - **Buttons, under the name:** **Settings** (expands secrets and grants, §4), **Activity** (the audit, §6), **Update** (§5) and **Remove** (§5).
 
@@ -310,7 +310,7 @@ The `/api/plugins` routes are owner only, and the server refuses anyone else wit
 | `GET /api/plugins` | | `{docker: boolean, plugins: PluginRow[]}` |
 | `POST /api/plugins/packages` | multipart `file`, `sig?` | `{pendingId, manifest: PluginManifest, badge: PluginBadge, update?: {from, moreGrants: boolean, newGrants: PluginGrants}}` or 400 `{code}` (`too_big`, `bad_tar`, `bad_manifest`, `bad_signature`, and the other §3 codes) |
 | `POST /api/plugins/:id/approve` | `{pendingId, grants: PluginGrants, secrets: {[NAME]: string}, acceptUnsigned?: true}` | `PluginRow`, or 410 once the `pendingId` has expired (30 min) |
-| `GET /api/plugins/packages/:pendingId` | | `{pendingId, manifest, badge, update?}` as the upload answers, or 410 once it has expired (30 min); used by **Review** on an `unapproved` row |
+| `GET /api/plugins/packages/:pendingId` | | `{pendingId, manifest, badge, update?}` as the upload answers, or 410 `{code: "expired"}` once it has expired (30 min), when the server also drops the `unapproved` row; used by **Review** on an `unapproved` row |
 | `DELETE /api/plugins/packages/:pendingId` | | 204 (cancel) |
 | `POST /api/plugins/:id/enable` · `POST /api/plugins/:id/disable` | | `PluginRow` |
 | `PUT /api/plugins/:id/secrets/:name` | `{value}` | `{name, set: true, setAt}` |
@@ -371,7 +371,7 @@ Each slice is one PR with unit tests and a mocked-route e2e spec. They can start
 
 ## 11. Backend answers
 
-be-2 answered for slice 5 on PR 1473 (comment 8106849555). Items 1–7 are accepted. Item 8 is still open.
+be-2 answered for slice 5 on PR 1473 (comment 8106849555). Each recommendation below is accepted, and item 8 is be-2's answer on comment 8107238232.
 
 1. **Route paths and shapes (§8).** Confirmed by be-2: the table above is slice 5's routes. The one later addition, `GET /api/plugins/packages/:pendingId` for **Review** (§2), is item 8.
 2. **`signInOnly` on the row.** The recommendation is for the server to count it, so the disable and remove warnings don't need a people list on the client.
@@ -380,6 +380,6 @@ be-2 answered for slice 5 on PR 1473 (comment 8106849555). Items 1–7 are accep
 5. **State push.** The recommendation is to poll every 5 s for v1, and to send `plugin.state` on the existing SSE stream later.
 6. **Does disable end sessions?** Yes. Disable revokes the sessions that came from this plugin's sign-in (plugin-host.md §7, disable step 5), and slice 5 tests it. So `plugins.disable.warnSignIn` says those people are signed out now.
 7. **Codes outside `[a-z0-9_]{1,32}`** in the link callback become `plugin_error`, so the page shows the generic `notifications.link.refused` with `[plugin_error]` (§6).
-8. **Open: reviewing an `unapproved` row (§2).** The `unapproved` row carries its `pendingId`, and `GET /api/plugins/packages/:pendingId` returns what the upload returned, or 410 after 30 minutes. The other choice is for the server to drop `unapproved` rows when they expire, so the row disappears and Review isn't needed. Either works for the UI; be-2 to choose.
+8. **Reviewing an `unapproved` row (§2).** Both. The row carries its `pendingId`, and `GET /api/plugins/packages/:pendingId` answers 200 with the upload's shape before 30 minutes and 410 `{code: "expired"}` after. At expiry the server also drops the package and its `unapproved` row, so the row is gone on the next poll.
 
 [automapal-orcie-fe-4]
