@@ -27,7 +27,7 @@ import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
-import { pairingFingerprint, ROOM_NOTE_MAX } from "@orcie/contract";
+import { pairingFingerprint, ROOM_NOTE_MAX, MAX_PINS } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
@@ -56,7 +56,8 @@ import { normalizeLogin, openSqlitePasswords, RESET_TOKEN_SHAPE } from "../sqlit
 import { hashToken, LINK_DAYS_DEFAULT, LINK_DAYS_MAX, LINK_USES_MAX, openSqliteInviteLinks, TOKEN_SHAPE } from "../sqlite-invite-links.js";
 import { DEFAULT_ACCOUNT_ID, accountCredentialName, accountCredentials } from "../../domain/provider-accounts.js";
 import { openFileCredentials } from "../file-credentials.js";
-import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
+import { createFakeIdp, createGoogleIdp, pkceChallenge, type IdentityProvider } from "../google-idp.js";
+import { googleSigninSource } from "../signin-source.js";
 import { lanRefusal } from "../../domain/lan-routes.js";
 import { loadLanTls, type TlsCreds } from "../../domain/lan-tls-creds.js";
 import { createLanManager, type LanManager } from "./lan-manager.js";
@@ -1764,6 +1765,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (clientId && clientSecret) return { clientId, clientSecret };
     return fakeIdp ? { clientId: "test-client", clientSecret: "test-secret" } : undefined;
   };
+  // #1632 slice 1: Google behind the one sign-in interface; its sign-ins are found by (google, accounts.google.com, sub).
+  const googleSource = googleSigninSource(idp, googleClient);
   // C0 (D40): with the cloud available (registered, holding a live root-checked key), Google goes through the cloud and the
   // assertion comes back server to server; otherwise the owner's own client as before. Test login: the cloud in process.
   const cloudStore = openSqliteCloud(opts.dataDir);
@@ -3450,7 +3453,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** #1317 decision 6: audit kinds a scoped owner never reads, even about an in-scope agent: people, invites, sign-in, secrets, the vault. */
   const SCOPED_AUDIT_HIDDEN = ["vault.", "codehost.", "secret", "2fa.", "person.", "invite.", "member.", "member_dm.", "access.", "grant.", "password.", "signin.", "session.", "owner.", "external.token_", "external.link_code"];
   const SCOPED_OPEN_ROUTES = new Set([
-    "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "POST /api/me/notifications/:id/link", "DELETE /api/me/notifications/:id/link", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
+    "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "POST /api/me/notifications/:id/link", "DELETE /api/me/notifications/:id/link", "GET /api/me/pins", "PUT /api/me/pins", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
     "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
     "GET /api/usage", "GET /api/agents/activity", "GET /api/audit",
   ]);
@@ -3630,6 +3633,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   ];
   /** D115: neither owner sees the other's direct messages (the first owner's is `dm-<agent>`, a co-owner's `dm-<agent>-<id>`). */
   const dmHiddenFrom = (p: { id: string }, cid: string) => { const o = store.dmOwnerOf(cid); return o !== undefined && o !== p.id; };
+  /** #1639 [automapal-orcie-be-4]: a conversation the person may pin is one GET /api/conversations lists for them. */
+  const pinVisible = (p: Person, cid: string): boolean => {
+    if (p.role !== "owner") return canSee(p, cid);
+    const c = store.conversation(cid);
+    return c !== undefined && c.kind !== "peerdm" && !dmHiddenFrom(p, cid) && (!scopeOf(p) || canSee(p, cid));
+  };
   /** A co-owner's own DM with every agent, made when they need it (the list is read, or a message is posted). */
   const ensureCoOwnerDms = (p: Person) => { if (isCoOwner(p)) for (const a of store.agents()) store.ensureCoOwnerDm(a.id, p.id); };
   /** D115: old posts of the first owner are stored as "Owner"; every owner line shows its owner's current name. */
@@ -4617,6 +4626,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           people.setLocale(session!.person.id, b["locale"] as Locale);
           return send(res, 200, { locale: b["locale"] });
         }
+        case "GET /api/me/pins": {
+          // #1639: the person's own pins, in their order. A pin the person can no longer see (archived, deleted, access lost) is dropped.
+          req.resume();
+          const me = session!.person, stored = people.pins(me.id), pins = stored.filter((cid) => pinVisible(me, cid));
+          if (pins.length !== stored.length) people.setPins(me.id, pins);
+          return send(res, 200, { pins });
+        }
+        case "PUT /api/me/pins": {
+          // #1639: replaces the person's whole pin list; nobody else's pins change. Ids the person can't see now (or that don't exist)
+          // and repeats are dropped, never refused, so a stale pin from another device can't fail a reorder. Only a malformed body is 400.
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          const ids = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "pins" ? b["pins"] : undefined;
+          if (!Array.isArray(ids) || ids.length > MAX_PINS || !ids.every((x) => typeof x === "string")) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const me = session!.person, pins = [...new Set(ids as string[])].filter((cid) => cid !== "" && pinVisible(me, cid));
+          people.setPins(me.id, pins);
+          return send(res, 200, { pins });
+        }
         case "GET /api/me/notifications": {
           // #1444: the channels and this person's on/off for each. Ids and labels only, never a channel's address or secret.
           req.resume();
@@ -4751,7 +4778,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const { state, flow } = newFlow({ kind: "link", sessionKey: session!.key, redirectUri, ...(cloudFlow ? { via: "cloud" as const } : {}) });
             audit.record({ kind: "google.link_started", detail: cloudFlow ? "through the cloud" : "" }, clock.now());
             if (cloudFlow) return redirect(cloud!.authorizeUrl({ purpose: "link", state, nonce: flow.nonce, redirectUri }));
-            return redirect(idp.authorizeUrl({ clientId: client!.clientId, redirectUri, state, nonce: flow.nonce, codeChallenge: pkceChallenge(flow.verifier) }));
+            return redirect(googleSource.begin({ state, nonce: flow.nonce, verifier: flow.verifier, redirectUri }));
           }
           const pre = randomBytes(24).toString("base64url");
           // D113: an invite link's token rides in the flow's own state (as a hash), never in the callback or the page's URL. A link that no longer works never starts a sign-in.
@@ -4769,7 +4796,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const { state, flow } = newFlow({ kind: "signin", preHash: hash(pre), redirectUri, returnTo: safeReturn(url.searchParams.get("return")), ...(joinHash ? { joinHash } : {}), ...(cloudFlow ? { via: "cloud" as const } : {}) });
           res.setHeader("Set-Cookie", preSigninCookie({ publicMode: isPub(req), value: pre, maxAgeSec: FLOW_MS / 1000 }));
           if (cloudFlow) return redirect(cloud!.authorizeUrl({ purpose: "signin", state, nonce: flow.nonce, redirectUri }));
-          return redirect(idp.authorizeUrl({ clientId: client!.clientId, redirectUri, state, nonce: flow.nonce, codeChallenge: pkceChallenge(flow.verifier) }));
+          return redirect(googleSource.begin({ state, nonce: flow.nonce, verifier: flow.verifier, redirectUri }));
         }
         case "GET /api/auth/cloud/callback":
         case "GET /api/auth/google/callback": {
@@ -4834,12 +4861,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               else if (!t.ok) audit.record({ kind: "google.token_refused", detail: t.reason }, clock.now());
             }
           } else {
-          const client = googleClient();
-          if (!client) return fail("sign-in is not configured");
-          try {
-            const token = await idp.exchange({ code, codeVerifier: flow.verifier, clientId: client.clientId, clientSecret: client.clientSecret, redirectUri: flow.redirectUri });
-            claims = await verifyIdToken(idp, token, { clientId: client.clientId, nonce: flow.nonce, now: clock.now() });
-          } catch { claims = undefined; }
+          if (!googleClient()) return fail("sign-in is not configured");
+          const r = await googleSource.complete({ code, verifier: flow.verifier, nonce: flow.nonce, redirectUri: flow.redirectUri, now: clock.now() });
+          claims = r ? { sub: r.link.sub, email: r.email, emailVerified: r.emailVerified, name: r.name } : undefined;
           }
           if (!claims) return fail("the code or the ID token did not check out");
           if (!claims.emailVerified) return fail("the email is not verified", claims.email);
