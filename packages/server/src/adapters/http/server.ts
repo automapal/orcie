@@ -56,7 +56,8 @@ import { normalizeLogin, openSqlitePasswords, RESET_TOKEN_SHAPE } from "../sqlit
 import { hashToken, LINK_DAYS_DEFAULT, LINK_DAYS_MAX, LINK_USES_MAX, openSqliteInviteLinks, TOKEN_SHAPE } from "../sqlite-invite-links.js";
 import { DEFAULT_ACCOUNT_ID, accountCredentialName, accountCredentials } from "../../domain/provider-accounts.js";
 import { openFileCredentials } from "../file-credentials.js";
-import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
+import { createFakeIdp, createGoogleIdp, pkceChallenge, type IdentityProvider } from "../google-idp.js";
+import { googleSigninSource } from "../signin-source.js";
 import { lanRefusal } from "../../domain/lan-routes.js";
 import { loadLanTls, type TlsCreds } from "../../domain/lan-tls-creds.js";
 import { createLanManager, type LanManager } from "./lan-manager.js";
@@ -1773,6 +1774,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (clientId && clientSecret) return { clientId, clientSecret };
     return fakeIdp ? { clientId: "test-client", clientSecret: "test-secret" } : undefined;
   };
+  // #1632 slice 1: Google behind the one sign-in interface; its sign-ins are found by (google, accounts.google.com, sub).
+  const googleSource = googleSigninSource(idp, googleClient);
   // C0 (D40): with the cloud available (registered, holding a live root-checked key), Google goes through the cloud and the
   // assertion comes back server to server; otherwise the owner's own client as before. Test login: the cloud in process.
   const cloudStore = openSqliteCloud(opts.dataDir);
@@ -4757,7 +4760,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const { state, flow } = newFlow({ kind: "link", sessionKey: session!.key, redirectUri, ...(cloudFlow ? { via: "cloud" as const } : {}) });
             audit.record({ kind: "google.link_started", detail: cloudFlow ? "through the cloud" : "" }, clock.now());
             if (cloudFlow) return redirect(cloud!.authorizeUrl({ purpose: "link", state, nonce: flow.nonce, redirectUri }));
-            return redirect(idp.authorizeUrl({ clientId: client!.clientId, redirectUri, state, nonce: flow.nonce, codeChallenge: pkceChallenge(flow.verifier) }));
+            return redirect(googleSource.begin({ state, nonce: flow.nonce, verifier: flow.verifier, redirectUri }));
           }
           const pre = randomBytes(24).toString("base64url");
           // D113: an invite link's token rides in the flow's own state (as a hash), never in the callback or the page's URL. A link that no longer works never starts a sign-in.
@@ -4775,7 +4778,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const { state, flow } = newFlow({ kind: "signin", preHash: hash(pre), redirectUri, returnTo: safeReturn(url.searchParams.get("return")), ...(joinHash ? { joinHash } : {}), ...(cloudFlow ? { via: "cloud" as const } : {}) });
           res.setHeader("Set-Cookie", preSigninCookie({ publicMode: isPub(req), value: pre, maxAgeSec: FLOW_MS / 1000 }));
           if (cloudFlow) return redirect(cloud!.authorizeUrl({ purpose: "signin", state, nonce: flow.nonce, redirectUri }));
-          return redirect(idp.authorizeUrl({ clientId: client!.clientId, redirectUri, state, nonce: flow.nonce, codeChallenge: pkceChallenge(flow.verifier) }));
+          return redirect(googleSource.begin({ state, nonce: flow.nonce, verifier: flow.verifier, redirectUri }));
         }
         case "GET /api/auth/cloud/callback":
         case "GET /api/auth/google/callback": {
@@ -4840,12 +4843,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               else if (!t.ok) audit.record({ kind: "google.token_refused", detail: t.reason }, clock.now());
             }
           } else {
-          const client = googleClient();
-          if (!client) return fail("sign-in is not configured");
-          try {
-            const token = await idp.exchange({ code, codeVerifier: flow.verifier, clientId: client.clientId, clientSecret: client.clientSecret, redirectUri: flow.redirectUri });
-            claims = await verifyIdToken(idp, token, { clientId: client.clientId, nonce: flow.nonce, now: clock.now() });
-          } catch { claims = undefined; }
+          if (!googleClient()) return fail("sign-in is not configured");
+          const r = await googleSource.complete({ code, verifier: flow.verifier, nonce: flow.nonce, redirectUri: flow.redirectUri, now: clock.now() });
+          claims = r ? { sub: r.link.sub, email: r.email, emailVerified: r.emailVerified, name: r.name } : undefined;
           }
           if (!claims) return fail("the code or the ID token did not check out");
           if (!claims.emailVerified) return fail("the email is not verified", claims.email);

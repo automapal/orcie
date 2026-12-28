@@ -64,7 +64,8 @@ export interface MountedPlugin {
   notify?(method: string, params: unknown): void;
 }
 
-export interface SigninIdentity { readonly sub: string; readonly email?: string; readonly name?: string }
+/** `tenant` (#1632 §2) is absent from a plugin built on the SDK before it existed; its link then has tenant `""`. */
+export interface SigninIdentity { readonly sub: string; readonly tenant?: string; readonly email?: string; readonly name?: string }
 
 /**
  * The IdentityProvider port, stubbed until the pilot user's PR lands (§10 item 4). A plugin's `signin` entry implements it through
@@ -129,10 +130,11 @@ export function pluginSigninProvider(p: MountedPlugin, entry: { id: string; labe
     async complete({ query }) {
       const r = await callWithTimeout(p, "signin.complete", { id: entry.id, query }, timeoutMs);
       if (!isObj(r) || !text(r["sub"], 255)) throw new PluginPortError("bad_identity");
-      const email = r["email"], name = r["name"];
+      const email = r["email"], name = r["name"], tenant = r["tenant"];
+      if (tenant !== undefined && !(typeof tenant === "string" && /^[\x21-\x7e]{1,255}$/.test(tenant))) throw new PluginPortError("bad_identity");
       if (email !== undefined && !(text(email, 254) && /^[^\s@]+@[^\s@]+$/.test(email as string))) throw new PluginPortError("bad_identity");
       if (name !== undefined && !text(name, 200)) throw new PluginPortError("bad_identity");
-      return { sub: r["sub"] as string, ...(email !== undefined ? { email: email as string } : {}), ...(name !== undefined ? { name: name as string } : {}) };
+      return { sub: r["sub"] as string, ...(tenant !== undefined ? { tenant: tenant as string } : {}), ...(email !== undefined ? { email: email as string } : {}), ...(name !== undefined ? { name: name as string } : {}) };
     },
     linked({ sub, personRef }) {
       const params = { id: entry.id, sub, personRef };
