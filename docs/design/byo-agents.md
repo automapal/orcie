@@ -161,9 +161,10 @@ Live terminal sessions are D114 and are not repeated here.
 5. **§9.6 needs the owner's OK**: it reverses §3 rule 6 (no C4 rooms for a BYO agent) and adds a loop guard in C4, which D146
    removed for local rooms. Both are owner decisions.
 6. §9.5's `maxRounds` is a loop guard by another name. This design keeps it **off unless a room sets it**, so D146 holds for every
-   room that does not; the lead should confirm that reading of D146 before 9.5 starts.
+   room that does not. *Answered by the lead (2026-12-28): confirmed.*
 7. §9.4: tasks record no creator today (`TaskView.source` is only `user`/`agent`). Adding `createdBy` is needed to route an ask
-   to the task creator; is a co-owner's or manager's task enough to send them the card, or only the owner's?
+   to the task creator. *Answered by the lead (2026-12-28): anyone with rights over the agent (owner, co-owner, D125 manager)
+   gets the card, and their answer carries their own authority (§9.4).*
 
 ## 8. What this does not change
 
@@ -282,7 +283,7 @@ message in the agent's DM ("answer to request #N"). It is allowed in a tainted t
   "approval"` is `400`**: an approval grants an action, and a BYO agent gets no gated tools (§3 rule 2). `fyi` is allowed.
 - **Who gets the card:** if the conversation's open task (the claim's batch names one, or the agent's running task) was created
   by a person with the right to answer for this agent (the owner, a co-owner, or a D125 manager of it), the card goes to that
-  person; otherwise to the owner. This needs `createdBy` on tasks (open question 7). The card is marked tainted (the asker's text
+  person; otherwise to the owner. This needs `createdBy` on tasks (question 7, answered). The card is marked tainted (the asker's text
   is member-grade, like any BYO post).
 - **The answer carries the answerer's authority, not the owner's:** a co-owner's or manager's answer is recorded with their
   person id (`answeredBy`), and it grants only what that person may grant for this agent. It is never treated as the owner's word.
