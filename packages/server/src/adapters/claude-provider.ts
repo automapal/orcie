@@ -100,6 +100,8 @@ export interface ClaudeProviderOptions {
   askToken?(): Promise<string | undefined>;
   /** D46: every model call an agent makes through the server, and every refusal (no headers, ever). */
   modelAudit?(agentId: string, detail: string, repeatKey?: string): void;
+  /** [automapal-orcie-be-3] D46 betas amendment: a beta dropped from a model call (domain/beta-drops.ts audits it and tells the owner once per name). */
+  betaDropped?(agentId: string, name: string): void;
   /** #1007 follow-up [automapal-orcie-be-2]: the cooldown to use, shared with the host tunnel (main.ts); absent: one of its own. */
   cooldown?: ProviderCooldown;
   /** One structured line per upstream model call, for the server log. */
@@ -194,7 +196,8 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
       return opts.credentials.get("provider", CLAUDE_PROVIDER_ID) ? "ok" : "missing";
     },
     runTurn: (input) => runContainerTurn({ providerId: CLAUDE_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter, cooldown, cooldownKey: opts.accountOf?.(input.agentId) ?? "",
-      credential: () => accountCredentials(opts.credentials, opts.accountOf?.(input.agentId)).get("provider", CLAUDE_PROVIDER_ID), rules: anthropicRules(opts.modelUpstream), ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
+      credential: () => accountCredentials(opts.credentials, opts.accountOf?.(input.agentId)).get("provider", CLAUDE_PROVIDER_ID), rules: anthropicRules(opts.modelUpstream), ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}),
+      ...(opts.betaDropped ? { betaDropped: opts.betaDropped } : {}) }, input),
   };
 }
 
@@ -219,6 +222,7 @@ export interface ContainerTurnDeps {
   /** #558: set for a local agent: when its endpoint cannot be reached the turn fails with this label, and nothing else is tried. */
   localLabel?: string;
   modelAudit?(agentId: string, detail: string, repeatKey?: string): void;
+  betaDropped?(agentId: string, name: string): void;
   modelLog?(line: string): void;
   /** D61: how long the /turn stream may go without a byte (tests shorten it). */
   idleMs?: number;
@@ -299,6 +303,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           credential: t.credential,
           rules: t.rules,
           ...(t.modelAudit ? { audit: t.modelAudit } : {}),
+          ...(t.betaDropped ? { betaDropped: t.betaDropped } : {}),
           ...(t.modelLog ? { log: t.modelLog } : {}),
           ...(input.restricted === true ? { maxTokens: RESTRICTED_MAX_TOKENS } : {}),
           onUpstreamStatus: (status, at) => { lastUpstream = status; resumeAt = status === 429 ? at : undefined; },

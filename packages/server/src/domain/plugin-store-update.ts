@@ -66,9 +66,10 @@ export function updateFor(r: PluginRecord, index: StoreIndexView): { version: st
   return top ? { version: top.version } : undefined;
 }
 
-/** §5.2: whether, and to which version, the plugin would update by itself now. */
-export function autoUpdateFor(r: PluginRecord, index: StoreIndexView, s: AutoUpdateSettings): AutoUpdateDecision {
-  const no = (reason: AutoUpdateSkip): AutoUpdateDecision => ({ ok: false, reason });
+/** §5.2 with, for `more_grants`, the held version (#1538 [automapal-orcie-be]). */
+type Decision = { ok: true; version: string } | { ok: false; reason: AutoUpdateSkip; held?: string };
+function decide(r: PluginRecord, index: StoreIndexView, s: AutoUpdateSettings): Decision {
+  const no = (reason: AutoUpdateSkip): Decision => ({ ok: false, reason });
   if (r.source !== "store") return no("not_store");
   if (r.pending) return no("owner_reviewing");
   if (!s.autoUpdate) return no("switch_off");
@@ -82,8 +83,20 @@ export function autoUpdateFor(r: PluginRecord, index: StoreIndexView, s: AutoUpd
   if (!verified.length) return no("not_verified");
   const fresh = verified.filter((v) => !s.failed.includes(v.version));
   if (!fresh.length) return no("failed_before");
-  if (hintAsksMore(r, fresh[0]!) || s.moreGrants?.includes(fresh[0]!.version)) return no("more_grants");
+  if (hintAsksMore(r, fresh[0]!) || s.moreGrants?.includes(fresh[0]!.version)) return { ok: false, reason: "more_grants", held: fresh[0]!.version };
   return { ok: true, version: fresh[0]!.version };
+}
+
+/** §5.2: whether, and to which version, the plugin would update by itself now. */
+export function autoUpdateFor(r: PluginRecord, index: StoreIndexView, s: AutoUpdateSettings): AutoUpdateDecision {
+  const d = decide(r, index, s);
+  return d.ok ? d : { ok: false, reason: d.reason };
+}
+
+/** #1538 [automapal-orcie-be] (plugin-store.md §8 item 8): the version held because it needs more grants, or undefined. */
+export function heldFor(r: PluginRecord, index: StoreIndexView, s: AutoUpdateSettings): string | undefined {
+  const d = decide(r, index, s);
+  return d.ok ? undefined : d.held;
 }
 
 /** The store row's `update` field (§7): the offered version and whether it would install by itself. */
@@ -101,20 +114,29 @@ export interface RunAutoUpdates {
   readonly index: StoreIndexView;
   /** Downloads one version's package and `.sig` from the store; undefined (or a throw) when the download fails. */
   readonly fetchPackage: (id: string, version: string) => Promise<{ bytes: Uint8Array; signature: Uint8Array } | undefined>;
+  /** #1538 [automapal-orcie-be]: writes `plugin.store.held <id> <version>` once per held version (`StoreSettings.held`). */
+  readonly audit?: (kind: string, detail: string) => void;
 }
 
 /**
  * §5.2: applies every automatic update due now, one plugin at a time. A plugin with nothing newer is left out of the result. A
  * failed start rolls back (the host restarts the old version), the pending upload is cancelled and the version is remembered so the
  * automatic path doesn't offer it again. A package that asks for more grants than the index hint said is cancelled and its version
- * remembered the same way, so it isn't downloaded again; a failed download is simply tried on the next run.
+ * remembered the same way, so it isn't downloaded again; a failed download is simply tried on the next run. Each held version
+ * (more grants, from the hint or the package) is audited once as `plugin.store.held <id> <version>`, not on every run.
  */
 export async function runAutoUpdates(o: RunAutoUpdates): Promise<AutoUpdateOutcome[]> {
   const out: AutoUpdateOutcome[] = [];
+  const held = (id: string, version: string) => {
+    if (!o.audit || o.settings.held(id).includes(version)) return;
+    o.settings.markHeld(id, version);
+    o.audit("plugin.store.held", `${id} ${version}`);
+  };
   for (const r of o.store.list()) {
     if (!r.current) continue;
-    const d = autoUpdateFor(r, o.index, { autoUpdate: o.settings.autoUpdate(), failed: o.settings.failed(r.id), moreGrants: o.settings.moreGrants(r.id) });
+    const d = decide(r, o.index, { autoUpdate: o.settings.autoUpdate(), failed: o.settings.failed(r.id), moreGrants: o.settings.moreGrants(r.id) });
     if (!d.ok) {
+      if (d.held !== undefined) held(r.id, d.held);
       if (d.reason !== "no_update") out.push({ id: r.id, outcome: "skipped", reason: d.reason });
       continue;
     }
@@ -143,6 +165,7 @@ export async function runAutoUpdates(o: RunAutoUpdates): Promise<AutoUpdateOutco
       const c = await o.host.cancel(pendingId);
       if (!c.ok) { failed(c.code); continue; }
       o.settings.markMoreGrants(r.id, version);
+      held(r.id, version);
       out.push({ id: r.id, outcome: "skipped", reason: "more_grants" });
       continue;
     }
