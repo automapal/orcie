@@ -54,7 +54,7 @@ describe("who gets a code-host entry (D66)", () => {
     expect(CODE_HOST_CONTAINER_PROVIDERS).toContain("deepseek");
     expect(codeHostEligibility(agent({ providerId: "deepseek" }), { containerProviders: new Set(CODE_HOST_CONTAINER_PROVIDERS) })).toEqual({ ok: true });
   });
-  it("at use: refuses an ineligible agent even with a matching grant, and a tainted turn; audits without the token", () => {
+  it("at use: refuses an ineligible agent even with a matching grant, a tainted turn, and a clean turn while another is tainted; audits without the token", () => {
     const rows: Array<{ kind: string; detail?: string }> = [];
     const entries = [view({ grantPrefixes: [""], grantedTo: ["hr", "far", "sess", "dev-ada", "root"] })];
     const vault = { codeHostEntries: (h: string) => (h === "github.com" ? entries : []), secretFor: () => TOKEN } as any;
@@ -62,7 +62,8 @@ describe("who gets a code-host entry (D66)", () => {
       "dev-ada": agent({}), hr: agent({ id: "hr", name: "HR", role: "hr" }), far: agent({ id: "far", name: "far", providerId: "external" }),
       sess: agent({ id: "sess", name: "sess", providerId: "host-session" }), root: agent({ id: "root", name: "root" }),
     };
-    const ch = createCodeHost({ enabled: true, vault: () => vault, agent: (id) => agents[id], containerProviders: new Set(["claude"]), sudo: (a) => a.id === "root",
+    const taintedElsewhere = new Set<string>();
+    const ch = createCodeHost({ enabled: true, vault: () => vault, agent: (id) => agents[id], containerProviders: new Set(["claude"]), agentTainted: (id) => taintedElsewhere.has(id), sudo: (a) => a.id === "root",
       audit: { record: (e: any) => { rows.push(e); } } as any, clock: { now: () => new Date(AT) } as any });
     const ctx = (agentId: string, tainted = false) => ({ agentId, conversationId: `dm-${agentId}`, tainted });
     expect(ch.credential(ctx("dev-ada"), "GitHub.com")).toEqual({ username: "x-access-token", password: TOKEN });
@@ -71,13 +72,19 @@ describe("who gets a code-host entry (D66)", () => {
     expect(ch.credential(ctx("dev-ada", true), "github.com")).toEqual({ refused: "tainted" });
     // D102: in relaxed mode a tainted turn gets the credential too (owner bug, 0.1.117: git push was still refused).
     expect(ch.credential({ ...ctx("dev-ada", true), relaxed: true }, "github.com")).toEqual({ username: "x-access-token", password: TOKEN });
+    // D66: this turn is clean, but another turn of the same agent is tainted: that turn's shell can read this turn's hook token
+    // from /proc (one container, one user), so nothing is given until it ends (D30, like the tool gate). Relaxed mode lifts it.
+    taintedElsewhere.add("dev-ada");
+    expect(ch.credential(ctx("dev-ada"), "github.com")).toEqual({ refused: "agent_tainted" });
+    expect(ch.credential({ ...ctx("dev-ada"), relaxed: true }, "github.com")).toEqual({ username: "x-access-token", password: TOKEN });
+    taintedElsewhere.delete("dev-ada");
     expect(ch.credential(ctx("dev-ada"), "gitlab.com")).toEqual({ refused: "not_granted" });
     expect(ch.credential(ctx("dev-ada"), "github.com:443\nx")).toEqual({ refused: "bad_host" });
-    expect(createCodeHost({ enabled: false, vault: () => vault, agent: (id) => agents[id], containerProviders: new Set(["claude"]), audit: { record: () => undefined } as any, clock: { now: () => new Date(AT) } as any })
+    expect(createCodeHost({ enabled: false, vault: () => vault, agent: (id) => agents[id], containerProviders: new Set(["claude"]), agentTainted: () => false, audit: { record: () => undefined } as any, clock: { now: () => new Date(AT) } as any })
       .credential(ctx("dev-ada"), "github.com")).toEqual({ refused: "vault_off" });
     expect(rows.map((r) => r.detail)).toEqual([
       "v_aaaaaaaaaaaa github.com given read", "github.com refused hr", "github.com refused not_container", "github.com refused not_container",
-      "v_aaaaaaaaaaaa github.com given read (sudo)", "github.com refused tainted", "v_aaaaaaaaaaaa github.com given read", "gitlab.com refused not_granted", "refused bad_host",
+      "v_aaaaaaaaaaaa github.com given read (sudo)", "github.com refused tainted", "v_aaaaaaaaaaaa github.com given read", "github.com refused agent_tainted", "v_aaaaaaaaaaaa github.com given read", "gitlab.com refused not_granted", "refused bad_host",
     ]);
     expect(rows.every((r) => r.kind === "codehost.use")).toBe(true);
     expect(JSON.stringify(rows)).not.toContain(TOKEN);

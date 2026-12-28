@@ -237,6 +237,11 @@ export interface ServerOptions {
   /** #1470: false when the owner turned the weekly agent-disk cleanup off (`orcie disk-cleanup off`); the 85% line is still watched. */
   readonly diskCleanup?: boolean;
   /**
+   * QA #1470 [automapal-orcie-be-2]: ms after the start before the first look at the agents' disks (default a minute), so the
+   * doctor row and the 85% notice don't wait the hourly check after every restart. Tests set it short.
+   */
+  readonly diskCheckFirstMs?: number;
+  /**
    * #1444: more ways to tell a member something, after the built-in in-app one ("inbox"). Each keeps its own secrets in its
    * constructor, here on the server; none is passed to an agent or a container. Ids must be unique (domain/notifications.ts).
    */
@@ -2777,6 +2782,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const gitlabRecheck = setInterval(recheckGitlab, 30 * 60_000);
   gitlabRecheck.unref();
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
+    agentTainted: (agentId) => router.agentTainted(agentId), // D66: the router is made below; asked only at a turn's git call
     containerProviders: new Set([...CODE_HOST_CONTAINER_PROVIDERS, ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true,
     gitlabCheck: (e, secret) => gitlabChecks.ensure(e.id, e.host ?? "", secret, e.allowApi === true), pathOf: (e) => gitlabPathOf(e) ?? e.repoScope });
   // A mirror room's turns are chat-only and tainted; the test hook, if set, is asked first.
@@ -2855,6 +2861,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   });
   const diskCleanupTimer = setInterval(() => { void diskCleanup.tick(); }, CHECK_EVERY_MS);
   diskCleanupTimer.unref();
+  // The first look soon after the start (QA #1470 [automapal-orcie-be-2]): full() is kept in memory, so without it the doctor
+  // said "ok" for up to an hour after a restart, on a full disk too. A due cleanup runs then as well (the state is on disk).
+  const diskCleanupFirst = setTimeout(() => { void diskCleanup.tick(); }, opts.diskCheckFirstMs ?? 60_000);
+  diskCleanupFirst.unref();
   router.recover(); // G4: turns a restart interrupted are retried (at most twice) or given up with a notice
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
@@ -9524,7 +9534,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(connectorSweep); clearInterval(providerPoll); clearInterval(gitlabRecheck); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
-      clearInterval(reminderTimer); clearInterval(diskCleanupTimer); clearInterval(fileSweep); clearInterval(appliedSweep);
+      clearInterval(reminderTimer); clearInterval(diskCleanupTimer); clearTimeout(diskCleanupFirst); clearInterval(fileSweep); clearInterval(appliedSweep);
       await peers?.stop();
       roomFiles.close(); offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
       peerStore.close();

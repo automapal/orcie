@@ -597,6 +597,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 /* Audit log (U11) */
 .audit-page { max-width: 860px; }
 .audit-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 14px; }
+.audit-show { display: flex; align-items: center; gap: 8px; margin: 8px 0 14px; font-size: 13px; color: var(--muted); }
+.audit-show select { min-width: 180px; font: inherit; color: var(--fg); }
 .chip { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
 .chip[aria-pressed="true"], .chip[aria-checked="true"], .chip[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 /* #285 [automapal-orcie-fe-3]: the generic button hover (0,3,0) outranked the selected chip and left its text at 1.1:1; keep the accent. */

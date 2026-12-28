@@ -13,6 +13,7 @@ import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 import { trapTab, useReturnFocus } from "./modalFocus";
 import { useFocusAfter } from "./focusAfter";
+import { sameWord } from "./sameWord";
 
 export interface OrgChartAgent extends OrgAgent {
   readonly status: string;
@@ -250,7 +251,8 @@ function Node({ node, onOpen, onEdit, menuFor, parentTeam }: { node: OrgNode<Org
           <span className="onode-text">
             <b>{a.name}</b>
             {sub ? <small>{sub}</small> : null}
-            {a.role === "hr" ? <span className="onode-tag" data-testid="org-tag">{tr("org.hr")}</span> : null}
+            {/* PR 136 / #480 [automapal-orcie-fe-2]: an HR agent already named "HR" gets no second HR tag. */}
+            {a.role === "hr" && !sameWord(a.name, tr("org.hr")) ? <span className="onode-tag" data-testid="org-tag">{tr("org.hr")}</span> : null}
             {noDm ? <small id={`${nodeId}-nodm`} data-testid="org-nodm">{tr("org.noDm", { name: a.name })}</small> : null}
           </span>
         </button>

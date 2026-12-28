@@ -6,7 +6,7 @@
 import { spawn } from "node:child_process";
 import { lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentPath, installEnv, validSkills, NODE_BIN, ALLOWED_TOOLS, BROWSER_HELP_TOOL, BROWSER_PIPE_PATH, BROWSER_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, isBrowserTool, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { agentPath, installEnv, GIT_HELPER_ENV, validSkills, NODE_BIN, ALLOWED_TOOLS, BROWSER_HELP_TOOL, BROWSER_PIPE_PATH, BROWSER_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, isBrowserTool, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 import { type ConnectorTools, connectorsNote, validConnectorTools } from "./connectors.js";
 import { CODEX_EXEC_TOOL } from "./codex.js";
 import { copyTurnSkills, removeTree } from "./skills-copy.js";
@@ -144,7 +144,7 @@ export function geminiEnv(src: NodeJS.ProcessEnv, geminiHome: string, hook?: Hoo
   env["GEMINI_FORCE_FILE_STORAGE"] = "true";
   env["GEMINI_CLI_NO_RELAUNCH"] = "true";
   env["NO_BROWSER"] = "true";
-  if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
+  if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; Object.assign(env, GIT_HELPER_ENV); }
   if (model) { env["GEMINI_API_KEY"] = model.key; env["GOOGLE_GEMINI_BASE_URL"] = `${model.root}/gemini`; }
   return env;
 }
