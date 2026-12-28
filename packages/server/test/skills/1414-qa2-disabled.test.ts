@@ -103,7 +103,7 @@ describe("#1414 QA-2: a disabled person's queued line", () => {
       return t.toolResults.find((r) => r.name === "mcp__notes__write")!;
     };
     const disable = async () => { expect((await call("PATCH", `/api/people/${me.personId}`, { state: "disabled" })).status).toBe(200); };
-    const tick = (tools: unknown[]) => call("PUT", `/api/agents/${ada.id}/mcp-connectors`, { connectors: [{ server: "notes", tools }] });
+    const tick = (tools: unknown[]) => call("PUT", `/api/agents/${ada.id}/mcp-connectors`, { connectors: [{ server: "notes", tools: tools.map((t) => ({ ...(typeof t === "string" ? { name: t } : t as object), approval: "never" })) }] });
     return { miaId: me.personId, ownerId, miaThen, disable, tick, mcp };
   }
 

@@ -42,6 +42,17 @@ export const REQUEST_LIMITS = {
  */
 export interface RequestDownload { readonly name: string; readonly bytes?: number; readonly host: string; readonly capMb: number; readonly limitMb: number }
 
+/**
+ * #1604 [automapal-orcie-be] (docs/design/agent-skills-mcp.md §10.2 slice 2): the facts of a connector write-tool call the server
+ * asks the owner about. `args` is the call's canonical JSON arguments, cut at 4 KB (`argsTruncated` then); `argsHash` the sha256 of their canonical JSON, which
+ * the approval's `action` ("mcp <server>.<tool> <argsHash>") is bound to. `triggeredBy` names the people behind the turn. Written by
+ * the server alone; all text is the tool's or the agent's, so show it as plain text only.
+ */
+export interface RequestMcp {
+  readonly server: string; readonly tool: string; readonly label: "write"; readonly args: string; readonly argsTruncated?: true;
+  readonly argsHash: string; readonly tainted?: true; readonly triggeredBy?: readonly string[];
+}
+
 /** The owner's answer: one option by its position, or free text (input and decision only). */
 export type RequestAnswer = { readonly option: number } | { readonly text: string };
 
@@ -74,6 +85,8 @@ export interface RequestView {
   readonly detail?: Readonly<Record<string, unknown>>;
   /** approval only, written by the server alone on its big-download ask (#633): the facts, so the page can say the ask in the owner's language. */
   readonly download?: RequestDownload;
+  /** approval only, written by the server alone when an agent calls a connector write tool that needs the owner (#1604). */
+  readonly mcp?: RequestMcp;
   readonly tainted?: true;
   readonly createdAt: string;
   /** Open approvals expire 24 hours after creation. */

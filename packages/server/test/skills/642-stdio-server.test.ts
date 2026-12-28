@@ -94,7 +94,7 @@ describe("#642 slice 3: local connectors through the server", () => {
       return fake.turns.at(-1)!;
     };
     const audits = async (kind: string) => ((await call("GET", `/api/audit?kind=${kind}`)).body.entries as Array<{ kind: string; detail: string }>).map((x) => `${x.kind} ${x.detail}`);
-    const tick = (tools: string[]) => call("PUT", `/api/agents/${agent.id}/mcp-connectors`, { connectors: tools.length ? [{ server: "local", tools }] : [] });
+    const tick = (tools: string[]) => call("PUT", `/api/agents/${agent.id}/mcp-connectors`, { connectors: tools.length ? [{ server: "local", tools: tools.map((name) => ({ name, approval: "never" })) }] : [] });
     return { call, agent, entry: e.body.id as string, refresh, turn, audits, tick, st: c.st, dir, writeConfig };
   }
 
