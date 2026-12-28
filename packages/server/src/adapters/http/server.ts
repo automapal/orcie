@@ -188,7 +188,7 @@ import { createSelfEdit } from "../../domain/self-edit.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
 import { openSqliteNotificationPrefs } from "../sqlite-notification-prefs.js";
 import { openSqliteRolePerms } from "../sqlite-role-perms.js";
-import { rolePerms } from "../../domain/role-perms.js";
+import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
 import { MEMBER_AGENT_ROUTES, MEMBER_BROWSER_ROUTES, memberOpenRoute } from "../../domain/member-reach.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
 import { createPluginHost as createPluginRuntime, type InstalledPlugin } from "../../domain/plugin-host.js";
@@ -3672,6 +3672,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (p.state !== "approved") return NOBODY;
     return {
       role: "member", personId: p.id, canSeeConversation: (cid) => canSee(p, cid), named: ownerNamed,
+      roleNow: () => { const now = people.get(p.id); return now?.state === "approved" ? now.role : undefined; },
       sharesAgent: (aid) => people.grants(p.id).rooms.some((r) => { const c = store.conversation(r); return c?.kind === "room" && c.memberIds.includes(aid); }),
     };
   };
@@ -5197,12 +5198,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "perms") return send(res, 400, { error: "bad_request", detail: "exactly {perms: string[]}" });
+          if (!isEditableRole(hit.params["role"] ?? "") && hit.params["role"] !== "owner") return notFound(res); // #1633: no such role
           const r = roles.update(hit.params["role"] ?? "", b["perms"], clock.now());
           if (!r.ok) return send(res, 400, { error: r.code, code: r.code, ...(r.perm ? { perm: r.perm } : {}) });
           const role = hit.params["role"]!;
           // D1632 §5a: "<role> -<key> +<key>", what the save turned off and back on.
           const diff = [...r.before.filter((k) => !r.after.includes(k)).map((k) => `-${k}`), ...r.after.filter((k) => !r.before.includes(k)).map((k) => `+${k}`)];
           audit.record({ kind: "roles.set", detail: `${role} ${diff.join(" ") || "(no change)"}` }, clock.now());
+          // D1632 §5a: open sessions of this role swap their session.perms without a reload (stream-filter: only that role's streams)
+          if (diff.length > 0) store.publishEvent({ type: "perms.changed", role, perms: r.after });
           return send(res, 200, roles.list().find((x) => x.role === role));
         }
         case "PUT /api/people/:id/access": {

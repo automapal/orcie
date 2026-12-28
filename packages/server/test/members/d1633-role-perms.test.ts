@@ -8,6 +8,7 @@ import { M1_ROUTES, PERMISSION_KEYS } from "@orcie/contract";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { MEMBER_REACHABLE } from "../../src/domain/member-reach.js";
 import { ROLE_DEFAULTS, rolePerms } from "../../src/domain/role-perms.js";
+import { canSend } from "../../src/domain/stream-filter.js";
 import { base32Decode, codeAt } from "../../src/domain/totp.js";
 
 let dir = "", srv: RunningServer | undefined;
@@ -151,6 +152,7 @@ describe("#1633 role perms over HTTP", () => {
     await bad("viewer", { perms: ["rooms.read", "rooms.post"] }, "outside_ceiling");
     await bad("member", { perms: ["rooms.read", "people.manage"] }, "outside_ceiling");
     await bad("owner", { perms: [] }, "fixed_role");
+    expect((await call(w.owner, "PUT", "/api/roles/admin", { perms: [] })).status).toBe(404); // no such role
     await bad("member", { perms: ["rooms.nope"] }, "bad_request");
     await bad("member", { perms: [], extra: 1 }, "bad_request");
     await bad("member", { perms: "rooms.read" }, "bad_request");
@@ -176,5 +178,62 @@ describe("#1633 role perms over HTTP", () => {
     await boot();
     const mia = await login({ as: "person", email: "mia@example.com" });
     expect((await sessionOf(mia.cookie)).perms).toEqual(["rooms.read"]);
+  });
+});
+
+/** An open GET /api/events stream; `events()` are the data frames so far, `stop()` closes it. */
+async function stream(s: S) {
+  const ac = new AbortController();
+  let text = "";
+  const r = await fetch(`${srv!.url}/api/events`, { headers: { cookie: s.cookie }, signal: ac.signal });
+  expect(r.status).toBe(200);
+  const rd = r.body!.getReader();
+  void (async () => { for (;;) { const x = await rd.read(); if (x.done) break; text += Buffer.from(x.value).toString(); } })().catch(() => {});
+  const events = () => text.split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)) as any);
+  return { ac, events, perms: () => events().filter((e) => e.type === "perms.changed").map(({ role, perms }) => ({ role, perms })), stop: () => ac.abort() };
+}
+const until = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); expect(ok()).toBe(true); };
+const settle = () => new Promise((r) => setTimeout(r, 150));
+
+describe("#1633 perms.changed (D1632 §5a)", () => {
+  it("goes only to people who hold the role now, never to an owner", () => {
+    const member = (role: string | undefined) => ({ role: "member" as const, roleNow: () => role, canSeeConversation: () => true, sharesAgent: () => true });
+    const ev = { type: "perms.changed", role: "member", perms: ["rooms.read"] };
+    expect(canSend(member("member"), ev)).toBe(true);
+    expect(canSend(member("viewer"), ev)).toBe(false);
+    expect(canSend(member(undefined), ev)).toBe(false); // not approved (any more)
+    expect(canSend({ role: "owner", personId: "owner" }, ev)).toBe(false);
+  });
+
+  it("a save reaches that role's open sessions only, and their perms swap without a reload", async () => {
+    const w = await world("member");
+    const vic = await login({ as: "person", email: "vic@example.com" });
+    expect((await call(w.owner, "PATCH", `/api/people/${vic.id}`, { state: "approved" })).status).toBe(200);
+    expect((await call(w.owner, "PUT", `/api/people/${vic.id}/access`, { role: "viewer", canSend: false, rooms: [w.room], agents: ["echo"] })).status).toBe(200);
+    const mia = await stream(w.mia), vics = await stream(vic), own = await stream(w.owner);
+    try {
+      expect((await call(w.owner, "PUT", "/api/roles/member", { perms: ["rooms.read", "agents.view"] })).status).toBe(200);
+      await until(() => mia.perms().length === 1);
+      expect(mia.perms()).toEqual([{ role: "member", perms: ["rooms.read", "agents.view"] }]);
+      // the event's set is what the session now lists
+      expect((await sessionOf(w.mia.cookie)).perms).toEqual(mia.perms()[0]?.perms);
+      // a save that changes nothing sends nothing
+      expect((await call(w.owner, "PUT", "/api/roles/member", { perms: ["rooms.read", "agents.view"] })).status).toBe(200);
+      expect((await call(w.owner, "PUT", "/api/roles/viewer", { perms: ["rooms.read"] })).status).toBe(200);
+      await until(() => vics.perms().length === 1);
+      await settle();
+      expect(vics.perms()).toEqual([{ role: "viewer", perms: ["rooms.read"] }]);
+      expect(mia.perms()).toHaveLength(1);
+      expect(own.perms()).toEqual([]);
+      // the role is read when the event is sent: mia, moved to viewer, gets the viewer role's next save
+      expect((await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "viewer", canSend: false, rooms: [w.room], agents: ["echo"] })).status).toBe(200);
+      expect((await call(w.owner, "PUT", "/api/roles/viewer", { perms: ["rooms.read", "agents.view"] })).status).toBe(200);
+      await until(() => mia.perms().length === 2);
+      expect(mia.perms()[1]).toEqual({ role: "viewer", perms: ["rooms.read", "agents.view"] });
+      expect((await call(w.owner, "PUT", "/api/roles/member", { perms: ROLE_DEFAULTS.member })).status).toBe(200);
+      await settle();
+      expect(mia.perms()).toHaveLength(2);
+      expect(own.perms()).toEqual([]);
+    } finally { mia.stop(); vics.stop(); own.stop(); }
   });
 });
