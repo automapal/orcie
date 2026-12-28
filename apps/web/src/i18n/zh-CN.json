@@ -3728,6 +3728,7 @@
  "plugins.target.badTarget": "该聊天室或话题不能接收“{label}”的发帖，请另选。",
  "plugins.target.notGranted": "“{label}”已不再获准，没有可更改的目标。",
  "plugins.target.gone": "此插件已不再安装。",
+  "plugins.target.entryGone": "“{label}”已不在此插件中：插件更新时去掉了它，没有可更改的目标。",
  "plugins.target.failed": "无法更改“{label}”的发帖位置，请重试。",
  "plugins.remove.counts": "将从 {m} 个智能体移除 {n} 个工具，并移除它在 {room} 的发帖、登录方式和通知。它发过的消息会保留。",
  "plugins.grant.net": "连接到 {host}（仅 HTTPS）",

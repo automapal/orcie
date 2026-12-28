@@ -3786,6 +3786,7 @@
  "plugins.target.badTarget": "That room or thread can't take posts from {label}. Choose another.",
  "plugins.target.notGranted": "{label} isn't granted anymore, so it has no target to change.",
  "plugins.target.gone": "This plugin is no longer installed.",
+  "plugins.target.entryGone": "{label} is no longer in this plugin: its update dropped it, so it has no target to change.",
  "plugins.target.failed": "Couldn't change where {label} posts. Try again.",
  "plugins.remove.counts": "Removes {n} tools from {m} agents, its posting in {room}, its sign-in and its notifications. Messages it posted stay.",
  "plugins.grant.net": "Connect to {host} (HTTPS only)",
