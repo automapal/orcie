@@ -41,6 +41,12 @@ import { execFileSync } from "node:child_process";
 let s = ""; for await (const c of process.stdin) s += c;
 appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, JSON.stringify({ args: process.argv.slice(2), token: !!process.env.ORCIE_TOKEN, socket: !!process.env.ORCIE_EXTERNAL_SOCKET && existsSync(process.env.ORCIE_EXTERNAL_SOCKET) }) + "\\n");
 const last = s.trim().split("\\n").at(-1).replace(/^\\[[^\\]]*\\] /, "");
+if (last === "steps") {
+  // byo-agents §9.3: a step through the socket, which adds the runner's claim; then the reply carries it.
+  const conv = s.match(/conversation ([A-Za-z0-9_-]+)\\)/)[1];
+  execFileSync(process.execPath, [${JSON.stringify(TOOL)}, "progress", conv, "look", "running"], { env: process.env });
+  execFileSync(process.execPath, [${JSON.stringify(TOOL)}, "progress", conv, "look", "done", "--ms", "1200", "--note", "two files"], { env: process.env });
+}
 if (last === "crash") { console.error("rate limited"); process.exit(1); }
 if (last.startsWith("relay ")) {
   // Inside the turn: send through the parent's socket, with no token in this process.
@@ -100,6 +106,20 @@ describe("orcie-external (07.5 client)", () => {
     expect(calls.slice(1).every((c) => c.args.includes("--resume") && c.args.includes("sess-1"))).toBe(true);
     expect(calls.every((c) => !c.token && c.socket)).toBe(true);
     expect((await texts(s, dm)).filter((t) => t.startsWith("agent:"))).not.toContain("agent:NO_REPLY");
+  });
+
+  it("a turn's progress steps go through the socket under the runner's claim and attach to its reply", { timeout: 60_000 }, async () => {
+    const s = await login();
+    const c = await j(await send(s, "POST", "/api/agents/external", { name: "far" }));
+    const dm = c.agent.dmId as string;
+    child = spawn(process.execPath, [TOOL, "run"], { env: toolEnv(c.token), stdio: "ignore" });
+    await send(s, "POST", `/api/conversations/${dm}/messages`, { text: "steps", clientMessageId: "p1" });
+    await until(async () => (await texts(s, dm)).includes("agent:echo: steps"), 30_000);
+    const msgs = (await j(await fetch(`${srv.url}/api/conversations/${dm}/messages`, { headers: { cookie: s.cookie } }))).messages as any[];
+    expect(msgs.find((m) => m.text === "echo: steps").steps).toEqual([{ step: "look", status: "done", ms: 1200, publicNote: "two files" }]);
+    // Outside a turn there is no claim: the command refuses with the token, and the socket has nothing to post under.
+    const out = await tool(c.token, ["progress", dm, "late", "done"]);
+    expect(out.code).toBe(1); expect(out.err).toMatch(/orcie-external run/);
   });
 
   it("read and send work, and a bad token exits 3", async () => {

@@ -82,6 +82,11 @@ export interface MessageView {
    */
   readonly workLog?: readonly WorkLogEntry[];
   /**
+   * byo-agents §9.3: the steps an external agent published with POST /x/v1/progress under the claim this reply answered, in
+   * first-call order. The agent's own plain text (tainted), shown to everyone who sees the message. Absent when there were none.
+   */
+  readonly steps?: readonly MessageStep[];
+  /**
    * Files attached to this message. Each url is a same-origin path under the API prefix and is
    * checked against the grant of this message's conversation. Clients choose inline image or
    * download from contentType.
@@ -108,6 +113,13 @@ export type AttachmentState = "ready" | "fetching" | "unavailable" | "failed";
  */
 export type MessageAttachment = UploadResponse & { readonly id?: string; readonly state?: AttachmentState };
 
+/** byo-agents §9.3: one step an external agent published. `ms` and `publicNote` only when it sent them. */
+export interface MessageStep {
+  readonly step: string;
+  readonly status: "running" | "done" | "failed" | "skipped";
+  readonly ms?: number;
+  readonly publicNote?: string;
+}
 export interface WorkLogEntry {
   readonly kind: "narration" | "tool";
   /** Tool name when kind is "tool". */
@@ -185,7 +197,9 @@ export type StreamEvent =
    * stored. Goes through the same per-viewer filter as messages: nobody is told about an
    * ungranted conversation.
    */
-  | (Base & { readonly type: "typing"; readonly conversationId: string; readonly agentId: string; readonly on: boolean })
+  | (Base & { readonly type: "typing"; readonly conversationId: string; readonly agentId: string; readonly on: boolean
+      /** byo-agents §9.3: an external agent's latest step under its open claim (plain text), while `on`. */
+      readonly step?: string })
   /**
    * Live activity, owner stream only (web-ui design §8.3): `item` when a tool call starts, `update` with the same id when it ends.
    * The summary is built by the server from the tool name and an allowed argument, at most 120 characters, and never holds tool

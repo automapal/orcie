@@ -4,6 +4,7 @@ import { beginSetup } from "./sqlite-setup.js";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { EXTERNAL_LIMITS, type MessageStep } from "@orcie/contract";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -36,10 +37,19 @@ export interface ExternalStore {
   /** A new open claim with 128 random bits as its id. Prunes done claims older than a day. */
   createClaim(agentId: string, conversationId: string, upto: number, expiresAt: string): Claim;
   renewClaim(claimId: string, expiresAt: string): void;
+  /** A lapsed claim offered again (same id and upto): a new expiry, and the dead turn's steps are dropped. */
+  reofferClaim(claimId: string, expiresAt: string): void;
   /** Drops an open claim without reading anything (the turn failed before any reply). */
   releaseClaim(claimId: string): void;
   /** Marks the claim done, keeping what the reply returned (JSON, or null) so a repeat returns the same. */
   finishClaim(claimId: string, posted: string | null, now: Date): void;
+  /**
+   * byo-agents §9.3: records a step on an open claim. The same `step` replaces its row in place (first-call order kept); a new one
+   * past EXTERNAL_LIMITS.stepsPerClaim is "full". "closed" when the claim is not open.
+   */
+  addStep(claimId: string, step: MessageStep): "ok" | "full" | "closed";
+  /** The open or done claim's steps, oldest first (empty once finished with no reply). */
+  steps(claimId: string): MessageStep[];
 }
 
 export interface Claim {
@@ -69,7 +79,12 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     CREATE UNIQUE INDEX IF NOT EXISTS external_claim_open ON external_claims (workspace_id, agent_id, conversation_id) WHERE state = 'open';
   `);
   try { db.exec("ALTER TABLE external_agents ADD COLUMN linked_at TEXT"); } catch { /* already there */ }
+  try { db.exec("ALTER TABLE external_claims ADD COLUMN steps TEXT"); } catch { /* already there */ }
   const q = (sql: string) => db.prepare(sql);
+  const readSteps = (id: string): MessageStep[] => {
+    const r = q("SELECT steps FROM external_claims WHERE workspace_id=? AND claim_id=?").get(workspaceId, id) as { steps: string | null } | undefined;
+    try { const v = JSON.parse(r?.steps ?? "[]") as unknown; return Array.isArray(v) ? v as MessageStep[] : []; } catch { return []; }
+  };
   const ensure = (a: string) => q("INSERT OR IGNORE INTO external_agents (workspace_id, agent_id) VALUES (?,?)").run(workspaceId, a);
   setupDone();
   return {
@@ -129,8 +144,22 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
       return claimOf(q("SELECT * FROM external_claims WHERE claim_id=?").get(id) as ClaimRow)!;
     },
     renewClaim(id, expiresAt) { q("UPDATE external_claims SET expires_at=? WHERE workspace_id=? AND claim_id=? AND state='open'").run(expiresAt, workspaceId, id); },
+    reofferClaim(id, expiresAt) { q("UPDATE external_claims SET expires_at=?, steps=NULL WHERE workspace_id=? AND claim_id=? AND state='open'").run(expiresAt, workspaceId, id); },
     releaseClaim(id) { q("DELETE FROM external_claims WHERE workspace_id=? AND claim_id=? AND state='open'").run(workspaceId, id); },
-    finishClaim(id, posted, now) { q("UPDATE external_claims SET state='done', posted=?, done_at=? WHERE workspace_id=? AND claim_id=? AND state='open'").run(posted, now.toISOString(), workspaceId, id); },
+    // Finished with no reply (ack, NO_REPLY): the steps go with it.
+    finishClaim(id, posted, now) { q(`UPDATE external_claims SET state='done', posted=?, done_at=?${posted === null ? ", steps=NULL" : ""} WHERE workspace_id=? AND claim_id=? AND state='open'`).run(posted, now.toISOString(), workspaceId, id); },
+    addStep(id, st) {
+      // Read, change and write run with no await between them (node:sqlite is synchronous), so two calls cannot lose each other's row.
+      const row = q("SELECT state FROM external_claims WHERE workspace_id=? AND claim_id=?").get(workspaceId, id) as { state: string } | undefined;
+      if (row?.state !== "open") return "closed";
+      const list = readSteps(id), i = list.findIndex((x) => x.step === st.step);
+      if (i >= 0) list[i] = st;
+      else if (list.length >= EXTERNAL_LIMITS.stepsPerClaim) return "full";
+      else list.push(st);
+      q("UPDATE external_claims SET steps=? WHERE workspace_id=? AND claim_id=? AND state='open'").run(JSON.stringify(list), workspaceId, id);
+      return "ok";
+    },
+    steps: readSteps,
     close: () => db.close(),
   };
 }
