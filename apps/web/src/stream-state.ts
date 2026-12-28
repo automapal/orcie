@@ -268,6 +268,9 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       // #1444: the in-app channel's "look here" notice. Nothing shows it yet (a later web change); the request card it points at
       // still arrives on its own event, so dropping it here changes nothing. [automapal-orcie-be]
       return base;
+    case "perms.changed":
+      // #1633: this person's role got new keys; App swaps the session's perms, so the state itself has nothing to keep. [automapal-orcie-fe-3]
+      return base;
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

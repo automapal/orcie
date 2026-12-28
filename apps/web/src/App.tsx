@@ -640,6 +640,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     }, onEvent: (ev) => {
       setLive(true);
       if (ev.type === "session-revoked") { goSignedOut(); return; }
+      // #1633 [automapal-orcie-fe-3]: the owner saved this person's role; its keys replace the session's, with no reload. The server
+      // sends it only to streams of people who hold that role now, and an event with no valid list leaves the menus as they are.
+      if (ev.type === "perms.changed") { const p = parsePerms(ev.perms); if (p) setPerms((cur) => (samePerms(cur, p) ? cur : p)); return; }
       // A new agent or room (HR's tool, another tab) shows up without a reload: an event for an id we don't have refetches the lists.
       const k = knownIds.current;
       const unknownAgent = ev.type === "agent" && k.agents.size > 0 && !k.agents.has(ev.agentId);
