@@ -6,7 +6,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { beginSetup } from "./sqlite-setup.js";
-import type { PluginStore } from "../ports.js";
+import type { PluginStore, PluginTarget } from "../ports.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -25,6 +25,12 @@ export function openSqlitePlugins(dataDir: string, workspaceId: string): PluginS
       PRIMARY KEY (workspace_id, plugin_id, entry_id, person_ref));
     CREATE TABLE IF NOT EXISTS plugin_kv (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL,
       bytes INTEGER NOT NULL, PRIMARY KEY (workspace_id, plugin_id, k));
+    CREATE TABLE IF NOT EXISTS plugin_target (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, entry_id TEXT NOT NULL,
+      conversation_id TEXT NOT NULL, parent_seq INTEGER, as_member INTEGER NOT NULL, PRIMARY KEY (workspace_id, plugin_id, entry_id));
+    CREATE TABLE IF NOT EXISTS plugin_thread (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+      seq INTEGER NOT NULL, PRIMARY KEY (workspace_id, plugin_id, conversation_id, seq));
+    CREATE TABLE IF NOT EXISTS plugin_post_key (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, k TEXT NOT NULL, answer TEXT NOT NULL,
+      at INTEGER NOT NULL, PRIMARY KEY (workspace_id, plugin_id, k));
   `);
   setupDone();
   const getInstall = db.prepare("SELECT install_id FROM plugin_install WHERE workspace_id=? AND plugin_id=?");
@@ -45,6 +51,27 @@ export function openSqlitePlugins(dataDir: string, workspaceId: string): PluginS
     + "ON CONFLICT (workspace_id, plugin_id, k) DO UPDATE SET v=excluded.v, bytes=excluded.bytes");
   const kvDelete = db.prepare("DELETE FROM plugin_kv WHERE workspace_id=? AND plugin_id=? AND k=?");
   const dropKv = db.prepare("DELETE FROM plugin_kv WHERE workspace_id=? AND plugin_id=?");
+  // #1601 §3 [automapal-orcie-be-2]: targets, the threads an install started, and post keys.
+  const setTarget = db.prepare("INSERT INTO plugin_target (workspace_id, plugin_id, entry_id, conversation_id, parent_seq, as_member) VALUES (?,?,?,?,?,?) "
+    + "ON CONFLICT (workspace_id, plugin_id, entry_id) DO UPDATE SET conversation_id=excluded.conversation_id, parent_seq=excluded.parent_seq, as_member=excluded.as_member");
+  const clearTarget = db.prepare("DELETE FROM plugin_target WHERE workspace_id=? AND plugin_id=? AND entry_id=?");
+  const getTarget = db.prepare("SELECT entry_id, conversation_id, parent_seq, as_member FROM plugin_target WHERE workspace_id=? AND plugin_id=? AND entry_id=?");
+  const allTargets = db.prepare("SELECT entry_id, conversation_id, parent_seq, as_member FROM plugin_target WHERE workspace_id=? AND plugin_id=? ORDER BY entry_id");
+  const dropTargets = db.prepare("DELETE FROM plugin_target WHERE workspace_id=? AND plugin_id=?");
+  const dropTargetsIn = db.prepare("DELETE FROM plugin_target WHERE workspace_id=? AND conversation_id=?");
+  const addThread = db.prepare("INSERT OR IGNORE INTO plugin_thread (workspace_id, plugin_id, conversation_id, seq) VALUES (?,?,?,?)");
+  const hasThread = db.prepare("SELECT 1 AS x FROM plugin_thread WHERE workspace_id=? AND plugin_id=? AND conversation_id=? AND seq=?");
+  const dropThreads = db.prepare("DELETE FROM plugin_thread WHERE workspace_id=? AND plugin_id=?");
+  const keyGet = db.prepare("SELECT answer FROM plugin_post_key WHERE workspace_id=? AND plugin_id=? AND k=? AND at>?");
+  const keyPut = db.prepare("INSERT INTO plugin_post_key (workspace_id, plugin_id, k, answer, at) VALUES (?,?,?,?,?) "
+    + "ON CONFLICT (workspace_id, plugin_id, k) DO UPDATE SET answer=excluded.answer, at=excluded.at");
+  const keyPrune = db.prepare("DELETE FROM plugin_post_key WHERE workspace_id=? AND plugin_id=? AND at<=?");
+  const keyCap = db.prepare("DELETE FROM plugin_post_key WHERE workspace_id=? AND plugin_id=? AND k NOT IN "
+    + "(SELECT k FROM plugin_post_key WHERE workspace_id=? AND plugin_id=? ORDER BY at DESC, rowid DESC LIMIT ?)");
+  const dropKeys = db.prepare("DELETE FROM plugin_post_key WHERE workspace_id=? AND plugin_id=?");
+  const hasAnyLink = db.prepare("SELECT 1 AS x FROM plugin_link WHERE workspace_id=? AND plugin_id=? AND person_ref=? LIMIT 1");
+  type TRow = { entry_id: string; conversation_id: string; parent_seq: number | bigint | null; as_member: number | bigint };
+  const target = (r: TRow): PluginTarget => ({ conversationId: r.conversation_id, ...(r.parent_seq !== null ? { parentSeq: Number(r.parent_seq) } : {}), asMember: Number(r.as_member) === 1 });
   return {
     installId: (pluginId) => {
       addInstall.run(workspaceId, pluginId, randomBytes(16).toString("base64url"));
@@ -75,6 +102,25 @@ export function openSqlitePlugins(dataDir: string, workspaceId: string): PluginS
     },
     kvDelete: (pluginId, key) => { kvDelete.run(workspaceId, pluginId, key); },
     dropKv: (pluginId) => { dropKv.run(workspaceId, pluginId); },
+    setTarget: (pluginId, entryId, t) => {
+      if (!t) clearTarget.run(workspaceId, pluginId, entryId);
+      else setTarget.run(workspaceId, pluginId, entryId, t.conversationId, t.parentSeq ?? null, t.asMember ? 1 : 0);
+    },
+    getTarget: (pluginId, entryId) => { const r = getTarget.get(workspaceId, pluginId, entryId) as TRow | undefined; return r ? target(r) : undefined; },
+    targets: (pluginId) => new Map((allTargets.all(workspaceId, pluginId) as TRow[]).map((r) => [r.entry_id, target(r)])),
+    dropTargets: (pluginId) => Number(dropTargets.run(workspaceId, pluginId).changes),
+    dropTargetsIn: (conversationId) => { dropTargetsIn.run(workspaceId, conversationId); },
+    addThread: (pluginId, conversationId, seq) => { addThread.run(workspaceId, pluginId, conversationId, seq); },
+    hasThread: (pluginId, conversationId, seq) => hasThread.get(workspaceId, pluginId, conversationId, seq) !== undefined,
+    dropThreads: (pluginId) => { dropThreads.run(workspaceId, pluginId); },
+    keyGet: (pluginId, key, now, ttlMs) => (keyGet.get(workspaceId, pluginId, key, now - ttlMs) as { answer: string } | undefined)?.answer,
+    keyPut: (pluginId, key, answer, now, ttlMs, cap) => {
+      keyPrune.run(workspaceId, pluginId, now - ttlMs);
+      keyPut.run(workspaceId, pluginId, key, answer, now);
+      keyCap.run(workspaceId, pluginId, workspaceId, pluginId, cap);
+    },
+    dropKeys: (pluginId) => { dropKeys.run(workspaceId, pluginId); },
+    hasAnyLink: (pluginId, ref) => hasAnyLink.get(workspaceId, pluginId, ref) !== undefined,
     close: () => db.close(),
   };
 }
