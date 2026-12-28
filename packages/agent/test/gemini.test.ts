@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { GIT_HELPER_ENV } from "../src/claude.js";
 import { GEMINI_ALLOWED_TOOLS, GEMINI_CORE_TOOLS, GEMINI_MODELS, GEMINI_SKILL_TOOL, GEMINI_SKILLS_EXTENSION, geminiArgs, geminiEnv, geminiSettings, geminiSkillCallAllowed, geminiToolAllowed, parseGeminiLine, writeGeminiHome, writeGeminiSkills } from "../src/gemini.js";
 import { snapshot } from "./skills-snapshot.js";
 import { removeTree } from "../src/skills-copy.js";
@@ -61,6 +62,7 @@ describe("gemini settings and arguments (D103: everything fixed by the runner, n
     expect(env["GOOGLE_API_KEY"]).toBeUndefined();
     expect(env["ANTHROPIC_API_KEY"]).toBeUndefined();
     expect(env["ORCIE_HOOK_TOKEN"]).toBe("hooktok");
+    expect(env).toMatchObject(GIT_HELPER_ENV); // D66: with the hook token, only Orcie's git credential helper
   });
 });
 

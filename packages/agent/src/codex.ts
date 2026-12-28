@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, BROWSER_PIPE_PATH, BROWSER_HELP_TOOL, isBrowserTool, withDecide, validModel, validSession, ranId, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { agentPath, installEnv, GIT_HELPER_ENV, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, BROWSER_PIPE_PATH, BROWSER_HELP_TOOL, isBrowserTool, withDecide, validModel, validSession, ranId, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 import { type ConnectorTools, connectorsNote, validConnectorTools } from "./connectors.js";
 import { copyTurnSkills, removeTree } from "./skills-copy.js";
 
@@ -120,7 +120,7 @@ export function codexEnv(src: NodeJS.ProcessEnv, codexHome: string, hook?: HookA
   if (env["PATH"] !== undefined) env["PATH"] = agentPath(env["PATH"]);
   Object.assign(env, installEnv(src));
   env["CODEX_HOME"] = codexHome;
-  if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
+  if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; Object.assign(env, GIT_HELPER_ENV); }
   if (model) env["ORCIE_MODEL_KEY"] = model.key;
   return env;
 }
