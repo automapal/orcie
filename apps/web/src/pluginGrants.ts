@@ -1,6 +1,7 @@
 // #1440 step 3 slice 2 [automapal-orcie-fe-4] (docs/design/plugins-settings-ui.md §3): what the approval form has ticked. Pure state,
 // so the untick rules are tested without a DOM. Everything starts ticked; the plugin gets only what stays ticked.
 import type { PluginGrants, PluginManifest, PluginPorts } from "./contract";
+import type { AgentPortsManifest } from "./pluginAgentPorts";
 
 /** One checkbox's `data-grant`: `port:signin:<id>`, `port:notify:<id>`, `port:hooks:<path>`, `net:<host>`, `secret:<NAME>`, `people:link`. */
 export type GrantKey = string;
@@ -15,13 +16,21 @@ export const portKey = (kind: keyof PluginPorts, id: string): GrantKey => `port:
 export const netKey = (host: string): GrantKey => `net:${host}`;
 export const secretKey = (name: string): GrantKey => `secret:${name}`;
 export const PEOPLE_LINK: GrantKey = "people:link";
+/** #1601 slice 4a [automapal-orcie-fe-3] (plugin-agent-ports.md §3, §4): a `messages` entry, its "as linked members" tick (only for an
+ *  entry whose `as` has `member`), and one plugin tool. All ticked by default, like every grant; they stay out of `grants` (§3.1). */
+export const msgKey = (id: string): GrantKey => `port:messages:${id}`;
+export const msgMemberKey = (id: string): GrantKey => `port:messages:${id}:member`;
+export const toolKey = (name: string): GrantKey => `tool:${name}`;
 
 /** Every grant the manifest asks for, in the form's order. */
-export function allGrantKeys(m: PluginManifest): GrantKey[] {
+export function allGrantKeys(m: PluginManifest | AgentPortsManifest): GrantKey[] {
+  const a = m as AgentPortsManifest;
   return [
     ...(m.ports.signin ?? []).map((e) => portKey("signin", e.id)),
     ...(m.ports.notify ?? []).map((e) => portKey("notify", e.id)),
     ...(m.ports.hooks ?? []).map((h) => portKey("hooks", h.path)),
+    ...(a.ports.messages ?? []).flatMap((e) => [msgKey(e.id), ...(e.as.includes("member") ? [msgMemberKey(e.id)] : [])]),
+    ...(a.tools ?? []).map((t) => toolKey(t.name)),
     ...m.net.map(netKey),
     ...(m.secrets ?? []).map((s) => secretKey(s.name)),
     ...((m.people ?? []).includes("link") ? [PEOPLE_LINK] : []),
