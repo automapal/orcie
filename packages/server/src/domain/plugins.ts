@@ -314,21 +314,15 @@ export function createPluginHost(o: {
     if (r.pending.version !== r.current.version) store.dropPackage(r.id, r.pending.version);
     store.put({ ...r, pending: undefined });
   };
-  /**
-   * pendingId → plugin id of first installs that expired, so a late approve is 410 "expired" (the page's
-   * "This upload expired" copy) rather than 404 once the record is gone (#1592). In memory and capped:
-   * expiry is lazy, so the process that drops the record is the one that answers the approve.
-   */
-  const expiredFirst = new Map<string, string>();
-  const EXPIRED_FIRST_MAX = 100;
   /** Lazily, on each call: drops every upload past its 30 minutes (§8). */
   const expire = () => {
     const t = o.now().getTime();
     for (const r of store.list()) {
       if (!r.pending || isHeld(r) || busy.has(r.id) || t - Date.parse(r.pending.uploadedAt) < PLUGIN_PENDING_MS) continue;
       if (!r.current) {
-        expiredFirst.set(r.pending.pendingId, r.id);
-        if (expiredFirst.size > EXPIRED_FIRST_MAX) expiredFirst.delete(expiredFirst.keys().next().value!);
+        // #1592: a tombstone in the store, so a late approve is 410 "expired" (the page's "This upload expired" copy) rather than
+        // 404 once the record is gone, also after a restart. The store prunes it after a week.
+        store.markExpired(r.pending.pendingId, r.id, o.now());
       }
       dropPending(r);
       audit("plugin.expired", `${r.id} ${r.pending.version}`);
@@ -504,7 +498,7 @@ export function createPluginHost(o: {
       expire();
       return exclusive(id, async () => {
         const r = store.get(id);
-        if (!r) return isObj(body) && typeof body.pendingId === "string" && expiredFirst.get(body.pendingId) === id ? fail(410, "expired") : fail(404, "not_found");
+        if (!r) return isObj(body) && typeof body.pendingId === "string" && store.expiredId(body.pendingId, o.now()) === id ? fail(410, "expired") : fail(404, "not_found");
         if (!isObj(body) || Object.keys(body).some((k) => !APPROVE_KEYS.has(k)) || typeof body.pendingId !== "string") return fail(400, "bad_body");
         if (body.acceptUnsigned !== undefined && typeof body.acceptUnsigned !== "boolean") return fail(400, "bad_body");
         const p = r.pending;
