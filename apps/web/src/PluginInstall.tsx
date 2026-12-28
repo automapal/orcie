@@ -6,8 +6,10 @@
 // upload has expired (410), `plugins-note` says so with Choose file, and the list is read again so the row goes.
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ApiError, PluginRefusedError, SignedOutError, type Api, type PluginApproval, type PluginPending } from "./api";
+import type { AgentView, ConversationView } from "./contract";
 import { useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
+import { targetRooms } from "./pluginAgentPorts";
 import { PluginApproveForm } from "./PluginApproveForm";
 
 /** The refusals §7 names; any other code reads as `err.other`. */
@@ -48,6 +50,13 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
   const changedRef = useRef(onChanged); changedRef.current = onChanged;
   const signedOutRef = useRef(onSignedOut); signedOutRef.current = onSignedOut;
   const errorRef = useRef<HTMLParagraphElement>(null);
+  /** #1601 slice 4a [automapal-orcie-fe-3] (plugin-agent-ports.md §4.1): the rooms a messages entry can post into, and the agents
+   *  plugin tools can go to. Read only for a card that asks for them; a failed read leaves the pickers empty. */
+  const [rooms, setRooms] = useState<readonly ConversationView[]>([]);
+  const [agents, setAgents] = useState<readonly AgentView[]>([]);
+  const pending = step.at === "approve" ? step.pending : undefined;
+  const wantsRooms = !!pending?.manifest.ports.messages?.length;
+  const wantsAgents = !!pending?.manifest.tools?.length;
 
   useEffect(() => {
     let live = true;
@@ -98,6 +107,14 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
     setStep({ at: "approve", pending: opened.pending });
     setNote(undefined); setExpired(false); setError(undefined); setNeeds2fa(false);
   }, [api, opened]);
+
+  useEffect(() => {
+    let live = true;
+    const fail = (e: unknown) => { if (live && e instanceof SignedOutError) signedOutRef.current(); };
+    if (wantsRooms) api.conversations().then((cs) => { if (live) setRooms(targetRooms(cs)); }, fail);
+    if (wantsAgents) api.agents().then((as) => { if (live) setAgents(as); }, fail);
+    return () => { live = false; };
+  }, [api, pending?.pendingId, wantsRooms, wantsAgents]);
 
   if (docker === undefined || docker === null) return null;
 
@@ -209,7 +226,8 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
       {step.at === "approve" ? (
         <div className="plugins-install-card" data-testid="plugins-install-card" onKeyDown={onEscape}>
           <PluginApproveForm key={step.pending.pendingId} pending={step.pending} busy={busy} error={!!error} errorId={errorId}
-            onApprove={(a) => void approve(a)} onCancel={close} />
+            onApprove={(a) => void approve(a)} onCancel={close}
+            rooms={rooms} agents={agents} loadThreads={(roomId) => api.messages(roomId, { topOnly: true, limit: 20 })} />
           {errorLine}
           {twoFactor}
         </div>

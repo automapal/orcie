@@ -282,9 +282,40 @@ describe("#1538 automatic updates after a refresh (§5.2) [automapal-orcie-be]",
     await s.view(true); await s.settled();
     w.settings.setAutoUpdate(true);
     expect((await s.view(false)).plugins[0]?.update).toEqual({ version: "1.1.0", auto: true });
+    expect((await s.view(false)).held).toBe(0);
 
     w.settings.markMoreGrants("acme-chat", "1.1.0");
     expect((await s.view(false)).plugins[0]?.update).toEqual({ version: "1.1.0", auto: false });
+    expect((await s.view(false)).held).toBe(1); // #1538 [automapal-orcie-be]: the Plugins tab count (§8 item 8)
     expect(w.store.get("acme-chat")?.current?.version).toBe("1.0.0");
+  });
+
+  it("a refresh whose index hint asks for more grants audits plugin.store.held once and counts it (#1538 [automapal-orcie-be])", async () => {
+    const k = keys();
+    let t = T0.getTime();
+    const w = world(k, { at: () => new Date(t), auto: true });
+    publish(w, k, 1, [release(k, { version: "1.0.0" })]);
+    const s = w.mk();
+    const up = await s.install("acme-chat", undefined);
+    if (!up.ok) throw new Error("install");
+    await w.host.approve("acme-chat", { pendingId: up.value.pendingId, secrets: { ACME_TOKEN: "x" } }, "owner");
+    expect((await s.view(false)).held).toBe(0);
+    const downloads = w.lines("plugin.store.download").length; // the install's
+
+    const more = { net: ["api.acme.example", "files.acme.example"] };
+    t += 61_000;
+    publish(w, k, 2, [release(k, { version: "1.1.0", over: more }), release(k, { version: "1.0.0" })]);
+    await s.view(true); await s.settled();
+    t += 61_000;
+    publish(w, k, 3, [release(k, { version: "1.1.0", over: more }), release(k, { version: "1.0.0" })]);
+    const v = await s.view(true); await s.settled();
+    expect(w.lines("plugin.store.held")).toEqual(["acme-chat 1.1.0"]);
+    expect(w.lines("plugin.store.download").length).toBe(downloads); // held by the hint: never downloaded
+    expect(v.plugins[0]?.update).toEqual({ version: "1.1.0", auto: false });
+    expect((await s.view(false)).held).toBe(1);
+    expect(w.store.get("acme-chat")?.current?.version).toBe("1.0.0");
+
+    w.settings.setAutoUpdate(false); // the switch off holds nothing: every update waits for the owner
+    expect((await s.view(false)).held).toBe(0);
   });
 });

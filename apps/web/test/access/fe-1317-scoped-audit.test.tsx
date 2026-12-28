@@ -41,8 +41,8 @@ describe("1317 decision 6: Audit for a scoped owner", () => {
     fireEvent.click(await screen.findByTestId("open-audit"));
     const audit = await screen.findByTestId("audit-page");
     await waitFor(() => expect(within(audit).getAllByTestId("audit-row").map((r) => r.dataset.kind)).toEqual(["agent.restarted", "tool.refused"]));
-    const areas = within(audit).getAllByTestId("audit-filter").map((b) => b.dataset.area);
-    expect(areas).toEqual(["", "agent.", "hr.", "room.", "tool.", "browser.", "model."]);
+    const areas = [...within(audit).getByTestId("audit-filter").querySelectorAll("option")].map((o) => o.value);
+    expect(areas).toEqual(["", "agent.", "hr.", "room.", "tool.", "browser.", "model.", "task.", "request.", "file.", "external."]); // #480 [automapal-orcie-fe-2]: no Passwords, Code host or Cloud
     expect(audit).toHaveTextContent(lang === "en" ? "What happened to the agents you look after" : "你负责的智能体发生的事");
     expect(api.vaultList).not.toHaveBeenCalled(); // the page asks for no vault or People names it may not read
     expect(api.people).toHaveBeenCalledTimes(1); // only the App's own role probe
@@ -52,7 +52,7 @@ describe("1317 decision 6: Audit for a scoped owner", () => {
     const audit = vi.fn(async () => ROWS);
     page({ audit } as Partial<Api>, false);
     await waitFor(() => expect(screen.getAllByTestId("audit-row")).toHaveLength(5));
-    expect(screen.getAllByTestId("audit-filter").map((b) => b.dataset.area)).toContain("person.");
+    expect([...screen.getByTestId("audit-filter").querySelectorAll("option")].map((o) => o.value)).toContain("person.");
   });
 
   it.each([[403, "en"], [404, "en"], [403, "zh-CN"]] as const)("a %s from the log is a read-only notice, not an error (%s)", async (status, lang) => {
@@ -115,7 +115,7 @@ describe("QA-1: scoped Audit paging and the owner check", () => {
     answer(new ApiError(403, "full_owner_only"));
     await waitFor(() => expect(screen.getAllByTestId("audit-row").map((r) => r.dataset.kind)).toEqual(["agent.restarted", "tool.refused"]));
     expect(screen.queryByTestId("audit-owner-wait")).toBeNull();
-    expect(screen.getAllByTestId("audit-filter").map((b) => b.dataset.area)).not.toContain("person.");
+    expect([...screen.getByTestId("audit-filter").querySelectorAll("option")].map((o) => o.value)).not.toContain("person.");
     expect(api.vaultList).not.toHaveBeenCalled();
   });
 });

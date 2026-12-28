@@ -120,23 +120,48 @@ const WEB_SEARCH_TOOL = /^web_search_\d{8}$/;
  * Betas dropped, never forwarded and never refused (2026-12-05): the CLI turned on `fallback-credit-2026-06-01` remotely, and
  * every turn was refused. Its name says it lets a call fall back to paid credit at the subscription limit; the owner said no
  * spending, so the proxy doesn't opt in on the owner's behalf. Without it, a call at the limit fails with Anthropic's own
- * limit error. Any other unknown beta is still refused.
+ * limit error. These are known drops: audited on the call's line, never told to the owner.
  */
 // redact-thinking (commander's walk on eb578929): the CLI asks for thinking blocks to come back redacted; without it they come back
 // plain, and Orcie posts only text blocks, so dropping it changes no reply.
 export const DROPPED_BETAS: readonly RegExp[] = [/^fallback-credit-\d{4}-\d{2}-\d{2}$/i, /^redact-thinking-\d{4}-\d{2}-\d{2}$/i]; // any letter case (QA)
-const dropped = (b: string) => DROPPED_BETAS.some((r) => r.test(b));
-/** The dropped betas a client header carried, for the audit line (QA: shows whether the CLI starts depending on one). */
-export function droppedBetas(headers: unknown): string[] {
+const knownDrop = (b: string) => DROPPED_BETAS.some((r) => r.test(b));
+// [automapal-orcie-be-3] D46 betas amendment (port of PR 97): any beta not on CLIENT_BETAS is taken out of the header and the
+// call goes on, instead of a 403 for the whole turn. Body keys, block types and the model lock are checked as before, so a
+// beta still unlocks nothing.
+const dropped = (b: string) => !CLIENT_BETAS.includes(b);
+const betaList = (headers: unknown): string[] => {
   const h = typeof headers === "object" && headers !== null ? (headers as Record<string, unknown>)["anthropic-beta"] : undefined;
-  return typeof h === "string" ? h.split(",").map((x) => x.trim()).filter((x) => x && dropped(x)).map((x) => x.slice(0, 60)) : [];
+  return typeof h === "string" ? h.split(",").map((x) => x.trim()).filter(Boolean) : [];
+};
+
+/** How a beta looks: lowercase words and a date (`per-turn-control-2026-07-01`). */
+const BETA_SHAPE = /^[a-z][a-z0-9-]{0,48}-\d{4}-\d{2}-\d{2}$/;
+/**
+ * A dropped beta's name as it may be audited and shown to the owner: the name when it looks like a beta (at most 60
+ * characters), otherwise a fixed word. Whatever runs in the container can send any header, so no other text passes.
+ */
+export function betaName(b: string): string {
+  return BETA_SHAPE.test(b) ? b : "(a malformed name)";
 }
 
-/** Every beta must be on CLIENT_BETAS or dropped (DROPPED_BETAS). Returns why not, or undefined. */
+/** The dropped betas a client header carried, by betaName, for the audit line (QA: shows whether the CLI starts depending on one). */
+export function droppedBetas(headers: unknown): string[] {
+  return betaList(headers).filter(dropped).map((b) => betaName(b.toLowerCase()));
+}
+
+/** The dropped betas that are not known drops (DROPPED_BETAS), by betaName: these are told to the owner (betaDropped). */
+export function unknownBetas(headers: unknown): string[] {
+  return betaList(headers).filter((b) => dropped(b) && !knownDrop(b)).map((b) => betaName(b.toLowerCase()));
+}
+
+/**
+ * The header must be text (a repeated header arrives as a list and is refused). A beta that isn't on CLIENT_BETAS is not
+ * refused: upstreamHeaders drops it. Returns why not, or undefined.
+ */
 export function betaRefusal(header: unknown): string | undefined {
   if (header === undefined) return undefined;
   if (typeof header !== "string") return "bad anthropic-beta";
-  for (const b of header.split(",").map((x) => x.trim()).filter(Boolean)) if (!CLIENT_BETAS.includes(b) && !dropped(b)) return `beta ${b.slice(0, 60)} is not allowed through the platform`;
   return undefined;
 }
 
@@ -315,6 +340,9 @@ export interface ModelProxyDeps {
   limiter: ModelLimiter;
   /** `repeatKey` (#1007): rows with the same key are one event (a provider's 429s during one cooldown); the sink may collapse them into one row with a count. */
   audit?: (agentId: string, detail: string, repeatKey?: string) => void;
+  /** [automapal-orcie-be-3] D46 betas amendment: a beta dropped from this call that isn't a known drop, by betaName; the receiver
+   *  audits it and tells the owner once per name (createBetaDrops). */
+  betaDropped?: (agentId: string, name: string) => void;
   /** One JSON line per upstream call (see modelCallLine); the server log. Never a body, key or header value but retry-after. */
   log?: (line: string) => void;
   /** Restricted turns: the most output tokens one call may ask for. The request is rewritten down to it (and extended thinking dropped, which needs a larger budget). */
@@ -441,6 +469,8 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
   if (typeof l.length === "number" && l.length > MODEL_BODY_MAX) return refuse(413, "request too large");
   const hdr = d.rules.headerRefusal(typeof l.headers === "object" && l.headers !== null ? l.headers as Record<string, unknown> : undefined);
   if (hdr) return refuse(403, hdr);
+  // An unknown beta is dropped (upstreamHeaders) and the call goes on, instead of a 403 for the whole turn (D46 amendment).
+  if (d.rules.provider === "anthropic") for (const n of unknownBetas(l.headers)) d.betaDropped?.(d.agentId, n);
   const credential = await d.credential();
   if (!credential) return refuse(503, "the provider is not signed in");
   const target = d.rules.upstream(l.path, l.headers, credential);

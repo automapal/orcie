@@ -28,8 +28,8 @@ describe("D140 Audit log in zh-CN", () => {
     expect(screen.getByRole("tablist")).toHaveAttribute("aria-label", "审计日志视图");
     expect(screen.getByTestId("audit-tab-changes")).toHaveTextContent("更改");
     expect(screen.getByTestId("audit-tab-calls")).toHaveTextContent("工具调用");
-    expect(screen.getByRole("group")).toHaveAttribute("aria-label", "显示");
-    expect(screen.getAllByTestId("audit-filter").map((b) => b.textContent)).toEqual(["全部", "智能体", "HR 与聘用", "房间", "被拒绝的工具", "成员", "登录会话", "两步验证", "Google 登录", "浏览器", "模型调用"]); // #1007 [automapal-orcie-be-2]
+    expect(screen.getByRole("combobox", { name: "显示" })).toBe(screen.getByTestId("audit-filter")); // #480 [automapal-orcie-fe-2]: the Show label names the drop-down
+    expect([...screen.getByTestId("audit-filter").querySelectorAll("option")].map((o) => o.textContent)).toEqual(["全部", "智能体", "HR 与聘用", "房间", "被拒绝的工具", "成员", "登录会话", "两步验证", "Google 登录", "浏览器", "模型调用", "密码", "代码托管", "任务", "请求", "文件", "外部智能体", "云端"]); // #1007 [automapal-orcie-be-2]
     const rows = await screen.findAllByTestId("audit-row");
     expect(rows[0]).toHaveTextContent("智能体已解雇 · Writer");
     expect(within(rows[1]!).getByText("已更改：职位、团队")).toBeInTheDocument();
@@ -59,7 +59,7 @@ describe("D140 Audit log in zh-CN", () => {
   it("English is unchanged, word for word", async () => {
     page(feed());
     expect(screen.getByTestId("audit-tab-changes")).toHaveTextContent("Changes");
-    expect(screen.getAllByTestId("audit-filter").map((b) => b.textContent)).toEqual(["Everything", "Agents", "HR and hiring", "Rooms", "Refused tools", "People", "Sessions", "Two-factor", "Google sign-in", "Browser", "Model calls"]); // #1007 [automapal-orcie-be-2]
+    expect([...screen.getByTestId("audit-filter").querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Everything", "Agents", "HR and hiring", "Rooms", "Refused tools", "People", "Sessions", "Two-factor", "Google sign-in", "Browser", "Model calls", "Passwords", "Code host", "Tasks", "Requests", "Files", "External agents", "Cloud"]); // #1007 [automapal-orcie-be-2]
     expect(await screen.findAllByTestId("audit-row")).toHaveLength(3);
     expect(auditWords("agent.laid_off")).toBe("Agent laid off");
     expect(auditWords("constructor")).toBe("constructor");

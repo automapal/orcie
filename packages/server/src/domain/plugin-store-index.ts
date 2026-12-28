@@ -17,7 +17,7 @@ import type { StoreSettings } from "../adapters/plugin-store-settings.js";
 import { STORE_FETCH_LIMITS, StoreFetchError, storeUrlHost, type StoreFetch } from "../adapters/plugin-store-fetch.js";
 import { compareVersions, type PluginHost } from "./plugins.js";
 import { StoreDownloadError, type StoreDownload } from "./plugin-store-install.js";
-import { runAutoUpdates, storeRowUpdate } from "./plugin-store-update.js";
+import { heldFor, runAutoUpdates, storeRowUpdate } from "./plugin-store-update.js";
 
 export const STORE_DEFAULT_URL = "https://github.com/automapal/orcie-plugins/releases/download/store/index.json";
 export const STORE_TIMING = { dueMs: 6 * 3600_000, throttleMs: 60_000, maxLifeMs: 14 * 86400_000 } as const;
@@ -55,6 +55,8 @@ export interface StoreRow {
 export interface StoreView {
   readonly seq: number | null; readonly generatedAt: string | null; readonly fetchedAt: string | null; readonly stale: boolean;
   readonly offline?: true; readonly lastError?: string; readonly autoUpdate: boolean; readonly plugins: readonly StoreRow[];
+  /** #1538 [automapal-orcie-be] (§8 item 8): installed plugins whose update is held because it needs more grants (the Plugins tab count). */
+  readonly held: number;
 }
 
 export type IndexCode = "index_version" | "index_rollback" | "index_signature" | "index_malformed" | "too_big";
@@ -242,7 +244,7 @@ export function createPluginStoreIndex(o: {
       return { bytes: got.bytes, signature: encodeSignatureFile(v.sig) };
     };
     try {
-      const out = await runAutoUpdates({ host: o.host, store: o.store, settings: o.settings, index: { stale: stale(), plugins: ix.plugins }, fetchPackage });
+      const out = await runAutoUpdates({ host: o.host, store: o.store, settings: o.settings, index: { stale: stale(), plugins: ix.plugins }, fetchPackage, audit: o.audit });
       for (const r of out) if (r.outcome !== "updated" && r.outcome !== "skipped") log(`plugin store: auto-update ${r.id} ${r.version} ${r.outcome}`);
     } catch (e) {
       log(`plugin store: auto-update stopped (${e instanceof Error ? e.message : "error"})`);
@@ -271,16 +273,18 @@ export function createPluginStoreIndex(o: {
       await refresh(force);
       const head = { autoUpdate: o.settings.autoUpdate(), fetchedAt: fetchedAt === undefined ? null : new Date(fetchedAt).toISOString() };
       if (!index) {
-        return { seq: null, generatedAt: null, ...head, stale: false, offline: true, lastError: o.key ? lastError : "store_disabled", plugins: [] };
+        return { seq: null, generatedAt: null, ...head, stale: false, offline: true, lastError: o.key ? lastError : "store_disabled", plugins: [], held: 0 };
       }
       const recs = new Map(o.store.list().map((r) => [r.id, r]));
       const ix = { stale: stale(), plugins: index.plugins };
       const rows: StoreRow[] = [];
+      let held = 0;
       for (const p of index.plugins) {
         const v = p.versions.find(fits);
         if (!v) continue;
         const r = recs.get(p.id);
         const u = r && storeRowUpdate(r, ix, settingsFor(r.id));
+        if (r?.current && heldFor(r, ix, settingsFor(r.id)) !== undefined) held++;
         rows.push({
           id: p.id, name: p.name, author: p.author, summary: p.summary, categories: p.categories, source: p.source,
           latest: { version: v.version, badge: v.badge, grants: v.grants, size: v.size, publishedAt: v.publishedAt },
@@ -288,7 +292,7 @@ export function createPluginStoreIndex(o: {
           ...(u ? { update: u } : {}),
         });
       }
-      return { seq: index.seq, generatedAt: index.generatedAt, ...head, stale: ix.stale, ...(lastError ? { lastError } : {}), plugins: rows };
+      return { seq: index.seq, generatedAt: index.generatedAt, ...head, stale: ix.stale, ...(lastError ? { lastError } : {}), plugins: rows, held };
     },
     async current() {
       await refresh(false);

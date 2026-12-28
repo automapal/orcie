@@ -54,6 +54,10 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
   /** The row whose "Turn off" confirm is open. */
   const [confirm, setConfirm] = useState<string | undefined>(undefined);
   const [live, setLive] = useState("");
+  // #1592 [automapal-orcie-frontend]: an update that finishes while the page polls says so on its row too, not only in the
+  // sr-only live region (the guides say you see it). No role: the live region already announces it.
+  const [doneOn, setDoneOn] = useState<ReadonlyMap<string, string>>(new Map());
+  const clearDone = (id: string) => setDoneOn((m) => { if (!m.has(id)) return m; const n = new Map(m); n.delete(id); return n; });
   /** #858: a switch in flight keeps focus (aria-disabled), and this ref drops a second press before the render shows it. */
   const busyRef = useRef(new Set<string>());
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
@@ -131,7 +135,9 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
       if (p.state === "failing") said.push(tr("plugins.live.failing", { name: p.name }));
       else if (p.state === "running" && was === "starting") said.push(tr("plugins.live.running", { name: p.name }));
     }
-    for (const p of next.plugins) { const s = settledRef.current(p); if (s) said.push(s.text); }
+    const done = new Map<string, string>();
+    for (const p of next.plugins) { const s = settledRef.current(p); if (s) { said.push(s.text); done.set(p.id, s.text); } }
+    if (done.size) setDoneOn((m) => new Map([...m, ...done]));
     if (said.length) setLive(said.join(" "));
   }, [api]);
 
@@ -153,6 +159,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
     if (busyRef.current.has(row.id)) return;
     markBusy(row.id, true);
     setNote(undefined);
+    clearDone(row.id);
     put({ ...row, state: on ? "starting" : "off" });
     try {
       const next = on ? await api.enablePlugin(row.id) : await api.disablePlugin(row.id);
@@ -201,6 +208,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
   const onUpdating = (u: { id: string; name: string; from: string; to: string }, answer: PluginRow | undefined) => {
     holds.current.delete(u.id);
     updating.current.set(u.id, u);
+    clearDone(u.id);
     const shownRow = view?.plugins.find((p) => p.id === u.id);
     const row = answer ?? (shownRow && { ...shownRow, state: "restarting" as const });
     if (!row) { void load(); return; }
@@ -211,7 +219,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
     if (s) setNote(s);
   };
   const onRemoved = (row: PluginRow, already: boolean) => {
-    holds.current.delete(row.id); updating.current.delete(row.id);
+    holds.current.delete(row.id); updating.current.delete(row.id); clearDone(row.id);
     setConfirm((c) => (c === row.id ? undefined : c));
     if (already) void load();
     else {
@@ -271,6 +279,7 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
                       {hint ? <span className="sr-only" id={`${rowId}-badge`}>{hint}</span> : null}
                     </p>
                     <p className="plugins-state-line"><span className={stateClass(p.state)} id={`${rowId}-state`} data-testid="plugins-state" data-state={p.state}>{stateText(p)}</span></p>
+                    {doneOn.has(p.id) ? <p className="admin-sub" data-testid="plugins-update-done">{doneOn.get(p.id)}</p> : null}
                     <label className="sudo-label">
                       <span className="sudo-text">{tr("plugins.switch", { name: p.name })}</span>
                       <input type="checkbox" role="switch" className="switch" data-testid="plugins-switch" checked={on}

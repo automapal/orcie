@@ -7,14 +7,27 @@
 // #1440 slice 3b [automapal-orcie-frontend] (plugin-host.md §2, §7): an owner-set URL slot (`url: true`) takes a URL instead of
 // naming hosts. Only its check result (the host, or why it fails) is kept in state, never the URL: the path can be the credential.
 // A ticked URL slot whose URL fails blocks Approve until it is fixed, emptied or unticked.
+// #1601 slice 4a [automapal-orcie-fe-3] (docs/design/plugin-agent-ports.md §3, §4, §7): the `messages` entries, each with a required
+// room (or one thread of it) while ticked, and its "as linked members" tick; the plugin's tools, its description quoted as plain text and
+// marked as the plugin's; the agents that get them (none until chosen); and "Answer its own messages", unticked. A ticked entry with no
+// room blocks Approve, as a failing URL slot does.
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { PluginApproval, PluginPending } from "./api";
+import type { AgentView, ConversationView, MessageView } from "./contract";
+import type { PluginAgentPortsApproval, PluginMessagesTarget } from "./pluginAgentPorts";
 import { useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
-import { initialGrants, netKey, PEOPLE_LINK, peopleOffNote, portKey, secretKey, secretValues, setGrant, toGrants, type GrantKey, type GrantState } from "./pluginGrants";
+import { initialGrants, msgKey, msgMemberKey, netKey, PEOPLE_LINK, peopleOffNote, portKey, secretKey, secretValues, setGrant, toGrants, toolKey, type GrantKey, type GrantState } from "./pluginGrants";
 import { urlSlotSyntax, type UrlSlotCheck } from "./pluginUrlSlot";
 
-export function PluginApproveForm({ pending, busy, error, errorId, onApprove, onCancel }: {
+/** A thread's line in the picker: its number and the start of its text, plain. */
+function threadLine(msg: MessageView): string {
+  const flat = msg.text.replace(/\s+/g, " ").trim();
+  const chars = [...flat];
+  return `#${msg.seq} ${chars.length <= 60 ? flat : chars.slice(0, 59).join("").trimEnd() + "\u2026"}`;
+}
+
+export function PluginApproveForm({ pending, busy, error, errorId, onApprove, onCancel, rooms = [], agents = [], loadThreads }: {
   pending: PluginPending;
   busy: boolean;
   /** The id of the card's refusal (`plugins-install-error`) when one shows, so Approve is described by it. */
@@ -22,6 +35,11 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
   errorId: string;
   onApprove: (approval: PluginApproval) => void;
   onCancel: () => void;
+  /** #1601: rooms a `messages` entry can post into (`targetRooms`), and the agents the tools can go to. */
+  rooms?: readonly ConversationView[];
+  agents?: readonly AgentView[];
+  /** #1601: a room's top-level messages, for the "one thread" choice. Without it only a room can be chosen. */
+  loadThreads?: (roomId: string) => Promise<readonly MessageView[]>;
 }) {
   const tr = useT();
   const id = useId();
@@ -32,6 +50,13 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
   const fields = useRef(new Map<string, HTMLInputElement>());
   const [urlChecks, setUrlChecks] = useState<ReadonlyMap<string, UrlSlotCheck>>(new Map());
   const form = useRef<HTMLFormElement>(null);
+  const entries = m.ports.messages ?? [];
+  const tools = m.tools ?? [];
+  const [targets, setTargets] = useState<ReadonlyMap<string, PluginMessagesTarget>>(new Map());
+  const [threads, setThreads] = useState<ReadonlyMap<string, readonly MessageView[]>>(new Map());
+  const [chosenAgents, setChosenAgents] = useState<ReadonlySet<string>>(new Set());
+  const [ownMessages, setOwnMessages] = useState<ReadonlySet<string>>(new Set());
+  const targetEls = useRef(new Map<string, HTMLSelectElement>());
   // §9: opening the card moves focus to its first field.
   useEffect(() => { form.current?.querySelector<HTMLInputElement>("input")?.focus(); }, []);
 
@@ -39,7 +64,21 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
   const flip = (k: GrantKey, tick: boolean) => setGrants((s) => setGrant(m, s, k, tick));
   /** The first ticked URL slot whose URL fails the checks: it blocks Approve. */
   const badUrl = (m.secrets ?? []).find((s) => s.url === true && on(secretKey(s.name)) && urlChecks.get(s.name)?.ok === false);
-  const blocked = busy || (unsigned && !accepted) || badUrl !== undefined;
+  /** The first ticked `messages` entry with no room chosen: it blocks Approve (§3.1, required while ticked). */
+  const noTarget = entries.find((e) => on(msgKey(e.id)) && !targets.has(e.id));
+  const blocked = busy || (unsigned && !accepted) || badUrl !== undefined || noTarget !== undefined;
+  const chooseRoom = (entry: string, roomId: string) => {
+    setTargets((t) => { const n = new Map(t); if (roomId === "") n.delete(entry); else n.set(entry, { conversationId: roomId }); return n; });
+    if (roomId !== "" && loadThreads && !threads.has(roomId)) {
+      loadThreads(roomId).then((ms) => setThreads((t) => new Map(t).set(roomId, ms)), () => { /* only a room can be chosen then */ });
+    }
+  };
+  const chooseThread = (entry: string, roomId: string, seq: string) => setTargets((t) =>
+    new Map(t).set(entry, seq === "" ? { conversationId: roomId } : { conversationId: roomId, parentSeq: Number(seq) }));
+  const toggle = (set: (f: (s: ReadonlySet<string>) => ReadonlySet<string>) => void, k: string, tick: boolean) =>
+    set((s) => { const n = new Set(s); if (tick) n.add(k); else n.delete(k); return n; });
+  const ticked = tools.filter((x) => on(toolKey(x.name)));
+
   const checkUrl = (name: string, value: string) => setUrlChecks((c) => {
     const n = new Map(c);
     if (value === "") n.delete(name); else n.set(name, urlSlotSyntax(value));
@@ -51,6 +90,7 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
     if (blocked) {
       if (busy) return;
       if (badUrl) fields.current.get(badUrl.name)?.focus();
+      else if (noTarget) targetEls.current.get(noTarget.id)?.focus();
       else if (unsigned) form.current?.querySelector<HTMLInputElement>("[data-testid=plugins-approve-unsigned]")?.focus();
       return;
     }
@@ -58,7 +98,24 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
     // §4: cleared whether the approve works or not.
     for (const f of fields.current.values()) f.value = "";
     setUrlChecks(new Map());
-    onApprove({ pendingId: pending.pendingId, grants: toGrants(m, grants), secrets, ...(unsigned ? { acceptUnsigned: true as const } : {}) });
+    const ports: PluginAgentPortsApproval = {
+      ...(entries.length ? {
+        messages: entries.flatMap((e) => {
+          const target = targets.get(e.id);
+          if (!on(msgKey(e.id)) || !target) return [];
+          const asMember = e.as.includes("member") && on(msgMemberKey(e.id)) && on(PEOPLE_LINK);
+          return [{ id: e.id, target, ...(asMember ? { asMember: true as const } : {}) }];
+        }),
+      } : {}),
+      ...(tools.length ? {
+        tools: {
+          names: ticked.map((x) => x.name),
+          agents: ticked.length ? agents.filter((a) => chosenAgents.has(a.id)).map((a) => a.id) : [],
+          ownMessages: entries.length ? ticked.filter((x) => ownMessages.has(x.name)).map((x) => x.name) : [],
+        },
+      } : {}),
+    };
+    onApprove({ pendingId: pending.pendingId, grants: toGrants(m, grants), secrets, ...ports, ...(unsigned ? { acceptUnsigned: true as const } : {}) });
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); if (!busy) onCancel(); }
@@ -75,10 +132,40 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
     </li>
   );
   const code = (s: string) => <code>{s}</code>;
+  /** §7: the plugin's own words, plain text, marked as the plugin's. */
+  const asDescribed = <span className="admin-sub" data-testid="plugins-as-described">{" "}{tr("plugins.grant.asDescribed")}</span>;
+  const messageRows = entries.map((e) => {
+    const k = msgKey(e.id);
+    const target = targets.get(e.id);
+    const roomThreads = target ? threads.get(target.conversationId) : undefined;
+    return grant(k, <>{rich(tr("plugins.grant.messages"), { label: e.label })}{asDescribed}</>, {
+      children: on(k) ? <div className="plugins-messages-target">
+        <label className="vault-field">{tr("plugins.messages.room")}
+        <select data-testid="plugins-messages-target" data-entry={e.id} required aria-required="true"
+          aria-invalid={!target || undefined} aria-describedby={!target ? `${id}-msg-blocks` : undefined}
+          value={target?.conversationId ?? ""} onChange={(ev) => chooseRoom(e.id, ev.currentTarget.value)}
+          ref={(el) => { if (el) targetEls.current.set(e.id, el); else targetEls.current.delete(e.id); }}>
+          <option value="">{tr("plugins.messages.chooseRoom")}</option>
+          {rooms.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
+        </select></label>
+        {rooms.length === 0 ? <p className="admin-sub" data-testid="plugins-messages-no-rooms">{tr("plugins.messages.noRooms")}</p> : null}
+        {target ? <>
+          <label className="vault-field">{tr("plugins.messages.thread")}
+          <select data-testid="plugins-messages-thread" data-entry={e.id} value={target.parentSeq ?? ""}
+            onChange={(ev) => chooseThread(e.id, target.conversationId, ev.currentTarget.value)}>
+            <option value="">{tr("plugins.messages.newThread")}</option>
+            {(roomThreads ?? []).map((msg) => <option key={msg.seq} value={msg.seq}>{threadLine(msg)}</option>)}
+          </select></label>
+        </> : null}
+        {e.as.includes("member") ? <ul>{grant(msgMemberKey(e.id), rich(tr("plugins.grant.messagesMember"), { name: m.name }))}</ul> : null}
+      </div> : null,
+    });
+  });
   const ports = [
     ...(m.ports.signin ?? []).map((p) => grant(portKey("signin", p.id), rich(tr("plugins.grant.signin"), { label: p.label }))),
     ...(m.ports.notify ?? []).map((p) => grant(portKey("notify", p.id), rich(tr(p.link ? "plugins.grant.notifyLink" : "plugins.grant.notify"), { label: p.label }))),
     ...(m.ports.hooks ?? []).map((h) => grant(portKey("hooks", h.path), rich(tr("plugins.grant.hook"), { path: code(`/plugins/${m.id}/hook/${h.path}`) }))),
+    ...messageRows,
   ];
   const peopleOff = peopleOffNote(m, grants);
   const sep = tr("common.listSep");
@@ -104,6 +191,39 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
       ) : null}
       {ports.length ? (
         <fieldset className="plugins-grants"><legend>{tr("plugins.approve.ports")}</legend><ul>{ports}</ul></fieldset>
+      ) : null}
+      {tools.length ? (
+        <fieldset className="plugins-grants" data-testid="plugins-tools">
+          <legend>{tr("plugins.approve.tools")}</legend>
+          <ul>
+            {tools.map((x) => {
+              const k = toolKey(x.name);
+              return grant(k, <>{rich(tr(x.label === "read" ? "plugins.grant.toolRead" : "plugins.grant.toolWrite"), { name: code(x.name), description: x.description })}{asDescribed}</>, {
+                children: on(k) && entries.length ? (
+                  <label className="check plugins-own-messages">
+                    <input type="checkbox" data-testid="plugins-own-messages" data-tool={x.name} checked={ownMessages.has(x.name)}
+                      onChange={(ev) => toggle(setOwnMessages, x.name, ev.currentTarget.checked)} />
+                    <span>{tr("plugins.grant.ownMessages")}</span>
+                  </label>
+                ) : null,
+              });
+            })}
+          </ul>
+        </fieldset>
+      ) : null}
+      {ticked.length ? (
+        <fieldset className="plugins-grants" data-testid="plugins-agents">
+          <legend>{tr("plugins.grant.agents")}</legend>
+          {agents.length ? <ul>{agents.map((a) => (
+            <li key={a.id}>
+              <label className="check">
+                <input type="checkbox" data-testid="plugins-agent" data-agent={a.id} checked={chosenAgents.has(a.id)}
+                  onChange={(ev) => toggle(setChosenAgents, a.id, ev.currentTarget.checked)} />
+                <span>{a.name}</span>
+              </label>
+            </li>
+          ))}</ul> : <p className="admin-sub" data-testid="plugins-agents-none">{tr("plugins.grant.agentsNone")}</p>}
+        </fieldset>
       ) : null}
       <fieldset className="plugins-grants">
         <legend>{tr("plugins.approve.net")}</legend>
@@ -163,10 +283,11 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
           })}</ul>
         </fieldset>
       ) : null}
+      {noTarget ? <p className="admin-sub" role="status" id={`${id}-msg-blocks`} data-testid="plugins-messages-blocks">{rich(tr("plugins.messages.blocks"), { label: noTarget.label })}</p> : null}
       {badUrl ? <p className="admin-sub" role="status" id={`${id}-url-blocks`} data-testid="plugins-url-blocks">{rich(tr("plugins.grant.urlBlocks"), { label: badUrl.label })}</p> : null}
       <div className="row">
         <button type="submit" data-testid="plugins-approve-submit" aria-disabled={blocked}
-          aria-describedby={[unsigned && !accepted ? `${id}-unsigned` : "", badUrl ? `${id}-url-blocks` : "", error ? errorId : ""].filter(Boolean).join(" ") || undefined}>
+          aria-describedby={[unsigned && !accepted ? `${id}-unsigned` : "", badUrl ? `${id}-url-blocks` : "", noTarget ? `${id}-msg-blocks` : "", error ? errorId : ""].filter(Boolean).join(" ") || undefined}>
           {tr("plugins.approve.submit")}
         </button>
         <button type="button" data-testid="plugins-approve-cancel" aria-disabled={busy} onClick={() => { if (!busy) onCancel(); }}>{tr("common.cancel")}</button>
