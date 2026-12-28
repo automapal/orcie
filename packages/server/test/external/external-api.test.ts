@@ -1,0 +1,241 @@
+// [automapal-orcie-be-2] byo-agents §9.2: a lease on the batch. `claim` hands out the unseen messages under a claim id with a TTL;
+// `reply`/`ack` by claim id are idempotent; a lapsed claim is offered again with the same id and `upto`. Server tests on the
+// test clock, runner tests with a fake CLI.
+import { spawn, type ChildProcess } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { EXTERNAL_LIMITS } from "@orcie/contract";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+const TOOL = createRequire(import.meta.url).resolve("@orcie/tools/orcie-external");
+let dir: string; let srv: RunningServer; let child: ChildProcess | undefined;
+const j = (r: Response) => r.json() as Promise<any>;
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "orcie-claim-"));
+  srv = await startServer({ port: 0, dataDir: join(dir, "data"), testLogin: true, external: { host: "127.0.0.1", port: 0 } });
+});
+afterEach(async () => { child?.kill(); child = undefined; await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
+
+const serviceToken = () => readFileSync(join(dir, "data", "service-token"), "utf8").trim();
+async function login() {
+  const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` }, body: JSON.stringify({ as: "owner" }) });
+  const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  return { cookie, csrf: (await j(await fetch(`${srv.url}/api/session`, { headers: { cookie } }))).csrfToken as string };
+}
+type S = { cookie: string; csrf: string };
+const send = (s: S, method: string, path: string, body?: unknown) =>
+  fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+const get = async (s: S, path: string) => j(await fetch(`${srv.url}${path}`, { headers: { cookie: s.cookie } }));
+const x = (token: string, method: string, path: string, body?: unknown) =>
+  fetch(`${srv.externalUrl}${path}`, { method, headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+let n = 0;
+const say = async (s: S, conv: string, text: string) => { await send(s, "POST", `/api/conversations/${conv}/messages`, { text, clientMessageId: `m${++n}` }); await srv.idle(); };
+const msgs = async (s: S, conv: string) => ((await get(s, `/api/conversations/${conv}/messages`)).messages as any[]);
+const agentTexts = async (s: S, conv: string) => (await msgs(s, conv)).filter((m) => m.senderRole === "agent").map((m) => m.text as string);
+const advance = (ms: number) => fetch(`${srv.url}/api/test/clock`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` }, body: JSON.stringify({ advanceMs: ms }) });
+const inboxIds = async (token: string) => ((await j(await x(token, "GET", "/x/v1/inbox"))).conversations as any[]).map((c) => c.conversationId as string);
+async function hire(s: S, name = "remote") {
+  const r = await send(s, "POST", "/api/agents/external", { name });
+  expect(r.status).toBe(201);
+  return j(r) as Promise<{ agent: { id: string; dmId: string }; token: string }>;
+}
+
+describe("claim lease (byo-agents §9.2)", () => {
+  it("1. claim returns the batch and an id; a second claim is 409 claimed; another conversation is free", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const room = await j(await send(s, "POST", "/api/rooms", { title: "Ops", agentIds: [a.agent.id] }));
+    await say(s, a.agent.dmId, "one"); await say(s, a.agent.dmId, "two"); await say(s, room.id, "room one");
+    const r = await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId });
+    expect(r.status).toBe(200);
+    const c = await j(r);
+    expect(c.claimId).toMatch(/^[0-9a-f]{32}$/);
+    expect(c.ttlMs).toBe(EXTERNAL_LIMITS.claimTtlMs);
+    expect(c.messages.map((m: any) => m.text)).toEqual(["one", "two"]);
+    expect(c.upto).toBe(c.messages.at(-1).seq);
+    const again = await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId });
+    expect(again.status).toBe(409);
+    const ab = await j(again);
+    expect(ab.code).toBe("claimed");
+    expect(ab.retryAfterMs).toBeGreaterThan(0);
+    expect(ab.retryAfterMs).toBeLessThanOrEqual(EXTERNAL_LIMITS.claimTtlMs);
+    // The inbox lists only conversations with no open claim.
+    expect(await inboxIds(a.token)).toEqual([room.id]);
+    const other = await x(a.token, "POST", "/x/v1/claim", { conversationId: room.id });
+    expect(other.status).toBe(200);
+    expect((await j(other)).claimId).not.toBe(c.claimId);
+    // Audited once per new claim, with the upto and never the text.
+    const audit = (await get(s, "/api/audit?kind=external.claim")).entries as any[];
+    expect(audit).toHaveLength(2);
+    expect(JSON.stringify(audit)).not.toContain("room one");
+    // Old and new body shapes do not mix.
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: c.claimId, upto: c.upto, text: "x" })).status).toBe(400);
+    expect((await x(a.token, "POST", "/x/v1/ack", { conversationId: a.agent.dmId, claimId: c.claimId, upto: c.upto })).status).toBe(400);
+  });
+
+  it("2. reply twice with one claim id posts once, and both carry the same posted.seq", async () => {
+    const s = await login();
+    const a = await hire(s);
+    await say(s, a.agent.dmId, "hello");
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    const r1 = await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: c.claimId, text: "hi back" });
+    expect(r1.status).toBe(200);
+    const p1 = (await j(r1)).posted;
+    const r2 = await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: c.claimId, text: "hi back" });
+    expect(r2.status).toBe(200);
+    expect((await j(r2)).posted.seq).toBe(p1.seq);
+    expect(await agentTexts(s, a.agent.dmId)).toEqual(["hi back"]);
+    // Done: the conversation is read up to the claim, and a new claim has nothing to give.
+    expect(await inboxIds(a.token)).toEqual([]);
+    expect((await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }))).claimId).toBeNull();
+    // ack is idempotent the same way.
+    await say(s, a.agent.dmId, "again");
+    const c2 = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    for (let i = 0; i < 2; i++) expect((await x(a.token, "POST", "/x/v1/ack", { conversationId: a.agent.dmId, claimId: c2.claimId })).status).toBe(200);
+    expect(await agentTexts(s, a.agent.dmId)).toEqual(["hi back"]);
+    expect(await inboxIds(a.token)).toEqual([]);
+  });
+
+  it("3. a lapsed claim comes back with the same id and upto, without the newer message", async () => {
+    const s = await login();
+    const a = await hire(s);
+    await say(s, a.agent.dmId, "first");
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    await say(s, a.agent.dmId, "later");
+    await advance(EXTERNAL_LIMITS.claimTtlMs + 1000);
+    expect(await inboxIds(a.token)).toEqual([a.agent.dmId]);
+    const r = await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId });
+    expect(r.status).toBe(200);
+    const again = await j(r);
+    expect(again.claimId).toBe(c.claimId);
+    expect(again.upto).toBe(c.upto);
+    expect(again.messages.map((m: any) => m.text)).toEqual(["first"]);
+    // Offered again, not a new claim: still one audit entry.
+    expect(((await get(s, "/api/audit?kind=external.claim")).entries as any[])).toHaveLength(1);
+    // Answering it reads up to its upto only: "later" is the next claim.
+    await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: c.claimId, text: "ok" });
+    const next = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    expect(next.claimId).not.toBe(c.claimId);
+    expect(next.messages.map((m: any) => m.text)).toEqual(["later"]);
+  });
+
+  it("4. working {on:true, claimId} renews; a done or foreign claim id is 404", async () => {
+    const s = await login();
+    const a = await hire(s), b = await hire(s, "other");
+    await say(s, a.agent.dmId, "go");
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    await advance(EXTERNAL_LIMITS.claimTtlMs - 60_000);
+    expect((await x(a.token, "POST", "/x/v1/working", { conversationId: a.agent.dmId, on: true, claimId: c.claimId })).status).toBe(200);
+    await advance(120_000); // past the first expiry, inside the renewed one
+    expect((await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId })).status).toBe(409);
+    expect(await inboxIds(a.token)).toEqual([]);
+    // Another agent's claim id, on its own conversation.
+    await say(s, b.agent.dmId, "hi b");
+    const cb = await j(await x(b.token, "POST", "/x/v1/claim", { conversationId: b.agent.dmId }));
+    expect((await x(a.token, "POST", "/x/v1/working", { conversationId: a.agent.dmId, on: true, claimId: cb.claimId })).status).toBe(404);
+    await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: c.claimId, text: "done" });
+    expect((await x(a.token, "POST", "/x/v1/working", { conversationId: a.agent.dmId, on: true, claimId: c.claimId })).status).toBe(404);
+    // Plain working without a claim id still works.
+    expect((await x(a.token, "POST", "/x/v1/working", { conversationId: a.agent.dmId, on: false })).status).toBe(200);
+  });
+
+  it("5. a foreign agent's or another conversation's claim id is 404; nothing posted, nothing advanced", async () => {
+    const s = await login();
+    const a = await hire(s), b = await hire(s, "other");
+    const room = await j(await send(s, "POST", "/api/rooms", { title: "Ops", agentIds: [a.agent.id] }));
+    await say(s, a.agent.dmId, "for a"); await say(s, room.id, "in room"); await say(s, b.agent.dmId, "for b");
+    const ca = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    const cb = await j(await x(b.token, "POST", "/x/v1/claim", { conversationId: b.agent.dmId }));
+    // b's claim id in a's own conversation, and a's DM claim id used on the room.
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: cb.claimId, text: "nope" })).status).toBe(404);
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: room.id, claimId: ca.claimId, text: "nope" })).status).toBe(404);
+    expect((await x(a.token, "POST", "/x/v1/ack", { conversationId: room.id, claimId: ca.claimId })).status).toBe(404);
+    expect((await x(b.token, "POST", "/x/v1/ack", { conversationId: b.agent.dmId, claimId: ca.claimId })).status).toBe(404);
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: "0".repeat(32), text: "nope" })).status).toBe(404);
+    for (const conv of [a.agent.dmId, room.id, b.agent.dmId]) expect(await agentTexts(s, conv)).toEqual([]);
+    // Nothing advanced: after the claims lapse, everything is still unseen.
+    await advance(EXTERNAL_LIMITS.claimTtlMs + 1000);
+    expect((await inboxIds(a.token)).sort()).toEqual([a.agent.dmId, room.id].sort());
+    expect(await inboxIds(b.token)).toEqual([b.agent.dmId]);
+  });
+
+  it("8. Pause all with an open claim: reply is 423 blocked and the claim stays open", async () => {
+    const s = await login();
+    const a = await hire(s);
+    await say(s, a.agent.dmId, "hold on");
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    expect((await send(s, "POST", "/api/pause", {})).status).toBeLessThan(300);
+    const r = await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: c.claimId, text: "late" });
+    expect(r.status).toBe(423);
+    expect((await j(r)).code).toBe("blocked");
+    expect((await send(s, "POST", "/api/resume", {})).status).toBeLessThan(300);
+    expect((await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId })).status).toBe(409);
+    const ok = await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: c.claimId, text: "now" });
+    expect(ok.status).toBe(200);
+    expect(await agentTexts(s, a.agent.dmId)).toEqual(["now"]);
+  });
+});
+
+// --- the runner ---
+const until = async (f: () => Promise<boolean>, ms = 15_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error("timed out"); };
+function fakeCli() {
+  // Logs each call's message lines; "slow" takes two seconds; answers "echo: <last line>".
+  const f = join(dir, "fake-cli.mjs");
+  writeFileSync(f, `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+let s = ""; for await (const c of process.stdin) s += c;
+const lines = s.split("\\n").filter((l) => /^\\[[^\\]]*\\] /.test(l)).map((l) => l.replace(/^\\[[^\\]]*\\] /, ""));
+appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, JSON.stringify(lines) + "\\n");
+const last = lines.at(-1) ?? "";
+if (last === "slow") await new Promise((r) => setTimeout(r, 2000));
+console.log(JSON.stringify({ type: "result", is_error: false, result: "echo: " + last, session_id: "sess-1" }));
+`);
+  chmodSync(f, 0o755);
+  return f;
+}
+const calls = () => (existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]) : []);
+const runner = (token: string) => spawn(process.execPath, [TOOL, "run"], { env: { ...process.env, ORCIE_URL: srv.externalUrl!, ORCIE_TOKEN: token, ORCIE_AGENT_CMD: fakeCli(), ORCIE_EXTERNAL_STATE: join(dir, "state") }, stdio: "ignore" });
+const stop = async (p: ChildProcess) => { if (p.exitCode !== null) return; const done = new Promise((r) => p.once("exit", r)); p.kill(); await done; };
+
+describe("runner with claims (byo-agents §9.2)", () => {
+  it("6. killed after the CLI answered and the claim was saved: on restart the reply posts once and the CLI does not run again", async () => {
+    const s = await login();
+    const a = await hire(s);
+    await say(s, a.agent.dmId, "question");
+    // What a runner leaves when killed after the CLI answered and the answer was saved, before the reply went out.
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    mkdirSync(join(dir, "state"), { recursive: true, mode: 0o700 });
+    const stateFile = join(dir, "state", `${a.agent.id}.json`);
+    writeFileSync(stateFile, JSON.stringify({ sessions: {}, pending: { [a.agent.dmId]: { claimId: c.claimId, text: "saved answer" } } }), { mode: 0o600 });
+    child = runner(a.token);
+    await until(async () => (await agentTexts(s, a.agent.dmId)).includes("saved answer"));
+    await until(async () => !JSON.parse(readFileSync(stateFile, "utf8")).pending?.[a.agent.dmId]);
+    await stop(child);
+    // Killed after the reply but before the state was cleared: the replay is a repeat and posts nothing.
+    writeFileSync(stateFile, JSON.stringify({ sessions: {}, pending: { [a.agent.dmId]: { claimId: c.claimId, text: "saved answer" } } }), { mode: 0o600 });
+    child = runner(a.token);
+    await until(async () => !JSON.parse(readFileSync(stateFile, "utf8")).pending?.[a.agent.dmId]);
+    await stop(child);
+    expect(await agentTexts(s, a.agent.dmId)).toEqual(["saved answer"]);
+    expect(calls()).toEqual([]);
+    expect(await inboxIds(a.token)).toEqual([]);
+  });
+
+  it("7. ten messages posted during a turn come in the next claims in seq order, none lost, none twice", async () => {
+    const s = await login();
+    const a = await hire(s);
+    child = runner(a.token);
+    await say(s, a.agent.dmId, "slow");
+    await until(async () => calls().length === 1);
+    for (let i = 1; i <= 10; i++) await say(s, a.agent.dmId, `m${i}`);
+    await until(async () => (await agentTexts(s, a.agent.dmId)).includes("echo: m10"));
+    const later = calls().slice(1).flat();
+    expect(later).toEqual(Array.from({ length: 10 }, (_, i) => `m${i + 1}`));
+    expect((await agentTexts(s, a.agent.dmId))[0]).toBe("echo: slow");
+    expect(await inboxIds(a.token)).toEqual([]);
+  });
+});
