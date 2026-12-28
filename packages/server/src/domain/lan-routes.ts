@@ -298,6 +298,8 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/requests",
   "POST /api/requests/:id/snooze",
   "POST /api/requests/:id/dismiss",
+  // #1669 [automapal-orcie-be]: a person's own to-dos; not an approval and no owner power (d1669 §3).
+  "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject",
   "GET /api/activity",
   "GET /api/activity/:id/detail",
   "POST /api/files",
