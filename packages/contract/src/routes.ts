@@ -375,6 +375,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** #1633 [automapal-orcie-be-4] (d1632-signin-plugins.md §5): the role→key table (permissions.ts RolesBody). Owner only. */
   { method: "GET", pattern: "/api/roles", access: "owner" },
   /** Body RolePermsUpdate, the full key set for member or viewer: removes keys or adds back ones in the role's ceiling (400
-   *  outside_ceiling), owner fixed (400 fixed_role). Two-step required (403 2fa_setup_required), audited roles.set. Answers the role's RolePerms. */
+   *  outside_ceiling), owner fixed (400 fixed_role), any other role 404. Two-step required (403 2fa_setup_required), audited roles.set. Answers the role's RolePerms
+   *  and sends `perms.changed` (events.ts) to the open streams of the people who hold that role. */
   { method: "PUT", pattern: "/api/roles/:role", access: "owner" },
 ];
