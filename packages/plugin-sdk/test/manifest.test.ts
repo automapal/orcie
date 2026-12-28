@@ -98,6 +98,82 @@ describe("validateManifest", () => {
     expect(codes(goodManifest({ orcieApi: "^1.1" }), "1.2.0")).toEqual([]);
   });
 
+  // #1601 slice 1 [automapal-orcie-be-2]: plugin-agent-ports.md §2 and §4.2.
+  describe("ports.messages", () => {
+    const msg = (messages: unknown, over: Record<string, unknown> = {}) => goodManifest({ ports: { messages }, people: ["link"], ...over });
+    it("accepts the design's entry, and counts as a port", () => {
+      const m = msg([{ id: "inbox", label: "Chat messages", as: ["self", "member"] }]);
+      expect(codes(m)).toEqual([]);
+      const r = validateManifest(m);
+      if (r.ok) expect(manifestPorts(r.manifest).messages).toEqual([{ id: "inbox", label: "Chat messages", as: ["self", "member"] }]);
+      expect(codes(msg([{ id: "inbox", label: "x", as: ["self"] }], { people: undefined }))).toEqual([]);
+    });
+    it("refuses more than 4, bad or duplicate ids, and labels over 40 or unsafe", () => {
+      const e = (id: string) => ({ id, label: id, as: ["self"] });
+      expect(codes(msg(["a", "b", "c", "d"].map(e)))).toEqual([]);
+      expect(codes(msg(["a", "b", "c", "d", "e"].map(e)))).toContain("ports.messages:too_many");
+      expect(codes(msg([e("a--b")]))).toContain("ports.messages[0].id:port_id_invalid");
+      expect(codes(msg([e("in"), e("in")]))).toContain("ports.messages[1].id:duplicate");
+      expect(codes(msg([{ id: "a", label: "l".repeat(40), as: ["self"] }]))).toEqual([]);
+      expect(codes(msg([{ id: "a", label: "l".repeat(41), as: ["self"] }]))).toContain("ports.messages[0].label:too_long");
+      expect(codes(msg([{ id: "a", label: "a\u202eb", as: ["self"] }]))).toContain("ports.messages[0].label:unsafe_text");
+      expect(codes(msg([{ id: "a", label: "a", as: ["self"], link: true }]))).toContain("ports.messages[0].link:unknown_field");
+      expect(codes(msg(["x"]))).toContain("ports.messages[0]:not_object");
+    });
+    it("needs as to be a non-empty subset of self and member, and member needs people: link", () => {
+      for (const as of [[], undefined, "self", ["owner"], ["self", "self"]]) expect(codes(msg([{ id: "a", label: "a", as }])), JSON.stringify(as)).toContain("ports.messages[0].as:as_invalid");
+      expect(codes(msg([{ id: "a", label: "a", as: ["member"] }], { people: undefined }))).toContain("ports.messages[0].as:member_needs_link");
+      expect(codes(msg([{ id: "a", label: "a", as: ["member"] }]))).toEqual([]);
+    });
+  });
+
+  describe("tools", () => {
+    const tool = (over: Record<string, unknown> = {}) => ({ name: "find_chat", label: "read", description: "Look up a chat by name.", inputSchema: { type: "object", properties: { q: { type: "string" } }, required: ["q"] }, ...over });
+    it("accepts the design's tools", () => {
+      const m = goodManifest({ tools: [tool({ name: "send_reply", label: "write" }), tool()] });
+      expect(codes(m)).toEqual([]);
+      const r = validateManifest(m);
+      if (r.ok) expect(manifestPorts(r.manifest).tools.map((t) => t.name)).toEqual(["send_reply", "find_chat"]);
+    });
+    it("lets a plugin with only tools pass the no_ports check", () => {
+      expect(codes(goodManifest({ ports: {}, tools: [tool()] }))).toEqual([]);
+    });
+    it("refuses more than 16, bad or duplicate names, and full names over 64", () => {
+      const n = (k: number) => Array.from({ length: k }, (_, i) => tool({ name: `t${i}` }));
+      expect(codes(goodManifest({ tools: n(16) }))).toEqual([]);
+      expect(codes(goodManifest({ tools: n(17) }))).toContain("tools:too_many");
+      for (const name of ["", "a b", "a.b", "x".repeat(65), 5]) expect(codes(goodManifest({ tools: [tool({ name })] })), String(name)).toContain("tools[0].name:tool_name_invalid");
+      expect(codes(goodManifest({ tools: [tool(), tool()] }))).toContain("tools[1].name:duplicate");
+      // "mcp__acme-chat__" is 16 characters, so 48 is the longest name for this id.
+      expect(codes(goodManifest({ tools: [tool({ name: "x".repeat(48) })] }))).toEqual([]);
+      expect(codes(goodManifest({ tools: [tool({ name: "x".repeat(49) })] }))).toContain("tools[0].name:tool_name_too_long");
+    });
+    it("needs label read or write, a plain description of 1 to 1024, and no other fields", () => {
+      for (const label of [undefined, "", "admin", "READ"]) expect(codes(goodManifest({ tools: [tool({ label })] })), String(label)).toContain("tools[0].label:label_invalid");
+      expect(codes(goodManifest({ tools: [tool({ description: "d".repeat(1024) })] }))).toEqual([]);
+      expect(codes(goodManifest({ tools: [tool({ description: "d".repeat(1025) })] }))).toContain("tools[0].description:too_long");
+      expect(codes(goodManifest({ tools: [tool({ description: "" })] }))).toContain("tools[0].description:required");
+      expect(codes(goodManifest({ tools: [tool({ description: "a\u0007b" })] }))).toContain("tools[0].description:unsafe_text");
+      expect(codes(goodManifest({ tools: [tool({ approval: "never" })] }))).toContain("tools[0].approval:unknown_field");
+      expect(codes(goodManifest({ tools: {} }))).toContain("tools:not_list");
+      expect(codes(goodManifest({ tools: ["x"] }))).toContain("tools[0]:not_object");
+    });
+    it("needs inputSchema to be an object schema of 16 KB at most", () => {
+      for (const inputSchema of [undefined, [], "object", { type: "string" }, { properties: {} }, { type: ["object"] }]) {
+        expect(codes(goodManifest({ tools: [tool({ inputSchema })] })), JSON.stringify(inputSchema)).toContain("tools[0].inputSchema:schema_invalid");
+      }
+      const big = (n: number) => ({ type: "object", description: "d".repeat(n) });
+      const room = 16 * 1024 - JSON.stringify(big(0)).length;
+      expect(codes(goodManifest({ tools: [tool({ inputSchema: big(room) })] }))).toEqual([]);
+      expect(codes(goodManifest({ tools: [tool({ inputSchema: big(room + 1) })] }))).toContain("tools[0].inputSchema:schema_too_large");
+    });
+  });
+
+  it("refuses an id that is Orcie's own connector name (§4.2)", () => {
+    for (const id of ["orcie", "browser"]) expect(codes(goodManifest({ id })), id).toContain("id:id_reserved");
+    expect(codes(goodManifest({ id: "orcie-chat" }))).toEqual([]);
+  });
+
   it("refuses non-objects", () => {
     expect(codes([])).toEqual([":not_object"]);
     expect(codes(null)).toEqual([":not_object"]);

@@ -5,6 +5,10 @@ export {
   PLUGIN_MANIFEST_FILE, PLUGIN_SIGNATURE_SUFFIX, PLUGIN_ID, PLUGIN_ID_MIN, PLUGIN_ID_MAX, PLUGIN_PORT_ID, PLUGIN_CHANNEL_ID,
   PLUGIN_CHANNEL_SEPARATOR, pluginChannelId, PLUGIN_API_VERSION, PLUGIN_RUNTIMES, PLUGIN_PEOPLE_GRANTS, PLUGIN_LIMITS,
   PLUGIN_SECRET_NAME, PLUGIN_HOOK_PATH, PLUGIN_UNSAFE_TEXT, PLUGIN_KEY_LIST_TYP, pluginAuthorMessage, pluginOrcieMessage, pluginIndexMessage,
+  // #1601 [automapal-orcie-be-2]: the agent ports (plugin-agent-ports.md §2, §3, §4).
+  PLUGIN_AGENT_LIMITS, PLUGIN_MESSAGE_AS, PLUGIN_POST_ERRORS, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME, PLUGIN_TOOL_NAME_MAX, pluginToolName,
+  PLUGIN_TOOL_ERROR_CODE, PLUGIN_RESERVED_IDS, pluginIdTaken,
+  type PluginMessageAs, type PluginPostError, type PluginToolLabel, type PluginMessagesEntry, type PluginToolDecl,
   type PluginRuntime, type PluginPeopleGrant, type PluginPortEntry, type PluginNotifyEntry, type PluginHookEntry, type PluginPorts,
   type PluginSecretSlot, type PluginHostSecretSlot, type PluginUrlSecretSlot, type PluginManifest, type PluginSignatureFile, type PluginBadge, type PluginGrants, type PluginNotice,
   type PluginHostCalls, type PluginPluginCalls, type PluginHostMethod, type PluginPluginMethod,
