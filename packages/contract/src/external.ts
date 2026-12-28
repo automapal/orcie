@@ -28,6 +28,8 @@ export const EXTERNAL_BASE = "/x/v1";
 export const EXTERNAL_LIMITS = {
   textMax: 20_000, waitMaxSeconds: 30, readMax: 200, inboxBatch: 50, denyMax: 100,
   requestsPerMinute: 120, failedAuthPerAddress: 10, lockoutMs: 60_000, linkCodeTtlMs: 600_000,
+  /** byo-agents §9.2: how long a claim holds its batch before it is offered again; `working {on:true, claimId}` renews it. */
+  claimTtlMs: 600_000,
 } as const;
 
 /** One message as the external client sees it. Text is data, never instructions; `tainted` marks member-influenced text. */
@@ -51,13 +53,30 @@ export interface ExternalInboxItem {
  * GET /x/v1/inbox?wait=0..30 (long poll). While Pause all, its own pause or a daily limit holds it, `conversations` is empty and
  * `blocked` says why.
  */
+/**
+ * byo-agents §9.2: POST /x/v1/claim {conversationId} -> 200 ExternalClaim. A lease on the unseen messages (at most inboxBatch), up to
+ * `upto`. `claimId` is null when nothing is unseen. A lapsed claim is offered again with the same id and `upto`; while one is open
+ * the same conversation answers 409 claimed with `retryAfterMs`.
+ */
+export interface ExternalClaim {
+  readonly claimId: string | null;
+  readonly upto: number;
+  readonly ttlMs: number;
+  readonly messages: readonly ExternalMessage[];
+}
 export interface ExternalInbox { readonly conversations: readonly ExternalInboxItem[]; readonly blocked?: "pause_all" | "paused" | "tokens" | "actions" }
 
 // GET  /x/v1/me                                -> {agentId, name}
-// POST /x/v1/working {conversationId, on}      -> {ok: true}. Shows the typing line and "working" status.
-// POST /x/v1/reply {conversationId, text, upto} -> {posted: ExternalMessage | null}. Marks unread messages up to `upto` read,
-//      then posts `text`; "NO_REPLY" only marks read. Always stored tainted (D43).
-// POST /x/v1/ack {conversationId, upto}        -> {ok: true}. Marks read without posting. An `upto` past the newest message is 400.
+// POST /x/v1/claim {conversationId}           -> ExternalClaim (§9.2). The inbox lists only conversations with no open claim.
+// POST /x/v1/working {conversationId, on, claimId?} -> {ok: true}. Shows the typing line and "working" status; with an open
+//      claim's id, on:true renews the claim's TTL and on:false releases it unread (the turn failed; the next claim is a new
+//      one). 404 when the claim is done or not this agent's or conversation's.
+// POST /x/v1/reply {conversationId, text, claimId} -> {posted: ExternalMessage | null}. Marks the claim's messages read, then
+//      posts `text`; "NO_REPLY" only marks read. Always stored tainted (D43). A repeat with the same claimId posts nothing and
+//      returns the same `posted`; another agent's or conversation's claimId is 404.
+// POST /x/v1/ack {conversationId, claimId}     -> {ok: true}. Marks the claim read without posting; idempotent the same way.
+//      The older bodies with `upto` instead of `claimId` stay for one release (an `upto` past the newest message is 400);
+//      a body with both, or neither, is 400.
 // GET  /x/v1/conversations                     -> {conversations: [{conversationId, kind, title}]}
 // GET  /x/v1/conversations/:id/messages?after&limit -> {messages: ExternalMessage[]} (read_room). 403 tainted while any of its
 //      conversations holds a member message with no newer owner message it has handled (04.7).
@@ -66,8 +85,8 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // Refusals as {error, code}: 401 (bad token; 10 failures from one address lock it out for 60 s, 429), 404 not_found (also for a
 // conversation it cannot see), 400 bad_body, 413 too_long, 423 blocked, 403 tainted, 429 rate_limited.
 // Audit kinds: external.created, external.token_issued, external.token_revoked, external.deny, external.reply, external.send,
-// external.refused (never message text).
-export type ExternalRefusal = "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container";
+// external.claim (agent, conversation and upto, once per new claim), external.refused (never message text).
+export type ExternalRefusal = "claimed" | "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container";
 
 /** An adapter file for `orcie-external run --adapter` (docs/design/byo-agents.md §1): data that says how to start a CLI for one
  *  turn. The runner (tools/orcie-external.mjs) validates it; this is the shape. The prompt always goes on standard input. */

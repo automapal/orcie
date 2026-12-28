@@ -18,7 +18,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "orcie-claim-"));
   srv = await startServer({ port: 0, dataDir: join(dir, "data"), testLogin: true, external: { host: "127.0.0.1", port: 0 } });
 });
-afterEach(async () => { child?.kill(); child = undefined; await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => { if (child) await stop(child); child = undefined; await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
 
 const serviceToken = () => readFileSync(join(dir, "data", "service-token"), "utf8").trim();
 async function login() {
@@ -31,7 +31,7 @@ const send = (s: S, method: string, path: string, body?: unknown) =>
   fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
 const get = async (s: S, path: string) => j(await fetch(`${srv.url}${path}`, { headers: { cookie: s.cookie } }));
 const x = (token: string, method: string, path: string, body?: unknown) =>
-  fetch(`${srv.externalUrl}${path}`, { method, headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  fetch(`${srv.externalUrl!.replace(/\/x\/v1$/, "")}${path}`, { method, headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
 let n = 0;
 const say = async (s: S, conv: string, text: string) => { await send(s, "POST", `/api/conversations/${conv}/messages`, { text, clientMessageId: `m${++n}` }); await srv.idle(); };
 const msgs = async (s: S, conv: string) => ((await get(s, `/api/conversations/${conv}/messages`)).messages as any[]);
@@ -178,6 +178,22 @@ describe("claim lease (byo-agents §9.2)", () => {
     expect(ok.status).toBe(200);
     expect(await agentTexts(s, a.agent.dmId)).toEqual(["now"]);
   });
+
+  it("9. working {on:false, claimId} releases the claim unread: the next claim is new and takes newer messages", async () => {
+    const s = await login();
+    const a = await hire(s);
+    await say(s, a.agent.dmId, "first");
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    await say(s, a.agent.dmId, "second");
+    expect((await x(a.token, "POST", "/x/v1/working", { conversationId: a.agent.dmId, on: false, claimId: c.claimId })).status).toBe(200);
+    expect(await inboxIds(a.token)).toEqual([a.agent.dmId]);
+    const next = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    expect(next.claimId).not.toBe(c.claimId);
+    expect(next.messages.map((m: any) => m.text)).toEqual(["first", "second"]);
+    // The released id is gone: replying under it is 404 and posts nothing.
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: c.claimId, text: "late" })).status).toBe(404);
+    expect(await agentTexts(s, a.agent.dmId)).toEqual([]);
+  });
 });
 
 // --- the runner ---
@@ -199,7 +215,7 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: "echo: " +
 }
 const calls = () => (existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]) : []);
 const runner = (token: string) => spawn(process.execPath, [TOOL, "run"], { env: { ...process.env, ORCIE_URL: srv.externalUrl!, ORCIE_TOKEN: token, ORCIE_AGENT_CMD: fakeCli(), ORCIE_EXTERNAL_STATE: join(dir, "state") }, stdio: "ignore" });
-const stop = async (p: ChildProcess) => { if (p.exitCode !== null) return; const done = new Promise((r) => p.once("exit", r)); p.kill(); await done; };
+async function stop(p: ChildProcess) { if (p.exitCode !== null) return; const done = new Promise((r) => p.once("exit", r)); p.kill(); await done; }
 
 describe("runner with claims (byo-agents §9.2)", () => {
   it("6. killed after the CLI answered and the claim was saved: on restart the reply posts once and the CLI does not run again", async () => {

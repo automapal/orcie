@@ -30,7 +30,24 @@ export interface ExternalStore {
   markLinked(agentId: string, now: Date): void;
   /** When the agent last paired with a code. */
   linkedAt(agentId: string): string | undefined;
+  /** byo-agents §9.2: the agent's open claim on the conversation (lapsed or not), or undefined. */
+  openClaim(agentId: string, conversationId: string): Claim | undefined;
+  getClaim(claimId: string): Claim | undefined;
+  /** A new open claim with 128 random bits as its id. Prunes done claims older than a day. */
+  createClaim(agentId: string, conversationId: string, upto: number, expiresAt: string): Claim;
+  renewClaim(claimId: string, expiresAt: string): void;
+  /** Drops an open claim without reading anything (the turn failed before any reply). */
+  releaseClaim(claimId: string): void;
+  /** Marks the claim done, keeping what the reply returned (JSON, or null) so a repeat returns the same. */
+  finishClaim(claimId: string, posted: string | null, now: Date): void;
 }
+
+export interface Claim {
+  readonly claimId: string; readonly agentId: string; readonly conversationId: string; readonly upto: number;
+  readonly expiresAt: string; readonly state: "open" | "done"; readonly posted: string | null;
+}
+type ClaimRow = { claim_id: string; agent_id: string; conversation_id: string; upto: number; expires_at: string; state: "open" | "done"; posted: string | null };
+const claimOf = (r: ClaimRow | undefined): Claim | undefined => r && { claimId: r.claim_id, agentId: r.agent_id, conversationId: r.conversation_id, upto: Number(r.upto), expiresAt: r.expires_at, state: r.state, posted: r.posted };
 
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
 const normCode = (c: string) => c.toUpperCase().replace(/[\s-]/g, "");
@@ -48,6 +65,8 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     CREATE TABLE IF NOT EXISTS external_link_codes (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, code_hash TEXT NOT NULL, expires_at TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id));
     CREATE UNIQUE INDEX IF NOT EXISTS external_link_code_hash ON external_link_codes (code_hash);
     CREATE UNIQUE INDEX IF NOT EXISTS external_token ON external_agents (token_hash) WHERE token_hash IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS external_claims (workspace_id TEXT NOT NULL, claim_id TEXT NOT NULL PRIMARY KEY, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, upto INTEGER NOT NULL, expires_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open', posted TEXT, done_at TEXT);
+    CREATE UNIQUE INDEX IF NOT EXISTS external_claim_open ON external_claims (workspace_id, agent_id, conversation_id) WHERE state = 'open';
   `);
   try { db.exec("ALTER TABLE external_agents ADD COLUMN linked_at TEXT"); } catch { /* already there */ }
   const q = (sql: string) => db.prepare(sql);
@@ -101,6 +120,17 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     },
     markLinked(a, now) { ensure(a); q("UPDATE external_agents SET linked_at=? WHERE workspace_id=? AND agent_id=?").run(now.toISOString(), workspaceId, a); },
     linkedAt(a) { return (q("SELECT linked_at FROM external_agents WHERE workspace_id=? AND agent_id=?").get(workspaceId, a) as { linked_at: string | null } | undefined)?.linked_at ?? undefined; },
+    openClaim(a, c) { return claimOf(q("SELECT * FROM external_claims WHERE workspace_id=? AND agent_id=? AND conversation_id=? AND state='open'").get(workspaceId, a, c) as ClaimRow | undefined); },
+    getClaim(id) { return typeof id === "string" ? claimOf(q("SELECT * FROM external_claims WHERE workspace_id=? AND claim_id=?").get(workspaceId, id) as ClaimRow | undefined) : undefined; },
+    createClaim(a, c, upto, expiresAt) {
+      q("DELETE FROM external_claims WHERE workspace_id=? AND state='done' AND done_at < ?").run(workspaceId, new Date(Date.parse(expiresAt) - 86_400_000).toISOString());
+      const id = randomBytes(16).toString("hex");
+      q("INSERT INTO external_claims (workspace_id, claim_id, agent_id, conversation_id, upto, expires_at, state) VALUES (?,?,?,?,?,?,'open')").run(workspaceId, id, a, c, upto, expiresAt);
+      return claimOf(q("SELECT * FROM external_claims WHERE claim_id=?").get(id) as ClaimRow)!;
+    },
+    renewClaim(id, expiresAt) { q("UPDATE external_claims SET expires_at=? WHERE workspace_id=? AND claim_id=? AND state='open'").run(expiresAt, workspaceId, id); },
+    releaseClaim(id) { q("DELETE FROM external_claims WHERE workspace_id=? AND claim_id=? AND state='open'").run(workspaceId, id); },
+    finishClaim(id, posted, now) { q("UPDATE external_claims SET state='done', posted=?, done_at=? WHERE workspace_id=? AND claim_id=? AND state='open'").run(posted, now.toISOString(), workspaceId, id); },
     close: () => db.close(),
   };
 }
