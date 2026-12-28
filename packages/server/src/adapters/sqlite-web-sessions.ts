@@ -15,14 +15,21 @@ export interface WebSession {
   /** C1 (QA): the public Host it was made on, or "" for the local address. It works only there. */ host?: string;
   /** D94: the browser and system it was made from ("Chrome on Android"), for the owner's notice. */ device?: string;
   /** D94: made on a device that had never signed in before. */ deviceNew?: boolean;
+  /** D1660 §1: how it signed in (`google`, `password`, `lan`, `automapal` or `<pluginId>--<signinId>`); `legacy` for old rows. */
+  source?: string;
+  /** D1660 §1: the provider subject at sign-in, for the identity re-check. Never shown in an API. */ sub?: string;
+  /** D1660 §4: the client address at sign-in and at the last touch. Never leaves the server. */ firstIp?: string; lastIp?: string;
 }
+/** D1660 §2: the limits one source's sessions run under. With `renew` off, idle is counted from sign-in. */
+export interface SessionLimits { idleMs: number; maxMs: number; renew: boolean }
 export interface WebSessionRow extends WebSession { keyHash: string }
 
 export interface WebSessionStore {
   get(keyHash: string): WebSession | undefined;
   /** Adds a sign-in and ends that person's earliest-added ones beyond `max` (spec 04 section 1: per person). */
   add(keyHash: string, s: WebSession, max: number): void;
-  touch(keyHash: string, last: number): void;
+  /** Moves `last`; with `ip`, also records the client address (D1660 §4). */
+  touch(keyHash: string, last: number, ip?: string): void;
   delete(keyHash: string): void;
   /** Ends every sign-in but `keep`; with `unpassedOnly`, only those that have not passed 2FA. */
   deleteOthers(keep: string, unpassedOnly: boolean): void;
@@ -45,8 +52,8 @@ export interface WebSessionStore {
   /** Records the device; true when it signed in before. `firstIsKnown`: the person's very first device counts as known (lead:
    * only when it signs in on 127.0.0.1; a headless install's first sign-in through the public address raises the notice). */
   knownDevice(personId: string, idHash: string, at: number, firstIsKnown: boolean): boolean;
-  /** Removes every sign-in past the idle or absolute limit. */
-  purge(now: number, idleMs: number, maxMs: number): void;
+  /** Removes every sign-in past the idle or absolute limit of its source's policy (D1660 §2). */
+  purge(now: number, limitsOf: (source: string) => SessionLimits): void;
   close(): void;
 }
 
@@ -75,9 +82,14 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
   // D94: sign-ins from before it count as known devices (no notice for them).
   if (!cols.includes("device")) db.exec("ALTER TABLE web_sessions ADD COLUMN device TEXT NOT NULL DEFAULT ''");
   if (!cols.includes("device_new")) db.exec("ALTER TABLE web_sessions ADD COLUMN device_new INTEGER NOT NULL DEFAULT 0");
+  // D1660 §1, §4 [automapal-orcie-be-4]: sign-ins from before it read as `legacy` (the workspace policy) with no subject or IP.
+  if (!cols.includes("source")) db.exec("ALTER TABLE web_sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'legacy'");
+  if (!cols.includes("sub")) db.exec("ALTER TABLE web_sessions ADD COLUMN sub TEXT");
+  if (!cols.includes("first_ip")) db.exec("ALTER TABLE web_sessions ADD COLUMN first_ip TEXT NOT NULL DEFAULT ''");
+  if (!cols.includes("last_ip")) db.exec("ALTER TABLE web_sessions ADD COLUMN last_ip TEXT NOT NULL DEFAULT ''");
   // D94 (QA): devices are known per person, so a browser that once asked for access as a stranger is still new for the owner.
   db.exec("CREATE TABLE IF NOT EXISTS web_person_devices (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, id_hash TEXT NOT NULL, first_seen INTEGER NOT NULL, PRIMARY KEY (workspace_id, person_id, id_hash))");
-  const row = (r: any): WebSessionRow => ({ keyHash: r.key_hash, csrf: r.csrf, created: Number(r.created), last: Number(r.last), passed: Number(r.passed) === 1, personId: r.person_id, publicId: r.public_id, host: String(r.host ?? ""), device: String(r.device ?? ""), deviceNew: Number(r.device_new) === 1 });
+  const row = (r: any): WebSessionRow => ({ keyHash: r.key_hash, csrf: r.csrf, created: Number(r.created), last: Number(r.last), passed: Number(r.passed) === 1, personId: r.person_id, publicId: r.public_id, host: String(r.host ?? ""), device: String(r.device ?? ""), deviceNew: Number(r.device_new) === 1, source: String(r.source ?? "legacy"), ...(r.sub == null ? {} : { sub: String(r.sub) }), firstIp: String(r.first_ip ?? ""), lastIp: String(r.last_ip ?? "") });
   const q = (sql: string) => db.prepare(sql);
   setupDone();
   return {
@@ -88,8 +100,8 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
       return rest;
     },
     add(keyHash, s, max) {
-      q("INSERT OR REPLACE INTO web_sessions (workspace_id, key_hash, csrf, created, last, passed, person_id, public_id, host, device, device_new) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-        .run(workspaceId, keyHash, s.csrf, s.created, s.last, s.passed ? 1 : 0, s.personId, s.publicId, s.host ?? "", s.device ?? "", s.deviceNew ? 1 : 0);
+      q("INSERT OR REPLACE INTO web_sessions (workspace_id, key_hash, csrf, created, last, passed, person_id, public_id, host, device, device_new, source, sub, first_ip, last_ip) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .run(workspaceId, keyHash, s.csrf, s.created, s.last, s.passed ? 1 : 0, s.personId, s.publicId, s.host ?? "", s.device ?? "", s.deviceNew ? 1 : 0, s.source ?? "legacy", s.sub ?? null, s.firstIp ?? "", s.lastIp ?? s.firstIp ?? "");
       // Oldest first by the order they were added (rowid), not by their clock time: a clock set back must not make the new
       // sign-in look oldest. The one just added is never removed.
       q(`DELETE FROM web_sessions WHERE workspace_id=? AND person_id=? AND key_hash<>? AND key_hash NOT IN
@@ -101,7 +113,10 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
       const added = Number(q("INSERT OR IGNORE INTO web_person_devices (workspace_id, person_id, id_hash, first_seen) VALUES (?,?,?,?)").run(workspaceId, personId, idHash, at).changes) === 1;
       return (first && firstIsKnown) || !added;
     },
-    touch(keyHash, last) { q("UPDATE web_sessions SET last=MAX(last, ?) WHERE workspace_id=? AND key_hash=?").run(last, workspaceId, keyHash); },
+    touch(keyHash, last, ip) {
+      if (ip === undefined) q("UPDATE web_sessions SET last=MAX(last, ?) WHERE workspace_id=? AND key_hash=?").run(last, workspaceId, keyHash);
+      else q("UPDATE web_sessions SET last=MAX(last, ?), last_ip=? WHERE workspace_id=? AND key_hash=?").run(last, ip, workspaceId, keyHash);
+    },
     delete(keyHash) { q("DELETE FROM web_sessions WHERE workspace_id=? AND key_hash=?").run(workspaceId, keyHash); },
     // 2FA is the owner's: passing or enrolling ends only the owner's other sign-ins, never a member's.
     deleteOthers(keep, unpassedOnly) { q(`DELETE FROM web_sessions WHERE workspace_id=? AND person_id='owner' AND key_hash<>?${unpassedOnly ? " AND passed=0" : ""}`).run(workspaceId, keep); },
@@ -141,7 +156,13 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
       q(`DELETE FROM web_sessions WHERE ${where}`).run(...args);
       return keys;
     },
-    purge(now, idleMs, maxMs) { q("DELETE FROM web_sessions WHERE workspace_id=? AND (? - last > ? OR ? - created > ?)").run(workspaceId, now, idleMs, now, maxMs); },
+    purge(now, limitsOf) {
+      const sources = (q("SELECT DISTINCT source FROM web_sessions WHERE workspace_id=?").all(workspaceId) as Array<{ source: string }>).map((r) => r.source);
+      for (const source of sources) {
+        const { idleMs, maxMs, renew } = limitsOf(source);
+        q(`DELETE FROM web_sessions WHERE workspace_id=? AND source=? AND (? - ${renew ? "last" : "created"} > ? OR ? - created > ?)`).run(workspaceId, source, now, idleMs, now, maxMs);
+      }
+    },
     close() { db.close(); },
   };
 }

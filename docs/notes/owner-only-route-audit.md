@@ -114,7 +114,7 @@ None of these act on one agent. Each one would let a scoped owner or a member re
 | Capacity | GET /api/resources, GET /api/doctor, GET/PUT /api/system/vm, GET /api/drain, POST /api/drain/skip | **read** GET /api/resources for scoped owners, who already set per-agent resources without seeing what is free. |
 | Skills list | GET /api/local/skills | **yes read** for scoped owners and members: the choices for PUT skills. |
 | Cloud, LAN, update, name | /api/cloud/*, /api/connect/name, /api/update, /api/lan, /api/tailscale, GET/PUT /api/settings/room-name | Install setup. |
-| Sign-in | /api/auth/google/link*, unlink (first owner only), GET/PUT /api/settings/google, PUT /api/owner/password | They are the owner's own account and the install's sign-in settings. |
+| Sign-in | /api/auth/google/link*, unlink (first owner only), GET/PUT /api/settings/google, GET/PUT /api/settings/sessions (#1660), PUT /api/owner/password | They are the owner's own account and the install's sign-in settings. |
 | Export and import | /api/exports*, /api/imports* | A whole-install bundle. |
 | Version | GET /api/version (scoped ✓) | **yes** for members: it is harmless, and the web shows it in the footer. |
 

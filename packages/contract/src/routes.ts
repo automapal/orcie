@@ -91,6 +91,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** #1632 slice 4: one source's group-to-role map ({groups: [{group, role: member|viewer}]}, at most 200); PUT replaces it whole. */
   { method: "GET", pattern: "/api/settings/signin/:id/groups", access: "owner" },
   { method: "PUT", pattern: "/api/settings/signin/:id/groups", access: "owner" },
+  /** D1660 §2: session policy (workspace row + per-source overrides). Owner, 2FA; settings.signin is owner-only in v1. */
+  { method: "GET", pattern: "/api/settings/sessions", access: "owner" },
+  { method: "PUT", pattern: "/api/settings/sessions", access: "owner" },
   { method: "GET", pattern: "/api/settings/google", access: "owner" },
   { method: "PUT", pattern: "/api/settings/google", access: "owner" },
   /** The vault (spec 07.2, D37): owner only; no route ever returns a secret. */
