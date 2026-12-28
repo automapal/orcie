@@ -10,7 +10,7 @@ import { EXTERNAL_BASE, EXTERNAL_LIMITS, isValidId, type ExternalInboxItem, type
 import type { AuditLog, Clock, ControlStore, DeliveredMessage, DeliveryStore, Store } from "../../ports.js";
 import type { Router } from "../../domain/conversation-router.js";
 import { EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
-import type { ExternalStore } from "../sqlite-external.js";
+import type { Claim, ExternalStore } from "../sqlite-external.js";
 import { estimateTokens, utcDay } from "../../domain/budget.js";
 
 /** Loopback or a private-network address only (07.5): never 0.0.0.0, ::, or a public address. */
@@ -32,6 +32,7 @@ export interface ExternalApiDeps {
 }
 export interface ExternalApi { readonly host: string; readonly port: number; stop(): Promise<void> }
 
+const CLAIM_ID = /^[0-9a-f]{32}$/;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi> {
@@ -53,7 +54,10 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
   const mine = (agentId: string) => d.store.conversations().filter((c) => visible(agentId, c.id));
   const blocked = (agentId: string): "pause_all" | "paused" | "tokens" | "actions" | undefined => (d.control.paused() ? "pause_all" : d.router.blocked(agentId));
   const anyTainted = (agentId: string) => mine(agentId).some((c) => d.delivery.unhandledMember(agentId, c.id));
+  /** byo-agents §9.2: the open claim that has not lapsed. A lapsed one stays open until it is claimed again or answered. */
+  const live = (cl: Claim | undefined) => (cl && Date.parse(cl.expiresAt) > now().getTime() ? cl : undefined);
   const inbox = (agentId: string): ExternalInboxItem[] => mine(agentId).flatMap((c) => {
+    if (live(d.external.openClaim(agentId, c.id))) return [];
     const ms = d.delivery.unseen(agentId, c.id, EXTERNAL_LIMITS.inboxBatch);
     return ms.length ? [{ conversationId: c.id, kind: d.delivery.kind(c.id)!, title: d.delivery.title(c.id) ?? c.id, messages: ms.map(msgView) }] : [];
   });
@@ -146,21 +150,64 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
         await sleep(400);
       }
     }
-    if (req.method === "POST" && route === "/working") {
-      if (!closed(["conversationId", "on"], ["conversationId", "on"]) || typeof body["on"] !== "boolean" || typeof body["conversationId"] !== "string") return out(400, { error: "send {conversationId, on}", code: "bad_body" });
+    if (req.method === "POST" && route === "/claim") {
+      if (!closed(["conversationId"], ["conversationId"]) || typeof body["conversationId"] !== "string") return out(400, { error: "send {conversationId}", code: "bad_body" });
       const c = body["conversationId"];
       if (!visible(agentId, c)) return out(404, { error: "not found", code: "not_found" });
+      // Stopped (Pause all, its own pause, a daily limit): no text leaves and no claim is made or renewed, as /inbox shows nothing.
+      const stop = blocked(agentId);
+      if (stop) { refuse(agentId, `claim while ${stop}`); return out(423, { error: `this agent is stopped (${stop}); nothing was claimed`, code: "blocked", blocked: stop }); }
+      const ttlMs = EXTERNAL_LIMITS.claimTtlMs, t = now().getTime(), expiresAt = new Date(t + ttlMs).toISOString();
+      const open = d.external.openClaim(agentId, c);
+      if (live(open)) return out(409, { error: "this conversation's batch is claimed; answer it or wait for the claim to lapse", code: "claimed", retryAfterMs: Math.max(1, Date.parse(open!.expiresAt) - t) });
+      if (open) {
+        // Lapsed: offered again with the same id and upto, so a restarted runner resumes the same unit of work. Not a new claim: no audit.
+        const ms = d.delivery.unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch).filter((x) => x.seq <= open.upto);
+        if (ms.length) { d.external.renewClaim(open.claimId, expiresAt); return out(200, { claimId: open.claimId, upto: open.upto, ttlMs, messages: ms.map(msgView) }); }
+        d.external.finishClaim(open.claimId, null, now()); // already read past it (an old-style ack): nothing left to resume
+      }
+      const ms = d.delivery.unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch);
+      if (!ms.length) return out(200, { claimId: null, upto: d.delivery.position(agentId, c), ttlMs, messages: [] });
+      const upto = ms[ms.length - 1]!.seq;
+      const cl = d.external.createClaim(agentId, c, upto, expiresAt);
+      d.audit.record({ kind: "external.claim", agentId, conversationId: c, detail: `upto ${upto}, ${ms.length} messages` }, now());
+      return out(200, { claimId: cl.claimId, upto, ttlMs, messages: ms.map(msgView) });
+    }
+    if (req.method === "POST" && route === "/working") {
+      if (!closed(["conversationId", "on", "claimId"], ["conversationId", "on"]) || typeof body["on"] !== "boolean" || typeof body["conversationId"] !== "string"
+        || ("claimId" in body && (typeof body["claimId"] !== "string" || !CLAIM_ID.test(body["claimId"])))) return out(400, { error: "send {conversationId, on, claimId?}", code: "bad_body" });
+      const c = body["conversationId"];
+      if (!visible(agentId, c)) return out(404, { error: "not found", code: "not_found" });
+      if ("claimId" in body) {
+        const cl = d.external.getClaim(body["claimId"] as string);
+        if (!cl || cl.agentId !== agentId || cl.conversationId !== c || cl.state !== "open") return out(404, { error: "no open claim with that id here", code: "not_found" });
+        if (body["on"]) d.external.renewClaim(cl.claimId, new Date(now().getTime() + EXTERNAL_LIMITS.claimTtlMs).toISOString());
+        // The turn ended without an answer (the CLI failed): nothing was posted under this id, so it is dropped and the messages
+        // stay unseen; the next claim is a new one that can take newer messages too.
+        else d.external.releaseClaim(cl.claimId);
+      }
       d.router.externalWorking(agentId, c, body["on"] && !blocked(agentId));
       return out(200, { ok: true });
     }
     if (req.method === "POST" && (route === "/reply" || route === "/ack")) {
       const isReply = route === "/reply";
-      if (!closed(isReply ? ["conversationId", "text", "upto"] : ["conversationId", "upto"], isReply ? ["conversationId", "text", "upto"] : ["conversationId", "upto"])
-        || typeof body["conversationId"] !== "string" || typeof body["upto"] !== "number" || !Number.isSafeInteger(body["upto"]) || body["upto"] < 0) {
-        return out(400, { error: isReply ? "send {conversationId, text, upto}" : "send {conversationId, upto}", code: "bad_body" });
+      // §9.2: by claimId; the older upto bodies stay for one release. One or the other, never both.
+      const byClaim = "claimId" in body, key = byClaim ? "claimId" : "upto";
+      const keys = isReply ? ["conversationId", "text", key] : ["conversationId", key];
+      if (!closed(keys, keys) || typeof body["conversationId"] !== "string"
+        || (byClaim ? typeof body["claimId"] !== "string" || !CLAIM_ID.test(body["claimId"]) : typeof body["upto"] !== "number" || !Number.isSafeInteger(body["upto"]) || body["upto"] < 0)) {
+        return out(400, { error: isReply ? "send {conversationId, text, claimId}" : "send {conversationId, claimId}", code: "bad_body" });
       }
-      const c = body["conversationId"], upto = body["upto"] as number;
+      const c = body["conversationId"];
       if (!visible(agentId, c)) return out(404, { error: "not found", code: "not_found" });
+      let claim: Claim | undefined;
+      if (byClaim) {
+        claim = d.external.getClaim(body["claimId"] as string);
+        if (!claim || claim.agentId !== agentId || claim.conversationId !== c) return out(404, { error: "no claim with that id here", code: "not_found" });
+        // A repeat: the same answer, nothing posted again.
+        if (claim.state === "done") { d.router.externalWorking(agentId, c, false); return out(200, isReply ? { posted: claim.posted === null ? null : JSON.parse(claim.posted) as unknown } : { ok: true }); }
+      }
+      const upto = claim ? claim.upto : body["upto"] as number;
       const tx = isReply ? text(body["text"]) : undefined;
       if (isReply && tx === undefined) return out(400, { error: "text is required (send NO_REPLY to only mark read)", code: "bad_body" });
       if (tx === "long") return out(413, { error: `text is at most ${EXTERNAL_LIMITS.textMax} characters`, code: "too_long" });
@@ -173,7 +220,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       const before = d.delivery.position(agentId, c);
       if (handled.length) d.delivery.advance(agentId, c, handled[handled.length - 1]!.seq);
       d.router.externalWorking(agentId, c, false);
-      if (!isReply || tx === "NO_REPLY") return out(200, isReply ? { posted: null } : { ok: true });
+      if (!isReply || tx === "NO_REPLY") { if (claim) d.external.finishClaim(claim.claimId, null, now()); return out(200, isReply ? { posted: null } : { ok: true }); }
       const ok = d.router.post(agentId, c, tx!, true); // D43: the platform cannot see what a remote client read; its posts are always tainted
       const estimatedTokens = estimateTokens(tx!.length + handled.reduce((n, x) => n + x.text.length, 0));
       d.control.addUsage(agentId, day, estimatedTokens, 1);
@@ -182,7 +229,9 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if (d.usage) { const payer = d.usage.payer(c, handled); d.usage.started(agentId, c, payer); const ag = d.store.agent(agentId); d.usage.count({ agentId, providerId: ag?.providerId ?? "", model: ag?.model ?? "", providerAccountId: ag?.providerAccountId, payer, inputTokens: estimatedTokens, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0, estimated: true, turn: true }); d.usage.ended(agentId, c); }
       if (!ok) { refuse(agentId, "reply refused by the router"); return out(423, { error: "the reply could not be posted (paused, laid off or removed)", code: "blocked" }); }
       d.audit.record({ kind: "external.reply", agentId, conversationId: c, detail: `${tx!.length} characters` }, now());
-      return out(200, { posted: lastOwn(agentId, c, before) });
+      const posted = lastOwn(agentId, c, before);
+      if (claim) d.external.finishClaim(claim.claimId, JSON.stringify(posted), now());
+      return out(200, { posted });
     }
     if ((m = route.match(/^\/conversations\/([^/]+)\/messages$/))) {
       let c: string;

@@ -1,6 +1,8 @@
 // People (spec 04 section 1, L2.2): the owner and everyone who signed in with Google. Bound by Google's account id (sub), never
-// by email.
+// by email. #1632 slice 1: a sign-in is found through `identity_links` by (source, tenant, sub); `google_sub` is still written for
+// one release (so an older build still finds everyone) and migrated into the links at every start.
 import { createRequire } from "node:module";
+import { LEGACY_SOURCES, legacySubOf, linkKeyOf, type LinkKey } from "./signin-source.js";
 import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -30,7 +32,12 @@ export interface Grants { rooms: string[]; agents: string[] }
 
 export interface PeopleStore {
   get(id: string): Person | undefined;
+  /** The person an old-style sub (a Google sub, `cloud:…` or `idp:…`) belongs to, found through its link. */
   bySub(sub: string): Person | undefined;
+  /** #1632 §2: the person a sign-in belongs to, by (source, tenant, sub) only. */
+  byLink(k: LinkKey): Person | undefined;
+  /** The person's links, oldest first. */
+  links(id: string): Array<LinkKey & { createdAt: string; lastUsedAt: string | null }>;
   /** D109: the person with this email (case-insensitive), if any. Emails of password members are unique among people. */
   byEmail(email: string): Person | undefined;
   list(): Person[];
@@ -53,6 +60,10 @@ export interface PeopleStore {
   /** D115: a co-owner back to a member with no grants. Never the first owner. */
   demoteOwner(id: string): boolean;
   setAccess(id: string, a: { role: "member" | "viewer"; canSend: boolean; rooms: readonly string[]; agents: readonly string[] }): boolean;
+  /** #1639 [automapal-orcie-be-4]: the person's pinned conversation ids, in their order. */
+  pins(id: string): string[];
+  /** #1639: replaces the person's whole pin list (only theirs). */
+  setPins(id: string, ids: readonly string[]): void;
   /**
    * L2.4: counts one member post against the person's durable limits (rows survive a restart). Returns undefined when the post is
    * allowed and recorded, or the seconds to wait when a limit is used up; a refused post is not recorded.
@@ -122,7 +133,12 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     CREATE TABLE IF NOT EXISTS people_denials (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, until_ms INTEGER NOT NULL, PRIMARY KEY (workspace_id, person_id));
     CREATE TABLE IF NOT EXISTS signups (workspace_id TEXT NOT NULL, client TEXT NOT NULL, at_ms INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS signups_by_client ON signups (workspace_id, client, at_ms);
+    CREATE TABLE IF NOT EXISTS people_pins (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, room_id TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY (workspace_id, person_id, room_id));
     CREATE INDEX IF NOT EXISTS member_posts_by_person ON member_posts (workspace_id, person_id, at_ms);
+    CREATE TABLE IF NOT EXISTS identity_links (
+      workspace_id TEXT NOT NULL, source_id TEXT NOT NULL, tenant TEXT NOT NULL, sub TEXT NOT NULL, person_id TEXT NOT NULL,
+      created_at TEXT NOT NULL, last_used_at TEXT, PRIMARY KEY (workspace_id, source_id, tenant, sub));
+    CREATE INDEX IF NOT EXISTS identity_links_by_person ON identity_links (workspace_id, person_id);
   `);
   try { db.exec("ALTER TABLE people ADD COLUMN dm_cap INTEGER"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE people ADD COLUMN requested_at TEXT"); } catch { /* already there */ }
@@ -136,16 +152,40 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
   // The owner always exists, approved; its record is never changed through the API.
   q("INSERT OR IGNORE INTO people (workspace_id, id, display_name, email, state, role, created_at) VALUES (?, ?, 'Owner', '', 'approved', 'owner', ?)").run(workspaceId, OWNER_ID, now.toISOString());
   const row = (r: any): Person => ({ id: r.id, displayName: r.display_name, email: r.email, state: r.state, role: r.role, googleSub: r.google_sub ?? null, createdAt: r.created_at, lastSeenAt: r.last_seen_at ?? null, canSend: r.can_send === 1, approvedAt: r.approved_at ?? null, ...(r.locale === "en" || r.locale === "zh-CN" ? { locale: r.locale as Locale } : {}), ...(r.role === "owner" && r.id !== OWNER_ID && typeof r.owner_scope === "string" ? { ownerScope: parseScope(r.owner_scope) } : {}) });
+  migrateLinks(db, workspaceId, now);
   setupDone();
+  const legacyIn = `(${LEGACY_SOURCES.map((x) => `'${x}'`).join(",")})`;
+  /** Points the person's old-style link at `sub` (or removes it), in the caller's transaction. */
+  const relink = (id: string, sub: string | null, at: Date) => {
+    q(`DELETE FROM identity_links WHERE workspace_id=? AND person_id=? AND source_id IN ${legacyIn}`).run(workspaceId, id);
+    if (sub !== null) { const k = linkKeyOf(sub); q("INSERT INTO identity_links (workspace_id, source_id, tenant, sub, person_id, created_at) VALUES (?,?,?,?,?,?)").run(workspaceId, k.source, k.tenant, k.sub, id, at.toISOString()); }
+  };
+  const dropLinks = (id: string) => q("DELETE FROM identity_links WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
+  const tx = <T>(f: () => T): T => {
+    db.exec("BEGIN IMMEDIATE");
+    try { const v = f(); db.exec("COMMIT"); return v; } catch (e) { db.exec("ROLLBACK"); throw e; }
+  };
   return {
     get(id) { const r = q("SELECT * FROM people WHERE workspace_id=? AND id=?").get(workspaceId, id); return r ? row(r) : undefined; },
-    bySub(sub) { const r = q("SELECT * FROM people WHERE workspace_id=? AND google_sub=?").get(workspaceId, sub); return r ? row(r) : undefined; },
+    bySub(sub) { return this.byLink(linkKeyOf(sub)); },
+    byLink(k) {
+      const r = q("SELECT p.* FROM identity_links l JOIN people p ON p.workspace_id=l.workspace_id AND p.id=l.person_id WHERE l.workspace_id=? AND l.source_id=? AND l.tenant=? AND l.sub=?")
+        .get(workspaceId, k.source, k.tenant, k.sub);
+      return r ? row(r) : undefined;
+    },
+    links(id) {
+      return (q("SELECT source_id, tenant, sub, created_at, last_used_at FROM identity_links WHERE workspace_id=? AND person_id=? ORDER BY created_at, source_id, tenant, sub").all(workspaceId, id) as any[])
+        .map((r) => ({ source: r.source_id, tenant: r.tenant, sub: r.sub, createdAt: r.created_at, lastUsedAt: r.last_used_at ?? null }));
+    },
     byEmail(email) { const e = email.trim().toLowerCase(); if (e === "") return undefined; const r = q("SELECT * FROM people WHERE workspace_id=? AND lower(email)=? ORDER BY created_at LIMIT 1").get(workspaceId, e); return r ? row(r) : undefined; },
     list() { return (q("SELECT * FROM people WHERE workspace_id=? ORDER BY role='owner' DESC, created_at, id").all(workspaceId) as any[]).map(row); },
     create(p, at) {
       const id = `p_${randomBytes(9).toString("base64url")}`;
-      q("INSERT INTO people (workspace_id, id, display_name, email, state, role, google_sub, created_at) VALUES (?,?,?,?, 'pending', 'member', ?, ?)")
-        .run(workspaceId, id, p.displayName, p.email, p.googleSub, at.toISOString());
+      tx(() => {
+        q("INSERT INTO people (workspace_id, id, display_name, email, state, role, google_sub, created_at) VALUES (?,?,?,?, 'pending', 'member', ?, ?)")
+          .run(workspaceId, id, p.displayName, p.email, p.googleSub, at.toISOString());
+        if (p.googleSub !== null) relink(id, p.googleSub, at);
+      });
       return this.get(id)!;
     },
     setState(id, state, at) {
@@ -153,7 +193,10 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       else q("UPDATE people SET state=? WHERE workspace_id=? AND id=? AND id<>?").run(state, workspaceId, id, OWNER_ID); // D115: a co-owner can be disabled; the first owner never
     },
     setSub(id, sub, email, name) {
-      q("UPDATE people SET google_sub=? WHERE workspace_id=? AND id=?").run(sub, workspaceId, id);
+      tx(() => {
+        // Only a person that exists gets a link (an UPDATE of no row binds nothing, as before).
+        if (Number(q("UPDATE people SET google_sub=? WHERE workspace_id=? AND id=?").run(sub, workspaceId, id).changes) === 1) relink(id, sub, new Date());
+      });
       if (name !== undefined && name.trim()) q("UPDATE people SET display_name=? WHERE workspace_id=? AND id=? AND lower(display_name)='owner'").run(name.trim().slice(0, 60), workspaceId, id);
       if (email !== undefined) q("UPDATE people SET email=? WHERE workspace_id=? AND id=?").run(email, workspaceId, id);
     },
@@ -202,6 +245,7 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
         const n = q("UPDATE people SET role='member', can_send=0, owner_scope=NULL WHERE workspace_id=? AND id=? AND role='owner'").run(workspaceId, id).changes;
         if (Number(n) !== 1) { db.exec("ROLLBACK"); return false; }
         q("DELETE FROM people_grants WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
+        q("DELETE FROM people_pins WHERE workspace_id=? AND person_id=?").run(workspaceId, id); // #1639: a demoted owner keeps no pins it held as owner
         db.exec("COMMIT"); return true;
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
@@ -210,11 +254,27 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       try {
         const n = q("UPDATE people SET role=?, can_send=? WHERE workspace_id=? AND id=? AND role<>'owner'").run(a.role, a.canSend ? 1 : 0, workspaceId, id).changes;
         if (Number(n) !== 1) { db.exec("ROLLBACK"); return false; }
+        // #1639: the room grants before this edit, so only a room grant taken away drops its pin. A pin that was never a room grant (the
+        // person's own member DM, seen through memberDmOf) stays; GET /api/me/pins still hides anything the person can't see.
+        const before = (q("SELECT target_id FROM people_grants WHERE workspace_id=? AND person_id=? AND kind='room'").all(workspaceId, id) as { target_id: string }[]).map((r) => r.target_id);
         q("DELETE FROM people_grants WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
         const ins = q("INSERT OR IGNORE INTO people_grants (workspace_id, person_id, kind, target_id) VALUES (?,?,?,?)");
         for (const r of a.rooms) ins.run(workspaceId, id, "room", r);
         for (const g of a.agents) ins.run(workspaceId, id, "agent", g);
+        // #1639: a room taken away drops its pin for good (giving the grant back does not bring the pin back).
+        const keep = new Set(a.rooms), drop = q("DELETE FROM people_pins WHERE workspace_id=? AND person_id=? AND room_id=?");
+        for (const r of before) if (!keep.has(r)) drop.run(workspaceId, id, r);
         db.exec("COMMIT"); return true;
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
+    pins(id) { return (q("SELECT room_id FROM people_pins WHERE workspace_id=? AND person_id=? ORDER BY pos").all(workspaceId, id) as { room_id: string }[]).map((r) => r.room_id); },
+    setPins(id, ids) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        q("DELETE FROM people_pins WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
+        const ins = q("INSERT INTO people_pins (workspace_id, person_id, room_id, pos) VALUES (?,?,?,?)");
+        ids.forEach((r, i) => ins.run(workspaceId, id, r, i));
+        db.exec("COMMIT");
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
     denial(id, now) {
@@ -226,16 +286,18 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     bindOwner(sub, email) {
       db.exec("BEGIN IMMEDIATE");
       try {
-        const holder = q("SELECT id, state, role FROM people WHERE workspace_id=? AND google_sub=?").get(workspaceId, sub) as { id: string; state: string; role: string } | undefined;
+        const holder = this.bySub(sub);
         let tookOver: string | undefined;
         if (holder && holder.id !== OWNER_ID) {
           if (holder.state !== "pending" || holder.role === "owner") { db.exec("ROLLBACK"); return { ok: false, code: holder.state === "disabled" ? "google_account_disabled" : "google_account_is_member" }; }
           q("DELETE FROM people WHERE workspace_id=? AND id=? AND state='pending' AND role<>'owner'").run(workspaceId, holder.id);
-          for (const t of ["people_grants", "people_denials", "member_posts"]) q(`DELETE FROM ${t} WHERE workspace_id=? AND person_id=?`).run(workspaceId, holder.id);
+          for (const t of ["people_grants", "people_denials", "member_posts", "people_pins"]) q(`DELETE FROM ${t} WHERE workspace_id=? AND person_id=?`).run(workspaceId, holder.id);
+          dropLinks(holder.id);
           tookOver = holder.id;
         }
-        // The unique index on google_sub makes this throw (and roll back, binding nothing) if anyone else still held it.
+        // The unique index on google_sub, and the links' key, make this throw (and roll back, binding nothing) if anyone else still held it.
         q("UPDATE people SET google_sub=?, email=? WHERE workspace_id=? AND id=?").run(sub, email, workspaceId, OWNER_ID);
+        relink(OWNER_ID, sub, new Date());
         db.exec("COMMIT");
         return tookOver ? { ok: true, tookOver } : { ok: true };
       } catch (e) { db.exec("ROLLBACK"); throw e; }
@@ -243,9 +305,11 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     removePending(sub) {
       db.exec("BEGIN IMMEDIATE");
       try {
-        const p = q("SELECT id FROM people WHERE workspace_id=? AND google_sub=? AND state='pending' AND role<>'owner' AND id<>?").get(workspaceId, sub, OWNER_ID) as { id: string } | undefined;
+        const h = this.bySub(sub);
+        const p = h && h.state === "pending" && h.role !== "owner" && h.id !== OWNER_ID ? { id: h.id } : undefined;
         if (p) {
-          for (const t of ["people_grants", "people_denials", "member_posts"]) q(`DELETE FROM ${t} WHERE workspace_id=? AND person_id=?`).run(workspaceId, p.id);
+          for (const t of ["people_grants", "people_denials", "member_posts", "people_pins"]) q(`DELETE FROM ${t} WHERE workspace_id=? AND person_id=?`).run(workspaceId, p.id);
+          dropLinks(p.id);
           q("DELETE FROM people WHERE workspace_id=? AND id=? AND state='pending' AND role<>'owner'").run(workspaceId, p.id);
         }
         db.exec("COMMIT");
@@ -269,7 +333,8 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
         for (const id of ids) {
           q("DELETE FROM people_grants WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
           q("DELETE FROM people_denials WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
-          q("DELETE FROM people WHERE workspace_id=? AND id=? AND state='pending' AND role<>'owner'").run(workspaceId, id);
+          q("DELETE FROM people_pins WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
+          if (Number(q("DELETE FROM people WHERE workspace_id=? AND id=? AND state='pending' AND role<>'owner'").run(workspaceId, id).changes) === 1) dropLinks(id);
         }
         db.exec("COMMIT");
       } catch (e) { db.exec("ROLLBACK"); throw e; }
@@ -289,4 +354,31 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     },
     close() { db.close(); },
   };
+}
+
+/**
+ * #1632 slice 1: brings `identity_links` in line with `people.google_sub`, in one transaction, at every start. It reads only each
+ * person's id and `google_sub` (never an email), so it can never link anyone by email. Safe to run any number of times: a link
+ * that is already right stays as it is (with its first and last use), and a second run changes nothing. While the column is still
+ * written, it is the record for the old sources: an old-source link whose person is gone, or whose person's column says otherwise
+ * (an older build changed it), is removed, so a sub an older build unbound never finds that person again.
+ */
+export function migrateLinks(db: InstanceType<typeof DatabaseSync>, workspaceId: string, now: Date): { added: number; removed: number } {
+  const q = (sql: string) => db.prepare(sql);
+  let added = 0, removed = 0;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const subs = new Map<string, string>();
+    for (const r of q("SELECT id, google_sub FROM people WHERE workspace_id=? AND google_sub IS NOT NULL").all(workspaceId) as Array<{ id: string; google_sub: string }>) subs.set(r.id, r.google_sub);
+    const legacy = new Set<string>(LEGACY_SOURCES);
+    const del = q("DELETE FROM identity_links WHERE workspace_id=? AND source_id=? AND tenant=? AND sub=?");
+    for (const l of q("SELECT source_id, tenant, sub, person_id FROM identity_links WHERE workspace_id=?").all(workspaceId) as Array<{ source_id: string; tenant: string; sub: string; person_id: string }>) {
+      if (!legacy.has(l.source_id)) continue;
+      if (subs.get(l.person_id) !== legacySubOf({ source: l.source_id, tenant: l.tenant, sub: l.sub })) { del.run(workspaceId, l.source_id, l.tenant, l.sub); removed++; }
+    }
+    const ins = q("INSERT INTO identity_links (workspace_id, source_id, tenant, sub, person_id, created_at) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING");
+    for (const [id, sub] of subs) { const k = linkKeyOf(sub); added += Number(ins.run(workspaceId, k.source, k.tenant, k.sub, id, now.toISOString()).changes); }
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { added, removed };
 }

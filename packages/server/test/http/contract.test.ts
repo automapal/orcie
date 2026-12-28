@@ -69,6 +69,7 @@ describe("stream events", () => {
         case "server-drain": return `drain ${ev.draining} ${ev.running.length}`;
         case "provider-setup": return `setup ${ev.providerId} ${ev.state}`;
         case "notify": return `notify ${ev.personId}`;
+        case "perms.changed": return `perms ${ev.role} ${ev.perms.length}`;
         default: return assertNever(ev);
       }
     };

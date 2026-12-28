@@ -15,7 +15,7 @@ import { messagesEntriesOf, toolEntriesOf, type PluginAgentPortsApproval } from 
 import { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginGrants, type PluginManifest, type PluginSecretSlot } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
-import type { AgentMcpPick, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
+import type { AgentMcpPick, AgentPluginToolsView, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
@@ -380,6 +380,17 @@ export interface PluginStoreView {
  *  manifest that has them. */
 export interface PluginApproval extends PluginAgentPortsApproval { pendingId: string; grants: PluginGrants; secrets: Record<string, string>; acceptUnsigned?: true }
 
+/** #1639 [automapal-orcie-frontend]: at most this many pinned rooms are kept. */
+export const PINS_MAX = 200;
+/** #1639: a GET/PUT /api/me/pins answer (`{pins: string[]}`), untrusted: well-formed ids only, no repeats, in order. */
+export function pinsOf(v: unknown): string[] {
+  const raw = v && typeof v === "object" ? (v as { pins?: unknown }).pins : undefined;
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const id of raw) if (typeof id === "string" && isValidId(id) && !out.includes(id) && out.length < PINS_MAX) out.push(id);
+  return out;
+}
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
@@ -684,7 +695,7 @@ function mcpPicksOf(v: unknown): AgentMcpPick[] {
   if (!Array.isArray(v)) return [];
   const seen = new Set<string>();
   return v.flatMap((x): AgentMcpPick[] => {
-    const c = x as { server?: unknown; tools?: unknown; who?: unknown; approval?: unknown } | null;
+    const c = x as { server?: unknown; tools?: unknown; who?: unknown; approval?: unknown; ownReplies?: unknown } | null;
     if (!c || typeof c.server !== "string" || c.server === "" || seen.has(c.server)) return [];
     seen.add(c.server);
     const tools = [...new Set(strList(c.tools))];
@@ -693,7 +704,11 @@ function mcpPicksOf(v: unknown): AgentMcpPick[] {
     // #1605 [automapal-orcie-frontend]: `approval` (#1604) is read like `who`: only for ticked tools, and only always/never.
     const rawA = c.approval && typeof c.approval === "object" && !Array.isArray(c.approval) ? (c.approval as Record<string, unknown>) : {};
     const approval = Object.fromEntries(tools.flatMap((t): [string, McpToolApproval][] => { const a = Object.hasOwn(rawA, t) ? codeIn(MCP_TOOL_APPROVALS, rawA[t]) : undefined; return a ? [[t, a]] : []; }));
-    return [{ server: c.server, tools, ...(Object.keys(who).length ? { who } : {}), ...(Object.keys(approval).length ? { approval } : {}) }];
+    // #1601 slice 4b [automapal-orcie-fe-2] (plugin-agent-ports.md §4.5): own-messages ticks, read the same way; only `true` counts.
+    const rawO = c.ownReplies && typeof c.ownReplies === "object" && !Array.isArray(c.ownReplies) ? (c.ownReplies as Record<string, unknown>) : {};
+    const ownReplies = Object.fromEntries(tools.flatMap((t): [string, true][] => (Object.hasOwn(rawO, t) && rawO[t] === true ? [[t, true]] : [])));
+    return [{ server: c.server, tools, ...(Object.keys(who).length ? { who } : {}), ...(Object.keys(approval).length ? { approval } : {}),
+      ...(Object.keys(ownReplies).length ? { ownReplies } : {}) }];
   });
 }
 /** #1605 [automapal-orcie-frontend]: the approvals a write tick may have (McpToolApproval, #1604). */
@@ -710,8 +725,9 @@ function mcpWhoOf(v: unknown): McpToolWho | undefined {
  */
 export function mcpTicksBody(picks: readonly AgentMcpPick[]): SetAgentMcpBody["connectors"] {
   return picks.map((c) => ({ server: c.server, tools: c.tools.map((n) => {
-    const who = c.who?.[n], approval = c.approval?.[n];
-    return who === undefined && approval === undefined ? n : { name: n, ...(who === undefined ? {} : { who }), ...(approval === undefined ? {} : { approval }) };
+    const who = c.who?.[n], approval = c.approval?.[n], own = c.ownReplies?.[n] === true;
+    return who === undefined && approval === undefined && !own ? n
+      : { name: n, ...(who === undefined ? {} : { who }), ...(approval === undefined ? {} : { approval }), ...(own ? { ownReplies: true as const } : {}) };
   }) }));
 }
 /** Where a tool's label came from, as McpToolView names them. */
@@ -818,13 +834,31 @@ function mcpServerOf(x: unknown): McpServerView | undefined {
     source, ...(typeof s.refused === "string" ? { refused: s.refused } : {}), ...codeOf(MCP_SERVER_REFUSED_CODES, s.refusedCode),
     ...(s.transport === "stdio" && typeof s.command === "string" ? { command: s.command, args: strList(s.args) } : {}) };
 }
+/**
+ * #1601 slice 4b [automapal-orcie-fe-2] (plugin-agent-ports.md §4.1 item 2): an installed plugin's tools as Agent settings may
+ * list them. A plugin without an id, install id or name, or a tool without a name or a read/write label, is dropped.
+ */
+function pluginToolsOf(x: unknown): AgentPluginToolsView | undefined {
+  const p = x as { id?: unknown; installId?: unknown; name?: unknown; tools?: unknown } | null;
+  if (!p || typeof p.id !== "string" || p.id === "" || typeof p.installId !== "string" || p.installId === "" || typeof p.name !== "string" || p.name === "") return undefined;
+  const seen = new Set<string>();
+  const tools = (Array.isArray(p.tools) ? p.tools : []).flatMap((r: unknown): AgentPluginToolsView["tools"][number][] => {
+    const t = r as { name?: unknown; label?: unknown; description?: unknown } | null;
+    const label = codeIn(MCP_TOOL_LABELS, t?.label);
+    if (!t || typeof t.name !== "string" || t.name === "" || seen.has(t.name) || !label) return [];
+    seen.add(t.name);
+    return [{ name: t.name, label, ...(typeof t.description === "string" && t.description !== "" ? { description: t.description } : {}) }];
+  });
+  return tools.length ? { id: p.id, installId: p.installId, name: p.name, tools } : undefined;
+}
 /** #642 slice 2: the connectors view; a malformed server or connector is dropped, never shown half-read. */
 export function localMcpOf(v: unknown): LocalMcpRows {
-  const o = v as { servers?: unknown; connectors?: unknown; picked?: unknown } | null;
+  const o = v as { servers?: unknown; connectors?: unknown; picked?: unknown; plugins?: unknown } | null;
   if (!o || !Array.isArray(o.servers) || !Array.isArray(o.connectors)) throw new Error("invalid connectors view");
   return { servers: o.servers.map(mcpServerOf).filter((s): s is McpServerView => s !== undefined),
     connectors: o.connectors.map(mcpConnectorOf).filter((c): c is McpConnectorRow => c !== undefined),
-    ...(o.picked !== undefined ? { picked: mcpPicksOf(o.picked) } : {}) };
+    ...(o.picked !== undefined ? { picked: mcpPicksOf(o.picked) } : {}),
+    ...(Array.isArray(o.plugins) ? { plugins: o.plugins.map(pluginToolsOf).filter((p): p is AgentPluginToolsView => p !== undefined) } : {}) };
 }
 
 function closedOrg(o: Partial<AgentOrg>): Partial<AgentOrg> {
@@ -1500,6 +1534,17 @@ export class Api {
     }
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
+  }
+
+  /** #1639 [automapal-orcie-frontend]: the signed-in person's pinned rooms, in their order (GET /api/me/pins). `undefined` while the
+   * server has no such route (404 or 405): the page keeps the pins in this browser until it does. */
+  async pins(): Promise<string[] | undefined> {
+    try { return pinsOf(await this.call<unknown>("GET", "/api/me/pins")); } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return undefined; throw e; }
+  }
+  /** #1639: saves the whole ordered list (PUT /api/me/pins `{pins}`); answers what the server kept, or `undefined` with no route yet. */
+  async setPins(ids: readonly string[]): Promise<string[] | undefined> {
+    const pins = ids.filter((id) => isValidId(id)).slice(0, PINS_MAX);
+    try { return pinsOf(await this.call<unknown>("PUT", "/api/me/pins", { pins })); } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return undefined; throw e; }
   }
 
   private static id(value: string): string {

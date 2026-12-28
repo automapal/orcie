@@ -135,3 +135,15 @@ export const FORBIDDEN_POST_FIELDS: readonly string[] = [
 export function sendDedupeKey(senderId: string, conversationId: string, clientMessageId: string): string {
   return JSON.stringify([senderId, conversationId, clientMessageId]);
 }
+
+/**
+ * #1639 [automapal-orcie-be-4]: GET and PUT /api/me/pins, the body of both. `pins` holds the ids of the conversations (rooms, and any
+ * DM in the person's sidebar) this person pinned, in the order they put them in; the first is the top. Pins are the person's own:
+ * another person's pins never change. PUT replaces the whole list (`[]` unpins everything) and answers 200 with the cleaned list: ids
+ * the person cannot see now (or that do not exist) and repeats are dropped, never refused, so one stale pin left from another device
+ * cannot make a reorder fail. Only a malformed body (not a string array, or more than MAX_PINS ids) is 400 bad_request. GET answers
+ * only conversations the person can see now: leaving a room, or losing access to it (a grant taken away, the room archived for a
+ * member, the room deleted), removes it from their pins.
+ */
+export interface MePins { readonly pins: readonly string[] }
+export const MAX_PINS = 200;
