@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { Avatar } from "./Avatar";
-import { TODO_LIMITS, type TodoAction, type TodoCard } from "./todosStub";
+import { TODO_LIMITS, type TodoAction, type TodoCard } from "./contract";
 import { useT, type TKey } from "./i18n";
 import { formatDate } from "./i18n/dates";
 import { needsErrorText } from "./NeedsPage";

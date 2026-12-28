@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { signInAsOwner } from "./helpers";
 
 // #1669 slice 4 [automapal-orcie-fe-2]: the To-dos section of Needs you at 1280 and 390 px, in en and zh-CN. The server's
-// to-do routes land in be's slices 1 and 2, so GET /api/todos and the action POSTs are answered here with d1669 §2 cards.
+// to-do routes land in be's slices 1 and 2, so GET /api/todos and the action POSTs are answered here in the contract's shapes (TodoListBody, TodoBody).
 // Each size and language: every field shows, nothing scrolls sideways, the buttons and the note are big enough to tap on a
 // phone, Done sends the note and the card leaves.
 
@@ -10,7 +10,7 @@ const SIZES = [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", w
 const LANGS = ["en", "zh-CN"] as const;
 const card = (id: string, over: Record<string, unknown> = {}) => ({
   id, state: "open",
-  source: { conversationId: "room-ops", roomTitle: "Operations and release coordination", agentId: "ada", agentName: "Ada the release helper", onBehalfOf: { id: "p_ann", name: "Ann Example" } },
+  source: { conversationId: "room-ops", roomTitle: "Operations and release coordination", agentId: "ada", agentName: "Ada the release helper", onBehalfOf: { id: "p_ann", name: "Ann Example" } }, recipientId: "owner",
   title: "Review and merge the deploy fix before the Friday release window closes",
   body: "The fix for the failing health check is ready. It changes the probe timeout from 5 s to 15 s and adds a retry.",
   action: "Review and merge the MR", links: [{ label: "MR 12", url: "https://git.example.com/group/project/-/merge_requests/12" }, { label: "", url: "https://ci.example.com/pipelines/123456789/a-very-long-path-without-breaks" }],
@@ -28,7 +28,7 @@ async function stub(page: Page) {
   await page.route("**/api/requests**", (route) => route.fulfill({ json: { requests: [], openCount: 0 } }));
   await page.route("**/api/todos**", async (route) => {
     const req = route.request();
-    if (req.method() === "GET") return route.fulfill({ json: open });
+    if (req.method() === "GET") return route.fulfill({ json: { todos: open } });
     const id = /\/api\/todos\/([^/]+)\//.exec(req.url())?.[1];
     posts.push({ url: new URL(req.url()).pathname, body: req.postDataJSON() });
     const done = open.find((x) => x.id === id)!;

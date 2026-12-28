@@ -415,7 +415,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // There is no `todos.changed` stream event yet, so the count is read at load, every minute and after a resync; the Needs you
   // page reports what it reads. A member with to-dos (even one who manages no agent) gets Needs you; `todosSeen` keeps the page
   // theirs after they clear the last one. A server (or a fake) without `todos` reads as none.
-  const hasTodos = typeof (api as Partial<Api>).todos === "function";
+  // An owner's read waits until the scope check has answered: the server's D153 gate refuses GET /api/todos to a scoped owner
+  // (it is not in SCOPED_OPEN_ROUTES), so a scoped owner reads none rather than a 403 [automapal-orcie-fe-2].
+  const hasTodos = typeof (api as Partial<Api>).todos === "function" && (!isOwner || (ownerKnown && !scopedOwner));
   const [todosCount, setTodosCount] = useState(0);
   const [todosRead, setTodosRead] = useState(!hasTodos);
   const [todosSeen, setTodosSeen] = useState(false);

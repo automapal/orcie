@@ -15,14 +15,14 @@ afterEach(() => { act(() => setLocale("en")); localStorage.clear(); window.histo
 
 const todo = (over: Record<string, unknown> = {}) => ({
   id: "td_1", state: "open",
-  source: { conversationId: "room-ops", roomTitle: "Ops", agentId: "ada", agentName: "Ada", onBehalfOf: { id: "p_ann", name: "Ann" } },
+  source: { conversationId: "room-ops", roomTitle: "Ops", agentId: "ada", agentName: "Ada", onBehalfOf: { id: "p_ann", name: "Ann" } }, recipientId: "pat",
   title: "Review the MR", body: "The deploy fix is ready.", action: "Review and merge the MR",
   links: [{ label: "MR 12", url: "https://git.example.com/mr/12" }], due: "2026-12-30", createdAt: "2026-12-20T10:00:00Z", ...over,
 });
 
 function server(rows: Record<string, unknown>[]) {
   let all = rows.map((r) => todo(r));
-  const todos = vi.fn(async () => normalizeTodos(all.filter((r) => r.state === "open")));
+  const todos = vi.fn(async () => normalizeTodos({ todos: all.filter((r) => r.state === "open") }));
   const actOnTodo = vi.fn(async (id: string, action: string, _note?: string) => {
     const r = all.find((x) => x.id === id)!;
     r.state = action === "complete" ? "done" : action === "rework" ? "rework" : "rejected";
@@ -49,7 +49,8 @@ describe("#1669 the to-do data", () => {
     expect(out[0]!.title).toHaveLength(120);
     expect(out[1]!.tainted).toBe(true);
     expect(out[1]!.due).toBeUndefined();
-    expect(normalizeTodos({ todos: [todo()] })).toHaveLength(1);
+    expect(normalizeTodos([todo()])).toHaveLength(1);
+    expect(normalizeTodos({ todos: [todo()] })[0]!.recipientId).toBe("pat");
     expect(normalizeTodos("nope")).toEqual([]);
   });
 
@@ -59,7 +60,7 @@ describe("#1669 the to-do data", () => {
     const f = vi.fn(async (u: unknown, i?: RequestInit) => {
       calls.push([String(u), i]);
       if (String(u) === "/api/session") return json({ personId: "pat", role: "member", csrfToken: "t" });
-      if (String(u) === "/api/todos") return json([todo()]);
+      if (String(u) === "/api/todos") return json({ todos: [todo()] });
       return json({ todo: todo({ state: "done", note: "ok" }) });
     });
     const api = new Api({ fetch: f as unknown as typeof fetch });

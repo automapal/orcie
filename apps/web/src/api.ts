@@ -38,7 +38,7 @@ import { BROWSER_LIMITS, type BrowserView } from "./contract";
 import { normalizeBrowserView } from "./browser/state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
 import { normalizeHirePlan } from "./hire-plan";
-import { TODO_ACTIONS, TODO_LIMITS, TODO_STATES, type TodoAction, type TodoCard } from "./todosStub";
+import { TODO_ACTIONS, TODO_LIMITS, TODO_STATES, type TodoAction, type TodoActionBody, type TodoBody, type TodoCard, type TodoLink, type TodoListBody } from "./contract";
 import type { HirePlanView } from "./contract";
 import { t } from "./i18n";
 
@@ -1193,7 +1193,7 @@ export function normalizeRequests(v: unknown): RequestView[] {
 }
 export function normalizeOpenCount(v: unknown): number { return typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0; }
 
-/** #1669 slice 4 [automapal-orcie-fe-2]: GET /api/todos as the page may trust it (d1669 §2). A bare array or `{todos}`; a row
+/** #1669 slice 4 [automapal-orcie-fe-2]: GET /api/todos as the page may trust it (d1669 §2). The contract's `{todos}` (TodoListBody), or a bare array; a row
  *  without a `td_` id, a known state, a title, a valid source or an ISO createdAt is dropped. Links are https only, at most
  *  TODO_LIMITS.links; a due that is not an ISO day is left out; text is cut to the limits. The server's order is kept. */
 export function normalizeTodos(v: unknown): TodoCard[] {
@@ -1213,20 +1213,20 @@ export function normalizeTodos(v: unknown): TodoCard[] {
     const ob = src["onBehalfOf"] as Record<string, unknown> | null | undefined;
     const onBehalfOf = ob && typeof ob === "object" && typeof ob["id"] === "string" && isValidId(ob["id"]) ? { id: ob["id"], name: str(ob["name"], 200) ?? ob["id"] } : undefined;
     const source: TodoCard["source"] = { conversationId, roomTitle: str(src["roomTitle"], 200) ?? conversationId, agentId, agentName: str(src["agentName"], 200) ?? agentId, ...(onBehalfOf ? { onBehalfOf } : {}) };
-    const links: { label: string; url: string }[] = [];
+    const links: TodoLink[] = [];
     if (Array.isArray(r["links"])) for (const l of r["links"] as unknown[]) {
       if (links.length >= TODO_LIMITS.links) break;
       const url = (l as { url?: unknown } | null)?.url;
-      if (typeof url !== "string") continue;
+      if (typeof url !== "string" || url.length > TODO_LIMITS.linkUrlMax) continue;
       try { if (new URL(url).protocol !== "https:") continue; } catch { continue; }
-      links.push({ label: str((l as { label?: unknown }).label, 200) ?? url, url });
+      links.push({ label: str((l as { label?: unknown }).label, TODO_LIMITS.linkLabelMax) ?? url, url });
     }
     const due = typeof r["due"] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r["due"]) && ISO(r["due"]) ? r["due"] : undefined;
     const body = str(r["body"], TODO_LIMITS.bodyMax), action = str(r["action"], TODO_LIMITS.actionMax), note = str(r["note"], TODO_LIMITS.noteMax);
     const handledBy = typeof r["handledBy"] === "string" ? r["handledBy"].slice(0, 200) : undefined;
     const handledAt = ISO(r["handledAt"]) ? r["handledAt"] : undefined;
     out.push({
-      id, state: state as TodoCard["state"], source, title, createdAt: r["createdAt"] as string,
+      id, state: state as TodoCard["state"], source, recipientId: typeof r["recipientId"] === "string" ? r["recipientId"] : "", title, createdAt: r["createdAt"] as string,
       ...(body ? { body } : {}), ...(action ? { action } : {}), ...(links.length ? { links } : {}), ...(due ? { due } : {}),
       ...(handledBy ? { handledBy } : {}), ...(handledAt ? { handledAt } : {}), ...(note ? { note } : {}), ...(r["tainted"] === true ? { tainted: true as const } : {}),
     });
@@ -2471,15 +2471,15 @@ export class Api {
   /** #1669 slice 4 [automapal-orcie-fe-2]: the signed-in person's open to-dos (d1669 §2), or `undefined` from a server that
    *  has no to-dos yet (404, 405 or 501), so the page shows nothing rather than an error. */
   async todos(): Promise<TodoCard[] | undefined> {
-    try { return normalizeTodos(await this.call<unknown>("GET", "/api/todos")); } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 501)) return undefined; throw e; }
+    try { return normalizeTodos(await this.call<TodoListBody>("GET", "/api/todos")); } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 501)) return undefined; throw e; }
   }
   /** POST /api/todos/:id/complete|rework|reject `{note?}` → `{todo}`. The note is trimmed and cut to TODO_LIMITS.noteMax; an
    *  empty one sends `{}`. A bad id or action throws before any call. */
   async actOnTodo(id: string, action: TodoAction, note?: string): Promise<TodoCard> {
     if (!id.startsWith("td_") || !isValidId(id)) throw new Error("invalid to-do id");
-    if (!(TODO_ACTIONS as readonly string[]).includes(action)) throw new Error("invalid to-do action");
+    if (!Object.hasOwn(TODO_ACTIONS, action)) throw new Error("invalid to-do action");
     const n = (note ?? "").trim().slice(0, TODO_LIMITS.noteMax);
-    const r = await this.call<{ todo?: unknown } | null>("POST", `/api/todos/${encodeURIComponent(id)}/${action}`, n ? { note: n } : {});
+    const r = await this.call<TodoBody | null>("POST", `/api/todos/${encodeURIComponent(id)}/${action}`, (n ? { note: n } : {}) satisfies TodoActionBody);
     const todo = normalizeTodos([r?.todo ?? r])[0];
     if (!todo) throw new Error("bad to-do answer");
     return todo;
