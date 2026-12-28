@@ -197,7 +197,7 @@ describe("#1601 slice 5: the §0 loop end to end, then remove", () => {
     const audit = (await j(await call(o, "GET", "/api/plugins/acme-chat/audit"))).lines as Array<{ kind: string; detail: string }>;
     const kinds = audit.map((l) => l.kind);
     expect(kinds).toEqual(expect.arrayContaining(["plugin.target", "plugin.message", "plugin.removed"]));
-    expect(audit.find((l) => l.kind === "plugin.removed")!.detail).toMatch(/^acme-chat 1\.0\.0 .* targets 1$/);
+    expect(audit.find((l) => l.kind === "plugin.removed")!.detail).toMatch(/^acme-chat 1\.0\.0 .* ticks 0 targets 1$/);
     expect(audit.filter((l) => l.kind === "plugin.message").every((l) => !l.detail.includes("Customer 42"))).toBe(true);
 
     // A fresh install of the same id starts with no target: none of the old one's targets, threads or keys come back.
