@@ -1,8 +1,9 @@
 // #1669 slice 1 [automapal-orcie-be]: the §9 tests of docs/design/d1669-personal-todos.md, landed failing. Each behaviour test is
 // `it.fails` (the routing.test.ts convention): it passes today because the to-do routes do not exist yet, and slice 2 must turn
 // every one into `it`. The harness itself is checked by plain `it` tests, so a broken setup cannot hide behind `it.fails`.
-// Driven through the external listener (/x/v1/todos), which has the same checks as the agent tools (slice 3). On-behalf-of for an
-// external agent is the person whose messages are in its open claim; with no open claim the call is a scheduled turn.
+// Driven through the external listener (/x/v1/todos), which has the same checks as the agent tools (slice 3). On-behalf-of (A) for an
+// external agent is the sender of the latest human message in its open claim; with no open claim, A is the person who registered the
+// agent (its owner). Check 2 always runs on A, so not claiming cannot skip it (the lead's decision on #1677).
 import { createRequire } from "node:module";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -184,13 +185,26 @@ describe("#1669 §9 permissions", () => {
     }
     expect(accepted.sort()).toEqual(listed);
   });
-  it.fails("a scheduled turn (no open claim) assigns, with no on-behalf-of", async () => {
+  it.fails("with no open claim, A is the agent's owner (who registered it): check 2 runs on them and the card names them", async () => {
     const w = await world();
     const r = await assign(w, { recipientId: w.mia.id, title: "Weekly check" });
     expect(r.status).toBe(200);
     const card = (await queue(w.mia))[0];
-    expect(card).toMatchObject({ title: "Weekly check", source: { conversationId: w.room, roomTitle: "Plans", agentId: w.ext } });
-    expect(card.source.onBehalfOf).toBeUndefined();
+    expect(card).toMatchObject({ title: "Weekly check", source: { conversationId: w.room, roomTitle: "Plans", agentId: w.ext, onBehalfOf: { id: w.owner.id } } });
+  });
+  it.fails("A is the sender of the latest human message in the claim: a viewer's message last is forbidden_perm", async () => {
+    const w = await world();
+    await say(w.mia, w.room, "mia asks first");
+    srv!.store.append({ conversationId: w.room, senderId: w.vic.id, senderName: "Vic", senderRole: "member", text: "vic asks last", tainted: true });
+    expect((await json(await x(w.tok, "POST", "/claim", { conversationId: w.room }))).claimId).toEqual(expect.any(String));
+    await refused(w, await assign(w, { recipientId: w.mia.id, title: "t" }), 403, "forbidden_perm");
+  });
+  it.fails("A is the sender of the latest human message in the claim: a member's message last assigns on her behalf", async () => {
+    const w = await world();
+    srv!.store.append({ conversationId: w.room, senderId: w.vic.id, senderName: "Vic", senderRole: "member", text: "vic asks first", tainted: true });
+    await turnOf(w, w.mia, "mia asks last"); // echo's reply after it is not a human message, so A stays mia
+    expect((await assign(w, { recipientId: w.mia.id, title: "Review" })).status).toBe(200);
+    expect((await queue(w.mia))[0].source.onBehalfOf).toMatchObject({ id: w.mia.id });
   });
   it.fails("a due date past maxAgeDays is bad_due; today + maxAgeDays is accepted", async () => {
     const w = await world();
