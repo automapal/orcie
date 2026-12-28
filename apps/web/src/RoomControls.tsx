@@ -60,7 +60,7 @@ export function usePopover() {
  * Owner controls in a room header (U2), adapted under D38 from the earlier Orcie room header: "Agents (N)" opens a checklist
  * of all agents (tick adds, untick removes, at once), and the room menu renames, sets how replies work, and archives.
  */
-export function RoomControls({ title, purpose, note, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust, hiddenNote, connectorService }: {
+export function RoomControls({ title, purpose, note, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust, hiddenNote, connectorService, pinned, onPin }: {
   /** D119: why some agents aren't listed (set to "Don't add to shared rooms" while the room is shared). */
   hiddenNote?: string | undefined;
   /** C4: the Share control, shown next to Add (owner only). */
@@ -75,6 +75,9 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
   /** D93 Trust (#87, owner only): whether this room is trusted, and turning it on or off. */
   trusted?: boolean;
   onTrust?: ((on: boolean) => Promise<void>) | undefined;
+  /** #1639 [automapal-orcie-frontend]: whether this room is in the person's Pinned list, and pinning or unpinning it. */
+  pinned?: boolean;
+  onPin?: ((on: boolean) => Promise<void>) | undefined;
 }) {
   const tr = useT();
   const people = usePopover();
@@ -262,6 +265,12 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
               <button type="button" className="pop-action" data-testid="room-trust" aria-disabled={isBusy || undefined}
                 onClick={() => { if (busyRef.current) return; setAskTrust(true); focusAfter({ testid: "room-trust-confirm" }); }}>{TRUST_TEXT.trust}</button>
             )) : null}
+            {onPin ? (
+              <button type="button" className="pop-action" data-testid="room-pin" data-pinned={pinned ? "true" : "false"} aria-disabled={isBusy || undefined} aria-describedby={describe("pin", "menu")}
+                onClick={() => void run("pin", () => onPin(!pinned), () => tr(pinned ? "side.pins.unpinned" : "side.pins.pinned", { title }))}>
+                {tr(pinned ? "side.pins.unpin" : "side.pins.pin")}
+              </button>
+            ) : null}
             <button type="button" className={archived ? "pop-action" : "pop-action danger"} data-testid="room-archive" aria-disabled={isBusy || undefined} aria-describedby={describe("archive", "menu")}
               onClick={() => void run("archive", () => onUpdate({ archived: !archived }), () => tr(archived ? "room.done.unarchived" : "room.done.archived"))}>
               {tr(archived ? "room.menu.unarchive" : "room.menu.archive")}

@@ -5,6 +5,7 @@ import type { SessionBodyJson, TooManyAttemptsJson } from "../gen/orcie/v1/sessi
 import type { SessionBodyPersonState, SessionBodyRole, TooManyAttemptsError } from "../gen/rules.js";
 import type { Wire } from "./wire.js";
 import type { MemberStatus } from "./member-access.js";
+import type { PermissionKey } from "./permissions.js";
 
 export type PersonRole = SessionBodyRole;
 
@@ -21,6 +22,8 @@ export type SessionBody = Omit<Wire<SessionBodyJson>, "role" | "personState" | "
   readonly retryAfter?: number;
   /** On an approved member's session only (never the owner's): whether they may post. false for a viewer. Lets the page show the read-only note before a first refused post. */
   readonly canSend?: boolean;
+  /** D1632 §5 (#1633): the keys this session's role holds (every key for an owner). The web hides menus without them; the API checks. */
+  readonly perms?: readonly PermissionKey[];
   /** D94: who is signed in, on every session whose person has an email. */
   readonly me?: { readonly email: string; readonly role: PersonRole };
   /** D94, owner's session only (never sent to a member or viewer): the owner's Google email, if one is bound. */

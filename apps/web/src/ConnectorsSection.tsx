@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { onEscape } from "./busy";
 import { ApiError, SignedOutError, type Api } from "./api";
-import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolLabel, type McpToolApproval, type McpToolLabelsView, type McpToolView, type McpToolWho, type SetAgentMcpBody, type VaultEntryView } from "./contract";
+import { hideArgSecrets, type AgentMcpPick, type AgentPluginToolsView, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolLabel, type McpToolApproval, type McpToolLabelsView, type McpToolView, type McpToolWho, type SetAgentMcpBody, type VaultEntryView } from "./contract";
 import { formatDate } from "./i18n/dates";
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
@@ -32,13 +32,14 @@ type Ticks = ReadonlyMap<string, McpToolWho | undefined>;
  * The tools ticked per server, as sent: a server with no tool ticked is left out (the server takes it away).
  * #1364 §10.2 [automapal-orcie-fe-2]: a tick with a who is sent as `{name, who}`; one without is the plain name, as before.
  */
-export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string> | Ticks>, approvals?: Approvals): SetAgentMcpBody["connectors"] {
+export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string> | Ticks>, approvals?: Approvals, own?: OwnReplies): SetAgentMcpBody["connectors"] {
   return [...pick].filter(([, t]) => t.size > 0).map(([server, t]) => ({
     server,
     tools: [...(t instanceof Set ? [...t].map((n) => [n, undefined] as const) : [...(t as Ticks)])].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([name, who]) => {
-        const approval = approvals?.get(server)?.get(name);
-        return who === undefined && approval === undefined ? name : { name, ...(who === undefined ? {} : { who }), ...(approval === undefined ? {} : { approval }) };
+        const approval = approvals?.get(server)?.get(name), ownReplies = own?.get(server)?.has(name) === true;
+        return who === undefined && approval === undefined && !ownReplies ? name
+          : { name, ...(who === undefined ? {} : { who }), ...(approval === undefined ? {} : { approval }), ...(ownReplies ? { ownReplies: true as const } : {}) };
       }),
   })).sort((a, b) => a.server.localeCompare(b.server));
 }
@@ -49,6 +50,15 @@ export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string> | Ticks>, 
 type Approvals = ReadonlyMap<string, ReadonlyMap<string, McpToolApproval>>;
 const approvalMap = (p: readonly AgentMcpPick[] | undefined): Map<string, ReadonlyMap<string, McpToolApproval>> =>
   new Map((p ?? []).map((c) => [c.server, new Map(Object.entries(c.approval ?? {}).filter(([t]) => c.tools.includes(t)))] as const));
+/**
+ * #1601 slice 4b [automapal-orcie-fe-2] (plugin-agent-ports.md §4.3, §4.5): the ticked plugin tools that may answer the plugin's
+ * own messages without who or approval, per plugin id. Unticked unless the owner ticks it; a tool unticked loses it.
+ */
+type OwnReplies = ReadonlyMap<string, ReadonlySet<string>>;
+const ownMap = (p: readonly AgentMcpPick[] | undefined): Map<string, ReadonlySet<string>> =>
+  new Map((p ?? []).map((c) => [c.server, new Set(Object.keys(c.ownReplies ?? {}).filter((t) => c.tools.includes(t)))] as const));
+/** #1601 §3.3 [automapal-orcie-fe-2]: a plugin's name as shown, plain text cut to 40 characters (as in chat). */
+export const pluginShownName = (s: string) => { const c = Array.from(s); return c.length > 40 ? `${c.slice(0, 39).join("")}…` : s; };
 /** Picks as read (#1364: `who` holds the tools whose trigger setting was chosen) to the ticks per server. */
 const pickMap = (p: readonly AgentMcpPick[] | undefined): Map<string, Ticks> =>
   new Map((p ?? []).map((c) => [c.server, new Map(c.tools.map((t): [string, McpToolWho | undefined] => [t, c.who?.[t]]))] as const));
@@ -85,6 +95,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
   const [unserved, setUnserved] = useState(false);
   const [pick, setPick] = useState<ReadonlyMap<string, Ticks>>(new Map());
   const [appr, setAppr] = useState<Approvals>(new Map());
+  const [own, setOwn] = useState<OwnReplies>(new Map());
   const touched = useRef(false);
   /** Header mappings being edited, per server; a connected server opens this only on "Change secrets" or header_unmapped. */
   const [drafts, setDrafts] = useState<Record<string, HeaderMap>>({});
@@ -145,7 +156,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
     try {
       const [v, entries] = await Promise.all([api.localMcp(agentId), api.vaultList().catch(() => [] as VaultEntryView[])]);
       setView(v); setVault(entries); setLoadError(undefined);
-      if (!touched.current) { setPick(pickMap(v.picked)); setAppr(approvalMap(v.picked)); }
+      if (!touched.current) { setPick(pickMap(v.picked)); setAppr(approvalMap(v.picked)); setOwn(ownMap(v.picked)); }
       if (retry) focusAfter({ testid: "connectors-title" });
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) { setUnserved(true); return; }
@@ -192,9 +203,16 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
     ...connectors.filter((c) => !servers.some((s) => s.name === c.name)).map((c) => ({ name: c.name, conn: c })),
   ];
   /** #1605: a chosen approval is sent only for a tool that is write now (an owner may have relabelled it read since). */
-  const isWrite = (server: string, tool: string) => view?.connectors.find((c) => c.name === server)?.tools.find((t) => t.name === tool)?.label === "write";
+  /** #1601 slice 4b [automapal-orcie-fe-2]: installed plugins' tools, listed after the servers (a plugin id is never a server name, §4.2). */
+  const plugins: readonly AgentPluginToolsView[] = view?.plugins ?? [];
+  const pluginTool = (server: string, tool: string) => plugins.find((p) => p.id === server)?.tools.find((t) => t.name === tool);
+  const isWrite = (server: string, tool: string) =>
+    (view?.connectors.find((c) => c.name === server)?.tools.find((t) => t.name === tool)?.label ?? pluginTool(server, tool)?.label) === "write";
   const sendable = (a: Approvals): Approvals => new Map([...a].map(([server, m]) => [server, new Map([...m].filter(([t]) => isWrite(server, t)))]));
-  const dirty = view !== undefined && sameKey(picksOf(pick, sendable(appr))) !== sameKey(picksOf(pickMap(view.picked), sendable(approvalMap(view.picked))));
+  /** #1601 §4.5: an own-messages tick is sent only for a plugin's tool (never a server's). */
+  const ownSendable = (o: OwnReplies): OwnReplies => new Map([...o].map(([server, s]) => [server, new Set([...s].filter((t) => pluginTool(server, t) !== undefined))]));
+  const dirty = view !== undefined && sameKey(picksOf(pick, sendable(appr), ownSendable(own)))
+    !== sameKey(picksOf(pickMap(view.picked), sendable(approvalMap(view.picked)), ownSendable(ownMap(view.picked))));
   const entryLabel = (id: string) => { const v = vault.find((x) => x.id === id); return v ? `${v.service} (${v.account})` : tr("connectors.entryMissing"); };
 
   const toggle = (server: string, tool: string, on: boolean) => {
@@ -204,7 +222,12 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
       if (on) { if (!t.has(tool)) t.set(tool, undefined); } else t.delete(tool);
       next.set(server, t); return next;
     });
-    if (!on) dropApproval(server, [tool]);
+    if (!on) { dropApproval(server, [tool]); setOwnReply(server, tool, false); }
+  };
+  /** #1601 slice 4b [automapal-orcie-fe-2] §4.5: whether one ticked plugin tool may answer the plugin's own messages without asking. */
+  const setOwnReply = (server: string, tool: string, on: boolean) => {
+    touched.current = true; setSaved(false); setSaveError(undefined);
+    setOwn((o) => { const s = new Set(o.get(server) ?? []); if (on) s.add(tool); else s.delete(tool); return new Map(o).set(server, s); });
   };
   /**
    * #1364 §10.2: who may use one ticked tool, or undefined for its label's default (sent as the plain name). A chosen who,
@@ -274,9 +297,9 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
     if (!startBusy("save")) return;
     setSaveError(undefined); setSaved(false); setSaid(tr("connectors.savingSaid", { name }));
     try {
-      const got = await api.setAgentMcp(agentId, picksOf(pick, sendable(appr)));
+      const got = await api.setAgentMcp(agentId, picksOf(pick, sendable(appr), ownSendable(own)));
       setView((v) => v && { ...v, picked: got });
-      setPick(pickMap(got)); setAppr(approvalMap(got)); touched.current = false; setSaved(true);
+      setPick(pickMap(got)); setAppr(approvalMap(got)); setOwn(ownMap(got)); touched.current = false; setSaved(true);
       focusAfter({ testid: "connectors-saved" });
     } catch (e) {
       const text = failText(e);
@@ -451,6 +474,73 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
             })}
           </ul>
         )}
+        {/* #1601 slice 4b [automapal-orcie-fe-2] (plugin-agent-ports.md §4.1 item 2, §4.5, §7): each installed plugin's approved tools,
+            under its name (plain text, cut to 40), with the same who/approval as a server's tools (default from the label) and, per
+            ticked tool, "Answer its own messages", unticked unless chosen, with what it risks. The description is the plugin's own. */}
+        {plugins.length > 0 ? <>
+          <ul className="skills-list connectors-list" data-testid="plugin-tools" aria-label={tr("agentTools.plugin.listLabel")}>
+            {plugins.map((pl, pi) => {
+              const nameId = `${idBase}-plugin-${pi}`;
+              const shown = pluginShownName(pl.name);
+              const ticked: Ticks = pick.get(pl.id) ?? new Map();
+              return (
+                <li key={pl.id} data-testid="plugin-tool-group" data-id={pl.id} className="connector">
+                  <p className="connector-head"><strong id={nameId} data-testid="plugin-tool-group-name">{shown}</strong>
+                    <span className="hint" data-testid="plugin-tool-group-tag"> · {tr("agentTools.plugin.tag")}</span></p>
+                  <ul className="connector-tools" aria-label={tr("agentTools.plugin.toolsLabel", { plugin: shown })}>
+                    {pl.tools.map((t, ti) => {
+                      const toolId = `${nameId}-tool-${ti}`;
+                      const ticks = ticked.has(t.name);
+                      const who = ticked.get(t.name);
+                      const saved = view?.picked?.find((c) => c.server === pl.id)?.who?.[t.name];
+                      const people = typeof who === "object" ? who : typeof saved === "object" ? saved : undefined;
+                      const ownOn = own.get(pl.id)?.has(t.name) === true;
+                      return (
+                        <li key={t.name} data-testid="plugin-tool" data-name={t.name}>
+                          <label className="check">
+                            <input type="checkbox" data-testid="plugin-tool-pick" checked={ticks} disabled={busy !== undefined}
+                              onChange={(e) => toggle(pl.id, t.name, e.target.checked)} />
+                            <code id={toolId}>{t.name}</code>
+                          </label>
+                          <p className="hint connector-tool-label" data-testid="plugin-tool-label" data-label={t.label}>{tr(`connectors.label.${t.label}`)}</p>
+                          {t.description ? <ClipText text={tr("agentTools.plugin.desc", { text: t.description })} labelId={toolId} testid="plugin-tool-desc" className="hint connector-tool-desc" more="connectors.descMore" less="connectors.descLess" /> : null}
+                          {ticks ? <label className="profile-field connector-tool-who">
+                            <span className="label-row">{tr("connectors.whoLabel", { name, tool: t.name })}</span>
+                            <select data-testid="plugin-tool-who" value={who === undefined ? "default" : typeof who === "string" ? who : "people"} disabled={busy !== undefined}
+                              onChange={(e) => { const v = e.target.value; const w = v === "default" ? undefined : v === "people" ? people : v === "owners" ? "owners" : "owners_and_members"; if (w || v === "default") setWho(pl.id, t.name, w); }}>
+                              <option value="default">{tr("connectors.who.default")}</option>
+                              <option value="owners_and_members">{tr("connectors.who.everyone")}</option>
+                              <option value="owners">{tr("connectors.who.owners")}</option>
+                              {people ? <option value="people">{tr("connectors.who.people", { n: people.people.length })}</option> : null}
+                            </select>
+                          </label> : null}
+                          {ticks && t.label === "write" ? <label className="profile-field connector-tool-approval">
+                            <span className="label-row">{tr("connectors.approvalLabel", { name, tool: t.name })}</span>
+                            <select data-testid="plugin-tool-approval" value={appr.get(pl.id)?.get(t.name) ?? "always"} disabled={busy !== undefined}
+                              onChange={(e) => setApproval(pl.id, t.name, e.target.value === "never" ? "never" : "always")}>
+                              <option value="always">{tr("connectors.approval.always")}</option>
+                              <option value="never">{tr("connectors.approval.never")}</option>
+                            </select>
+                          </label> : null}
+                          {ticks ? <div className="plugin-tool-own">
+                            <label className="check">
+                              <input type="checkbox" data-testid="plugin-tool-own-replies" checked={ownOn} disabled={busy !== undefined}
+                                aria-label={tr("agentTools.plugin.ownRepliesLabel", { name, tool: t.name, plugin: shown })} aria-describedby={`${toolId}-risk`}
+                                onChange={(e) => setOwnReply(pl.id, t.name, e.target.checked)} />
+                              {tr("agentTools.plugin.ownReplies")}
+                            </label>
+                            <p className="hint" id={`${toolId}-risk`} data-testid="plugin-tool-risk" role="note">{tr("agentTools.plugin.risk")}</p>
+                          </div> : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="hint" data-testid="plugin-tools-advice" role="note">{tr("agentTools.plugin.advice")}</p>
+        </> : null}
         <p className="hint" data-testid="connectors-claudeai" role="note">{tr("connectors.claudeAi")}</p>
         {dirty || busy === "save" ? (
           <button type="button" data-testid="connectors-save" aria-disabled={isBusy} aria-describedby={saveError ? `${idBase}-save-error` : undefined} onClick={() => void save()}>{busy === "save" ? tr("profile.saving") : tr("connectors.save")}</button>

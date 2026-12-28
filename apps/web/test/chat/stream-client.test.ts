@@ -64,3 +64,19 @@ describe("openStream", () => {
     expect(onError).toHaveBeenCalled();
   });
 });
+
+// #1633 [automapal-orcie-be-4]: perms.changed (d1632 §5a) is a contract event, so the page passes it on and the state keeps
+// everything else as it was until the web side (#1658) applies the new perms.
+describe("perms.changed", () => {
+  it("is passed on, and applying it changes nothing but the last event id", async () => {
+    const { applyEvent, initialState } = await import("../../src/stream-state");
+    const onEvent = vi.fn();
+    openStream({ EventSourceImpl: FakeES as never, onEvent });
+    const ev = { id: 7, type: "perms.changed", role: "member", perms: ["rooms.post"] };
+    FakeES.last.emit(JSON.stringify(ev));
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "perms.changed", role: "member" }));
+    const before = initialState();
+    const after = applyEvent(before, onEvent.mock.calls[0]![0]);
+    expect({ ...after, lastEventId: before.lastEventId }).toEqual(before);
+  });
+});
