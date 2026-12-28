@@ -114,6 +114,6 @@ describe("#1605 connectors: approval per ticked write tool", () => {
     await mount(api);
     fireEvent.click(within(row("create_issue")).getByTestId("connector-tool-pick"));
     const sel = within(row("create_issue")).getByTestId<HTMLSelectElement>("connector-tool-approval");
-    expect([...sel.options].map((o) => o.textContent)).toEqual(["每次都在“待你处理”中询问所有者", "不询问"]);
+    expect([...sel.options].map((o) => o.textContent)).toEqual(["每次都在“待你处理”中询问所有者", "不询问（读过不受信任的内容后仍会询问）"]);
   });
 });
