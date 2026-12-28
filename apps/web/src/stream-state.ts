@@ -269,8 +269,7 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       // still arrives on its own event, so dropping it here changes nothing. [automapal-orcie-be]
       return base;
     case "perms.changed":
-      // #1633: the owner saved this person's role (d1632 §5a). The web side that applies the new perms is #1658; until it lands
-      // the event is known and dropped, so the page keeps the perms it loaded. [automapal-orcie-be-4]
+      // #1633: this person's role got new keys; App swaps the session's perms, so the state itself has nothing to keep. [automapal-orcie-fe-3]
       return base;
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.

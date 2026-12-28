@@ -4,6 +4,8 @@ import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
 import { PluginManage, type PluginNote } from "./PluginManage";
 import { PluginActivity } from "./PluginActivity";
+import type { ConversationView } from "./contract";
+import { messagesEntriesOf } from "./pluginAgentPorts";
 
 /** How often the list is read again while it is on screen and the tab is visible (plugins-settings-ui.md §2 "Live updates"). */
 export const PLUGINS_POLL_MS = 5000;
@@ -148,6 +150,16 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
     return () => { stopped = true; clearInterval(timer); };
   }, [load]);
   useEffect(() => { if (reloadKey) void load(); }, [reloadKey, load]);
+  // #1601 §3.1 [automapal-orcie-frontend]: the conversations, read once some row has a granted messages entry, so its Settings can
+  // name the room it posts in and offer the rooms it can change to. Read again when the block is told the list changed.
+  const wantsRooms = view?.plugins.some((p) => messagesEntriesOf(p.grants.ports.messages, p.grants.people).length > 0) ?? false;
+  const [conversations, setConversations] = useState<readonly ConversationView[] | undefined>(undefined);
+  useEffect(() => {
+    if (!wantsRooms) return;
+    let live = true;
+    api.conversations().then((cs) => { if (live) setConversations(cs); }, (e: unknown) => { if (live && e instanceof SignedOutError) onSignedOut(); });
+    return () => { live = false; };
+  }, [api, wantsRooms, reloadKey]);
 
   const put = (row: PluginRow) => {
     setView((v) => v && { ...v, plugins: v.plugins.map((p) => (p.id === row.id ? row : p)) });
@@ -297,7 +309,8 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
                     ) : null}
                     <PluginManage api={api} row={p} rowId={rowId} needs2fa={needs2fa} needs2faId={needs2faId} noteFor={noteFor} onNote={setNote}
                       onRow={onRow} onUpdating={onUpdating} onRemoved={onRemoved} signedOut={signedOut} onNeeds2fa={() => setNeeds2fa(true)}
-                      markBusy={markBusy} isBusy={(k) => busy.has(k)} storeUpdate={storeUpdate?.pkg.id === p.id ? storeUpdate : undefined}
+                      markBusy={markBusy} isBusy={(k) => busy.has(k)} conversations={conversations}
+                      loadThreads={(roomId) => api.messages(roomId, { topOnly: true, limit: 20 })} storeUpdate={storeUpdate?.pkg.id === p.id ? storeUpdate : undefined}
                       lead={<>
                         {p.state === "failing" ? (
                           <button type="button" data-testid="plugins-restart" aria-disabled={isBusy || needs2fa || undefined}

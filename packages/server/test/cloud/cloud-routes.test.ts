@@ -39,10 +39,11 @@ const audits = () => { const a = openSqliteAudit(dir, "default"); const r = a.re
 describe("C0: Google through the cloud", () => {
   it("offered only once registered with a live key; the browser goes to the cloud with the instance, purpose, state and nonce", async () => {
     await boot();
-    expect(await (await get("/api/auth/methods")).json()).toEqual({ google: false });
+    // #1632 slice 2 [automapal-orcie-be-4]: methods also lists the enabled sources; google is one only while the cloud offers it.
+    expect(await (await get("/api/auth/methods")).json()).toEqual({ google: false, sources: [{ id: "password", kind: "password", label: "Password", state: "ok" }] });
     const reg = await register();
     expect(reg).toEqual({ instanceId: "inst_test", available: true, result: "registered" });
-    expect(await (await get("/api/auth/methods")).json()).toEqual({ google: true });
+    expect(await (await get("/api/auth/methods")).json()).toEqual({ google: true, sources: [{ id: "google", kind: "google", label: "Google", state: "ok" }, { id: "password", kind: "password", label: "Password", state: "ok" }] });
     const s = await start();
     expect(s.loc.origin + s.loc.pathname).toBe("https://cloud.test.invalid/signin");
     expect(Object.fromEntries(s.loc.searchParams)).toMatchObject({ instance: "inst_test", purpose: "signin", state: s.state });
@@ -51,7 +52,7 @@ describe("C0: Google through the cloud", () => {
     expect(s.loc.searchParams.get("redirect_uri")).toBe(`http://127.0.0.1:${new URL(srv!.url).port}/api/auth/cloud/callback`);
     // Every key expired and nothing refreshed: no longer offered.
     now += 8 * 24 * 3600_000;
-    expect(await (await get("/api/auth/methods")).json()).toEqual({ google: false });
+    expect(await (await get("/api/auth/methods")).json()).toEqual({ google: false, sources: [{ id: "password", kind: "password", label: "Password", state: "ok" }] });
   });
 
   it("a new person signs in as pending with the cloud's sub; the same assertion is refused the second time", async () => {

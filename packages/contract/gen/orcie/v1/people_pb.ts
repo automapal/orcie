@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/people.proto.
  */
 export const file_orcie_v1_people: GenFile = /*@__PURE__*/
-  fileDesc("ChVvcmNpZS92MS9wZW9wbGUucHJvdG8SCG9yY2llLnYxIrQCCgpQZXJzb25WaWV3EikKAmlkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIVCgVlbWFpbBgDIAEoCUIGirUYAiABEjIKBXN0YXRlGAQgASgJQiOKtRgfCgdwZW5kaW5nCghhcHByb3ZlZAoIZGlzYWJsZWQgARIrCgRyb2xlGAUgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIaCgpjcmVhdGVkX2F0GAYgASgJQgaKtRgCIAESGQoMbGFzdF9zZWVuX2F0GAcgASgJSACIAQESHQoNZ29vZ2xlX2xpbmtlZBgIIAEoCEIGirUYAiABQg8KDV9sYXN0X3NlZW5fYXQiMgoKUGVvcGxlTGlzdBIkCgZwZW9wbGUYASADKAsyFC5vcmNpZS52MS5QZXJzb25WaWV3IjgKC1BlcnNvblBhdGNoEikKBXN0YXRlGAEgASgJQhqKtRgWCghhcHByb3ZlZAoIZGlzYWJsZWQgASLkAQoLU2Vzc2lvblZpZXcSKgoCaWQYASABKAlCHoq1GBoSFl5bQS1aYS16MC05Xy1dezE2LDY0fSQgARIwCglwZXJzb25faWQYAiABKAlCHYq1GBkSFV5bQS1aYS16MC05Xy1dezEsNjR9JCABEhoKCmNyZWF0ZWRfYXQYAyABKAlCBoq1GAIgARIcCgxsYXN0X3VzZWRfYXQYBCABKAlCBoq1GAIgARIXCgdjdXJyZW50GAUgASgIQgaKtRgCIAESJAoUc2Vjb25kX2ZhY3Rvcl9wYXNzZWQYBiABKAhCBoq1GAIgASI2CgtTZXNzaW9uTGlzdBInCghzZXNzaW9ucxgBIAMoCzIVLm9yY2llLnYxLlNlc3Npb25WaWV3IpcBCgtBdXRoTWV0aG9kcxIWCgZnb29nbGUYASABKAhCBoq1GAIgARIQCgNsYW4YAiABKAhIAIgBARIWCglhdXRvbWFwYWwYAyABKAhIAYgBARIcCg9tZW1iZXJfcGFzc3dvcmQYBCABKAhIAogBAUIGCgRfbGFuQgwKCl9hdXRvbWFwYWxCEgoQX21lbWJlcl9wYXNzd29yZCJwCg5Hb29nbGVTZXR0aW5ncxIaCgpjb25maWd1cmVkGAEgASgIQgaKtRgCIAESFgoJY2xpZW50X2lkGAIgASgJSACIAQESHAoMcmVkaXJlY3RfdXJpGAMgASgJQgaKtRgCIAFCDAoKX2NsaWVudF9pZCKDAQoUR29vZ2xlU2V0dGluZ3NVcGRhdGUSMgoJY2xpZW50X2lkGAEgASgJQh+KtRgbEhdeW0EtWmEtejAtOS5fLV17OCwyMDB9JCABEjcKDWNsaWVudF9zZWNyZXQYAiABKAlCIIq1GBwSGF5bQS1aYS16MC05Ll9+LV17OCwyMDB9JCABIkcKDVNpZ25pbk91dGNvbWUSNgoGc2lnbmluGAEgASgJQiaKtRgiCgZmYWlsZWQKDHJhdGVfbGltaXRlZAoIZGlzYWJsZWQgASJVCg1QZW9wbGVSZWZ1c2FsEkQKBWVycm9yGAEgASgJQjWKtRgxCgdwZW5kaW5nCglub3RfZm91bmQKDG93bmVyX3JlY29yZAoLYmFkX3JlcXVlc3QgAWIGcHJvdG8z", [file_orcie_v1_options]);
+  fileDesc("ChVvcmNpZS92MS9wZW9wbGUucHJvdG8SCG9yY2llLnYxIuACCgpQZXJzb25WaWV3EikKAmlkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIVCgVlbWFpbBgDIAEoCUIGirUYAiABEjIKBXN0YXRlGAQgASgJQiOKtRgfCgdwZW5kaW5nCghhcHByb3ZlZAoIZGlzYWJsZWQgARIrCgRyb2xlGAUgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIaCgpjcmVhdGVkX2F0GAYgASgJQgaKtRgCIAESGQoMbGFzdF9zZWVuX2F0GAcgASgJSACIAQESHQoNZ29vZ2xlX2xpbmtlZBgIIAEoCEIGirUYAiABEhkKDHJvbGVfYnlfaGFuZBgJIAEoCEgBiAEBQg8KDV9sYXN0X3NlZW5fYXRCDwoNX3JvbGVfYnlfaGFuZCIyCgpQZW9wbGVMaXN0EiQKBnBlb3BsZRgBIAMoCzIULm9yY2llLnYxLlBlcnNvblZpZXciOAoLUGVyc29uUGF0Y2gSKQoFc3RhdGUYASABKAlCGoq1GBYKCGFwcHJvdmVkCghkaXNhYmxlZCABIuQBCgtTZXNzaW9uVmlldxIqCgJpZBgBIAEoCUIeirUYGhIWXltBLVphLXowLTlfLV17MTYsNjR9JCABEjAKCXBlcnNvbl9pZBgCIAEoCUIdirUYGRIVXltBLVphLXowLTlfLV17MSw2NH0kIAESGgoKY3JlYXRlZF9hdBgDIAEoCUIGirUYAiABEhwKDGxhc3RfdXNlZF9hdBgEIAEoCUIGirUYAiABEhcKB2N1cnJlbnQYBSABKAhCBoq1GAIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgGIAEoCEIGirUYAiABIjYKC1Nlc3Npb25MaXN0EicKCHNlc3Npb25zGAEgAygLMhUub3JjaWUudjEuU2Vzc2lvblZpZXcixAEKC0F1dGhNZXRob2RzEhYKBmdvb2dsZRgBIAEoCEIGirUYAiABEhAKA2xhbhgCIAEoCEgAiAEBEhYKCWF1dG9tYXBhbBgDIAEoCEgBiAEBEhwKD21lbWJlcl9wYXNzd29yZBgEIAEoCEgCiAEBEisKB3NvdXJjZXMYBSADKAsyGi5vcmNpZS52MS5TaWduaW5Tb3VyY2VWaWV3QgYKBF9sYW5CDAoKX2F1dG9tYXBhbEISChBfbWVtYmVyX3Bhc3N3b3JkIpUBChBTaWduaW5Tb3VyY2VWaWV3EhIKAmlkGAEgASgJQgaKtRgCIAESLgoEa2luZBgCIAEoCUIgirUYHAoGZ29vZ2xlCghwYXNzd29yZAoGcGx1Z2luIAESFQoFbGFiZWwYAyABKAlCBoq1GAIgARImCgVzdGF0ZRgEIAEoCUIXirUYEwoCb2sKC3VuYXZhaWxhYmxlIAEiQAoOU2lnbmluU2V0dGluZ3MSLgoHc291cmNlcxgBIAMoCzIdLm9yY2llLnYxLlNpZ25pblNvdXJjZVNldHRpbmci0AEKE1NpZ25pblNvdXJjZVNldHRpbmcSEgoCaWQYASABKAlCBoq1GAIgARIuCgRraW5kGAIgASgJQiCKtRgcCgZnb29nbGUKCHBhc3N3b3JkCgZwbHVnaW4gARIVCgVsYWJlbBgDIAEoCUIGirUYAiABEhcKB2VuYWJsZWQYBCABKAhCBoq1GAIgARImCgVzdGF0ZRgFIAEoCUIXirUYEwoCb2sKC3VuYXZhaWxhYmxlIAESHQoNcmVhY2hlc19vd25lchgGIAEoCEIGirUYAiABIi0KElNpZ25pblNvdXJjZVVwZGF0ZRIXCgdlbmFibGVkGAEgASgIQgaKtRgCIAEiTgoPU2lnbmluR3JvdXBSb2xlEhUKBWdyb3VwGAEgASgJQgaKtRgCIAESJAoEcm9sZRgCIAEoCUIWirUYEgoGbWVtYmVyCgZ2aWV3ZXIgASI9ChBTaWduaW5Hcm91cFJvbGVzEikKBmdyb3VwcxgBIAMoCzIZLm9yY2llLnYxLlNpZ25pbkdyb3VwUm9sZSJwCg5Hb29nbGVTZXR0aW5ncxIaCgpjb25maWd1cmVkGAEgASgIQgaKtRgCIAESFgoJY2xpZW50X2lkGAIgASgJSACIAQESHAoMcmVkaXJlY3RfdXJpGAMgASgJQgaKtRgCIAFCDAoKX2NsaWVudF9pZCKDAQoUR29vZ2xlU2V0dGluZ3NVcGRhdGUSMgoJY2xpZW50X2lkGAEgASgJQh+KtRgbEhdeW0EtWmEtejAtOS5fLV17OCwyMDB9JCABEjcKDWNsaWVudF9zZWNyZXQYAiABKAlCIIq1GBwSGF5bQS1aYS16MC05Ll9+LV17OCwyMDB9JCABIkcKDVNpZ25pbk91dGNvbWUSNgoGc2lnbmluGAEgASgJQiaKtRgiCgZmYWlsZWQKDHJhdGVfbGltaXRlZAoIZGlzYWJsZWQgASJVCg1QZW9wbGVSZWZ1c2FsEkQKBWVycm9yGAEgASgJQjWKtRgxCgdwZW5kaW5nCglub3RfZm91bmQKDG93bmVyX3JlY29yZAoLYmFkX3JlcXVlc3QgAWIGcHJvdG8z", [file_orcie_v1_options]);
 
 /**
  * One person, as the owner sees them in GET /api/people.
@@ -62,6 +62,14 @@ export type PersonView = Message<"orcie.v1.PersonView"> & {
    * @generated from field: bool google_linked = 8;
    */
   googleLinked: boolean;
+
+  /**
+   * #1632 slice 4: a non-owner whose role the owner set by hand (an invite, an approval that changed the suggestion, or a role
+   * change). Sign-in groups leave that role alone until DELETE /api/people/{id}/role-by-hand. Absent otherwise.
+   *
+   * @generated from field: optional bool role_by_hand = 9;
+   */
+  roleByHand?: boolean | undefined;
 };
 
 /**
@@ -113,6 +121,14 @@ export type PersonViewJson = {
    * @generated from field: bool google_linked = 8;
    */
   googleLinked?: boolean;
+
+  /**
+   * #1632 slice 4: a non-owner whose role the owner set by hand (an invite, an approval that changed the suggestion, or a role
+   * change). Sign-in groups leave that role alone until DELETE /api/people/{id}/role-by-hand. Absent otherwise.
+   *
+   * @generated from field: optional bool role_by_hand = 9;
+   */
+  roleByHand?: boolean;
 };
 
 /**
@@ -329,6 +345,14 @@ export type AuthMethods = Message<"orcie.v1.AuthMethods"> & {
    * @generated from field: optional bool member_password = 4;
    */
   memberPassword?: boolean | undefined;
+
+  /**
+   * #1632 slice 2 (d1632 §1): the sign-in sources the owner left on, in order (Google only where `google` is true). LAN and local
+   * sign-in are no source and never listed.
+   *
+   * @generated from field: repeated orcie.v1.SigninSourceView sources = 5;
+   */
+  sources: SigninSourceView[];
 };
 
 /**
@@ -364,6 +388,14 @@ export type AuthMethodsJson = {
    * @generated from field: optional bool member_password = 4;
    */
   memberPassword?: boolean;
+
+  /**
+   * #1632 slice 2 (d1632 §1): the sign-in sources the owner left on, in order (Google only where `google` is true). LAN and local
+   * sign-in are no source and never listed.
+   *
+   * @generated from field: repeated orcie.v1.SigninSourceView sources = 5;
+   */
+  sources?: SigninSourceViewJson[];
 };
 
 /**
@@ -372,6 +404,292 @@ export type AuthMethodsJson = {
  */
 export const AuthMethodsSchema: GenMessage<AuthMethods, {jsonType: AuthMethodsJson}> = /*@__PURE__*/
   messageDesc(file_orcie_v1_people, 5);
+
+/**
+ * #1632 slice 2: one sign-in source on the sign-in page. `unavailable`: a plugin source whose plugin is stopped or failing (its start answers 503).
+ *
+ * @generated from message orcie.v1.SigninSourceView
+ */
+export type SigninSourceView = Message<"orcie.v1.SigninSourceView"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string label = 3;
+   */
+  label: string;
+
+  /**
+   * @generated from field: string state = 4;
+   */
+  state: string;
+};
+
+/**
+ * #1632 slice 2: one sign-in source on the sign-in page. `unavailable`: a plugin source whose plugin is stopped or failing (its start answers 503).
+ *
+ * @generated from message orcie.v1.SigninSourceView
+ */
+export type SigninSourceViewJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string kind = 2;
+   */
+  kind?: string;
+
+  /**
+   * @generated from field: string label = 3;
+   */
+  label?: string;
+
+  /**
+   * @generated from field: string state = 4;
+   */
+  state?: string;
+};
+
+/**
+ * Describes the message orcie.v1.SigninSourceView.
+ * Use `create(SigninSourceViewSchema)` to create a new message.
+ */
+export const SigninSourceViewSchema: GenMessage<SigninSourceView, {jsonType: SigninSourceViewJson}> = /*@__PURE__*/
+  messageDesc(file_orcie_v1_people, 6);
+
+/**
+ * GET /api/settings/signin (owner): every sign-in source, on or off. A plugin source starts off.
+ *
+ * @generated from message orcie.v1.SigninSettings
+ */
+export type SigninSettings = Message<"orcie.v1.SigninSettings"> & {
+  /**
+   * @generated from field: repeated orcie.v1.SigninSourceSetting sources = 1;
+   */
+  sources: SigninSourceSetting[];
+};
+
+/**
+ * GET /api/settings/signin (owner): every sign-in source, on or off. A plugin source starts off.
+ *
+ * @generated from message orcie.v1.SigninSettings
+ */
+export type SigninSettingsJson = {
+  /**
+   * @generated from field: repeated orcie.v1.SigninSourceSetting sources = 1;
+   */
+  sources?: SigninSourceSettingJson[];
+};
+
+/**
+ * Describes the message orcie.v1.SigninSettings.
+ * Use `create(SigninSettingsSchema)` to create a new message.
+ */
+export const SigninSettingsSchema: GenMessage<SigninSettings, {jsonType: SigninSettingsJson}> = /*@__PURE__*/
+  messageDesc(file_orcie_v1_people, 7);
+
+/**
+ * One source in the owner's settings (also the answer to PUT /api/settings/signin/{id}).
+ *
+ * @generated from message orcie.v1.SigninSourceSetting
+ */
+export type SigninSourceSetting = Message<"orcie.v1.SigninSourceSetting"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string label = 3;
+   */
+  label: string;
+
+  /**
+   * @generated from field: bool enabled = 4;
+   */
+  enabled: boolean;
+
+  /**
+   * @generated from field: string state = 5;
+   */
+  state: string;
+
+  /**
+   * The owner can sign in through it today; the last enabled one of these can't be turned off (409 last_owner_source).
+   *
+   * @generated from field: bool reaches_owner = 6;
+   */
+  reachesOwner: boolean;
+};
+
+/**
+ * One source in the owner's settings (also the answer to PUT /api/settings/signin/{id}).
+ *
+ * @generated from message orcie.v1.SigninSourceSetting
+ */
+export type SigninSourceSettingJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string kind = 2;
+   */
+  kind?: string;
+
+  /**
+   * @generated from field: string label = 3;
+   */
+  label?: string;
+
+  /**
+   * @generated from field: bool enabled = 4;
+   */
+  enabled?: boolean;
+
+  /**
+   * @generated from field: string state = 5;
+   */
+  state?: string;
+
+  /**
+   * The owner can sign in through it today; the last enabled one of these can't be turned off (409 last_owner_source).
+   *
+   * @generated from field: bool reaches_owner = 6;
+   */
+  reachesOwner?: boolean;
+};
+
+/**
+ * Describes the message orcie.v1.SigninSourceSetting.
+ * Use `create(SigninSourceSettingSchema)` to create a new message.
+ */
+export const SigninSourceSettingSchema: GenMessage<SigninSourceSetting, {jsonType: SigninSourceSettingJson}> = /*@__PURE__*/
+  messageDesc(file_orcie_v1_people, 8);
+
+/**
+ * PUT /api/settings/signin/{id} (owner, two-step passed). Turning a source off ends no session.
+ *
+ * @generated from message orcie.v1.SigninSourceUpdate
+ */
+export type SigninSourceUpdate = Message<"orcie.v1.SigninSourceUpdate"> & {
+  /**
+   * @generated from field: bool enabled = 1;
+   */
+  enabled: boolean;
+};
+
+/**
+ * PUT /api/settings/signin/{id} (owner, two-step passed). Turning a source off ends no session.
+ *
+ * @generated from message orcie.v1.SigninSourceUpdate
+ */
+export type SigninSourceUpdateJson = {
+  /**
+   * @generated from field: bool enabled = 1;
+   */
+  enabled?: boolean;
+};
+
+/**
+ * Describes the message orcie.v1.SigninSourceUpdate.
+ * Use `create(SigninSourceUpdateSchema)` to create a new message.
+ */
+export const SigninSourceUpdateSchema: GenMessage<SigninSourceUpdate, {jsonType: SigninSourceUpdateJson}> = /*@__PURE__*/
+  messageDesc(file_orcie_v1_people, 9);
+
+/**
+ * #1632 slice 4 (d1632 §3): one entry of a source's group-to-role map. Groups are the plugin's own names, plain text, 1-128
+ * characters. The map only gives member or viewer, never owner, and never changes an owner or a role set by hand. The highest
+ * mapped role among a person's groups wins at each sign-in; with none mapped, the role set at approval comes back.
+ *
+ * @generated from message orcie.v1.SigninGroupRole
+ */
+export type SigninGroupRole = Message<"orcie.v1.SigninGroupRole"> & {
+  /**
+   * @generated from field: string group = 1;
+   */
+  group: string;
+
+  /**
+   * @generated from field: string role = 2;
+   */
+  role: string;
+};
+
+/**
+ * #1632 slice 4 (d1632 §3): one entry of a source's group-to-role map. Groups are the plugin's own names, plain text, 1-128
+ * characters. The map only gives member or viewer, never owner, and never changes an owner or a role set by hand. The highest
+ * mapped role among a person's groups wins at each sign-in; with none mapped, the role set at approval comes back.
+ *
+ * @generated from message orcie.v1.SigninGroupRole
+ */
+export type SigninGroupRoleJson = {
+  /**
+   * @generated from field: string group = 1;
+   */
+  group?: string;
+
+  /**
+   * @generated from field: string role = 2;
+   */
+  role?: string;
+};
+
+/**
+ * Describes the message orcie.v1.SigninGroupRole.
+ * Use `create(SigninGroupRoleSchema)` to create a new message.
+ */
+export const SigninGroupRoleSchema: GenMessage<SigninGroupRole, {jsonType: SigninGroupRoleJson}> = /*@__PURE__*/
+  messageDesc(file_orcie_v1_people, 10);
+
+/**
+ * GET /api/settings/signin/{id}/groups (owner), and the body and answer of PUT (owner, two-step passed), which replaces the
+ * map whole. At most 200 entries; an empty list turns the map off.
+ *
+ * @generated from message orcie.v1.SigninGroupRoles
+ */
+export type SigninGroupRoles = Message<"orcie.v1.SigninGroupRoles"> & {
+  /**
+   * @generated from field: repeated orcie.v1.SigninGroupRole groups = 1;
+   */
+  groups: SigninGroupRole[];
+};
+
+/**
+ * GET /api/settings/signin/{id}/groups (owner), and the body and answer of PUT (owner, two-step passed), which replaces the
+ * map whole. At most 200 entries; an empty list turns the map off.
+ *
+ * @generated from message orcie.v1.SigninGroupRoles
+ */
+export type SigninGroupRolesJson = {
+  /**
+   * @generated from field: repeated orcie.v1.SigninGroupRole groups = 1;
+   */
+  groups?: SigninGroupRoleJson[];
+};
+
+/**
+ * Describes the message orcie.v1.SigninGroupRoles.
+ * Use `create(SigninGroupRolesSchema)` to create a new message.
+ */
+export const SigninGroupRolesSchema: GenMessage<SigninGroupRoles, {jsonType: SigninGroupRolesJson}> = /*@__PURE__*/
+  messageDesc(file_orcie_v1_people, 11);
 
 /**
  * GET /api/settings/google (owner, 2FA): whether sign-in with Google is configured. The secret is
@@ -428,7 +746,7 @@ export type GoogleSettingsJson = {
  * Use `create(GoogleSettingsSchema)` to create a new message.
  */
 export const GoogleSettingsSchema: GenMessage<GoogleSettings, {jsonType: GoogleSettingsJson}> = /*@__PURE__*/
-  messageDesc(file_orcie_v1_people, 6);
+  messageDesc(file_orcie_v1_people, 12);
 
 /**
  * PUT /api/settings/google (owner, 2FA). Both fields, every time; stored in the credential store.
@@ -469,7 +787,7 @@ export type GoogleSettingsUpdateJson = {
  * Use `create(GoogleSettingsUpdateSchema)` to create a new message.
  */
 export const GoogleSettingsUpdateSchema: GenMessage<GoogleSettingsUpdate, {jsonType: GoogleSettingsUpdateJson}> = /*@__PURE__*/
-  messageDesc(file_orcie_v1_people, 7);
+  messageDesc(file_orcie_v1_people, 13);
 
 /**
  * The fixed outcome a failed Google callback adds to its redirect to "/" (?signin=...). Never taken
@@ -502,7 +820,7 @@ export type SigninOutcomeJson = {
  * Use `create(SigninOutcomeSchema)` to create a new message.
  */
 export const SigninOutcomeSchema: GenMessage<SigninOutcome, {jsonType: SigninOutcomeJson}> = /*@__PURE__*/
-  messageDesc(file_orcie_v1_people, 8);
+  messageDesc(file_orcie_v1_people, 14);
 
 /**
  * Refusals on the people, session and settings routes, as {error}.
@@ -541,5 +859,5 @@ export type PeopleRefusalJson = {
  * Use `create(PeopleRefusalSchema)` to create a new message.
  */
 export const PeopleRefusalSchema: GenMessage<PeopleRefusal, {jsonType: PeopleRefusalJson}> = /*@__PURE__*/
-  messageDesc(file_orcie_v1_people, 9);
+  messageDesc(file_orcie_v1_people, 15);
 

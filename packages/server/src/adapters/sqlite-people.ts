@@ -22,6 +22,12 @@ export interface Person {
   locale?: Locale;
   /** D153: a scoped owner's scope; absent for a full owner and for everyone who is not an owner. */
   ownerScope?: OwnerScope;
+  /** #1632 slice 4 [automapal-orcie-be-4]: the role was set by hand (invite, approval with another role, owner edit); the group map leaves it alone. */
+  roleByHand?: true;
+  /** #1632 slice 4: the role given at approval, the fallback when no mapped group is left. */
+  admitRole?: "member" | "viewer";
+  /** #1632 slice 4: pending only, the role the group map suggests for the asks-to-join card. */
+  suggestedRole?: "member" | "viewer";
 }
 /** D153: the agents a scoped owner runs: explicit agent ids, org nodes (each with everyone under it), and the vault entries they may grant. */
 export interface OwnerScope { agents: string[]; orgNodes: string[]; vault: string[] }
@@ -60,6 +66,10 @@ export interface PeopleStore {
   /** D115: a co-owner back to a member with no grants. Never the first owner. */
   demoteOwner(id: string): boolean;
   setAccess(id: string, a: { role: "member" | "viewer"; canSend: boolean; rooms: readonly string[]; agents: readonly string[] }): boolean;
+  /** #1632 slice 4 [automapal-orcie-be-4]: changes only the role (grants untouched; a viewer never sends, so canSend goes off); false for an owner or an unknown id. */
+  setRole(id: string, role: "member" | "viewer"): boolean;
+  /** #1632 slice 4: sets the role marks given; null (or byHand false) clears one, an absent key leaves it. */
+  setRoleMarks(id: string, m: { byHand?: boolean; admitRole?: "member" | "viewer" | null; suggestedRole?: "member" | "viewer" | null }): void;
   /** #1639 [automapal-orcie-be-4]: the person's pinned conversation ids, in their order. */
   pins(id: string): string[];
   /** #1639: replaces the person's whole pin list (only theirs). */
@@ -148,10 +158,13 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
   try { db.exec("ALTER TABLE people ADD COLUMN locale TEXT"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE people ADD COLUMN can_send INTEGER NOT NULL DEFAULT 0"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE people ADD COLUMN owner_scope TEXT"); } catch { /* already there */ }
+  try { db.exec("ALTER TABLE people ADD COLUMN role_by_hand INTEGER NOT NULL DEFAULT 0"); } catch { /* already there */ }
+  try { db.exec("ALTER TABLE people ADD COLUMN admit_role TEXT"); } catch { /* already there */ }
+  try { db.exec("ALTER TABLE people ADD COLUMN suggested_role TEXT"); } catch { /* already there */ }
   const q = (sql: string) => db.prepare(sql);
   // The owner always exists, approved; its record is never changed through the API.
   q("INSERT OR IGNORE INTO people (workspace_id, id, display_name, email, state, role, created_at) VALUES (?, ?, 'Owner', '', 'approved', 'owner', ?)").run(workspaceId, OWNER_ID, now.toISOString());
-  const row = (r: any): Person => ({ id: r.id, displayName: r.display_name, email: r.email, state: r.state, role: r.role, googleSub: r.google_sub ?? null, createdAt: r.created_at, lastSeenAt: r.last_seen_at ?? null, canSend: r.can_send === 1, approvedAt: r.approved_at ?? null, ...(r.locale === "en" || r.locale === "zh-CN" ? { locale: r.locale as Locale } : {}), ...(r.role === "owner" && r.id !== OWNER_ID && typeof r.owner_scope === "string" ? { ownerScope: parseScope(r.owner_scope) } : {}) });
+  const row = (r: any): Person => ({ id: r.id, displayName: r.display_name, email: r.email, state: r.state, role: r.role, googleSub: r.google_sub ?? null, createdAt: r.created_at, lastSeenAt: r.last_seen_at ?? null, canSend: r.can_send === 1, approvedAt: r.approved_at ?? null, ...(r.locale === "en" || r.locale === "zh-CN" ? { locale: r.locale as Locale } : {}), ...(r.role === "owner" && r.id !== OWNER_ID && typeof r.owner_scope === "string" ? { ownerScope: parseScope(r.owner_scope) } : {}), ...(r.role_by_hand === 1 ? { roleByHand: true as const } : {}), ...(r.admit_role === "member" || r.admit_role === "viewer" ? { admitRole: r.admit_role as "member" | "viewer" } : {}), ...(r.suggested_role === "member" || r.suggested_role === "viewer" ? { suggestedRole: r.suggested_role as "member" | "viewer" } : {}) });
   migrateLinks(db, workspaceId, now);
   setupDone();
   const legacyIn = `(${LEGACY_SOURCES.map((x) => `'${x}'`).join(",")})`;
@@ -248,6 +261,14 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
         q("DELETE FROM people_pins WHERE workspace_id=? AND person_id=?").run(workspaceId, id); // #1639: a demoted owner keeps no pins it held as owner
         db.exec("COMMIT"); return true;
       } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
+    setRole(id, role) {
+      return Number(q("UPDATE people SET role=?, can_send=CASE WHEN ?='viewer' THEN 0 ELSE can_send END WHERE workspace_id=? AND id=? AND role<>'owner'").run(role, role, workspaceId, id).changes) === 1;
+    },
+    setRoleMarks(id, m) {
+      if (m.byHand !== undefined) q("UPDATE people SET role_by_hand=? WHERE workspace_id=? AND id=?").run(m.byHand ? 1 : 0, workspaceId, id);
+      if (m.admitRole !== undefined) q("UPDATE people SET admit_role=? WHERE workspace_id=? AND id=?").run(m.admitRole, workspaceId, id);
+      if (m.suggestedRole !== undefined) q("UPDATE people SET suggested_role=? WHERE workspace_id=? AND id=?").run(m.suggestedRole, workspaceId, id);
     },
     setAccess(id, a) {
       db.exec("BEGIN IMMEDIATE");
