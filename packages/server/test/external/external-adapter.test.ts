@@ -90,6 +90,36 @@ describe("building a turn's command", () => {
   });
 });
 
+// byo-agents §9.6 test 3 [automapal-orcie-be-2]: a turn in a room shared by another Orcie (grant "discuss") runs with tools off; an
+// adapter that has no tools-off form cannot take it.
+describe("a discuss turn runs with tools off", () => {
+  it("both presets carry a noTools form, and it replaces the owner's extra arguments", () => {
+    const claude = validateAdapter(presetAdapter("claude"));
+    const t = buildCommand(claude, { system: "S", prompt: "p", session: "sess-1", extra: ["--allowedTools", "Bash"], noTools: true });
+    expect(t.args.slice(-3)).toEqual(["--tools", "", "--strict-mcp-config"]);
+    expect(t.args).not.toContain("Bash");
+    const codex = validateAdapter(presetAdapter("codex"));
+    const c = buildCommand(codex, { system: "S", prompt: "p", session: "019a-bc12", extra: ["--dangerously-bypass-approvals-and-sandbox"], noTools: true });
+    expect(c.args).not.toContain("--dangerously-bypass-approvals-and-sandbox");
+    expect(c.args.indexOf("--sandbox") + 1).toBe(c.args.indexOf("read-only"));
+    expect(c.args.indexOf("read-only")).toBeLessThan(c.args.indexOf("resume")); // an exec option, before the subcommand
+  });
+  it("an execute turn (or a direct chat) keeps today's arguments", () => {
+    const t = buildCommand(validateAdapter(presetAdapter("claude")), { system: "S", prompt: "p", extra: ["--allowedTools", "X"] });
+    expect(t.args).not.toContain("--tools");
+    expect(t.args.slice(-2)).toEqual(["--allowedTools", "X"]);
+  });
+  it("an adapter with no noTools form refuses the discuss turn", () => {
+    expect(() => buildCommand(validateAdapter({ ...ok }), { system: "S", prompt: "p", extra: [], noTools: true })).toThrow(/noTools/);
+  });
+  it("validates noTools like the other argument lists, with no placeholders", () => {
+    expect(validateAdapter({ ...ok, noTools: ["--no-tools"] }).noTools).toEqual(["--no-tools"]);
+    expect(() => validateAdapter({ ...ok, noTools: "--no-tools" })).toThrow(/noTools/);
+    expect(() => validateAdapter({ ...ok, noTools: [1] })).toThrow(/noTools/);
+    for (const p of ["{system}", "{session}", "{extra}", "{prompt}"]) expect(() => validateAdapter({ ...ok, noTools: [p] }), p).toThrow();
+  });
+});
+
 describe("reading a CLI's output", () => {
   const codex = [
     { type: "thread.started", thread_id: "019a-bc12" },

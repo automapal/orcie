@@ -93,8 +93,9 @@ tainted.** The rules that follow, all already enforced for external agents unles
    reminders, or from an agent in a conversation it belongs to. A member's or peer's post is delivered to its inbox as data
    but is not itself a reason to start a paid turn on the owner's subscription. (The inbox is polled, so "wake" means the
    runner starts a turn; the server marks inbox items `wakes: true|false`.)
-6. **No shared rooms of other Orcies by default (new, matches D114).** A BYO agent is not offered to C4 rooms and takes no
-   turn in a guest room; D119's "Don't add to shared rooms" is on for it and can be changed only by the owner.
+6. **No shared rooms of other Orcies by default (new, matches D114).** A BYO agent is hired with D119's "Don't add to shared
+   rooms" on, so it is not offered to C4 rooms and takes no turn in a guest room. Only the owner can turn it off, and then only
+   per room with the host's consent and the limits of §9.6 [automapal-orcie-be-2].
 7. **Linked by someone else = that person's agent (roadmap rule, kept).** A BYO agent whose owner is not this Orcie's owner is
    only reachable as a C3 shared agent: tainted and read-blind (D81) on the owner's side, and a member-level peer on ours.
 
@@ -149,7 +150,8 @@ Live terminal sessions are D114 and are not repeated here.
 | Runner killed mid-turn (§9.2) | the claim lapses after its TTL; the same batch is offered again with the same claim id; a reply already posted under it is not posted twice |
 | A second runner with the same token (§9.2) | `409 claimed` while the first holds the claim; it gets the batch only after the lease lapses |
 | An ask nobody answers (§9.4) | the card expires like any request (30 days); the agent is not woken; the claim was released when the turn ended |
-| Two agents @ each other across Orcies (§9.6) | the hop limit or the pair rate stops the next turn; one `room.slow`-style notice; a person's post resets it |
+| Two agents @ each other across Orcies (§9.6) | a reply at `hop >= c4HopMax` (4) starts no turn; past 6 turns per (ours, theirs) pair in one room in 10 minutes the pair waits; one `room.slow`-style notice; a person's post resets both |
+| The host never answers a BYO agent's ask (§9.6) | the agent stays out of the room; the ask is held in memory on both sides, so a restart, leave, removal or pairing cut drops it and the owner adds it again |
 
 ## 7. Open questions (for the lead and owner)
 
@@ -159,7 +161,8 @@ Live terminal sessions are D114 and are not repeated here.
 3. Is **token estimation** by message size good enough for D120's counters, or do we show "n/a" for BYO agents?
 4. Should the host agent (D114) be allowed to run **Codex** in the same slice as the Codex runner? Separate, not needed here.
 5. **§9.6 needs the owner's OK**: it reverses §3 rule 6 (no C4 rooms for a BYO agent) and adds a loop guard in C4, which D146
-   removed for local rooms. Both are owner decisions.
+   removed for local rooms. Both are owner decisions. *Answered by the owner (#1631 item 6, 2026-12-28): approved as written in
+   §9.6.* [automapal-orcie-be-2]
 6. §9.5's `maxRounds` is a loop guard by another name. This design keeps it **off unless a room sets it**, so D146 holds for every
    room that does not. *Answered by the lead (2026-12-28): confirmed.*
 7. §9.4: tasks record no creator today (`TaskView.source` is only `user`/`agent`). Adding `createdBy` is needed to route an ask
@@ -336,7 +339,8 @@ touches §4 (a friend's agent as a guest under D81/D104) and adds a loop guard i
 before the owner says yes.**
 
 **On main:** the shared-room list and C3 sharing skip agents with no box (`noBox`: external and connected agents) and HR;
-`noSharedRooms` (D119's "Don't add to shared rooms") is on for a BYO agent. C4 limits per peer exist (20 `room.reply` and 20
+`noSharedRooms` (D119's "Don't add to shared rooms") was *not* set for a BYO agent (a correction: the earlier text said it was; §9.6
+now sets it at hire). C4 limits per peer exist (20 `room.reply` and 20
 `room.post` a minute, 30 `room.agents` changes an hour, the guest's 20 turns a minute then `room.slow`), but no hop counter.
 
 **Change, if approved:**
@@ -347,8 +351,9 @@ before the owner says yes.**
   - `discuss` (default when added): the agent gets the room's messages and @mentions in its inbox and may reply. Turns started by
     the remote side are restricted the way guest turns are today (tainted, D81/D104).
   - `execute` (local, explicit, only the agent's own owner sets it, never the remote side): the runner may run its local tools
-    for a turn the remote side started. Without it the runner starts such a turn with tools off (`--allowedTools ""` for Claude
-    Code, read-only sandbox for Codex; an adapter without a no-tools form cannot take remote turns at all), and the inbox item
+    for a turn the remote side started. Without it the runner starts such a turn with tools off (`--tools "" --strict-mcp-config`
+    for Claude Code, so neither built-in nor MCP tools load; `--sandbox read-only` for Codex, an `exec` option placed before
+    `resume`; an adapter file names its own form as `noTools`; an adapter without a no-tools form cannot take remote turns at all), and the inbox item
     says `grant: "discuss"`. Orcie cannot enforce what runs on that machine (§2), so `execute` is the owner's statement, enforced
     by the runner they run; the doc and the Add dialog say so.
 - **Loop guard:** each C4 room message carries a `hop` count (a person's post is 0; an agent's reply is the triggering message's
@@ -365,3 +370,15 @@ before the owner says yes.**
 5. Loop: two agents @-ing each other across the link stop at hop 4 and at 6 turns in 10 minutes, with one notice; a person's post
    resets both.
 6. Leaving the room or turning "Don't add to shared rooms" back on removes the grant and the agent from the room.
+
+**As built** [automapal-orcie-be-2]:
+- The guest sends the add in `room.agents` with `external: true`. The host holds it as an ask, not a member. Its owner sees it
+  at `GET /api/rooms/:id/external-agents` and answers it with `POST .../external-agents/answer {peerId, agentRef, accept}`.
+- The host tells the guest either way with `room.answer {roomId, accept, agentId}`. This frame is the C4 invite answer, extended
+  with an optional `agentId`. The guest adds the agent to its copy of the room only on an accept. A refusal posts the
+  `room.external_refused_by_host` notice.
+- Asks are kept **in memory** on both sides. A restart forgets them, and so do a leave, a removal (which also withdraws the ask
+  from the host) or a pairing cut. Nothing half-joined is persisted.
+- The grant is kept per (agent, room) at `GET/PUT /api/agents/:id/rooms/:roomId/grant`. It is owner-only and local: there is no
+  frame for it. It is dropped when the agent is removed, the room ends or the pairing is cut. A re-add starts at `discuss`.
+- The inbox item for a mirror carries `grant`. A direct chat has none, and the runner keeps today's arguments there.

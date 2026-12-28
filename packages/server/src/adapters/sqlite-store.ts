@@ -126,6 +126,15 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   // The agent's own browser (agent-browser B2): off until the owner turns it on.
   if (!agentCols.includes("browser_on")) db.exec("ALTER TABLE agents ADD COLUMN browser_on INTEGER NOT NULL DEFAULT 0");
   if (!agentCols.includes("shared_rooms_off")) db.exec("ALTER TABLE agents ADD COLUMN shared_rooms_off INTEGER NOT NULL DEFAULT 0"); // D119
+  // byo-agents §9.6 [automapal-orcie-be-2]: a bring-your-own agent is opted out of network rooms until its owner opts it in (D119's
+  // switch). One-time, when `byo_rooms_default` is added: each external agent made before gets the switch on. Rooms it is already in
+  // are left alone; the next add or share checks the switch.
+  if (!agentCols.includes("byo_rooms_default")) {
+    db.exec("ALTER TABLE agents ADD COLUMN byo_rooms_default INTEGER NOT NULL DEFAULT 1");
+    db.prepare("UPDATE agents SET shared_rooms_off=1 WHERE workspace_id=? AND provider_id=?").run(workspaceId, EXTERNAL);
+  }
+  // §9.6: what the agent's own owner allows it to do on a turn asked from a network room. No row is "discuss" (no tools).
+  db.exec("CREATE TABLE IF NOT EXISTS external_grants (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, grant_kind TEXT NOT NULL, set_at TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id, conversation_id))");
   if (!agentCols.includes("sudo_on")) db.exec("ALTER TABLE agents ADD COLUMN sudo_on INTEGER NOT NULL DEFAULT 0"); // D71: off for every agent
   // D152 (owner #446): sudo is on by default for every container agent. One-time migration, run when `sudo_default` is added: each
   // agent gets sudo unless it is HR, a host or external agent, or the owner's last recorded switch (audit `agent.sudo`, "x -> false")
@@ -335,7 +344,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       // D152: sudo is on for a new container agent; not for HR, a host or an external agent.
       const sudo = role !== "hr" && providerId !== EXTERNAL && providerId !== HOST;
       if (sudo) q("UPDATE agents SET sudo_on=1 WHERE workspace_id=? AND id=?").run(workspaceId, id);
-      return { id, name, providerId, providerAccountId: providerAccountId || "default", model, dmId, role, cpus, memoryMb, profile: prof, web, browser, sudo, org: { team: "", manager: "", responsibilities: "" } };
+      // byo-agents §9.6: a bring-your-own agent starts out of network rooms; its owner opts it in.
+      const byo = providerId === EXTERNAL;
+      if (byo) q("UPDATE agents SET shared_rooms_off=1 WHERE workspace_id=? AND id=?").run(workspaceId, id);
+      return { id, name, providerId, providerAccountId: providerAccountId || "default", model, dmId, role, cpus, memoryMb, profile: prof, web, browser, sudo, ...(byo ? { noSharedRooms: true as const } : {}), org: { team: "", manager: "", responsibilities: "" } };
     },
     retire(agentId) {
       const r = q("UPDATE agents SET retired=1 WHERE workspace_id=? AND id=? AND retired=0").run(workspaceId, agentId);
@@ -379,6 +391,18 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     setSharedRooms(agentId, on) {
       const res = q("UPDATE agents SET shared_rooms_off=? WHERE workspace_id=? AND id=? AND retired=0").run(on ? 0 : 1, workspaceId, agentId);
       return res.changes ? this.agent(agentId) : undefined;
+    },
+    externalGrant(agentId, conversationId) {
+      const r = q("SELECT grant_kind FROM external_grants WHERE workspace_id=? AND agent_id=? AND conversation_id=?").get(workspaceId, agentId, conversationId) as { grant_kind: string } | undefined;
+      return r?.grant_kind === "execute" ? "execute" : "discuss";
+    },
+    setExternalGrant(agentId, conversationId, grant) {
+      if (grant === "discuss") q("DELETE FROM external_grants WHERE workspace_id=? AND agent_id=? AND conversation_id=?").run(workspaceId, agentId, conversationId);
+      else q("INSERT INTO external_grants (workspace_id, agent_id, conversation_id, grant_kind, set_at) VALUES (?,?,?,?,?) ON CONFLICT (workspace_id, agent_id, conversation_id) DO UPDATE SET grant_kind=excluded.grant_kind, set_at=excluded.set_at").run(workspaceId, agentId, conversationId, grant, clock.now().toISOString());
+    },
+    dropExternalGrants(agentId, conversationId) {
+      if (conversationId === undefined) q("DELETE FROM external_grants WHERE workspace_id=? AND agent_id=?").run(workspaceId, agentId);
+      else q("DELETE FROM external_grants WHERE workspace_id=? AND agent_id=? AND conversation_id=?").run(workspaceId, agentId, conversationId);
     },
     setProvider(agentId, providerId, model) {
       const res = q("UPDATE agents SET provider_id=?, model=? WHERE workspace_id=? AND id=? AND retired=0").run(providerId, model, workspaceId, agentId);

@@ -121,6 +121,7 @@ import { openSqliteSharedAgents } from "../sqlite-shared-agents.js";
 import { createSharedAgentLink, type SharedAgentLink } from "../../domain/shared-agent-link.js";
 import { createPeerDmDesk, type PeerDmDesk } from "../../domain/shared-agent-dm.js";
 import { createRoomLink, msgBody, roomLabel, type RoomLink } from "../../domain/room-link.js";
+import { externalLabel } from "../../domain/room-receiver.js";
 import { createRoomOutbox, type RoomOutbox } from "../../domain/room-outbox.js";
 import { createRoomFiles } from "../../domain/room-files.js";
 import { createOwnActivity, createRoomActivity } from "../../domain/room-activity.js";
@@ -1513,11 +1514,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     file: (id) => store.file(id), disk: fileDisk, store: { addFile: (f) => store.addFile(f), setFileState: (id, st, ready) => store.setFileState?.(id, st, ready?.size, ready?.contentType) },
     newId: () => `f_${randomBytes(16).toString("base64url")}`, budget: () => uploads.start(), changed: roomChanged,
   });
+  /** byo-agents §9.6 [automapal-orcie-be-2]: the agent is in this active mirror (its grant counts only then). */
+  const inMirror = (agentId: string, cid: string) => mirrors.byConversation(cid)?.state === "active" && mirrors.hasAgent(cid, agentId);
+  /** The grant an external agent's turn runs under in a C4 mirror; undefined for every other conversation. */
+  const externalGrantOf = (agentId: string, cid: string): "discuss" | "execute" | undefined => (mirrors.byConversation(cid) ? (inMirror(agentId, cid) ? store.externalGrant(agentId, cid) : "discuss") : undefined);
   const roomGuest = createRoomGuest({
     changed: roomChanged, store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), activity: roomActivity, ...(opts.roomPostTimeoutMs ? { postTimeoutMs: opts.roomPostTimeoutMs } : {}), ...(opts.roomPostResendMs ? { resendAfterMs: opts.roomPostResendMs } : {}),
     // D128: the stored delivery state of the owner's posts; a missing line is a deleted one.
     delivery: { get: (cid, seq) => { const m = store.messageBySeq?.(cid, seq); return m ? (m.delivery ? { delivery: m.delivery, ...(m.deliveryFailure ? { failure: m.deliveryFailure } : {}) } : { delivery: "delivered" as const }) : "deleted"; }, set: (cid, seq, st) => { store.setDelivery?.(cid, seq, st); } },
-    ownAgent: (aid) => { const a = store.agents().find((x) => x.id === aid); return a ? { name: a.name } : undefined; },
+    ownAgent: (aid) => { const a = store.agents().find((x) => x.id === aid); return a ? { name: a.name, ...(a.providerId === EXTERNAL_PROVIDER ? { external: true } : {}) } : undefined; },
+    // byo-agents §9.6 [automapal-orcie-be-2]: an execute grant lasts only while the agent is in the mirror.
+    dropGrants: (cid, aid) => { for (const a of aid ? [aid] : store.agents().filter((x) => x.providerId === EXTERNAL_PROVIDER).map((x) => x.id)) store.dropExternalGrants(a, cid); },
     // A mirror is a room with no agents of ours in it: nothing here answers the host's text unless the owner adds an agent through C4.
     createMirrorConversation: (title) => { const c = store.createRoom({ title, agentIds: [] }); if (c === "no-agent") throw new Error("mirror room"); return c.id; },
     notify: ({ conversationId, hostOrg }) => {
@@ -1612,7 +1619,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery, router, control, external, audit, clock, usage });
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -8454,6 +8461,48 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           store.publishEvent({ type: "resync" }); // every client refetches: the room leaves their lists
           res.writeHead(204).end(); return;
         }
+        // byo-agents §9.6 [automapal-orcie-be-2]: a guest's bring-your-own agent waits for this room's owner. Owner only; a mirror,
+        // another kind of conversation or an unknown room is the same 404. Accepting adds it as "<name> (external, bring-your-own)".
+        case "GET /api/rooms/:id/external-agents":
+        case "POST /api/rooms/:id/external-agents/answer": {
+          if (session!.person.role !== "owner") { req.resume(); return notFound(res); }
+          const c = store.conversation(id!);
+          if (!c || c.kind !== "room" || mirrors.byConversation(id!) || !roomLink) { req.resume(); return notFound(res); }
+          if (req.method === "GET") {
+            req.resume();
+            return send(res, 200, { pending: roomLink.receiver.externalPending(id!).map((a) => ({ peerId: a.peerId, org: a.org, agentRef: a.agentRef, name: externalLabel(a.name), at: a.at })) });
+          }
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const v = body.value as Record<string, unknown> | null;
+          const okBody = !!v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every((k) => k === "peerId" || k === "agentRef" || k === "accept")
+            && typeof v["peerId"] === "string" && isValidId(v["peerId"]) && typeof v["agentRef"] === "string" && isValidId(v["agentRef"]) && typeof v["accept"] === "boolean";
+          if (!okBody) return send(res, 400, { error: "send {peerId, agentRef, accept}", code: "bad_body" });
+          const r = roomLink.receiver.externalAnswer(id!, v!["peerId"] as string, v!["agentRef"] as string, v!["accept"] as boolean);
+          if (!r.ok) return notFound(res);
+          return send(res, 200, { ok: true });
+        }
+        // byo-agents §9.6 [automapal-orcie-be-2]: the owner's local grant for one bring-your-own agent in one room shared by another Orcie.
+        // "discuss" (the default) runs a turn with tools off; "execute" lets it use local tools. Owner only; not an external agent, not a
+        // mirror, or the agent not in it is the same 404. The grant never goes on the link: the host cannot see or set it.
+        case "GET /api/agents/:id/rooms/:roomId/grant":
+        case "PUT /api/agents/:id/rooms/:roomId/grant": {
+          if (session!.person.role !== "owner") { req.resume(); return notFound(res); }
+          const roomId = hit.params["roomId"];
+          const a = store.agent(id!);
+          if (!a || a.providerId !== EXTERNAL_PROVIDER || !roomId || !isValidId(roomId) || !inMirror(id!, roomId)) { req.resume(); return notFound(res); }
+          if (req.method === "GET") { req.resume(); return send(res, 200, { grant: store.externalGrant(id!, roomId) }); }
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const v = body.value as Record<string, unknown> | null;
+          const g = v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 ? v["grant"] : undefined;
+          if (g !== "discuss" && g !== "execute") return send(res, 400, { error: "send {grant: \"discuss\" | \"execute\"}", code: "bad_body" });
+          if (store.externalGrant(id!, roomId) !== g) {
+            store.setExternalGrant(id!, roomId, g);
+            audit.record({ kind: "agent.external_grant", agentId: id!, detail: `${roomId}: ${g}` }, clock.now());
+          }
+          return send(res, 200, { grant: g });
+        }
         // C4 release 1 (room-views.ts): share a room with a paired Orcie, take it or one of its agents out (host); add one of your
         // agents to a room shared with you, take it out, or leave (guest). Owner only, 2FA, CSRF; anything not yours is the same 404.
         case "POST /api/conversations/:id/peers":
@@ -9458,6 +9507,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         || netRooms.members(j.roomId).some((x) => !(x.peerId === j.peerId && x.agentRef === j.agentRef) && nameKey(x.name) === k);
       if (clash) roomLine(j.roomId, clashNotice(cleanPeerName(j.name).slice(0, 60), cleanPeerName(j.org).slice(0, 60)), ["room.name_clash", { name: cleanPeerName(j.name).slice(0, 60), org: cleanPeerName(j.org).slice(0, 60) }], true);
       roomLink!.sendRoster(j.peerId, { roomId: j.roomId, roster: roomRosterOf(j.roomId) }); // #357: on join/accept
+    }, externalAsk: (x) => {
+      // byo-agents §9.6: another Orcie's bring-your-own agent waits for this owner's accept (GET/POST /api/rooms/:id/external-agents) [automapal-orcie-be-2].
+      audit.record({ kind: "room.external_ask", detail: `pairing ${x.peerId}: a bring-your-own agent asks to join a shared room` }, clock.now());
+      const name = cleanPeerName(externalLabel(x.name)).slice(0, 90), org = cleanPeerName(x.org).slice(0, 60);
+      roomLine(x.roomId, `${name} (${org}) asks to join. Accept or refuse it in the room's members.`, ["room.external_ask", { name, org }], true);
     }, acked: (a) => roomOutbox?.acked(a), slow: (s) => {
       audit.record({ kind: "room.slow", detail: `pairing ${s.peerId}: asked the host to slow down` }, clock.now());
       roomLine(s.roomId, `${cleanPeerName(s.org).slice(0, 60)} asks to slow down.`, ["room.guest_slow", { org: cleanPeerName(s.org).slice(0, 60) }], true);
@@ -9476,10 +9530,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // The forwarder below sees this append synchronously: it is from this pairing, so it never goes back to it (no ping-pong), and
       // it goes on to any other pairing in the room waking nobody there (a remote reply never starts a turn anywhere).
       appendingFromPeer = r.peerId;
+      // byo-agents §9.6: the reply is one hop past the message it answers (unknown, or a person's, is 0) [automapal-orcie-be-2].
+      appendingHop = (roomHops.get(`${r.roomId}\n${r.inReplyTo}`) ?? 0) + 1;
       try {
         const res = store.append({ ...base, ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) });
         if (res.status === "no-parent") store.append(base);
-      } finally { appendingFromPeer = undefined; }
+      } finally { appendingFromPeer = undefined; appendingHop = undefined; }
     }, seen: (r) => store.messageByClientId?.(r.roomId, "remote", `room.post:${r.peerId}:${r.postId}`) !== undefined, post: (r) => {
       // D105: the guest owner's own post shows here as a person of that org (the org and pairing from the pairing record, never the
       // frame), stored tainted as peer text. It is never echoed back to that pairing, and it goes on to any other pairing waking nobody
@@ -9509,7 +9565,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       return true;
     } },
     accepted: (a) => { if (orgJoined(a.peerId, a.org, a.roomId)) { roomChanged(a.roomId); roomLink!.sendRoster(a.peerId, { roomId: a.roomId, roster: roomRosterOf(a.roomId) }); } },
-    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r), roster: (r) => guestTap.roster(r), postResult: (r) => guestTap.postResult(r), activity: (r) => guestTap.activity(r) },
+    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r), roster: (r) => guestTap.roster(r), postResult: (r) => guestTap.postResult(r), activity: (r) => guestTap.activity(r), agentAnswer: (r) => guestTap.agentAnswer(r) },
   });
   // Design §3 step 4: the guest accepted a share (its room.answer, or its first agent): the share stops lapsing and the host room gets
   // "<org> joined" once, a system line stored tainted (never forwarded). True when this was the first acceptance [automapal-orcie-be-2].
@@ -9521,6 +9577,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return true;
   }
   let appendingFromPeer: string | undefined; // C4: set only while the host's reply hook stores a pairing's room.reply
+  // byo-agents §9.6 [automapal-orcie-be-2]: the hop of each room message sent to guests, kept in memory only and bounded (oldest dropped;
+  // a restart or a dropped entry counts as 0, so the guard can only be later, never wrong about a person). A person's post is 0, a guest
+  // agent's reply is its trigger's hop + 1, and our own agent's post is one past the room's last hop (a person's post resets it).
+  let appendingHop: number | undefined;
+  const roomHops = new Map<string, number>(); const roomLastHop = new Map<string, number>();
+  const ROOM_HOPS_MAX = 20_000;
+  const noteHop = (roomId: string, seq: number, hop: number) => {
+    roomHops.set(`${roomId}\n${seq}`, hop); roomLastHop.delete(roomId); roomLastHop.set(roomId, hop);
+    while (roomHops.size > ROOM_HOPS_MAX) roomHops.delete(roomHops.keys().next().value!);
+    while (roomLastHop.size > ROOM_HOPS_MAX) roomLastHop.delete(roomLastHop.keys().next().value!);
+  };
   // C3 #359: this Orcie's own agents' live state in every shared room (as host) and mirror (as guest), from the same events the
   // owner's live activity row uses: turn start/end, tool-call start/end and whether the call is a web or browser tool.
   const ownActivity = createOwnActivity({
@@ -9634,6 +9701,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const c = store.conversation(m.conversationId);
     if (!c || c.kind !== "room") return;
     const fromPeer = appendingFromPeer;
+    const hop = fromPeer !== undefined ? (m.senderRole === "agent" ? appendingHop ?? 1 : 0) : m.senderRole === "agent" ? (roomLastHop.get(m.conversationId) ?? 0) + 1 : 0;
+    noteHop(m.conversationId, m.seq, hop);
     // #484: the files of the post go as metadata only (the host's own files; one fetched from another Orcie is never passed on).
     const files = (m.attachments ?? []).flatMap((a) => { const id = a.url.split("/").pop() ?? ""; return a.state === undefined && isFileId(id) ? [{ fileId: id, name: a.name, size: a.size, contentType: a.contentType }] : []; }).slice(0, ROOM_LIMITS.filesPerMsg);
     for (const peerId of netRooms.sharedWith(m.conversationId, clock.now())) {
@@ -9643,7 +9712,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const org = peerStore.peer(peerId)?.name ?? "";
       const wake = fromPeer !== undefined ? [] : guestWake(m.text, netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => ({ id: x.agentRef, name: x.name })), localAgentsOf(m.conversationId).map((x) => x.name), cleanPeerName(org).slice(0, 60), m.senderRole === "agent" ? "agent" : "person");
       // C4 test 9: queued, then sent; deferred out of the append's transaction (the queue is another connection to the same file).
-      const body = msgBody({ roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: ownerRoomDisplay(m), kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}), ...(files.length > 0 ? { files } : {}) });
+      const body = msgBody({ roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: ownerRoomDisplay(m), kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, hop, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}), ...(files.length > 0 ? { files } : {}) });
       queueMicrotask(() => { try { roomOutbox!.msg(peerId, { ...body, roomId: m.conversationId, roomSeq: m.seq }); } catch { /* closing */ } });
     }
   });

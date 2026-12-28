@@ -16,6 +16,8 @@ export interface RoomReceiverDeps {
   now(): Date;
   /** D105: the host's answer to a `room.post` (room.post_result), sent on the pairing it came on. */
   answer?(peerId: string, r: { roomId: string; postId: string; result: RoomPostResult }): void;
+  /** byo-agents §9.6: the owner's answer to a bring-your-own agent's ask, sent to the guest (room.answer with agentId), which adds it only on accept [automapal-orcie-be-2]. */
+  agentAnswer?(peerId: string, r: { roomId: string; agentId: string; accept: boolean }): void;
   /** C3 #359: the other Orcie's agents' live status in this Orcie's shared rooms (in memory, 2-minute TTL). */
   activity?: RoomActivityStore;
   hooks?: {
@@ -31,6 +33,8 @@ export interface RoomReceiverDeps {
     post?(r: { peerId: string; org: string; roomId: string; postId: string; text: string; parentSeq?: number; name?: string }): boolean | Promise<boolean>;
     /** C4 test 9: the guest has every room.msg of this room up to `upTo`; the host's resend queue drops them. */
     acked?(r: { peerId: string; roomId: string; upTo: number }): void;
+    /** byo-agents §9.6: the guest asks to add a bring-your-own agent; it waits for this room's owner (externalAnswer) [automapal-orcie-be-2]. */
+    externalAsk?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
   };
 }
 
@@ -39,12 +43,25 @@ export interface RoomReceiver {
   readonly handlers: Readonly<Record<"room.reply" | "room.post" | "room.leave" | "room.agents" | "room.ack" | "room.slow" | "room.activity", PeerFrameHandler>>;
   /** A pairing was cut: its memberships and pending invites go, and its reply count is forgotten. */
   peerCut(peerId: string): void;
+  /** byo-agents §9.6: the bring-your-own agents of other Orcies waiting for the owner's accept in this room [automapal-orcie-be-2]. */
+  externalPending(roomId: string): readonly ExternalAsk[];
+  /** The owner's answer: accept adds it as a member (and runs `joined`), refuse drops the ask. False: no such ask or the add failed. */
+  externalAnswer(roomId: string, peerId: string, agentRef: string, accept: boolean): { ok: true } | { ok: false; reason: string };
 }
+
+/** A bring-your-own agent the guest asked to add, held in memory until the host owner answers (a restart drops it; the guest asks again). */
+export interface ExternalAsk { peerId: string; org: string; roomId: string; agentRef: string; name: string; at: string }
+/** How the host shows a bring-your-own agent of another Orcie in the join request and the joined notice. */
+export const externalLabel = (name: string): string => `${name} (external, bring-your-own)`;
+const EXTERNAL_ASKS_MAX = 200;
 
 export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
   // Reply times per peer within the last minute. In memory: a restart only gives a peer a fresh minute.
   const replies = new Map<string, number[]>();
   const refusedAt = new Map<string, number>();
+  // byo-agents §9.6: bring-your-own agents waiting for the host owner's accept, keyed room, pairing, agent [automapal-orcie-be-2].
+  const asks = new Map<string, ExternalAsk>();
+  const askKey = (roomId: string, peerId: string, agentRef: string) => `${roomId}\n${peerId}\n${agentRef}`;
   const refuse = (ctx: PeerFrameContext, type: string, reason: string) => {
     // The type and the reason only: never the frame's text, ids or names.
     // #122: one audit row per pairing, frame type and reason a minute, so a flood of refused frames cannot grow the audit table.
@@ -141,11 +158,21 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         if (!changeOk(ctx.peerId, (f.add?.length ?? 0) + (f.remove?.length ?? 0))) return refuse(ctx, "room.agents", "rate");
         // These are the pairing's own agents only: every id is checked against what this pairing has in this room, never against the frame.
         for (const a of f.add ?? []) {
+          // byo-agents §9.6: consent on both sides. A bring-your-own agent is held until this room's owner accepts it.
+          if (a.external) {
+            const k = askKey(f.roomId, ctx.peerId, a.agentId);
+            if (d.store.member(f.roomId, ctx.peerId, a.agentId)) { refuse(ctx, "room.agents", "already_in_room"); continue; }
+            if (!asks.has(k) && asks.size >= EXTERNAL_ASKS_MAX) { refuse(ctx, "room.agents", "too_many_asks"); continue; }
+            asks.set(k, { peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: a.agentId, name: a.displayName, at: d.now().toISOString() });
+            d.hooks?.externalAsk?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: a.agentId, name: a.displayName });
+            continue;
+          }
           const r = d.store.addMember({ roomId: f.roomId, peerId: ctx.peerId, agentRef: a.agentId, name: a.displayName, delivery: "all", joinedAt: d.now().toISOString() }, limits);
           if (!r.ok) { refuse(ctx, "room.agents", r.reason); continue; }
           d.hooks?.joined?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: a.agentId, name: a.displayName });
         }
         for (const id of f.remove ?? []) {
+          if (asks.delete(askKey(f.roomId, ctx.peerId, id))) continue;
           const m = d.store.member(f.roomId, ctx.peerId, id);
           if (!m) { refuse(ctx, "room.agents", "not_in_room"); continue; }
           // The guest owner took out their own agent: not final, they may add it back (only the host's removal is final).
@@ -162,11 +189,13 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
           // The whole Orcie leaves this room (only this room: its other rooms and the pairing stay).
           const mine = d.store.members(f.roomId).filter((m) => m.peerId === ctx.peerId);
           if (mine.length === 0 && !d.store.invite(f.roomId, ctx.peerId, ORG_REF, d.now())) return refuse(ctx, "room.leave", "not_in_room");
+          for (const k of [...asks.keys()]) if (k.startsWith(askKey(f.roomId, ctx.peerId, ""))) asks.delete(k);
           d.store.leaveOrg(f.roomId, ctx.peerId, d.now());
           d.activity?.forget("host", ctx.peerId, f.roomId);
           for (const m of mine) d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: m.agentRef, name: m.name });
           return;
         }
+        if (asks.delete(askKey(f.roomId, ctx.peerId, f.agentId))) return;
         if (d.store.hasLeft(f.roomId, ctx.peerId, f.agentId)) return refuse(ctx, "room.leave", "left");
         const one = d.store.member(f.roomId, ctx.peerId, f.agentId);
         if (!one) return refuse(ctx, "room.leave", "not_in_room");
@@ -204,6 +233,23 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         d.hooks?.acked?.({ peerId: ctx.peerId, roomId: f.roomId, upTo: f.upTo });
       },
     },
-    peerCut(peerId) { d.store.removePeer(peerId); replies.delete(peerId); posts.delete(peerId); resends.delete(peerId); changes.delete(peerId); for (const k of slowAt.keys()) if (k.startsWith(`${peerId}\n`)) slowAt.delete(k); d.activity?.peerCut(peerId); },
+    externalPending: (roomId) => [...asks.values()].filter((a) => a.roomId === roomId),
+    externalAnswer(roomId, peerId, agentRef, accept) {
+      const k = askKey(roomId, peerId, agentRef), a = asks.get(k);
+      if (!a) return { ok: false, reason: "not_found" };
+      asks.delete(k);
+      // The guest holds the agent out of its copy of the room until this answer, so it hears either way.
+      const tell = (yes: boolean) => d.agentAnswer?.(peerId, { roomId, agentId: agentRef, accept: yes });
+      if (!accept) { d.audit("room.external_refused", `pairing ${peerId}: ${agentRef} in ${roomId}`); tell(false); return { ok: true }; }
+      const p = d.peer(peerId);
+      if (!p || p.state !== "active") return { ok: false, reason: "pairing_not_active" };
+      if (d.store.hasLeft(roomId, peerId, ORG_REF) || !d.store.invite(roomId, peerId, ORG_REF, d.now())) { tell(false); return { ok: false, reason: "not_shared" }; }
+      const r = d.store.addMember({ roomId, peerId, agentRef, name: a.name, delivery: "all", joinedAt: d.now().toISOString() }, limits);
+      if (!r.ok) { tell(false); return { ok: false, reason: r.reason }; }
+      tell(true);
+      d.hooks?.joined?.({ peerId, org: p.name, roomId, agentRef, name: externalLabel(a.name) });
+      return { ok: true };
+    },
+    peerCut(peerId) { for (const [k, a] of asks) if (a.peerId === peerId) asks.delete(k); d.store.removePeer(peerId); replies.delete(peerId); posts.delete(peerId); resends.delete(peerId); changes.delete(peerId); for (const k of slowAt.keys()) if (k.startsWith(`${peerId}\n`)) slowAt.delete(k); d.activity?.peerCut(peerId); },
   };
 }
