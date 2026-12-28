@@ -24,6 +24,7 @@ import type { RoutePolicy } from "@orcie/contract";
 import type { AuditLog } from "../ports.js";
 import type { RouteRegistry } from "../route-registry.js";
 import { httpsHost } from "../domain/vault-egress.js";
+import { GROUP_MAX_LEN, GROUPS_MAX } from "../domain/group-roles.js";
 
 export const PLUGIN_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/plugins/:id/hook/:path", access: "public" },
@@ -65,7 +66,11 @@ export interface MountedPlugin {
 }
 
 /** `tenant` (#1632 §2) is absent from a plugin built on the SDK before it existed; its link then has tenant `""`. */
-export interface SigninIdentity { readonly sub: string; readonly tenant?: string; readonly email?: string; readonly name?: string }
+export interface SigninIdentity {
+  readonly sub: string; readonly tenant?: string; readonly email?: string; readonly name?: string;
+  /** #1632 slice 4 [automapal-orcie-be-4]: the IdP's groups, opaque to core: plain text of 1-128 characters, deduped, at most 50. */
+  readonly groups?: readonly string[];
+}
 
 /**
  * The IdentityProvider port, stubbed until the pilot user's PR lands (§10 item 4). A plugin's `signin` entry implements it through
@@ -144,7 +149,11 @@ export function pluginSigninProvider(p: MountedPlugin, entry: { id: string; labe
       if (tenant !== undefined && !(typeof tenant === "string" && /^[\x21-\x7e]{1,255}$/.test(tenant))) throw new PluginPortError("bad_identity");
       if (email !== undefined && !(text(email, 254) && /^[^\s@]+@[^\s@]+$/.test(email as string))) throw new PluginPortError("bad_identity");
       if (name !== undefined && !text(name, 200)) throw new PluginPortError("bad_identity");
-      return { sub: r["sub"] as string, ...(tenant !== undefined ? { tenant: tenant as string } : {}), ...(email !== undefined ? { email: email as string } : {}), ...(name !== undefined ? { name: name as string } : {}) };
+      // #1632 slice 4 [automapal-orcie-be-4]: a bad entry is dropped, not fatal (IdPs send odd groups); a groups field that is not a list is.
+      const rawGroups = r["groups"];
+      if (rawGroups !== undefined && !Array.isArray(rawGroups)) throw new PluginPortError("bad_identity");
+      const groups = rawGroups === undefined ? undefined : [...new Set(rawGroups.filter((g): g is string => text(g, GROUP_MAX_LEN)))].slice(0, GROUPS_MAX);
+      return { sub: r["sub"] as string, ...(tenant !== undefined ? { tenant: tenant as string } : {}), ...(email !== undefined ? { email: email as string } : {}), ...(name !== undefined ? { name: name as string } : {}), ...(groups !== undefined ? { groups } : {}) };
     },
     linked({ sub, personRef }) {
       const params = { id: entry.id, sub, personRef };
@@ -158,7 +167,7 @@ export function pluginSigninProvider(p: MountedPlugin, entry: { id: string; labe
 
 /** Core's half of a plugin sign-in: find or link the person, the second factor, the session and its cookie. */
 export type SignedIn = (a: { pluginId: string; signinId: string; identity: SigninIdentity; req: IncomingMessage; res: ServerResponse }) =>
-  Promise<{ ok: true; personRef?: string } | { ok: false; code: string }>;
+  Promise<{ ok: true; personRef?: string; personId?: string } | { ok: false; code: string }>;
 
 export interface PluginRoutesOptions {
   /** PLUGIN_ROUTES are registered here; it throws if they clash with a route already in it. */
@@ -181,6 +190,11 @@ export interface PluginRoutesOptions {
    * not registered) answers `start` with 503 and no call. Unset (tests of the routes alone): every mounted entry is on.
    */
   sources?(): ReadonlyArray<PluginSourceState>;
+  /**
+   * #1632 slice 4 [automapal-orcie-be-4]: after a sign-in core accepted (and `signedIn` named the person), the source's groups go
+   * here for the owner's group-to-role map. A throw is swallowed: the map never fails a sign-in. Groups are never audited.
+   */
+  groupRoles?(a: { sourceId: string; personId: string; groups: readonly string[] }): void;
 }
 
 export interface PluginSourceState { readonly pluginId: string; readonly signinId: string; readonly enabled: boolean; readonly state: "ok" | "unavailable" }
@@ -372,6 +386,10 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
       return true;
     }
     audit("plugin.signin", `${p.id} ok`);
+    // A plugin that sends no groups field (an old SDK) leaves roles alone; an empty list means "in no group".
+    if (o.groupRoles && done.personId && identity.groups !== undefined) {
+      try { o.groupRoles({ sourceId: `${p.id}--${entry.id}`, personId: done.personId, groups: identity.groups }); } catch { /* never fails the sign-in */ }
+    }
     if (done.personRef) provider.linked({ sub: identity.sub, personRef: done.personRef });
     if (!res.headersSent) { appendCookie(res, clear); redirect(res, "/"); }
     return true;

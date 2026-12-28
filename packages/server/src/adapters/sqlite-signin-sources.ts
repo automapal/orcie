@@ -18,6 +18,8 @@ export function openSqliteSigninSources(dataDir: string, workspaceId: string): S
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS signin_sources (workspace_id TEXT NOT NULL, id TEXT NOT NULL, enabled INTEGER NOT NULL, join_policy TEXT, join_role TEXT,
       updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, id));
+    CREATE TABLE IF NOT EXISTS signin_group_roles (workspace_id TEXT NOT NULL, source_id TEXT NOT NULL, grp TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('member','viewer')), updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, source_id, grp));
   `);
   const q = (sql: string) => db.prepare(sql);
   setupDone();
@@ -29,6 +31,20 @@ export function openSqliteSigninSources(dataDir: string, workspaceId: string): S
     setEnabled(id, enabled, now) {
       q(`INSERT INTO signin_sources (workspace_id, id, enabled, updated_at) VALUES (?,?,?,?)
          ON CONFLICT (workspace_id, id) DO UPDATE SET enabled=excluded.enabled, updated_at=excluded.updated_at`).run(workspaceId, id, enabled ? 1 : 0, now.toISOString());
+    },
+    // #1632 slice 4 [automapal-orcie-be-4]: the group-to-role map; the CHECK keeps owner out even if a caller slips.
+    groupRoles(id) {
+      return (q("SELECT grp, role FROM signin_group_roles WHERE workspace_id=? AND source_id=? ORDER BY grp").all(workspaceId, id) as { grp: string; role: "member" | "viewer" }[])
+        .map((r) => ({ group: r.grp, role: r.role }));
+    },
+    setGroupRoles(id, entries, now) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        q("DELETE FROM signin_group_roles WHERE workspace_id=? AND source_id=?").run(workspaceId, id);
+        const ins = q("INSERT OR REPLACE INTO signin_group_roles (workspace_id, source_id, grp, role, updated_at) VALUES (?,?,?,?,?)");
+        for (const e of entries) ins.run(workspaceId, id, e.group, e.role, now.toISOString());
+        db.exec("COMMIT");
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
     close() { db.close(); },
   };

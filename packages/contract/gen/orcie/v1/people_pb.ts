@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/people.proto.
  */
 export const file_orcie_v1_people: GenFile = /*@__PURE__*/
-  fileDesc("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", [file_orcie_v1_options]);
+  fileDesc("ChVvcmNpZS92MS9wZW9wbGUucHJvdG8SCG9yY2llLnYxIuACCgpQZXJzb25WaWV3EikKAmlkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIVCgVlbWFpbBgDIAEoCUIGirUYAiABEjIKBXN0YXRlGAQgASgJQiOKtRgfCgdwZW5kaW5nCghhcHByb3ZlZAoIZGlzYWJsZWQgARIrCgRyb2xlGAUgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIaCgpjcmVhdGVkX2F0GAYgASgJQgaKtRgCIAESGQoMbGFzdF9zZWVuX2F0GAcgASgJSACIAQESHQoNZ29vZ2xlX2xpbmtlZBgIIAEoCEIGirUYAiABEhkKDHJvbGVfYnlfaGFuZBgJIAEoCEgBiAEBQg8KDV9sYXN0X3NlZW5fYXRCDwoNX3JvbGVfYnlfaGFuZCIyCgpQZW9wbGVMaXN0EiQKBnBlb3BsZRgBIAMoCzIULm9yY2llLnYxLlBlcnNvblZpZXciOAoLUGVyc29uUGF0Y2gSKQoFc3RhdGUYASABKAlCGoq1GBYKCGFwcHJvdmVkCghkaXNhYmxlZCABIuQBCgtTZXNzaW9uVmlldxIqCgJpZBgBIAEoCUIeirUYGhIWXltBLVphLXowLTlfLV17MTYsNjR9JCABEjAKCXBlcnNvbl9pZBgCIAEoCUIdirUYGRIVXltBLVphLXowLTlfLV17MSw2NH0kIAESGgoKY3JlYXRlZF9hdBgDIAEoCUIGirUYAiABEhwKDGxhc3RfdXNlZF9hdBgEIAEoCUIGirUYAiABEhcKB2N1cnJlbnQYBSABKAhCBoq1GAIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgGIAEoCEIGirUYAiABIjYKC1Nlc3Npb25MaXN0EicKCHNlc3Npb25zGAEgAygLMhUub3JjaWUudjEuU2Vzc2lvblZpZXcixAEKC0F1dGhNZXRob2RzEhYKBmdvb2dsZRgBIAEoCEIGirUYAiABEhAKA2xhbhgCIAEoCEgAiAEBEhYKCWF1dG9tYXBhbBgDIAEoCEgBiAEBEhwKD21lbWJlcl9wYXNzd29yZBgEIAEoCEgCiAEBEisKB3NvdXJjZXMYBSADKAsyGi5vcmNpZS52MS5TaWduaW5Tb3VyY2VWaWV3QgYKBF9sYW5CDAoKX2F1dG9tYXBhbEISChBfbWVtYmVyX3Bhc3N3b3JkIpUBChBTaWduaW5Tb3VyY2VWaWV3EhIKAmlkGAEgASgJQgaKtRgCIAESLgoEa2luZBgCIAEoCUIgirUYHAoGZ29vZ2xlCghwYXNzd29yZAoGcGx1Z2luIAESFQoFbGFiZWwYAyABKAlCBoq1GAIgARImCgVzdGF0ZRgEIAEoCUIXirUYEwoCb2sKC3VuYXZhaWxhYmxlIAEiQAoOU2lnbmluU2V0dGluZ3MSLgoHc291cmNlcxgBIAMoCzIdLm9yY2llLnYxLlNpZ25pblNvdXJjZVNldHRpbmci0AEKE1NpZ25pblNvdXJjZVNldHRpbmcSEgoCaWQYASABKAlCBoq1GAIgARIuCgRraW5kGAIgASgJQiCKtRgcCgZnb29nbGUKCHBhc3N3b3JkCgZwbHVnaW4gARIVCgVsYWJlbBgDIAEoCUIGirUYAiABEhcKB2VuYWJsZWQYBCABKAhCBoq1GAIgARImCgVzdGF0ZRgFIAEoCUIXirUYEwoCb2sKC3VuYXZhaWxhYmxlIAESHQoNcmVhY2hlc19vd25lchgGIAEoCEIGirUYAiABIi0KElNpZ25pblNvdXJjZVVwZGF0ZRIXCgdlbmFibGVkGAEgASgIQgaKtRgCIAEiTgoPU2lnbmluR3JvdXBSb2xlEhUKBWdyb3VwGAEgASgJQgaKtRgCIAESJAoEcm9sZRgCIAEoCUIWirUYEgoGbWVtYmVyCgZ2aWV3ZXIgASI9ChBTaWduaW5Hcm91cFJvbGVzEikKBmdyb3VwcxgBIAMoCzIZLm9yY2llLnYxLlNpZ25pbkdyb3VwUm9sZSJwCg5Hb29nbGVTZXR0aW5ncxIaCgpjb25maWd1cmVkGAEgASgIQgaKtRgCIAESFgoJY2xpZW50X2lkGAIgASgJSACIAQESHAoMcmVkaXJlY3RfdXJpGAMgASgJQgaKtRgCIAFCDAoKX2NsaWVudF9pZCKDAQoUR29vZ2xlU2V0dGluZ3NVcGRhdGUSMgoJY2xpZW50X2lkGAEgASgJQh+KtRgbEhdeW0EtWmEtejAtOS5fLV17OCwyMDB9JCABEjcKDWNsaWVudF9zZWNyZXQYAiABKAlCIIq1GBwSGF5bQS1aYS16MC05Ll9+LV17OCwyMDB9JCABIkcKDVNpZ25pbk91dGNvbWUSNgoGc2lnbmluGAEgASgJQiaKtRgiCgZmYWlsZWQKDHJhdGVfbGltaXRlZAoIZGlzYWJsZWQgASJVCg1QZW9wbGVSZWZ1c2FsEkQKBWVycm9yGAEgASgJQjWKtRgxCgdwZW5kaW5nCglub3RfZm91bmQKDG93bmVyX3JlY29yZAoLYmFkX3JlcXVlc3QgAWIGcHJvdG8z", [file_orcie_v1_options]);
 
 /**
  * One person, as the owner sees them in GET /api/people.
@@ -62,6 +62,14 @@ export type PersonView = Message<"orcie.v1.PersonView"> & {
    * @generated from field: bool google_linked = 8;
    */
   googleLinked: boolean;
+
+  /**
+   * #1632 slice 4: a non-owner whose role the owner set by hand (an invite, an approval that changed the suggestion, or a role
+   * change). Sign-in groups leave that role alone until DELETE /api/people/{id}/role-by-hand. Absent otherwise.
+   *
+   * @generated from field: optional bool role_by_hand = 9;
+   */
+  roleByHand?: boolean | undefined;
 };
 
 /**
@@ -113,6 +121,14 @@ export type PersonViewJson = {
    * @generated from field: bool google_linked = 8;
    */
   googleLinked?: boolean;
+
+  /**
+   * #1632 slice 4: a non-owner whose role the owner set by hand (an invite, an approval that changed the suggestion, or a role
+   * change). Sign-in groups leave that role alone until DELETE /api/people/{id}/role-by-hand. Absent otherwise.
+   *
+   * @generated from field: optional bool role_by_hand = 9;
+   */
+  roleByHand?: boolean;
 };
 
 /**
@@ -598,6 +614,84 @@ export const SigninSourceUpdateSchema: GenMessage<SigninSourceUpdate, {jsonType:
   messageDesc(file_orcie_v1_people, 9);
 
 /**
+ * #1632 slice 4 (d1632 §3): one entry of a source's group-to-role map. Groups are the plugin's own names, plain text, 1-128
+ * characters. The map only gives member or viewer, never owner, and never changes an owner or a role set by hand. The highest
+ * mapped role among a person's groups wins at each sign-in; with none mapped, the role set at approval comes back.
+ *
+ * @generated from message orcie.v1.SigninGroupRole
+ */
+export type SigninGroupRole = Message<"orcie.v1.SigninGroupRole"> & {
+  /**
+   * @generated from field: string group = 1;
+   */
+  group: string;
+
+  /**
+   * @generated from field: string role = 2;
+   */
+  role: string;
+};
+
+/**
+ * #1632 slice 4 (d1632 §3): one entry of a source's group-to-role map. Groups are the plugin's own names, plain text, 1-128
+ * characters. The map only gives member or viewer, never owner, and never changes an owner or a role set by hand. The highest
+ * mapped role among a person's groups wins at each sign-in; with none mapped, the role set at approval comes back.
+ *
+ * @generated from message orcie.v1.SigninGroupRole
+ */
+export type SigninGroupRoleJson = {
+  /**
+   * @generated from field: string group = 1;
+   */
+  group?: string;
+
+  /**
+   * @generated from field: string role = 2;
+   */
+  role?: string;
+};
+
+/**
+ * Describes the message orcie.v1.SigninGroupRole.
+ * Use `create(SigninGroupRoleSchema)` to create a new message.
+ */
+export const SigninGroupRoleSchema: GenMessage<SigninGroupRole, {jsonType: SigninGroupRoleJson}> = /*@__PURE__*/
+  messageDesc(file_orcie_v1_people, 10);
+
+/**
+ * GET /api/settings/signin/{id}/groups (owner), and the body and answer of PUT (owner, two-step passed), which replaces the
+ * map whole. At most 200 entries; an empty list turns the map off.
+ *
+ * @generated from message orcie.v1.SigninGroupRoles
+ */
+export type SigninGroupRoles = Message<"orcie.v1.SigninGroupRoles"> & {
+  /**
+   * @generated from field: repeated orcie.v1.SigninGroupRole groups = 1;
+   */
+  groups: SigninGroupRole[];
+};
+
+/**
+ * GET /api/settings/signin/{id}/groups (owner), and the body and answer of PUT (owner, two-step passed), which replaces the
+ * map whole. At most 200 entries; an empty list turns the map off.
+ *
+ * @generated from message orcie.v1.SigninGroupRoles
+ */
+export type SigninGroupRolesJson = {
+  /**
+   * @generated from field: repeated orcie.v1.SigninGroupRole groups = 1;
+   */
+  groups?: SigninGroupRoleJson[];
+};
+
+/**
+ * Describes the message orcie.v1.SigninGroupRoles.
+ * Use `create(SigninGroupRolesSchema)` to create a new message.
+ */
+export const SigninGroupRolesSchema: GenMessage<SigninGroupRoles, {jsonType: SigninGroupRolesJson}> = /*@__PURE__*/
+  messageDesc(file_orcie_v1_people, 11);
+
+/**
  * GET /api/settings/google (owner, 2FA): whether sign-in with Google is configured. The secret is
  * never returned.
  *
@@ -652,7 +746,7 @@ export type GoogleSettingsJson = {
  * Use `create(GoogleSettingsSchema)` to create a new message.
  */
 export const GoogleSettingsSchema: GenMessage<GoogleSettings, {jsonType: GoogleSettingsJson}> = /*@__PURE__*/
-  messageDesc(file_orcie_v1_people, 10);
+  messageDesc(file_orcie_v1_people, 12);
 
 /**
  * PUT /api/settings/google (owner, 2FA). Both fields, every time; stored in the credential store.
@@ -693,7 +787,7 @@ export type GoogleSettingsUpdateJson = {
  * Use `create(GoogleSettingsUpdateSchema)` to create a new message.
  */
 export const GoogleSettingsUpdateSchema: GenMessage<GoogleSettingsUpdate, {jsonType: GoogleSettingsUpdateJson}> = /*@__PURE__*/
-  messageDesc(file_orcie_v1_people, 11);
+  messageDesc(file_orcie_v1_people, 13);
 
 /**
  * The fixed outcome a failed Google callback adds to its redirect to "/" (?signin=...). Never taken
@@ -726,7 +820,7 @@ export type SigninOutcomeJson = {
  * Use `create(SigninOutcomeSchema)` to create a new message.
  */
 export const SigninOutcomeSchema: GenMessage<SigninOutcome, {jsonType: SigninOutcomeJson}> = /*@__PURE__*/
-  messageDesc(file_orcie_v1_people, 12);
+  messageDesc(file_orcie_v1_people, 14);
 
 /**
  * Refusals on the people, session and settings routes, as {error}.
@@ -765,5 +859,5 @@ export type PeopleRefusalJson = {
  * Use `create(PeopleRefusalSchema)` to create a new message.
  */
 export const PeopleRefusalSchema: GenMessage<PeopleRefusal, {jsonType: PeopleRefusalJson}> = /*@__PURE__*/
-  messageDesc(file_orcie_v1_people, 13);
+  messageDesc(file_orcie_v1_people, 15);
 

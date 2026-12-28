@@ -4,11 +4,16 @@
 // a plugin opens no door by itself). An off source can't start or finish a sign-in; the sessions it already made stay. LAN/local sign-in
 // is not a source and is never listed. The last enabled source that reaches the owner can't be turned off.
 import type { PluginSigninSource } from "./plugin-host.js";
+import type { GroupRole } from "./group-roles.js";
 
 export interface SigninSourceStore {
   /** The stored switch, or undefined when the owner never set it (the default applies). */
   enabled(id: string): boolean | undefined;
   setEnabled(id: string, enabled: boolean, now: Date): void;
+  /** #1632 slice 4 [automapal-orcie-be-4]: the owner's group-to-role map for one source, sorted by group. */
+  groupRoles(id: string): GroupRole[];
+  /** #1632 slice 4: replaces the source's whole map. */
+  setGroupRoles(id: string, entries: readonly GroupRole[], now: Date): void;
 }
 
 export type SigninSourceKind = "google" | "password" | "plugin";

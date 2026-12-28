@@ -60,6 +60,7 @@ import { createFakeIdp, createGoogleIdp, pkceChallenge, type IdentityProvider } 
 import { googleSigninSource, LEGACY_SOURCES } from "../signin-source.js";
 import { openSqliteSigninSources } from "../sqlite-signin-sources.js";
 import { createSigninSources, GOOGLE_SOURCE, PASSWORD_SOURCE } from "../../domain/signin-sources.js";
+import { groupRoleDecision, parseGroupMap } from "../../domain/group-roles.js";
 import { lanRefusal } from "../../domain/lan-routes.js";
 import { loadLanTls, type TlsCreds } from "../../domain/lan-tls-creds.js";
 import { createLanManager, type LanManager } from "./lan-manager.js";
@@ -2046,7 +2047,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Applies an invite's grants to a new person: a member or viewer's rooms and agents, or the owner role (D115). */
   const applyGrants = (personId: string, g: InviteGrants) => {
     if (g.role === "owner") { people.makeOwner(personId, g.ownerScope); audit.record({ kind: "owner.created", detail: `${personId}${g.ownerScope ? " (scoped)" : ""}` }, clock.now()); }
-    else setAccessAudited(personId, { ...g, role: g.role });
+    else { setAccessAudited(personId, { ...g, role: g.role }); people.setRoleMarks(personId, { byHand: true }); } // #1632 slice 4: an invite's role is set by hand
   };
   /**
    * D153: an `ownerScope` from a request body, checked: three lists of known ids (agents and org nodes are agents, vault ids are
@@ -3228,6 +3229,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     signedIn: opts.plugins?.signedIn ?? (async () => ({ ok: false, code: "not_available" })),
     now: () => clock.now().getTime(),
     sources: () => signinSources.list().flatMap((r) => (r.kind === "plugin" ? [{ pluginId: r.pluginId!, signinId: r.signinId!, enabled: r.enabled, state: r.state }] : [])),
+    // #1632 slice 4 (d1632 §3) [automapal-orcie-be-4]: the source's group map sets an approved person's role (never an owner's, never
+    // one set by hand), and only suggests one for a pending person. The groups themselves are not kept or audited.
+    groupRoles: ({ sourceId, personId, groups }) => {
+      const person = people.get(personId);
+      if (!person) return;
+      const d = groupRoleDecision(person, groups, signinSourceStore.groupRoles(sourceId));
+      if (d.kind === "suggest") { people.setRoleMarks(personId, { suggestedRole: d.role }); publishAccess(); }
+      else if (d.kind === "set" && people.setRole(personId, d.to)) audit.record({ kind: "people.role", detail: `${personId} ${d.from}→${d.to} group-map ${sourceId}` }, clock.now());
+    },
   });
   // 2FA refusals are the contract's TwoFactorRefusal / TooManyAttempts shapes: the code alone, no text (spec 04 section 2).
   const TWOFA_STATUS: Record<TwoFactorRefusalCode, number> = { bad_code: 400, too_many_attempts: 429, not_enrolled: 409, already_enrolled: 409, "2fa_key_unavailable": 503 };
@@ -4995,6 +5005,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "signin.source", detail: `${r.row.id} ${r.row.enabled ? "on" : "off"}` }, clock.now());
           return send(res, 200, { id: r.row.id, kind: r.row.kind, label: r.row.label, enabled: r.row.enabled, state: r.row.state, reachesOwner: r.row.reachesOwner });
         }
+        // #1632 slice 4 (d1632 §3) [automapal-orcie-be-4]: a source's group-to-role map (member or viewer only); PUT replaces it whole.
+        case "GET /api/settings/signin/:id/groups": {
+          req.resume();
+          if (!signinSources.list().some((r) => r.id === id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          return send(res, 200, { groups: signinSourceStore.groupRoles(id!) });
+        }
+        case "PUT /api/settings/signin/:id/groups": {
+          const body = await readJson(req);
+          if (!secondStepPassed(session!)) return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
+          const map = body.ok ? parseGroupMap(body.value) : undefined;
+          if (!map) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          if (!signinSources.list().some((r) => r.id === id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          signinSourceStore.setGroupRoles(id!, map, clock.now());
+          audit.record({ kind: "signin.groups", detail: `${id} ${map.length}` }, clock.now());
+          return send(res, 200, { groups: signinSourceStore.groupRoles(id!) });
+        }
         case "GET /api/settings/google": {
           const id = credentials.get("signin", "google-client-id");
           return send(res, 200, { configured: googleConfigured(), ...(id ? { clientId: id } : {}), redirectUri: `http://${linkHost()}/api/auth/google/callback` });
@@ -5019,6 +5045,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null,
             ...(p.state === "pending" && people.denial(p.id, clock.now()) ? { deniedUntil: new Date(people.denial(p.id, clock.now())!).toISOString() } : {}),
             ...(p.role === "owner" ? {} : { canSend: p.canSend, grants: people.grants(p.id), dmCap: people.dmCap(p.id) }),
+            ...(p.role !== "owner" && p.roleByHand ? { roleByHand: true } : {}),
             // D153 [automapal-orcie-fe-2]: a scoped co-owner's scope, so People can say what they own (a full owner has none).
             ...(p.role === "owner" && p.ownerScope ? { ownerScope: p.ownerScope } : {}),
             ...(managed.get(p.id)?.length || via.get(p.id)?.length ? { manages: { agents: managed.get(p.id) ?? [], via: via.get(p.id) ?? [] } } : {}),
@@ -5105,14 +5132,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/people/requests": {
           sweepAccessRequests();
           const open = people.pendingOpen(clock.now());
-          return send(res, 200, { requests: open.map((p) => ({ id: p.id, displayName: p.displayName, email: p.email, requestedAt: p.createdAt, expiresAt: new Date(new Date(p.createdAt).getTime() + REQUEST_TTL_MS).toISOString() })), full: open.length >= REQUEST_CAP });
+          return send(res, 200, { requests: open.map((p) => ({ id: p.id, displayName: p.displayName, email: p.email, requestedAt: p.createdAt, expiresAt: new Date(new Date(p.createdAt).getTime() + REQUEST_TTL_MS).toISOString(), ...(p.suggestedRole ? { suggestedRole: p.suggestedRole } : {}) })), full: open.length >= REQUEST_CAP });
         }
         case "POST /api/people/:id/approve": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["role", "canSend", "rooms", "agents"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const strs = (v: unknown): string[] | undefined => v === undefined ? [] : (Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100) ? [...new Set(v as string[])] : undefined);
-          const role = b["role"] ?? "viewer", rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
+          // #1632 slice 4: with no role given, the group map's suggestion (else viewer). A role other than the suggestion is set by hand.
+          const suggested = people.get(id!)?.suggestedRole;
+          const role = b["role"] ?? suggested ?? "viewer", rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
           if ((role !== "member" && role !== "viewer") || (b["canSend"] !== undefined && typeof b["canSend"] !== "boolean") || !rooms || !agentIds) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const person = people.get(id!);
           if (!person || person.role === "owner") return send(res, 404, { error: "not_found", code: "not_found" });
@@ -5121,6 +5150,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           people.clearDenial(person.id);
           people.setState(person.id, "approved", clock.now());
           setAccessAudited(person.id, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds });
+          people.setRoleMarks(person.id, { byHand: suggested !== undefined && role !== suggested, admitRole: role as "member" | "viewer", suggestedRole: null });
           reportWidening(session!, person, { state: person.state, canSend: false, rooms: [] }, { state: "approved", canSend: b["canSend"] === true && role === "member", rooms });
           audit.record({ kind: "access.approved", detail: `${person.id}: role ${role}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           publishAccess();
@@ -5305,10 +5335,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const role = b!["role"] as "member" | "viewer", can = b!["canSend"] === true && role === "member"; // a viewer never sends
           const before = { state: person.state, canSend: person.canSend, rooms: people.grants(person.id).rooms };
           setAccessAudited(person.id, { role, canSend: can, rooms, agents: agentIds });
+          if (role !== person.role) people.setRoleMarks(person.id, { byHand: true }); // #1632 slice 4: a co-owner's demotion too (person.role was owner)
           reportWidening(session!, person, before, { state: person.state, canSend: can, rooms });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, role: p.role, canSend: p.canSend, grants: people.grants(p.id) });
+        }
+        // #1632 slice 4 [automapal-orcie-be-4]: the owner hands a person's role back to the sign-in groups (from their next sign-in).
+        case "DELETE /api/people/:id/role-by-hand": {
+          req.resume();
+          const person = people.get(id!);
+          if (!person || person.role === "owner") return send(res, 404, { error: "not_found", code: "not_found" });
+          people.setRoleMarks(person.id, { byHand: false });
+          audit.record({ kind: "people.role", detail: `${person.id} by-hand cleared` }, clock.now());
+          return send(res, 200, { id: person.id, role: person.role, roleByHand: false });
         }
         case "PATCH /api/people/:id": {
           const body = await readJson(req);

@@ -88,6 +88,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/auth/google/unlink", access: "owner" },
   { method: "GET", pattern: "/api/settings/signin", access: "owner" },
   { method: "PUT", pattern: "/api/settings/signin/:id", access: "owner" },
+  /** #1632 slice 4: one source's group-to-role map ({groups: [{group, role: member|viewer}]}, at most 200); PUT replaces it whole. */
+  { method: "GET", pattern: "/api/settings/signin/:id/groups", access: "owner" },
+  { method: "PUT", pattern: "/api/settings/signin/:id/groups", access: "owner" },
   { method: "GET", pattern: "/api/settings/google", access: "owner" },
   { method: "PUT", pattern: "/api/settings/google", access: "owner" },
   /** The vault (spec 07.2, D37): owner only; no route ever returns a secret. */
@@ -100,6 +103,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PATCH", pattern: "/api/people/:id", access: "owner" },
   /** L2.3: role (member or viewer), can-send, and the rooms and agents a member is granted. The owner's record is never changed. */
   { method: "PUT", pattern: "/api/people/:id/access", access: "owner" },
+  /** #1632 slice 4: clears the set-by-hand mark, so the next sign-in's groups set the role again. */
+  { method: "DELETE", pattern: "/api/people/:id/role-by-hand", access: "owner" },
   /** D116: the owner sets how many agent turns a member may use in their DMs per day ({perDay: 1 to 1000}, or null for the default of 50). */
   { method: "PUT", pattern: "/api/people/:id/dm-cap", access: "owner" },
   /** D108: relaxed mode for one conversation ({mode: default|on|off}); the first owner only. */

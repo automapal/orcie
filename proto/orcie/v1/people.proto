@@ -19,6 +19,9 @@ message PersonView {
   optional string last_seen_at = 7;
   // The person has a Google account bound (for the owner: linked in Settings).
   bool google_linked = 8 [(rules).required = true];
+  // #1632 slice 4: a non-owner whose role the owner set by hand (an invite, an approval that changed the suggestion, or a role
+  // change). Sign-in groups leave that role alone until DELETE /api/people/{id}/role-by-hand. Absent otherwise.
+  optional bool role_by_hand = 9;
 }
 
 message PeopleList {
@@ -90,6 +93,20 @@ message SigninSourceSetting {
 // PUT /api/settings/signin/{id} (owner, two-step passed). Turning a source off ends no session.
 message SigninSourceUpdate {
   bool enabled = 1 [(rules).required = true];
+}
+
+// #1632 slice 4 (d1632 §3): one entry of a source's group-to-role map. Groups are the plugin's own names, plain text, 1-128
+// characters. The map only gives member or viewer, never owner, and never changes an owner or a role set by hand. The highest
+// mapped role among a person's groups wins at each sign-in; with none mapped, the role set at approval comes back.
+message SigninGroupRole {
+  string group = 1 [(rules).required = true];
+  string role = 2 [(rules) = {allowed: ["member", "viewer"], required: true}];
+}
+
+// GET /api/settings/signin/{id}/groups (owner), and the body and answer of PUT (owner, two-step passed), which replaces the
+// map whole. At most 200 entries; an empty list turns the map off.
+message SigninGroupRoles {
+  repeated SigninGroupRole groups = 1;
 }
 
 // GET /api/settings/google (owner, 2FA): whether sign-in with Google is configured. The secret is
