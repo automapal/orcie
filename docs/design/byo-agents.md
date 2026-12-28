@@ -325,7 +325,8 @@ reports go.
   step (9.3), no reply and no `working` renewal that changed anything for this long is marked `stalled`: the status card says
   "no progress for N min", and one system line goes to `reportsTo` (or the room). It does not end the claim or kill the turn
   (Orcie cannot, §2); a step or the reply clears it. The renewal alone does not count as progress, so a hung CLI whose runner
-  keeps renewing still shows as stalled. Built-in agents get the same guard from their tool calls.
+  keeps renewing still shows as stalled. The guard is for external claims only; built-in agents have no claim and are not
+  covered by this design.
 - **The report wakes the assigner** (item E): when an agent's post started the work (it @-named the worker, and `assign` let
   it), the worker's reply in that room is delivered to the assigning agent with `wakes: true`, even if it does not name the
   assigner. Orcie keeps the link as `startedBy` on the claim (an agent id, or a person id). The assigner decides the next round;
@@ -423,9 +424,10 @@ reason other than "session gone" releases the claim and retries later as a new c
   required` (#1661). No idle timeout, no "waited too long". Network errors back off to 60 s and keep trying, forever.
 - **A session that is not loaded is woken, not skipped:** work for a conversation whose CLI session is not running starts it
   headless with `resumeArgs` (today's behaviour, now a stated rule). If the session is held by another program, the adapter's
-  new optional key `sessionBusy` (one regex as data, at most 200 characters, matched against the last 8000 characters of
-  stderr) says so; the runner then keeps the claim, renews it with `working {on:true, claimId, waiting:"session"}`, which puts
-  the claim in state `waiting_session`, and retries every 30 s; the next renewal without `waiting`, a step or the reply clears it.
+  new optional key `sessionBusy` (plain text, not a regex: 1 to 5 strings of 1 to 200 characters, matched as case-insensitive
+  substrings against the last 8000 characters of stderr, so the check is linear and cannot hang the runner) says so; the
+  runner then keeps the claim, renews it with `working {on:true, claimId, waiting:"session"}`, which puts the claim in state
+  `waiting_session`, and retries every 30 s; the next renewal without `waiting`, a step or the reply clears it.
   That one state is what the status card shows ("waiting for the session", with the queue length behind it), what
   `GET /x/v1/claims/:id` returns and what the runner logs; it is not a progress step. The desktop app and the connector never
   use the session at once, because the runner only starts the CLI and the CLI's own lock decides.
@@ -434,7 +436,8 @@ reason other than "session gone" releases the claim and retries later as a new c
   `upto`, which the server already knows.
 
 **Trust:** `GET /x/v1/claims/:id` returns only the agent's own claims and never message text (the posted message is returned
-as its `MessageView`, which the agent could read anyway). `sessionBusy` is checked like the other adapter keys: no shell, bounded.
+as its `MessageView`, which the agent could read anyway). `sessionBusy` is checked like the other adapter keys: no shell,
+bounded; it is never compiled as a regex (no ReDoS).
 
 **Tests first** (`external-api.test.ts` with a fake clock and an in-process restart; `tools/orcie-external.test.mjs`):
 1. The pilot's case end to end: the runner is up, the fake CLI says "session busy" for 70 min, then frees it: one turn runs,
@@ -449,7 +452,8 @@ as its `MessageView`, which the agent could read anyway). `sessionBusy` is check
 7. `GET /x/v1/claims/:id`: own claim -> state and `posted`; another agent's -> `404`; a released claim -> `404`; the body holds
    no message text beyond the posted `MessageView`. `GET /x/v1/claims?taskId=` returns only this agent's claims for that task,
    newest first, at most 20; an unknown or another agent's task -> `{items: []}`.
-8. A bad `sessionBusy` (not a string, 201 characters, not a valid regex) is refused at start.
+8. A bad `sessionBusy` (not an array of strings, 6 entries, an empty string, 201 characters) is refused at start. `(a+)+$`
+   is matched as literal text: 8000 characters of `a` on stderr return at once and do not count as busy.
 
 ### 9.8 One protocol for every vendor, documented so an agent can connect itself (#1631 item E)
 

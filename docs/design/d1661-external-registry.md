@@ -15,7 +15,7 @@ owner-only API and in Settings → External connections, with no tokens, prompts
 ## 1. What is there now
 
 - An external agent holds a bearer token (`POST /api/agents/external`, `/x/v1/link`). The `/x/v1` routes are `me`,
-  `conversations`, `inbox` (long poll, `wait=25`), `claim`, `working`, `reply` and `ack`.
+  `conversations`, `inbox` (long poll, `wait=25`), `claim`, `working`, `progress`, `reply` and `ack`.
 - The runner (`tools/orcie-external.mjs`) long-polls the inbox and, during a turn, renews its claim with `working` (every 25 s
   after 9.7). It keeps a state file and exits on a 401 or a signal.
 - Nothing records which computer or runner version made a call. A runner that died looks the same as an idle one.
@@ -55,6 +55,9 @@ Answers:
   "update available".
 - `426 { code: "upgrade_required", minVersion, docs }` when `clientVersion < minVersion`. The runner prints it and exits with
   code 3 (no retry loop). The device row records the refusal (`offline`, reason `upgrade_required`).
+- `429 { code: "too_many_devices" }` when all 20 devices of the agent are online (section 6), or
+  `{ code: "rate_limited" }` past 10 `hello` a minute. The runner prints it once and keeps working as an unregistered client (no `X-Orcie-Device` header, 3.2),
+  since no `/x/v1` route checks the device; it retries `hello` every 10 minutes and registers when a slot is free.
 - `400` for a bad body, `401` for a bad token, as on every route.
 
 Versions are `major.minor.patch` compared as numbers. `minVersion` and `recommendedVersion` are constants in
@@ -140,6 +143,8 @@ Server (`external-api.test.ts`, fake clock) and runner (`tools/orcie-external.te
    ignored; an extra key -> `400`; adapters with a `cmd` key -> `400`.
 2. Versions: below min -> `426 upgrade_required`, the runner exits 3 without retrying and the row shows "upgrade required";
    between min and recommended -> `200` with `notice`, the runner keeps working and prints it once; `1.10.0 > 1.9.0`.
+   With 20 devices online, a 21st `hello` is `429 too_many_devices`: that runner still claims and replies without the header,
+   prints the notice once, retries after 10 min (fake clock) and registers once one device sent `bye`.
 3. Heartbeat is the lease: an idle runner makes only inbox polls and a busy one only `working` renewals, and the device stays
    online for 2 h (fake clock) with no other route called. The fake server counts routes; there is no `/heartbeat` route and
    no second connection.
