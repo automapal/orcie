@@ -43,7 +43,8 @@ const audits = () => { const a = openSqliteAudit(dir, "default"); const r = a.re
 describe("Google sign-in (spec 04 section 1, L2.2) through the fake issuer", () => {
   it("signs a new person in as pending, with a Lax host-only pre-sign-in cookie, landing on /", async () => {
     await boot();
-    expect(await (await get("/api/auth/methods")).json()).toEqual({ google: false });
+    // #1632 slice 2 [automapal-orcie-be-4]: methods also lists the enabled sign-in sources.
+    expect(await (await get("/api/auth/methods")).json()).toEqual({ google: false, sources: [{ id: "password", kind: "password", label: "Password", state: "ok" }] });
     const s = await start();
     expect(s.loc).toMatch(/^\/api\/test\/google\/authorize\?state=/);
     expect(s.setCookie).toMatch(/orcie_pre=[^;]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=600/);
@@ -196,7 +197,7 @@ describe("Google sign-in (spec 04 section 1, L2.2) through the fake issuer", () 
     const g = await (await get("/api/settings/google", o.cookie)).text();
     expect(g).not.toContain("GOCSPX");
     expect(JSON.parse(g)).toMatchObject({ configured: true, clientId: "123-abc.apps.googleusercontent.com", redirectUri: expect.stringMatching(/\/api\/auth\/google\/callback$/) });
-    expect(await (await get("/api/auth/methods")).json()).toEqual({ google: true });
+    expect(await (await get("/api/auth/methods")).json()).toMatchObject({ google: true, sources: [{ id: "google" }, { id: "password" }] });
   });
 });
 

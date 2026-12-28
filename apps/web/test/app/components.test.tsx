@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { setLocale } from "../../src/i18n";
 import { describe, expect, it, vi } from "vitest";
 import { MessageBox as Composer } from "../../src/MessageBox";
 import { MessagePane } from "../../src/MessagePane";
@@ -65,6 +66,34 @@ describe("MessagePane", () => {
     rerender(<MessagePane conversationId="r" messages={[m]} isOwner={false} />);
     expect(screen.getByTestId("message")).not.toHaveTextContent("secret step");
     expect(screen.queryByTestId("post-tainted")).toBeNull();
+  });
+  // [automapal-orcie-be-2] byo-agents §9.3: the steps an external agent published under its claim, collapsed under the reply.
+  const steps = [
+    { step: "plan", status: "done", ms: 1_000 }, { step: "search", status: "done", ms: 20_000, publicNote: "found <b>3</b>" },
+    { step: "read", status: "done", ms: 10_000 }, { step: "edit", status: "failed", ms: 9_600 },
+    { step: "lint", status: "skipped" }, { step: "test", status: "running", ms: 400 },
+  ] as const;
+  it("shows an agent's steps as a collapsed list with the count and total time, to everyone (en)", () => {
+    const m = msg(1, { senderRole: "agent", steps });
+    const { rerender } = render(<MessagePane conversationId="r" messages={[m]} isOwner={false} />);
+    const list = screen.getByTestId("post-steps");
+    expect(list.tagName).toBe("DETAILS");
+    expect(list.hasAttribute("open")).toBe(false);
+    expect(within(list).getByText("6 steps, 41 s")).toBeTruthy();
+    expect(within(list).getAllByRole("listitem")).toHaveLength(6);
+    expect(list).toHaveTextContent("found <b>3</b>");
+    expect(list.querySelector("b")).toBeNull();
+    rerender(<MessagePane conversationId="r" messages={[msg(1, { senderRole: "agent" })]} isOwner />);
+    expect(screen.queryByTestId("post-steps")).toBeNull();
+    rerender(<MessagePane conversationId="r" messages={[msg(1, { senderRole: "agent", steps: [] })]} isOwner />);
+    expect(screen.queryByTestId("post-steps")).toBeNull();
+  });
+  it("shows the steps summary in 简体中文", () => {
+    act(() => setLocale("zh-CN"));
+    try {
+      render(<MessagePane conversationId="r" messages={[msg(1, { senderRole: "agent", steps })]} isOwner />);
+      expect(screen.getByTestId("post-steps")).toHaveTextContent("6 个步骤，41 秒");
+    } finally { act(() => setLocale("en")); }
   });
   it("shows pending sends from the outbox below the messages", () => {
     render(<MessagePane conversationId="r" messages={[msg(1)]} isOwner pending={[{ clientId: "l1", clientMessageId: "c1", conversationId: "r", text: "sending…", state: "sending" }]} />);

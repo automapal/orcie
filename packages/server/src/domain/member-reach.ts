@@ -29,6 +29,8 @@ const MEMBER_OPEN_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents",
   "POST /api/requests/:id/answer", "POST /api/requests/:id/snooze", "POST /api/requests/:id/dismiss",
   "POST /api/tasks/:id/cancel", "PATCH /api/org/agents/:id", "POST /api/org/agents",
+  // #1669 [automapal-orcie-be]: a person's own to-dos; the handler answers only the recipient.
+  "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject",
 ]);
 
 /** The gate's plain list (not the per-agent or browser routes, which have their own checks). */
