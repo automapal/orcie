@@ -87,7 +87,7 @@ describe("#642 slice 3 agent side: Codex, Gemini and host agents use local conne
     const e = await call("POST", "/api/vault", { service: "acme-key", account: "me", secret: SECRET, url: "https://acme.example/" });
     expect(e.status).toBeLessThan(300);
     expect((await call("POST", "/api/mcp-connectors/local/refresh", { agentId: agent.id, secrets: { API_KEY: { entry: e.body.id } } })).status).toBe(200);
-    expect((await call("PUT", `/api/agents/${agent.id}/mcp-connectors`, { connectors: [{ server: "local", tools: ["search"] }] })).status).toBe(200);
+    expect((await call("PUT", `/api/agents/${agent.id}/mcp-connectors`, { connectors: [{ server: "local", tools: [{ name: "search", approval: "never" }] }] })).status).toBe(200);
     let n = 0;
     const turn = async (tools: Array<{ name: string; args: Record<string, unknown> }>) => {
       fake.script([{ text: "done", tools }]);

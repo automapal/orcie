@@ -24,7 +24,8 @@ async function check(page: Page, label: string, focus?: string) {
   }).toPass({ timeout: 15_000 });
 }
 const size = (w: number) => ({ width: w, height: w === 390 ? 844 : 800 });
-const filter = (page: Page, area: string) => page.locator(`[data-testid="audit-filter"][data-area="${area}"]`);
+// PR 136 / #480 [automapal-orcie-fe-2]: the areas are one Show drop-down; picking one by keyboard keeps focus on it.
+const pick = async (page: Page, area: string) => { const show = page.getByTestId("audit-filter"); await show.focus(); await show.selectOption(area); await expect(show).toHaveValue(area); await expect(show).toBeFocused(); };
 
 const srv = ownServer("a11y-196-audit");
 test.describe("#196 Audit log", () => {
@@ -58,10 +59,7 @@ for (const w of [390, 1280]) for (const lang of ["en", "zh-CN"]) {
     await check(page, `${w} ${lang} open`, "audit-title");
 
     // A filter with rows: focus stays on it, and the status says how many are shown.
-    const rooms = filter(page, "room.");
-    await rooms.focus();
-    await page.keyboard.press("Enter");
-    await expect(rooms).toHaveAttribute("aria-pressed", "true");
+    await pick(page, "room.");
     await expect(page.getByTestId("audit-more")).toBeVisible();
     await expect(status).toHaveText(/100/);
     await check(page, `${w} ${lang} rooms`, "audit-filter");
@@ -75,9 +73,7 @@ for (const w of [390, 1280]) for (const lang of ["en", "zh-CN"]) {
     await check(page, `${w} ${lang} older`);
 
     // A filter with nothing: the empty line is what the status says; focus stays on the filter.
-    const browser = filter(page, "browser.");
-    await browser.focus();
-    await page.keyboard.press("Enter");
+    await pick(page, "browser.");
     await expect(page.getByTestId("audit-empty")).toBeVisible();
     await expect(status).toHaveText((await page.getByTestId("audit-empty").textContent())!);
     await check(page, `${w} ${lang} empty`, "audit-filter");

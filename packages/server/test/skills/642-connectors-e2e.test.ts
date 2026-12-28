@@ -116,7 +116,7 @@ it("a ticked connector tool runs through the bridge to the owner's MCP server; u
   const entry = await call("POST", "/api/vault", { service: "notes-mcp", account: "me", secret: SECRET, url: "https://mcp.notes.example/" });
   expect(entry.status).toBeLessThan(300);
   expect((await call("POST", "/api/mcp-connectors/notes/refresh", { secrets: { Authorization: { entry: entry.body.id, bearer: true } } })).status).toBe(200);
-  expect((await call("PUT", "/api/agents/hr/mcp-connectors", { connectors: [{ server: "notes", tools: ["search"] }] })).status).toBe(200);
+  expect((await call("PUT", "/api/agents/hr/mcp-connectors", { connectors: [{ server: "notes", tools: [{ name: "search", approval: "never" }] }] })).status).toBe(200);
   const hr = (await call("GET", "/api/agents")).body.agents.find((a: any) => a.id === "hr");
 
   expect((await call("POST", `/api/conversations/${hr.dmId}/messages`, { text: "look up the plan", clientMessageId: "e2e-1" })).status).toBe(201);

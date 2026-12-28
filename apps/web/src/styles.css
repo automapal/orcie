@@ -188,6 +188,11 @@ li.post:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; 
 .post-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
 .post-author { font-weight: 700; }
 .post-role { font-size: 11px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--muted); }
+/* #1601 [automapal-orcie-fe-2]: a plugin's line has no person or agent colour; "via plugin" is quiet text after the name. */
+.post-author-plugin { color: var(--fg); }
+.avatar-plugin { background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
+.avatar-plugin svg { width: 18px; height: 18px; }
+.post-via { font-size: 12px; color: var(--muted); }
 .post-head time { font-size: 12px; color: var(--muted); }
 .post-body p { margin: 2px 0; }
 .post-table { overflow-x: auto; margin: 6px 0; max-width: 100%; }
@@ -408,7 +413,8 @@ button.activity-toggle { cursor: pointer; }
 .admin-main { display: flex; flex-direction: column; min-width: 0; }
 .admin-main.editing { flex: 1 1 100%; }
 .admin-name { font-weight: 600; overflow-wrap: anywhere; }
-.admin-sub { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.admin-sub { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; text-wrap: pretty; }
+/* #263 [automapal-orcie-fe]: "pretty" keeps a single character from ending a paragraph on a line of its own (zh-CN). */
 .admin-tag { margin-left: 6px; padding: 0 6px; font-size: 11px; font-weight: 500; border-radius: 4px; background: color-mix(in srgb, var(--accent) 15%, transparent); }
 .admin-actions, .admin-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
 .admin-actions button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
@@ -597,6 +603,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 /* Audit log (U11) */
 .audit-page { max-width: 860px; }
 .audit-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 14px; }
+.audit-show { display: flex; align-items: center; gap: 8px; margin: 8px 0 14px; font-size: 13px; color: var(--muted); }
+.audit-show select { min-width: 180px; font: inherit; color: var(--fg); }
 .chip { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
 .chip[aria-pressed="true"], .chip[aria-checked="true"], .chip[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 /* #285 [automapal-orcie-fe-3]: the generic button hover (0,3,0) outranked the selected chip and left its text at 1.1:1; keep the accent. */
@@ -972,6 +980,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 
 /* C2: pairing with other Orcies (Settings). */
 .pair-section { margin-top: 24px; }
+/* #263 [automapal-orcie-fe]: the service agent form starts a new part of Safety, so it gets the same space above as a section. */
+.connected-agents { margin-top: 24px; }
 .pair-start { display: flex; flex-direction: column; gap: 8px; max-width: 520px; }
 .pair-label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .pair-buttons { display: flex; flex-wrap: wrap; gap: 8px; }

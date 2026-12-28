@@ -144,7 +144,8 @@ describe("#1364 slice 1: routes and turns", () => {
       expect(t.prompt).toContain("@Ada go");
       return result(tool);
     };
-    const tick = (tools: unknown[]) => call("PUT", `/api/agents/${ada.id}/mcp-connectors`, { connectors: [{ server: "notes", tools }] });
+    // #1604 [automapal-orcie-be]: approval never, so a write tool runs without asking; who is what these tests are about.
+    const tick = (tools: unknown[]) => call("PUT", `/api/agents/${ada.id}/mcp-connectors`, { connectors: [{ server: "notes", tools: tools.map((t) => ({ ...(typeof t === "string" ? { name: t } : t as object), approval: "never" })) }] });
     const audits = async (kind: string) => ((await call("GET", `/api/audit?kind=${kind}`)).body.entries as Array<{ detail: string }>).map((e) => e.detail);
     return { call, mia, miaId: me.personId, ada, callAsOwner, callAsMember, tick, audits, mcp, dir };
   }
@@ -191,7 +192,7 @@ describe("#1364 slice 1: routes and turns", () => {
     // #1433 [automapal-orcie-be-3]).
     expect((await s.tick([{ name: "write" }, "search"])).status).toBe(200);
     const db = openSqliteMcpConnectors(s.dir);
-    try { expect(db.agent(s.ada.id)).toEqual([{ server: "notes", tools: ["search", "write"] }]); } finally { db.close(); }
+    try { expect(db.agent(s.ada.id)).toEqual([{ server: "notes", tools: ["search", "write"], approval: { search: "never", write: "never" } }]); } finally { db.close(); }
   });
 
   it("refuses bad ticks, unknown people, bad labels, unknown tools, and a member setting a label", async () => {
