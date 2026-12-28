@@ -137,7 +137,7 @@ export function sendDedupeKey(senderId: string, conversationId: string, clientMe
 }
 
 /**
- * #1639 [automapal-orcie-be-4]: GET and PUT /api/me/pins, the body of both. `roomIds` holds the ids of the conversations (rooms, and any
+ * #1639 [automapal-orcie-be-4]: GET and PUT /api/me/pins, the body of both. `pins` holds the ids of the conversations (rooms, and any
  * DM in the person's sidebar) this person pinned, in the order they put them in; the first is the top. Pins are the person's own:
  * another person's pins never change. PUT replaces the whole list (`[]` unpins everything) and answers 200 with the cleaned list: ids
  * the person cannot see now (or that do not exist) and repeats are dropped, never refused, so one stale pin left from another device
@@ -145,5 +145,5 @@ export function sendDedupeKey(senderId: string, conversationId: string, clientMe
  * only conversations the person can see now: leaving a room, or losing access to it (a grant taken away, the room archived for a
  * member, the room deleted), removes it from their pins.
  */
-export interface MePins { readonly roomIds: readonly string[] }
+export interface MePins { readonly pins: readonly string[] }
 export const MAX_PINS = 200;
