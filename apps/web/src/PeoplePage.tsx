@@ -9,6 +9,7 @@ import type { PersonView, SessionView } from "./contract";
 import { ago, until } from "./relativeTime";
 import { Invites } from "./Invites";
 import { InviteLinks } from "./InviteLinks";
+import { RolesSection } from "./RolesSection";
 import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
 import { PASSWORD_TEXT } from "./Password";
 import { forbiddenText, tryAgainText } from "./notEncrypted";
@@ -260,6 +261,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
           </ul>
           <Invites api={api} rooms={rooms ?? []} onSignedOut={onSignedOut} agents={agents} />
           <InviteLinks api={api} rooms={rooms ?? []} onSignedOut={onSignedOut} agents={agents} />
+          <RolesSection api={api} onSignedOut={onSignedOut} />
           <h2 tabIndex={-1} data-testid="signins-title">{tr("people.signins")}</h2>
           <p className="admin-sub page-lead">{tr("people.signins.lead")}</p>
           <ul className="admin-list">
