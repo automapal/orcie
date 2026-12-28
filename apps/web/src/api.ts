@@ -377,7 +377,7 @@ export interface PluginStoreView {
 export interface PluginApproval extends PluginAgentPortsApproval { pendingId: string; grants: PluginGrants; secrets: Record<string, string>; acceptUnsigned?: true }
 
 /** #1639 [automapal-orcie-frontend]: at most this many pinned rooms are kept. */
-export const PINS_MAX = 50;
+export const PINS_MAX = 200;
 /** #1639: a GET/PUT /api/me/pins answer (`{pins: string[]}`), untrusted: well-formed ids only, no repeats, in order. */
 export function pinsOf(v: unknown): string[] {
   const raw = v && typeof v === "object" ? (v as { pins?: unknown }).pins : undefined;
