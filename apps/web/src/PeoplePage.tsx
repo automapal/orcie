@@ -13,6 +13,7 @@ import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
 import { PASSWORD_TEXT } from "./Password";
 import { forbiddenText, tryAgainText } from "./notEncrypted";
 import { t, useT } from "./i18n";
+import { sameWord } from "./sameWord";
 
 type RoomOpt = { id: string; title: string };
 
@@ -214,7 +215,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
             {people.map((p, i) => (
               <li key={p.id} className="admin-row" data-testid="person-row" data-id={p.id} data-state={p.state}>
                 <div className={editing === p.id ? "admin-main editing" : "admin-main"}>
-                  <span className="admin-name" id={`${rowId}-p${i}`}>{p.displayName}{p.role === "owner" ? <span className="admin-tag" data-testid="person-owner-tag">{tr(p.id === "owner" ? "people.tag.owner" : "people.tag.coOwner")}</span> : null}</span>
+                  <span className="admin-name" id={`${rowId}-p${i}`}>{p.displayName}{p.role === "owner" && !sameWord(p.displayName, tr(p.id === "owner" ? "people.tag.owner" : "people.tag.coOwner")) ? <span className="admin-tag" data-testid="person-owner-tag">{tr(p.id === "owner" ? "people.tag.owner" : "people.tag.coOwner")}</span> : null}</span>
                   <span className="admin-sub">{p.email || tr("people.localOnly")} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">{tr("people.denied", { when: until(p.deniedUntil) })}</span> : STATE_WORD[p.state]}{p.lastSeenAt ? ` · ${tr("people.seen", { when: ago(p.lastSeenAt) })}` : ""}</span>
                   {p.role !== "owner" && p.state === "approved" ? <span className="admin-sub" data-testid="person-scope">{scopeLine(p, rooms ?? [])}</span> : null}
                   {/* D153: a co-owner says what they own; GET /api/people sends ownerScope only for a scoped one. */}

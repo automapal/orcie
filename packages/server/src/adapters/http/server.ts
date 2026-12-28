@@ -16,7 +16,7 @@ import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEq
 import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
-import type { AgentMcpView, AgentSkillsView, DoctorBody, LocalMcpView, McpConnectorView, McpToolLabelsView, McpToolWho, OpenApiImportView, OpenApiParseView, RefreshMcpView, StartMcpOAuthView, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
+import type { AgentMcpView, AgentSkillsView, DoctorBody, LocalMcpView, McpConnectorView, McpToolLabelsView, McpToolApproval, McpToolWho, OpenApiImportView, OpenApiParseView, RefreshMcpView, StartMcpOAuthView, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
 import { ExportRace, exportAgents } from "../bundle-export.js";
 import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
@@ -168,7 +168,7 @@ import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteDownloads } from "../sqlite-downloads.js";
 import { openSqliteSkills } from "../sqlite-skills.js";
 import { openSqliteMcpConnectors, type ConnectorRow, type ConnectorTool, type HeaderSecret, type OpenApiImport, type StdioDef } from "../sqlite-mcp-connectors.js";
-import { defaultWho, LABEL_HELD_BY, notAllowed, parseWho, toolLabel as mcpToolLabel, toolsGone, toolsToHold, whoAllows } from "../../domain/mcp-permissions.js";
+import { argsHash, defaultWho, LABEL_HELD_BY, mcpAction, needsApproval, notAllowed, parseWho, toolLabel as mcpToolLabel, toolsGone, toolsToHold, whoAllows } from "../../domain/mcp-permissions.js";
 import { createMcpOAuth, discoverOAuthServer, McpOAuthError, OAUTH_LIMITS, sameAuth, type OAuthAuth } from "../../domain/mcp-oauth.js";
 import { callMcpTool, callToolOn, connectorUrl, discoverMcp, foundView, headerNameOk, listMcpTools, listToolsOn, McpError, MCP_LIMITS, openStdioMcp, stdioPin, stdioRefusal, type Fetch, type McpSession } from "../../domain/mcp-connectors.js";
 import { createConnectorSidecars } from "../../domain/connector-sidecars.js";
@@ -193,7 +193,7 @@ import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
 import { pluginFetcher } from "../plugin-fetch.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
 import { createNotifier } from "../../domain/notifications.js";
-import { agentRequestView, answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
+import { agentRequestView, answerMessage, APPROVAL_TTL_MS, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
 import type { RequestTools } from "../../domain/agent-tools.js";
 import { openSqliteControl } from "../sqlite-control.js";
 import { openSqliteActivity } from "../sqlite-activity.js";
@@ -236,6 +236,11 @@ export interface ServerOptions {
   readonly port: number;
   /** #1470: false when the owner turned the weekly agent-disk cleanup off (`orcie disk-cleanup off`); the 85% line is still watched. */
   readonly diskCleanup?: boolean;
+  /**
+   * QA #1470 [automapal-orcie-be-2]: ms after the start before the first look at the agents' disks (default a minute), so the
+   * doctor row and the 85% notice don't wait the hourly check after every restart. Tests set it short.
+   */
+  readonly diskCheckFirstMs?: number;
   /**
    * #1444: more ways to tell a member something, after the built-in in-app one ("inbox"). Each keeps its own secrets in its
    * constructor, here on the server; none is passed to an agent or a container. Ids must be unique (domain/notifications.ts).
@@ -443,6 +448,8 @@ export interface ServerOptions {
    *  model-call audit sink that collapses one cooldown's 429s. Absent: the tunnel's own cooldown and the plain audit. */
   readonly hostCooldown?: import("../model-proxy.js").ProviderCooldown;
   readonly hostModelAudit?: (agentId: string, detail: string, repeatKey?: string) => void;
+  /** [automapal-orcie-be-3] D46 betas amendment: betas dropped from Claude calls this run; each new one is told to the owner, all shown in /api/status. */
+  readonly betaDrops?: import("../../domain/beta-drops.js").BetaDrops;
   /** D114: the host agents' model tunnel (at HOST_TUNNEL_PREFIX on loopback); unset, the prefix is 404. */
   readonly hostTunnel?: HostTunnelDeps;
   /** D114: the owner's home folder for the host-agent folder rule (default: this process's home). Tests set it. */
@@ -832,6 +839,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     audit: (kind, agentId, detail) => audit.record({ kind, agentId, detail: detail ?? "" }, clock.now()),
     ...(opts.hostCooldown ? { cooldown: opts.hostCooldown } : {}),
     ...(opts.hostModelAudit ? { modelAudit: opts.hostModelAudit } : {}),
+    ...(opts.betaDrops ? { betaDropped: opts.betaDrops.dropped } : {}),
   }) : undefined;
   const hostTmux = opts.hostTmux ?? hostWiring?.tmux;
   if (hostWiring) providers.register(hostWiring.provider);
@@ -961,6 +969,41 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!whoAllows(who, t)) return notAllowed(t);
     }
     return undefined;
+  };
+  /**
+   * #1604 (§10.2 slice 2) [automapal-orcie-be]: the owner's per-call approval for a write tool. undefined: go ahead (no approval
+   * needed, or an approved, unused, unexpired grant for these exact args, now spent). Otherwise the refusal the agent reads: a new
+   * or still-open ask, or a denial answered within the approval window (after that, asking again is a fresh question).
+   */
+  const mcpApprove = (agentId: string, server: string, tool: string, args: unknown, o: { tainted: boolean; senders: readonly string[] }): string | undefined => {
+    const label = mcpLabelOf(server, tool).label;
+    const pick = mcpStore.agent(agentId).find((p) => p.server === server);
+    if (!needsApproval(label, pick?.approval?.[tool], o.tainted)) return undefined;
+    const agent = store.agent(agentId); if (!agent) return "unknown agent";
+    const hash = argsHash(args), action = mcpAction(server, tool, hash), now = clock.now();
+    const last = requests.latestApproval(agentId, action);
+    if (last?.state === "answered") {
+      if (last.grant && !last.grant.used && Date.parse(last.grant.expiresAt) > now.getTime()) {
+        if (requests.redeem(agentId, last.id, action, now) === "used") {
+          audit.record({ kind: "connector.approval_used", agentId, detail: `${server}.${tool}: #${last.id} ${hash}` }, now);
+          const r = requests.get(last.id); if (r) publishRequest(r);
+          return undefined;
+        }
+      } else if (!last.grant && last.answeredAt !== undefined && now.getTime() - Date.parse(last.answeredAt) < APPROVAL_TTL_MS) return `owner denied #${last.id}`;
+    }
+    const json = JSON.stringify(args ?? {});
+    const cut = json.length > 4096;
+    const title = `Run ${server}.${tool} [${hash.slice(0, 8)}]?`.slice(0, REQUEST_LIMITS.titleMax);
+    const body = `${agent.name} wants to call the write tool ${tool} on the connector ${server}. Approve to let this one call with exactly the arguments shown run once; other arguments need a new approval.${o.tainted ? " The turn read untrusted content (web pages, files or tool results) before asking." : ""}`;
+    const r = requests.ask(agentId, agent.dmId, { kind: "approval", title, body, urgency: "normal", action,
+      mcp: { server, tool, label: "write", args: cut ? json.slice(0, 4096) : json, ...(cut ? { argsTruncated: true as const } : {}), argsHash: hash,
+        ...(o.tainted ? { tainted: true as const } : {}), triggeredBy: o.senders.map((s) => (s === "owner" ? OWNER_ID : s)) } }, o.tainted, now);
+    if (!("request" in r) || !r.request) return "error" in r && typeof r.error === "string" ? r.error : "could not ask the owner";
+    if (!r.existing) {
+      newRequest(r.request);
+      audit.record({ kind: "connector.approval_asked", agentId, detail: `${server}.${tool}: #${r.request.id} ${hash}` }, now);
+    } else if (r.marked) publishRequest(r.request);
+    return `waiting for owner approval #${r.request.id}; call again with the same arguments after approval`;
   };
   /** The header values for a connector, from the vault at call time (a vault entry removed since: refused). */
   const mcpHeaders = (headers: Readonly<Record<string, HeaderSecret>>): { headers: Record<string, string>; secrets: string[] } => {
@@ -2411,6 +2454,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const a = store.agent(agentId);
     if (a) store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(reason), text });
   };
+  // [automapal-orcie-be-3] D46 betas amendment: once per name per run, in the DM of the agent whose call carried it (the agent never reads notices).
+  opts.betaDrops?.onNew((agentId, name) => {
+    const who = store.agent(agentId)?.name ?? "An agent";
+    if (name) agentNotice(agentId, `${who}'s Claude app asked for the feature "${name}", which Orcie doesn't allow yet. Orcie left it out and the reply went on. If replies look wrong, update Orcie.`, ["agent.beta_dropped", { agent: who, name }]);
+    else agentNotice(agentId, `${who}'s Claude app asked for more features Orcie doesn't allow. Orcie left them out; run \`orcie status\` (on a server install: \`sudo orcie status\`) for the list.`, ["agent.betas_dropped_more", { agent: who }]);
+  });
   const refreshRequests = () => {
     const { expired, woken } = requests.sweep(clock.now());
     for (const r of expired) {
@@ -2768,6 +2817,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const gitlabRecheck = setInterval(recheckGitlab, 30 * 60_000);
   gitlabRecheck.unref();
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
+    agentTainted: (agentId) => router.agentTainted(agentId), // D66: the router is made below; asked only at a turn's git call
     containerProviders: new Set([...CODE_HOST_CONTAINER_PROVIDERS, ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true,
     gitlabCheck: (e, secret) => gitlabChecks.ensure(e.id, e.host ?? "", secret, e.allowApi === true), pathOf: (e) => gitlabPathOf(e) ?? e.repoScope });
   // A mirror room's turns are chat-only and tainted; the test hook, if set, is asked first.
@@ -2805,7 +2855,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, allowed: mcpAllowed, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, allowed: mcpAllowed, approve: mcpApprove, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -2846,6 +2896,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   });
   const diskCleanupTimer = setInterval(() => { void diskCleanup.tick(); }, CHECK_EVERY_MS);
   diskCleanupTimer.unref();
+  // The first look soon after the start (QA #1470 [automapal-orcie-be-2]): full() is kept in memory, so without it the doctor
+  // said "ok" for up to an hour after a restart, on a full disk too. A due cleanup runs then as well (the state is on disk).
+  const diskCleanupFirst = setTimeout(() => { void diskCleanup.tick(); }, opts.diskCheckFirstMs ?? 60_000);
+  diskCleanupFirst.unref();
   router.recover(); // G4: turns a restart interrupted are retried (at most twice) or given up with a notice
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
@@ -4053,7 +4107,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const auth = req.headers.authorization ?? "";
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
-          return send(res, 200, { version: process.env["ORCIE_VERSION"] ?? "0.0.0", build: process.env["ORCIE_BUILD"] ?? "dev" });
+          const drops = opts.betaDrops?.list();
+          return send(res, 200, { version: process.env["ORCIE_VERSION"] ?? "0.0.0", build: process.env["ORCIE_BUILD"] ?? "dev",
+            ...(drops && drops.names.length ? { betasDropped: drops.names, ...(drops.more ? { betasDroppedMore: true } : {}) } : {}) });
         }
         case "GET /api/version": return send(res, 200, { version: process.env["ORCIE_VERSION"] ?? "0.0.0", build: process.env["ORCIE_BUILD"] ?? "dev" });
         case "GET /api/local-signin": {
@@ -7048,16 +7104,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // #1364 slice 1 [automapal-orcie-be-2]: a tick is a tool name (who: the default for its label, at call time) or
           // {name, who?}; an object without who stores the default for the tool's label now.
           const tickOk = (t: unknown) => typeof t === "string" ? CONNECTOR_TOOL.test(t)
-            : !!t && typeof t === "object" && !Array.isArray(t) && Object.keys(t).every((k) => k === "name" || k === "who") && typeof (t as Record<string, unknown>)["name"] === "string"
-              && CONNECTOR_TOOL.test((t as Record<string, string>)["name"]!) && ((t as Record<string, unknown>)["who"] === undefined || parseWho((t as Record<string, unknown>)["who"]) !== undefined);
+            : !!t && typeof t === "object" && !Array.isArray(t) && Object.keys(t).every((k) => k === "name" || k === "who" || k === "approval") && typeof (t as Record<string, unknown>)["name"] === "string"
+              && CONNECTOR_TOOL.test((t as Record<string, string>)["name"]!) && ((t as Record<string, unknown>)["who"] === undefined || parseWho((t as Record<string, unknown>)["who"]) !== undefined)
+              // #1604 [automapal-orcie-be]: a write tool's per-call approval, never or always (none sent: the label's default at call time).
+              && ((t as Record<string, unknown>)["approval"] === undefined || (t as Record<string, unknown>)["approval"] === "never" || (t as Record<string, unknown>)["approval"] === "always");
           const pickOk = (c: unknown) => { const o = c as Record<string, unknown> | null; return !!o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).every((k) => k === "server" || k === "tools")
             && typeof o["server"] === "string" && Array.isArray(o["tools"]) && o["tools"].length <= MCP_LIMITS.tools && o["tools"].every(tickOk); };
-          if (!Array.isArray(list) || list.length > 100 || !list.every(pickOk)) return send(res, 400, { error: "send {connectors: [{server, tools: (string | {name, who?})[]}]}", code: "bad_body" });
+          if (!Array.isArray(list) || list.length > 100 || !list.every(pickOk)) return send(res, 400, { error: "send {connectors: [{server, tools: (string | {name, who?, approval?})[]}]}", code: "bad_body" });
           const a = store.agent(id ?? "");
           if (!a) return send(res, 404, { error: "not_found", code: "not_found" });
-          const sent = list as { server: string; tools: (string | { name: string; who?: unknown })[] }[];
+          const sent = list as { server: string; tools: (string | { name: string; who?: unknown; approval?: McpToolApproval })[] }[];
           if (new Set(sent.map((c) => c.server)).size !== sent.length) return send(res, 400, { error: "a server is named twice", code: "bad_body" });
-          const pick: { server: string; tools: string[]; who?: Record<string, McpToolWho> }[] = [];
+          const pick: { server: string; tools: string[]; who?: Record<string, McpToolWho>; approval?: Record<string, McpToolApproval> }[] = [];
           for (const c of sent) {
             const row = mcpStore.get(c.server);
             if (!row) return send(res, 409, { error: `${c.server} is not connected: refresh it first`, code: "connector_unknown" });
@@ -7072,9 +7130,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             for (const t of c.tools) if (typeof t !== "string" && t.who !== undefined) who[t.name] = parseWho(t.who)!;
             const unknown = Object.values(who).flatMap((w) => (typeof w === "object" ? w.people.filter((pid) => !people.get(pid)) : []));
             if (unknown.length) return send(res, 409, { error: "a person in who is not in this workspace", code: "person_unknown" });
-            pick.push({ server: c.server, tools: names, ...(Object.keys(who).length > 0 ? { who } : {}) });
+            const approval: Record<string, McpToolApproval> = {};
+            for (const t of c.tools) if (typeof t !== "string" && t.approval !== undefined) approval[t.name] = t.approval;
+            pick.push({ server: c.server, tools: names, ...(Object.keys(who).length > 0 ? { who } : {}), ...(Object.keys(approval).length > 0 ? { approval } : {}) });
           }
-          const tickKey = (c: { tools: readonly string[]; who?: Readonly<Record<string, McpToolWho>> }) => c.tools.map((t) => (c.who?.[t] !== undefined ? `${t} ${JSON.stringify(c.who[t])}` : t)).join("\n");
+          const tickKey = (c: { tools: readonly string[]; who?: Readonly<Record<string, McpToolWho>>; approval?: Readonly<Record<string, McpToolApproval>> }) =>
+            c.tools.map((t) => `${t}${c.who?.[t] !== undefined ? ` ${JSON.stringify(c.who[t])}` : ""}${c.approval?.[t] !== undefined ? ` approval=${c.approval[t]}` : ""}`).join("\n");
           const before = new Map(mcpStore.agent(a.id).map((c) => [c.server, tickKey(c)]));
           mcpStore.setAgent(a.id, pick);
           const after = mcpStore.agent(a.id);
@@ -9513,7 +9574,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(connectorSweep); clearInterval(providerPoll); clearInterval(gitlabRecheck); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
-      clearInterval(reminderTimer); clearInterval(diskCleanupTimer); clearInterval(fileSweep); clearInterval(appliedSweep);
+      clearInterval(reminderTimer); clearInterval(diskCleanupTimer); clearTimeout(diskCleanupFirst); clearInterval(fileSweep); clearInterval(appliedSweep);
       await peers?.stop();
       roomFiles.close(); offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
       peerStore.close();

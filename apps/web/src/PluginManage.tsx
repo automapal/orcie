@@ -432,6 +432,8 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
         <div className="confirm-card" role="note" data-testid="plugins-remove-confirm" onKeyDown={escape(closeRemove)}>
           <p>{tr("plugins.remove.lead", { name: row.name })}</p>
           {row.signInOnly > 0 ? <p>{tr("plugins.remove.warnSignIn", { count: row.signInOnly, name: row.name })}</p> : null}
+          {/* #1601 slice 4a [automapal-orcie-fe-3] (plugin-agent-ports.md §7): what Remove takes from agents and rooms. */}
+          {row.removes ? <p data-testid="plugins-remove-counts">{tr("plugins.remove.counts", { n: row.removes.tools, m: row.removes.agents, room: row.removes.room })}</p> : null}
           <div className="row">
             <button type="button" data-testid="plugins-remove-no" ref={first} onClick={closeRemove}>{tr("common.cancel")}</button>
             <button type="button" className="danger" data-testid="plugins-remove-yes" aria-disabled={isBusy(removeKey) || undefined}

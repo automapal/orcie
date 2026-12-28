@@ -46,7 +46,7 @@ describe("org tree", () => {
 describe("org chart page", () => {
   it("shows You, the agents with role, team and an HR tag, and opens the DM on click", () => {
     const onOpen = vi.fn();
-    render(<OrgChart agents={[ag("hr", undefined, undefined, { role: "hr" }), ag("dev", "hr", "Web")]} onOpen={onOpen} />);
+    render(<OrgChart agents={[ag("hr", undefined, undefined, { role: "hr", name: "Hiring" }) /* #480 [automapal-orcie-fe-2]: a name that is not the tag word */, ag("dev", "hr", "Web")]} onOpen={onOpen} />);
     expect(screen.getByTestId("org-you")).toHaveTextContent("You2 agents");
     const nodes = screen.getAllByTestId("org-node");
     expect(nodes.map((n) => n.dataset.id)).toEqual(["hr", "dev"]);

@@ -81,3 +81,5 @@ export type { SkillRefusedCode, McpServerRefusedCode, ConnectorFailedCode } from
 export { PLUGIN_PEOPLE_GRANTS, type PluginBadge, type PluginGrants } from "@orcie/contract";
 // #1440 step 3 slice 2 [automapal-orcie-fe-4]: install and approve (plugins-settings-ui.md §3).
 export { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginManifest, type PluginPorts, type PluginSecretSlot } from "@orcie/contract";
+// #1601 slice 4a [automapal-orcie-fe-3]: slice 1's `ports.messages` and `tools` (docs/design/plugin-agent-ports.md §2).
+export { PLUGIN_AGENT_LIMITS, PLUGIN_ID_MAX, PLUGIN_MESSAGE_AS, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME, type PluginMessageAs, type PluginMessagesEntry, type PluginToolDecl, type PluginToolLabel } from "@orcie/contract";

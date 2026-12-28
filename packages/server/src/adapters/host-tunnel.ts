@@ -5,7 +5,7 @@
 // else. The call then gets exactly D46's checks (the hired provider's rules: allow-listed paths, betas, body, the model lock),
 // the per-agent limiter and the audit, and goes upstream with the real credential; redirects are never followed.
 import { createHash, randomBytes } from "node:crypto";
-import { capOutput, droppedBetas, MODEL_BODY_MAX, resetAt, resumeLabel, type ModelLimiter, type ModelRules, type ProviderCooldown } from "./model-proxy.js";
+import { capOutput, droppedBetas, unknownBetas, MODEL_BODY_MAX, resetAt, resumeLabel, type ModelLimiter, type ModelRules, type ProviderCooldown } from "./model-proxy.js";
 
 export const HOST_KEY_PREFIX = "orcie-host-";
 
@@ -56,6 +56,8 @@ export interface HostTunnelDeps {
   cooldownKey?: string;
   /** `repeatKey` (#1007): the rows of one cooldown's 429s carry the same key, so the sink may collapse them into one. */
   audit(agentId: string, detail: string, repeatKey?: string): void;
+  /** [automapal-orcie-be-3] D46 betas amendment: as ModelProxyDeps.betaDropped. */
+  betaDropped?(agentId: string, name: string): void;
 }
 
 const error = (status: number, message: string) => new Response(JSON.stringify({ type: "error", error: { type: status === 429 ? "rate_limit_error" : status === 401 ? "authentication_error" : "permission_error", message } }), { status, headers: { "content-type": "application/json" } });
@@ -79,6 +81,7 @@ export async function hostModelCall(d: HostTunnelDeps, c: HostModelCall, signal:
   if (c.body && c.body.byteLength > MODEL_BODY_MAX) return refuse(413, "request too large");
   const hdr = a.rules.headerRefusal(headers);
   if (hdr) return refuse(403, hdr);
+  if (a.rules.provider === "anthropic") for (const n of unknownBetas(headers)) d.betaDropped?.(agentId, n);
   let body = c.body;
   if (c.method === "POST") {
     if (!body) return refuse(400, "a model call needs a body");

@@ -4,7 +4,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { McpToolLabel, McpToolWho } from "@orcie/contract";
+import type { McpToolApproval, McpToolLabel, McpToolWho } from "@orcie/contract";
 import { parseWho } from "../domain/mcp-permissions.js";
 import type { OAuthAuth } from "../domain/mcp-oauth.js";
 import type { OpenApiStoredOp } from "../domain/mcp-openapi.js";
@@ -45,7 +45,11 @@ export interface ConnectorRow {
  * #1364 slice 1 [automapal-orcie-be-2]: `who` holds the ticks the owner set a who for; a tool without one is an old-shape tick
  * and its who is the default for its label at call time. A stored who that no longer parses reads as `owners`.
  */
-export interface AgentConnector { readonly server: string; readonly tools: readonly string[]; readonly who?: Readonly<Record<string, McpToolWho>> }
+export interface AgentConnector {
+  readonly server: string; readonly tools: readonly string[]; readonly who?: Readonly<Record<string, McpToolWho>>;
+  /** #1604 [automapal-orcie-be]: the ticks the owner set an approval for; a tool without one takes its label's default at call time. */
+  readonly approval?: Readonly<Record<string, McpToolApproval>>;
+}
 /** The spec's hash at import, the base URL picked from its `servers[]`, and the picked operations. */
 export interface OpenApiImport { readonly specHash: string; readonly baseUrl: string; readonly ops: readonly OpenApiStoredOp[] }
 /** #1364 slice 1: the owner's read/write override for one tool. */
@@ -166,15 +170,20 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
     },
     agent: (a) => (agentQ.all(a) as { server: string; tools: string }[]).map((r): AgentConnector => {
       const t = json<unknown>(r.tools, []);
-      const names = new Set<string>(); const who: Record<string, McpToolWho> = {};
+      const names = new Set<string>(); const who: Record<string, McpToolWho> = {}; const approval: Record<string, McpToolApproval> = {};
       for (const x of Array.isArray(t) ? t : []) {
         if (typeof x === "string") { names.add(x); continue; }
         // #1364 slice 1: a new-shape tick, `{ name, who }`.
         const n = typeof x === "object" && x !== null ? (x as Record<string, unknown>)["name"] : undefined;
         if (typeof n !== "string") continue;
-        names.add(n); who[n] = parseWho((x as Record<string, unknown>)["who"]) ?? "owners";
+        names.add(n);
+        // #1604 [automapal-orcie-be]: a tick may carry only an approval, so who is read only when it was stored.
+        const o = x as Record<string, unknown>;
+        if (!("approval" in o) || "who" in o) who[n] = parseWho(o["who"]) ?? "owners";
+        // A stored approval that no longer parses reads as always (fail closed).
+        if ("approval" in o) approval[n] = o["approval"] === "never" ? "never" : "always";
       }
-      return { server: r.server, tools: [...names].sort(), ...(Object.keys(who).length > 0 ? { who } : {}) };
+      return { server: r.server, tools: [...names].sort(), ...(Object.keys(who).length > 0 ? { who } : {}), ...(Object.keys(approval).length > 0 ? { approval } : {}) };
     }).filter((c) => c.tools.length > 0),
     setAgent: (a, pick) => {
       db.exec("BEGIN");
@@ -184,7 +193,9 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
         for (const c of pick) {
           if (c.tools.length === 0) continue;
           // An old-shape tick stays a bare name; one with a who is `{ name, who }`.
-          const ticks = [...new Set(c.tools)].sort().map((n) => (c.who?.[n] !== undefined ? { name: n, who: c.who[n] } : n));
+          // #1604 [automapal-orcie-be]: and an approval the owner chose is stored on it too.
+          const ticks = [...new Set(c.tools)].sort().map((n) => (c.who?.[n] !== undefined || c.approval?.[n] !== undefined
+            ? { name: n, ...(c.who?.[n] !== undefined ? { who: c.who[n] } : {}), ...(c.approval?.[n] !== undefined ? { approval: c.approval[n] } : {}) } : n));
           ins.run(a, c.server, JSON.stringify(ticks));
         }
         db.exec("COMMIT");

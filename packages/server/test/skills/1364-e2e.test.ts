@@ -91,7 +91,7 @@ describe("#1364 end to end: connectors by URL and OpenAPI, ticked with who, call
     // 3. Tick a tool on each with a who line naming Mia. The owner is behind every member turn below (the owner's post clears the taint),
     // and who matches people exactly, so the owner is listed too; Ben is not.
     const who = { people: [mia.id, ownerId] };
-    const t = await owner("PUT", `/api/agents/${ada.id}/mcp-connectors`, { connectors: [{ server: "ws", tools: [{ name: "write", who }] }, { server: "items", tools: [{ name: "addItem", who }] }] });
+    const t = await owner("PUT", `/api/agents/${ada.id}/mcp-connectors`, { connectors: [{ server: "ws", tools: [{ name: "write", who, approval: "never" }] }, { server: "items", tools: [{ name: "addItem", who, approval: "never" }] }] });
     expect(t.status).toBe(200);
 
     // 4. A turn in which Ada calls one tool, triggered by a member's "@Ada go". A member's line taints a turn (a tainted turn

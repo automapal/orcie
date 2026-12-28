@@ -117,6 +117,11 @@ export function createCodeHost(o: {
   gitlabCheck?: (entry: VaultEntryView, secret: string) => GitlabSudoCheck;
   /** #1704: an entry's repository path for choosing among several (default: checkedPath, else repoScope). */
   pathOf?: (entry: VaultEntryView) => string | undefined;
+  /**
+   * D66: true while any in-flight turn of the agent handles tainted input (D30). Required: the agent's turns share one container
+   * and user, so a tainted turn's shell can read a clean turn's hook token from /proc and ask for the credential as that turn.
+   */
+  agentTainted: (agentId: string) => boolean;
   audit: AuditLog; clock: Clock;
 }): CodeHost {
   const eligible = (a: AgentRow) => codeHostEligibility(a, { containerProviders: o.containerProviders });
@@ -134,6 +139,9 @@ export function createCodeHost(o: {
       const refuse = (why: string) => { record(`${where} refused ${why}`); return { refused: why }; };
       if (!o.enabled) return refuse("vault_off");
       if (guarded(ctx)) return refuse("tainted"); // D102: not in relaxed mode (already audited as codehost.use refused)
+      // Agent-wide, like the tool gate's GATED rule: another turn of this agent is tainted, so this turn's hook token may be in
+      // that turn's hands. Lifted in relaxed mode, as the turn's own taint is (D102, browser-state.ts reads it the same way).
+      if (ctx.relaxed !== true && o.agentTainted(ctx.agentId)) return refuse("agent_tainted");
       const agent = o.agent(ctx.agentId);
       if (!agent) return refuse("no_agent");
       const el = eligible(agent);

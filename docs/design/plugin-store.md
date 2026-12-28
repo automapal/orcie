@@ -247,7 +247,8 @@ secret values, since no new slot exists. The swap, rollback and `start_failed` h
 done by the server under the owner's standing choice, so it needs no session; the audit line says `plugin.updated <id> <version>
 verified store auto`. If any condition fails, nothing is installed and the row shows "Update available". When the upload answers
 `moreGrants: true`, the server cancels it (nothing is held) and remembers the version (§5.1); the owner applies it from the row's
-**Update** button. Only the highest eligible version is tried: a lower one within the current grants isn't installed in its place.
+**Update** button. Such a version is *held*: whether the index hint or the upload said so, the server writes one
+`plugin.store.held <id> <version>` audit line for it, once, not on every refresh (#1538 [automapal-orcie-be]). Only the highest eligible version is tried: a lower one within the current grants isn't installed in its place.
 Downgrades and major versions are never automatic.
 
 ## 6. Search, categories and the badge
@@ -270,13 +271,15 @@ Downgrades and major versions are never automatic.
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `GET /api/plugins/store` | `?refresh=1` optional | `{seq, generatedAt, fetchedAt, stale, offline?, lastError?, autoUpdate: boolean, plugins: StoreRow[]}` |
+| `GET /api/plugins/store` | `?refresh=1` optional | `{seq, generatedAt, fetchedAt, stale, offline?, lastError?, autoUpdate: boolean, plugins: StoreRow[], held: number}` |
 | `POST /api/plugins/store/:id/install` | `{version?}` | the `POST /api/plugins/packages` answer plus `store: {version, seq}`, or the codes in §5 |
 | `PUT /api/plugins/store/auto-update` | `{on: boolean}` | `{autoUpdate}` |
 
 `StoreRow` is `{id, name, author, summary, categories, source, latest: {version, badge, grants, size, publishedAt}, installed?:
 {version, badge}, update?: {version, auto: boolean}}`. `latest` is the newest version that fits this server. All three routes are owner
 only, with the same 404 for others as the other `/api/plugins` routes; the two that change something need two-step.
+`held` is the number of installed plugins whose next automatic update is held for more grants (§5.2 rule 6), the Plugins tab count
+of §8 item 8; it is 0 when the store is offline or the switch is off.
 
 Step 2's unit tests come first, against an injected fetcher and index key:
 
