@@ -43,26 +43,33 @@ Likely causes of the pilot reports, to confirm in slice 0 (§8): (a) plugin cook
   `web_sessions` row, sets the one core cookie (`sidOf(req)` names: `sid` / `__Host-sid` / LAN names) and audits.
 - **Plugins never set cookies.** The plugin host strips `Set-Cookie` from any plugin response that passes through core
   (`hook.request` and the sign-in callback), and audits `plugin.cookie_dropped <id>` once per plugin per boot. A plugin that
-  needs per-person state keys it on the `personRef` core already gives it.
+  needs per-person state keys it on the `personRef` core already gives it. The strip ships in §8 slice 5, with or after
+  #1632 slice 3; until then plugin sign-in still relies on the plugin's own cookie.
 - New column `source TEXT NOT NULL DEFAULT 'legacy'` on `web_sessions`: `google`, `password`, `lan`, `automapal`, or
   `<pluginId>--<signinId>` (the d1632 §1 source id). Existing rows read as `legacy` and use the workspace policy.
 - New column `sub TEXT` (nullable): the provider subject at sign-in, used by the re-check (§3). Not shown in any API.
 
 ## 2. Policy: per workspace, with a per-source override
 
-Table `session_policy(workspace_id, source, idle_ms, max_ms, renew)`; `source = '*'` is the workspace row, any other value
-is an override for that source id. Lookup: the override row if present, else the workspace row, else the built-in defaults.
+Table `session_policy(workspace_id, source, idle_ms, max_ms, renew, recheck_ms, grace_ms, geo)`; `source = '*'` is the
+workspace row, any other value is an override for that source id. Lookup: the override row if present, else the workspace
+row, else the built-in defaults. Each field falls back on its own (a null in an override row means "use the workspace row").
 
-| field | meaning | default (today's behaviour) | allowed range |
-|---|---|---|---|
-| `idle_ms` | sign in again after this long without a request | 14 d | 5 min … 90 d |
-| `max_ms` | sign in again this long after sign-in, whatever the activity | 30 d | ≥ `idle_ms`, ≤ 365 d |
-| `renew` | activity moves the idle window | on | on / off (off: idle is measured from sign-in) |
+| field | meaning | default (today's behaviour) | allowed range | rows |
+|---|---|---|---|---|
+| `idle_ms` | sign in again after this long without a request | 14 d | 5 min … 90 d | workspace, override |
+| `max_ms` | sign in again this long after sign-in, whatever the activity | 30 d | ≥ `idle_ms`, ≤ 365 d | workspace, override |
+| `renew` | activity moves the idle window | on | on / off (off: idle is measured from sign-in) | workspace, override |
+| `recheck_ms` | how long a session goes before the identity re-check (§3) | 15 min (new) | 1 min … 24 h | workspace, override |
+| `grace_ms` | how long a failing plugin re-check keeps the notice up before open choice 2 applies (§3) | 1 h (new) | 0 … 7 d | workspace, override (plugin sources only) |
+| `geo` | network label in the device list (§4) | `off` | `off` / `local` | workspace only; refused 400 on an override |
 
 - The pilot's example (idle 7 d, max 30 d) is one workspace row or one override for their plugin source.
-- Routes: `GET /api/settings/sessions` and `PUT /api/settings/sessions` (body `{workspace, overrides: [{source, idleMs,
-  maxMs, renew}]}`), gated by `settings.signin`. Out-of-range values are refused 400 `policy_invalid` with the field name.
-  Each change is audited `session.policy <source> idle=… max=… renew=…`.
+- Routes: `GET /api/settings/sessions` and `PUT /api/settings/sessions` (body `{workspace: {idleMs, maxMs, renew,
+  recheckMs, graceMs, geo}, overrides: [{source, idleMs?, maxMs?, renew?, recheckMs?, graceMs?}]}`; an omitted override
+  field falls back to the workspace row), gated by `settings.signin`. Out-of-range values, `geo` on an override and
+  `graceMs` on a non-plugin source are refused 400 `policy_invalid` with the field name. Each change is audited
+  `session.policy <source> idle=… max=… renew=… recheck=… grace=… geo=…` (only the fields the row carries).
 - A change applies to existing sessions at their next request: `sessionOf` reads the policy for the row's `source` (cached
   per workspace, invalidated on PUT). Shortening a limit can end sessions at their next request; this is shown as a warning
   next to the save button, not a confirm dialog.
@@ -161,6 +168,9 @@ Each person sees their own sessions; the list is what the issue calls the device
 - Web: one classifier in `api.ts` (`classify(res | error) → "signed_out" | "forbidden" | "retry"`). Only `signed_out` calls
   `onSignedOut()`. **A 5xx, a fetch error, a timeout or a 401 without a session-ended code during a restart never signs
   out**: a 401 without a body from an older server is re-checked once with `GET /api/session` after 2 s before it counts.
+  If that re-check also answers a bare 401, the server is up and has no session for this cookie, so the web treats it as
+  `session_expired` (sign-in page, outbox kept). A coded 401 counts at once; a 5xx, fetch error or timeout on the re-check
+  is `retry`, not a sign-out, and the next failing request starts a new re-check.
   The D109 `bad_credentials` refusal stays as is. `goSignedOut` from `outbox.isFrozen()` is reviewed in the same slice so a
   frozen outbox after a network drop does not look like a sign-out.
 - The strings are new i18n keys (`session.ended`, `session.forbidden`, `session.retry`, `session.signinUnavailable`) in en and
@@ -175,7 +185,7 @@ Each person sees their own sessions; the list is what the issue calls the device
 | plugin unreachable at re-check → stay signed in in the grace period, notice shown | vitest with a fake plugin that times out / is stopped; e2e checks the banner text; a 1.0 plugin is never called |
 | force sign-out and deactivation end every session within 5 s, including WebSockets | vitest opens SSE + each WebSocket kind on two sessions, signs out, asserts all closed with 1008; the upgrade-handler registration test; e2e on the web poll |
 | device list: browser, last active, IP or network, no external geo, IPs never leave; one device out leaves the others | vitest on `GET/DELETE /api/me/sessions`; a test that the plugin calls, audit rows and relay payloads contain no IP; no network call during listing |
-| 3 errors have distinct en and zh-CN messages | web unit tests on `classify` (401 coded, 401 bare during restart, 403, 502/503/504, fetch error) and an i18n test that the four keys exist and differ in both locales |
+| 3 errors have distinct en and zh-CN messages | web unit tests on `classify` (401 coded, 401 bare during restart, a second bare 401 on the re-check → signed out, 403, 502/503/504, fetch error) and an i18n test that the four keys exist and differ in both locales |
 
 Each test is written red on main first, as usual.
 
@@ -186,7 +196,9 @@ Each test is written red on main first, as usual.
 2. `source` / `sub` / IP columns, `session_policy` table, policy lookup in `sessionOf` and purge, Settings routes (§1, §2).
 3. Device list routes and Settings → Security UI (§4).
 4. Force sign-out route + `people.signout` key + `connsByKey` for every WebSocket, with the 5 s tests (§5).
-5. `signin.check`, API 1.1.0, SDK bump, re-check and grace (§3). Needs #1632 slice 3 (core-created plugin sessions) first.
+5. `signin.check`, API 1.1.0, SDK bump, re-check and grace (§3), and the `Set-Cookie` strip with `plugin.cookie_dropped`
+   (§1). Needs #1632 slice 3 (core-created plugin sessions) first: until then the pilot's plugin signs in with its own
+   cookie, and stripping it would break plugin sign-in. Slice 5 ships with or after #1632 slice 3, never before.
 
 ## 9. Open choices
 
