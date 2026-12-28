@@ -9,6 +9,7 @@ import type { REMOTE_DM_EVENT, RemoteDmUpdated } from "./shared-agents.js";
 import type { RoomActivityState } from "./room-frames.js";
 import type { ProviderSetupStatus } from "./providers.js";
 import type { HeldProposal } from "./self-edit.js";
+import type { EditableRole, PermissionKey } from "./permissions.js";
 
 // Push stream (SSE). Spec 08 section 1 and 04 section 1. Every event carries an integer id that
 // only grows, also across server restarts: the server keeps a durable high-water mark and starts
@@ -236,6 +237,12 @@ export type StreamEvent =
    * card) still arrives on its own event; this one only says "look here".
    */
   | (Base & { readonly type: "notify"; readonly personId: string; readonly title: string; readonly text: string; readonly link?: string })
+  /**
+   * #1633 [automapal-orcie-be-4] (d1632-signin-plugins.md §5a): the owner saved this role's keys. Goes only to the streams of
+   * approved people who hold `role` now (never an owner's), live only. `perms` is the role's new set, as GET /api/session lists
+   * it; the client swaps `session.perms` for it, with no reload or sign-out.
+   */
+  | (Base & { readonly type: "perms.changed"; readonly role: EditableRole; readonly perms: readonly PermissionKey[] })
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */

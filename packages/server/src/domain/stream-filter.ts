@@ -11,6 +11,8 @@ export type Viewer =
       /** #1444: whose stream this is; a "notify" event goes only to that person. */
       readonly personId?: string;
       named?(m: { senderId: string; senderRole: string; senderName: string }): string;
+      /** #1633: the role this person holds now, read fresh per event; a "perms.changed" event goes only to that role's streams. */
+      roleNow?(): string | undefined;
       canSeeConversation(conversationId: string): boolean;
       /** True when the agent is in a conversation this member can see. */
       sharesAgent(agentId: string): boolean;
@@ -65,6 +67,8 @@ export function canSend(viewer: Viewer, event: Record<string, unknown>): boolean
   if (type === undefined) return false;
   // #1444: the in-app channel's notice is one person's own, owner or member, scoped or not
   if (type === "notify") return viewer.personId !== undefined && event["personId"] === viewer.personId;
+  // #1633: a role's new keys go to the people who hold that role, never to an owner (whose keys are fixed)
+  if (type === "perms.changed") return viewer.role === "member" && viewer.roleNow !== undefined && str(event["role"]) !== undefined && viewer.roleNow() === event["role"];
   if (viewer.role === "owner") {
     if (viewer.hides && eventConversations(event).some((c) => viewer.hides!(c))) return false;
     if (!viewer.scope) return true;

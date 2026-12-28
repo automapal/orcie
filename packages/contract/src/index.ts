@@ -1,3 +1,5 @@
+import type { PermissionKey } from "./permissions.js";
+
 // Shared wire contract. Written from docs/spec (04 sections 3-4, 09 section 5b, 03 section 5).
 
 /** Who may call a route. Anything not registered is treated as "owner". */
@@ -17,6 +19,8 @@ export interface RoutePolicy {
   /** Path pattern such as "/api/conversations/:id/messages". */
   readonly pattern: string;
   readonly access: Access;
+  /** D1632 §5 (#1633): the permission key a non-owner's role must hold, checked after `access` (403 forbidden_perm). */
+  readonly perm?: PermissionKey;
 }
 
 /** Same body for every locked attempt, whichever scope tripped (spec 04 section 2). */
@@ -41,6 +45,7 @@ export interface UploadResponse {
 export * from "./ids.js";
 export * from "./events.js";
 export * from "./session.js";
+export * from "./permissions.js";
 export * from "./twofa.js";
 export * from "./people.js";
 export * from "./vault.js";

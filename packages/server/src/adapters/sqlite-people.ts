@@ -60,6 +60,10 @@ export interface PeopleStore {
   /** D115: a co-owner back to a member with no grants. Never the first owner. */
   demoteOwner(id: string): boolean;
   setAccess(id: string, a: { role: "member" | "viewer"; canSend: boolean; rooms: readonly string[]; agents: readonly string[] }): boolean;
+  /** #1639 [automapal-orcie-be-4]: the person's pinned conversation ids, in their order. */
+  pins(id: string): string[];
+  /** #1639: replaces the person's whole pin list (only theirs). */
+  setPins(id: string, ids: readonly string[]): void;
   /**
    * L2.4: counts one member post against the person's durable limits (rows survive a restart). Returns undefined when the post is
    * allowed and recorded, or the seconds to wait when a limit is used up; a refused post is not recorded.
@@ -129,6 +133,7 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     CREATE TABLE IF NOT EXISTS people_denials (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, until_ms INTEGER NOT NULL, PRIMARY KEY (workspace_id, person_id));
     CREATE TABLE IF NOT EXISTS signups (workspace_id TEXT NOT NULL, client TEXT NOT NULL, at_ms INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS signups_by_client ON signups (workspace_id, client, at_ms);
+    CREATE TABLE IF NOT EXISTS people_pins (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, room_id TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY (workspace_id, person_id, room_id));
     CREATE INDEX IF NOT EXISTS member_posts_by_person ON member_posts (workspace_id, person_id, at_ms);
     CREATE TABLE IF NOT EXISTS identity_links (
       workspace_id TEXT NOT NULL, source_id TEXT NOT NULL, tenant TEXT NOT NULL, sub TEXT NOT NULL, person_id TEXT NOT NULL,
@@ -240,6 +245,7 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
         const n = q("UPDATE people SET role='member', can_send=0, owner_scope=NULL WHERE workspace_id=? AND id=? AND role='owner'").run(workspaceId, id).changes;
         if (Number(n) !== 1) { db.exec("ROLLBACK"); return false; }
         q("DELETE FROM people_grants WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
+        q("DELETE FROM people_pins WHERE workspace_id=? AND person_id=?").run(workspaceId, id); // #1639: a demoted owner keeps no pins it held as owner
         db.exec("COMMIT"); return true;
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
@@ -248,11 +254,27 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       try {
         const n = q("UPDATE people SET role=?, can_send=? WHERE workspace_id=? AND id=? AND role<>'owner'").run(a.role, a.canSend ? 1 : 0, workspaceId, id).changes;
         if (Number(n) !== 1) { db.exec("ROLLBACK"); return false; }
+        // #1639: the room grants before this edit, so only a room grant taken away drops its pin. A pin that was never a room grant (the
+        // person's own member DM, seen through memberDmOf) stays; GET /api/me/pins still hides anything the person can't see.
+        const before = (q("SELECT target_id FROM people_grants WHERE workspace_id=? AND person_id=? AND kind='room'").all(workspaceId, id) as { target_id: string }[]).map((r) => r.target_id);
         q("DELETE FROM people_grants WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
         const ins = q("INSERT OR IGNORE INTO people_grants (workspace_id, person_id, kind, target_id) VALUES (?,?,?,?)");
         for (const r of a.rooms) ins.run(workspaceId, id, "room", r);
         for (const g of a.agents) ins.run(workspaceId, id, "agent", g);
+        // #1639: a room taken away drops its pin for good (giving the grant back does not bring the pin back).
+        const keep = new Set(a.rooms), drop = q("DELETE FROM people_pins WHERE workspace_id=? AND person_id=? AND room_id=?");
+        for (const r of before) if (!keep.has(r)) drop.run(workspaceId, id, r);
         db.exec("COMMIT"); return true;
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
+    pins(id) { return (q("SELECT room_id FROM people_pins WHERE workspace_id=? AND person_id=? ORDER BY pos").all(workspaceId, id) as { room_id: string }[]).map((r) => r.room_id); },
+    setPins(id, ids) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        q("DELETE FROM people_pins WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
+        const ins = q("INSERT INTO people_pins (workspace_id, person_id, room_id, pos) VALUES (?,?,?,?)");
+        ids.forEach((r, i) => ins.run(workspaceId, id, r, i));
+        db.exec("COMMIT");
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
     denial(id, now) {
@@ -269,7 +291,7 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
         if (holder && holder.id !== OWNER_ID) {
           if (holder.state !== "pending" || holder.role === "owner") { db.exec("ROLLBACK"); return { ok: false, code: holder.state === "disabled" ? "google_account_disabled" : "google_account_is_member" }; }
           q("DELETE FROM people WHERE workspace_id=? AND id=? AND state='pending' AND role<>'owner'").run(workspaceId, holder.id);
-          for (const t of ["people_grants", "people_denials", "member_posts"]) q(`DELETE FROM ${t} WHERE workspace_id=? AND person_id=?`).run(workspaceId, holder.id);
+          for (const t of ["people_grants", "people_denials", "member_posts", "people_pins"]) q(`DELETE FROM ${t} WHERE workspace_id=? AND person_id=?`).run(workspaceId, holder.id);
           dropLinks(holder.id);
           tookOver = holder.id;
         }
@@ -286,7 +308,7 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
         const h = this.bySub(sub);
         const p = h && h.state === "pending" && h.role !== "owner" && h.id !== OWNER_ID ? { id: h.id } : undefined;
         if (p) {
-          for (const t of ["people_grants", "people_denials", "member_posts"]) q(`DELETE FROM ${t} WHERE workspace_id=? AND person_id=?`).run(workspaceId, p.id);
+          for (const t of ["people_grants", "people_denials", "member_posts", "people_pins"]) q(`DELETE FROM ${t} WHERE workspace_id=? AND person_id=?`).run(workspaceId, p.id);
           dropLinks(p.id);
           q("DELETE FROM people WHERE workspace_id=? AND id=? AND state='pending' AND role<>'owner'").run(workspaceId, p.id);
         }
@@ -311,6 +333,7 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
         for (const id of ids) {
           q("DELETE FROM people_grants WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
           q("DELETE FROM people_denials WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
+          q("DELETE FROM people_pins WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
           if (Number(q("DELETE FROM people WHERE workspace_id=? AND id=? AND state='pending' AND role<>'owner'").run(workspaceId, id).changes) === 1) dropLinks(id);
         }
         db.exec("COMMIT");

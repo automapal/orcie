@@ -74,6 +74,7 @@ export type { McpOpenApiImport, AddMcpOpenApiConnectorBody, OpenApiParseBody, Op
 export type { McpToolLabel, McpToolWho, AgentMcpTick, SetToolLabelBody, McpToolLabelsView } from "@orcie/contract"; // #1364 slice 1 labels and who [automapal-orcie-be-2]
 export type { McpToolApproval, RequestMcp } from "@orcie/contract"; // #1604 approval per write tick and its ask
 export { MCP_TOOL_LABELS } from "@orcie/contract";
+export type { AgentPluginToolsView } from "@orcie/contract"; // #1601 slice 4b [automapal-orcie-fe-2]
 export type { StartMcpOAuthBody } from "@orcie/contract"; // #1364 slice 6 [automapal-orcie-fe-3]
 export { SKILL_REFUSED_CODES, MCP_SERVER_REFUSED_CODES, CONNECTOR_FAILED_CODES } from "@orcie/contract"; // #150: refusals shown in the code's own words
 export type { SkillRefusedCode, McpServerRefusedCode, ConnectorFailedCode } from "@orcie/contract";

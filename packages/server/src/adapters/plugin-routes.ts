@@ -115,6 +115,16 @@ export function checkSigninUrl(url: unknown, net: readonly string[]): PluginPort
   return undefined;
 }
 
+/**
+ * #1633 [automapal-orcie-be-4] (d1632-signin-plugins.md §3, §5): a plugin reports who signed in, never what they may do. Core picks
+ * the role (member or viewer) and its keys, so a reply that names a role or permission keys is refused, not quietly dropped.
+ */
+const ROLE_CLAIMS = ["role", "roles", "perms", "permissions"] as const;
+const noRoleClaim = (r: unknown): unknown => {
+  if (isObj(r) && ROLE_CLAIMS.some((k) => Object.prototype.hasOwnProperty.call(r, k))) throw new PluginPortError("bad_identity");
+  return r;
+};
+
 /** The adapter the host builds for a `register {port: "signin", id, label}` (§4). */
 export function pluginSigninProvider(p: MountedPlugin, entry: { id: string; label: string }, timeoutMs: number = PLUGIN_ROUTE_LIMITS.timeoutMs): IdentityProviderPort {
   return {
@@ -128,7 +138,7 @@ export function pluginSigninProvider(p: MountedPlugin, entry: { id: string; labe
       return { url: r["url"] as string };
     },
     async complete({ query }) {
-      const r = await callWithTimeout(p, "signin.complete", { id: entry.id, query }, timeoutMs);
+      const r = noRoleClaim(await callWithTimeout(p, "signin.complete", { id: entry.id, query }, timeoutMs));
       if (!isObj(r) || !text(r["sub"], 255)) throw new PluginPortError("bad_identity");
       const email = r["email"], name = r["name"], tenant = r["tenant"];
       if (tenant !== undefined && !(typeof tenant === "string" && /^[\x21-\x7e]{1,255}$/.test(tenant))) throw new PluginPortError("bad_identity");

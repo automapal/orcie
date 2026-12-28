@@ -289,7 +289,7 @@ export function McpAsk({ m, viewer = {} }: { m: RequestMcp; viewer?: NeedsViewer
   // reader's own id, "the owner" for a manager reading, a known person by name, else a neutral "a person"; never the raw id.
   const me = viewer.member ? viewer.meId : "owner";
   const who = (id: string) => (id === me ? tr("needs.mcp.you") : id === "owner" ? tr("needs.by.owner") : viewer.personName?.(id) ?? tr("needs.mcp.someone"));
-  const people = [...new Set((m.triggeredBy ?? []).map(who))].join(", ");
+  const people = [...new Set((m.triggeredBy ?? []).map(who))].join(tr("common.listSep")); // [automapal-orcie-fe-3] "、" in zh-CN (#7219)
   return (
     <div className="req-action req-mcp" data-testid="request-mcp">
       <dl className="req-mcp-facts">
