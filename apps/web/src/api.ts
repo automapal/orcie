@@ -17,6 +17,7 @@ import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceV
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
+import { ROLE_PERMISSION_DEFAULTS, clampPerms, parsePerms, type EditableRole, type PermissionKey } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
@@ -1536,6 +1537,8 @@ export class Api {
   scopedOwner = false;
   /** #1317 [automapal-orcie-fe-3]: the signed-in person's id from the last GET /api/session, so a manager's own answer reads as theirs. */
   personId: string | undefined = undefined;
+  /** #1633 [automapal-orcie-fe-3]: the keys the last GET /api/session held (known keys only); undefined from a server that sends none. */
+  perms: readonly PermissionKey[] | undefined = undefined;
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
   publicAddress = false;
   /** D136: the listener the last GET /api/session came in on (`via`); undefined when the server doesn't say (older servers). */
@@ -1560,7 +1563,29 @@ export class Api {
     this.firstOwner = s.role === "owner" && (s as { firstOwner?: unknown }).firstOwner === true;
     this.scopedOwner = s.role === "owner" && (s as { scopedOwner?: unknown }).scopedOwner === true;
     this.personId = typeof s.personId === "string" && isValidId(s.personId) ? s.personId : undefined;
+    this.perms = parsePerms((s as { perms?: unknown }).perms);
     return s;
+  }
+  /**
+   * #1633 (D1632 §5) [automapal-orcie-fe-3]: each editable role's keys (GET /api/roles, full owner). Each list is clamped to the
+   * role's ceiling. Until the server serves the route (404), the defaults come back with `served: false` and can't be saved.
+   */
+  async rolePerms(): Promise<{ roles: Record<EditableRole, readonly PermissionKey[]>; served: boolean }> {
+    let body: unknown;
+    try { body = await this.call<unknown>("GET", "/api/roles"); }
+    catch (e) {
+      if (e instanceof ApiError && e.status === 404) return { roles: { member: [...ROLE_PERMISSION_DEFAULTS.member], viewer: [...ROLE_PERMISSION_DEFAULTS.viewer] }, served: false };
+      throw e;
+    }
+    const roles = (body as { roles?: Record<string, unknown> } | null)?.roles ?? {};
+    const list = (r: EditableRole) => clampPerms(r, Array.isArray(roles[r]) ? roles[r] as unknown[] : ROLE_PERMISSION_DEFAULTS[r]);
+    return { roles: { member: list("member"), viewer: list("viewer") }, served: true };
+  }
+  /** #1633: sets a role's keys (PUT /api/roles/:role). Never sends a key past the role's ceiling; answers the saved list. */
+  async saveRolePerms(role: EditableRole, keys: readonly PermissionKey[]): Promise<readonly PermissionKey[]> {
+    const body = await this.call<unknown>("PUT", `/api/roles/${role}`, { perms: clampPerms(role, keys) });
+    const saved = (body as { roles?: Record<string, unknown> } | null)?.roles?.[role];
+    return Array.isArray(saved) ? clampPerms(role, saved) : clampPerms(role, keys);
   }
   async twoFactorStatus(): Promise<TwoFactorStatus> {
     return this.call<TwoFactorStatus>("GET", "/api/2fa");

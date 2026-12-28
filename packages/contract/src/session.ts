@@ -5,6 +5,7 @@ import type { SessionBodyJson, TooManyAttemptsJson } from "../gen/orcie/v1/sessi
 import type { SessionBodyPersonState, SessionBodyRole, TooManyAttemptsError } from "../gen/rules.js";
 import type { Wire } from "./wire.js";
 import type { MemberStatus } from "./member-access.js";
+import type { PermissionKey } from "./permissions.js";
 
 export type PersonRole = SessionBodyRole;
 
@@ -13,6 +14,8 @@ export type SessionBody = Omit<Wire<SessionBodyJson>, "role" | "personState" | "
   /** D140: the language this person chose (PATCH /api/me); absent until they pick one. */
   readonly locale?: "en" | "zh-CN";
   readonly role: PersonRole; readonly personState: SessionBodyPersonState;
+  /** #1633 (D1632 §5) [automapal-orcie-fe-3]: the keys this session's role holds; the web hides menus without them. Absent from an older server: show today's view. */
+  readonly perms?: readonly PermissionKey[];
   /** D153 (#484 follow-up): on a scoped owner's session only; absent for everyone else. */
   readonly scopedOwner?: true;
   /** D78: on every member session (never on the owner's). `approved` with `secondFactorPassed: false` means: ask for the code. */

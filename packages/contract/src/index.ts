@@ -78,3 +78,4 @@ export * from "./notice-reasons.js";
 export * from "./export-bundle.js";
 export * from "./self-edit.js";
 export * from "./plugins.js";
+export * from "./permissions.js";
