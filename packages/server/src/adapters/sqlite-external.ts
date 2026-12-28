@@ -37,6 +37,8 @@ export interface ExternalStore {
   /** A new open claim with 128 random bits as its id. Prunes done claims older than a day. */
   createClaim(agentId: string, conversationId: string, upto: number, expiresAt: string): Claim;
   renewClaim(claimId: string, expiresAt: string): void;
+  /** A lapsed claim offered again (same id and upto): a new expiry, and the dead turn's steps are dropped. */
+  reofferClaim(claimId: string, expiresAt: string): void;
   /** Drops an open claim without reading anything (the turn failed before any reply). */
   releaseClaim(claimId: string): void;
   /** Marks the claim done, keeping what the reply returned (JSON, or null) so a repeat returns the same. */
@@ -142,6 +144,7 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
       return claimOf(q("SELECT * FROM external_claims WHERE claim_id=?").get(id) as ClaimRow)!;
     },
     renewClaim(id, expiresAt) { q("UPDATE external_claims SET expires_at=? WHERE workspace_id=? AND claim_id=? AND state='open'").run(expiresAt, workspaceId, id); },
+    reofferClaim(id, expiresAt) { q("UPDATE external_claims SET expires_at=?, steps=NULL WHERE workspace_id=? AND claim_id=? AND state='open'").run(expiresAt, workspaceId, id); },
     releaseClaim(id) { q("DELETE FROM external_claims WHERE workspace_id=? AND claim_id=? AND state='open'").run(workspaceId, id); },
     // Finished with no reply (ack, NO_REPLY): the steps go with it.
     finishClaim(id, posted, now) { q(`UPDATE external_claims SET state='done', posted=?, done_at=?${posted === null ? ", steps=NULL" : ""} WHERE workspace_id=? AND claim_id=? AND state='open'`).run(posted, now.toISOString(), workspaceId, id); },

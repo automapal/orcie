@@ -165,8 +165,9 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if (live(open)) return out(409, { error: "this conversation's batch is claimed; answer it or wait for the claim to lapse", code: "claimed", retryAfterMs: Math.max(1, Date.parse(open!.expiresAt) - t) });
       if (open) {
         // Lapsed: offered again with the same id and upto, so a restarted runner resumes the same unit of work. Not a new claim: no audit.
+        // The dead turn's steps (§9.3) are dropped, so the next reply shows only the steps of the turn that wrote it.
         const ms = d.delivery.unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch).filter((x) => x.seq <= open.upto);
-        if (ms.length) { d.external.renewClaim(open.claimId, expiresAt); return out(200, { claimId: open.claimId, upto: open.upto, ttlMs, messages: ms.map(msgView) }); }
+        if (ms.length) { d.external.reofferClaim(open.claimId, expiresAt); return out(200, { claimId: open.claimId, upto: open.upto, ttlMs, messages: ms.map(msgView) }); }
         d.external.finishClaim(open.claimId, null, now()); // already read past it (an old-style ack): nothing left to resume
       }
       const ms = d.delivery.unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch);

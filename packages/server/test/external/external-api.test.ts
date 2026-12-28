@@ -379,6 +379,22 @@ describe("progress steps (byo-agents §9.3)", () => {
     expect((await lastAgent(s, a.agent.dmId)).steps).toEqual([{ step: "first look", status: "running" }, { step: "loop", status: "running", ms: EXTERNAL_LIMITS.progressPerMinute - 1 }]);
     expect(typing.at(-1)).toMatchObject({ on: false });
   });
+
+  it("6. a lapsed claim offered again drops the dead turn's steps; a live renew keeps them (lead #7366)", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const dm = a.agent.dmId;
+    const id = await claimed(s, a);
+    await step(a, id, { step: "kept by renew", status: "done" });
+    expect((await x(a.token, "POST", "/x/v1/working", { conversationId: dm, on: true, claimId: id })).status).toBe(200);
+    await step(a, id, { step: "dead turn", status: "running" });
+    await advance(EXTERNAL_LIMITS.claimTtlMs + 1000);
+    const again = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: dm }));
+    expect(again.claimId).toBe(id);
+    await step(a, id, { step: "new turn", status: "done", ms: 10 });
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: dm, claimId: id, text: "done" })).status).toBe(200);
+    expect((await lastAgent(s, dm)).steps).toEqual([{ step: "new turn", status: "done", ms: 10 }]);
+  });
 });
 
 // --- the runner ---
