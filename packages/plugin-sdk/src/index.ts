@@ -23,4 +23,11 @@ export {
 } from "./signature.js";
 export { checkPackage, type CheckOptions, type CheckedPackage, type PackageCheck, type RefusedPackage } from "./package.js";
 export { packPlugin, packTar, pluginFiles, PLUGIN_DEV_ONLY } from "./pack.js";
+// #1601 slice 3 [automapal-orcie-be-3]: the plugin runtime and a host stand-in for its tests.
+export {
+  definePlugin, PluginError, originKey, type Plugin, type PluginDefinition, type PluginLink, type PluginEndpoint, type Orcie,
+  type ToolDefinition, type ToolCall, type ToolInput, type ToolResult, type HookRequest, type HookResponse,
+} from "./runtime.js";
+export { checkInput } from "./schema.js";
+export { pluginHarness, type PluginHarness, type HarnessOptions } from "./harness.js";
 export { runPluginCli, versionRule, publishedState, AUTHOR_KEY_FILE, PLUGIN_CLI_USAGE, type PluginCliIo, type PublishedState } from "./cli.js";
