@@ -5,7 +5,8 @@ import { PLUGIN_LIMITS } from "@orcie/contract";
 
 /** A refusal or failure as a short code (`timeout`, `closed`, `not_implemented`, or the plugin's own code). */
 export class PluginRpcError extends Error {
-  constructor(readonly code: string) { super(`plugin call failed: ${code}`); }
+  /** `data` (#1601 §3.5, e.g. `retryAfterMs`) goes in the answer's `error.data` next to `code`; numbers only, so no text leaks. */
+  constructor(readonly code: string, readonly data?: Readonly<Record<string, number>>) { super(`plugin call failed: ${code}`); }
 }
 
 /** A plugin's error code is kept only when it is a short plain word, so nothing it says reaches the audit. */
@@ -53,7 +54,7 @@ export function createPluginRpc(deps: PluginRpcDeps): PluginRpcPeer {
       const result = await deps.onCall(method, params);
       if (id !== undefined) send({ jsonrpc: "2.0", id, result: result ?? {} });
     } catch (e) {
-      if (id !== undefined) send({ jsonrpc: "2.0", id, error: { code: -32000, message: codeOf(e), data: { code: codeOf(e) } } });
+      if (id !== undefined) send({ jsonrpc: "2.0", id, error: { code: -32000, message: codeOf(e), data: { ...(e instanceof PluginRpcError ? e.data : {}), code: codeOf(e) } } });
     }
   };
 

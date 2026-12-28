@@ -25,7 +25,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 
 type MsgRow = {
   conversation_id: string; seq: number; sender_id: string; sender_name: string; sender_role: string;
-  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number; notice_code?: string | null; notice_agent_id?: string | null; notice_reason?: string | null; notice_params?: string | null; sender_org?: string | null; delivery?: string | null; delivery_failure?: string | null;
+  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number; notice_code?: string | null; notice_agent_id?: string | null; notice_reason?: string | null; notice_params?: string | null; sender_org?: string | null; delivery?: string | null; delivery_failure?: string | null; via_plugin?: string | null; via_plugin_name?: string | null;
 };
 
 /** A plain-text window of at most SEARCH_LIMITS.snippetMax characters around the first matching word, and [start, end) offsets of
@@ -99,6 +99,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "taint_orgs")) db.exec("ALTER TABLE messages ADD COLUMN taint_orgs TEXT");
   // Trust (request #87): an agent line whose taint came only from this room's own member lines. Older rows are 0 (fail safe).
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "taint_local")) db.exec("ALTER TABLE messages ADD COLUMN taint_local INTEGER NOT NULL DEFAULT 0");
+  // #1601 §3.3: the plugin a member post came through (messages.post), and its name for the "via" mark. Older rows have neither.
+  for (const col of ["via_plugin", "via_plugin_name"]) if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === col)) db.exec(`ALTER TABLE messages ADD COLUMN ${col} TEXT`);
   // D128: delivery columns and the view agents read through (sqlite-visible.ts); made again here, after every column above exists.
   ensureVisibleMessages(db);
   // Databases made before roles and resource limits existed: every agent is a worker with the default 1 CPU and 2 GB.
@@ -227,6 +229,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     ...(r.notice_code && r.notice_agent_id && r.sender_role === "system" ? { noticeAgentId: r.notice_agent_id } : {}),
     ...(r.sender_role === "system" && isNoticeReason(r.notice_reason) ? { noticeReason: r.notice_reason, ...noticeParamsOf(r.notice_params) } : {}),
     ...(r.sender_org ? { senderOrg: r.sender_org } : {}),
+    ...(r.via_plugin ? { viaPlugin: r.via_plugin, ...(r.via_plugin_name ? { viaPluginName: r.via_plugin_name } : {}) } : {}),
     ...(r.delivery ? { delivery: r.delivery as MessageDelivery } : {}),
     ...(r.delivery && r.delivery_failure ? { deliveryFailure: r.delivery_failure as DeliveryFailure } : {}),
     ...(extra && r.parent_seq === null ? extra : {}),
@@ -686,11 +689,12 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         }
         const next = (q("SELECT COALESCE(MAX(seq),0)+1 AS n FROM messages WHERE workspace_id=? AND conversation_id=?").get(workspaceId, m.conversationId) as { n: number }).n;
         const createdAt = clock.now().toISOString();
-        const tainted = m.tainted === true || m.senderRole === "member" || m.senderOrg !== undefined || (m.taintOrgs?.length ?? 0) > 0;
+        const tainted = m.tainted === true || m.senderRole === "member" || m.senderOrg !== undefined || m.viaPlugin !== undefined || (m.taintOrgs?.length ?? 0) > 0;
         const orgs = tainted && m.senderRole === "agent" && m.taintOrgs && m.taintOrgs.length > 0 ? JSON.stringify([...new Set(m.taintOrgs)].sort()) : null;
-        q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id, tainted, notice_code, sender_org, sender_peer, taint_orgs, taint_local, notice_agent_id, delivery, notice_reason, notice_params) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id, tainted, notice_code, sender_org, sender_peer, taint_orgs, taint_local, notice_agent_id, delivery, notice_reason, notice_params, via_plugin, via_plugin_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
           .run(workspaceId, m.conversationId, next, m.senderId, m.senderName, m.senderRole, m.text, createdAt, parent ?? null, m.clientMessageId ?? null, tainted ? 1 : 0, m.senderRole === "system" ? m.noticeCode ?? null : null, m.senderOrg ?? null, m.senderOrg !== undefined ? m.senderPeer ?? null : null, orgs, tainted && m.senderRole === "agent" && m.taintLocal === true ? 1 : 0, m.senderRole === "system" && m.noticeCode ? m.noticeAgentId ?? null : null, m.delivery ?? null,
-            m.senderRole === "system" ? m.noticeReason ?? null : null, m.senderRole === "system" && m.noticeReason ? jsonParams(m.noticeParams) : null);
+            m.senderRole === "system" ? m.noticeReason ?? null : null, m.senderRole === "system" && m.noticeReason ? jsonParams(m.noticeParams) : null,
+            m.viaPlugin ?? null, m.viaPlugin !== undefined ? m.viaPluginName ?? null : null);
         for (const fid of ids) q("UPDATE files SET message_seq=? WHERE workspace_id=? AND id=?").run(next, workspaceId, fid);
         const row = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(workspaceId, m.conversationId, next) as MsgRow;
         const thread: ThreadSummary | undefined = parent !== undefined ? { parentSeq: parent, ...counts(m.conversationId, parent) } : undefined;
