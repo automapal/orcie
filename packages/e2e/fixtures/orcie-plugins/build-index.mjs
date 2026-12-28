@@ -17,7 +17,7 @@
 //   most. They are checked for every folder, signed or not, so signing a version never finds a README problem late.
 // - `categories` and `grants` come from the package's own manifest, never from the author's choice (§2.2, §6).
 // The index makes no "verified" claim: a server works out the badge from each `sig`, and checks sha256 and signatures again at install.
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -213,7 +213,9 @@ export function writeIndex(o) {
 /** What check-all and the CLI print: the listed versions, or that none is signed yet. */
 export const listed = (index) => (index.plugins.length ? index.plugins.map((p) => `${p.id} ${p.versions.map((v) => v.version).join(" ")}`).join(", ") : "no signed versions yet");
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+// The real path of argv[1]: import.meta.url is always the real path, so through a symlinked path (macOS's /var is /private/var)
+// a plain compare never matches and the CLI would exit 0 having done nothing.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const root = resolve(import.meta.dirname, "..");
   const args = process.argv.slice(2);
   const opt = (name) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] ?? "" : undefined; };
