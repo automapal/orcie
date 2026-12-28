@@ -19,7 +19,8 @@ const codeOf = (e: unknown): string => {
 export interface PluginRpcPeer {
   /** Feed stdout as it arrives. */
   feed(chunk: string): void;
-  call(method: string, params: unknown): Promise<unknown>;
+  /** #1601 §4.3 [automapal-orcie-be-3]: `timeoutMs` overrides the peer's for this call (a `tool.call` has 30 s). */
+  call(method: string, params: unknown, timeoutMs?: number): Promise<unknown>;
   /** Rejects every pending call with `reason` and stops answering. */
   close(reason?: string): void;
   readonly closed: boolean;
@@ -99,11 +100,11 @@ export function createPluginRpc(deps: PluginRpcDeps): PluginRpcPeer {
       }
       if (Buffer.byteLength(buf) > maxBytes) fail("too_large");
     },
-    call(method, params) {
+    call(method, params, ms) {
       if (closed) return Promise.reject(new PluginRpcError("closed"));
       const id = nextId++;
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { pending.delete(id); reject(new PluginRpcError("timeout")); }, timeoutMs);
+        const timer = setTimeout(() => { pending.delete(id); reject(new PluginRpcError("timeout")); }, ms ?? timeoutMs);
         pending.set(id, { resolve, reject, timer });
         try { send({ jsonrpc: "2.0", id, method, params }); } catch (e) { pending.delete(id); clearTimeout(timer); reject(e as Error); }
       });

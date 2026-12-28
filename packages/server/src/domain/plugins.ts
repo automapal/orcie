@@ -4,7 +4,7 @@
 // `pendingId`, and only approve with that id installs or swaps it. The supervisor (slice 2) plugs in through `PluginHooks`: this
 // file never runs a container itself, it only decides what may run, with which grants, and keeps the notifier and the store in step.
 import { randomBytes } from "node:crypto";
-import type { PluginBadge, PluginGrants, PluginManifest, PluginPeopleGrant, PluginPorts } from "@orcie/contract";
+import type { PluginBadge, PluginGrants, PluginManifest, PluginPeopleGrant, PluginPorts, PluginToolDecl } from "@orcie/contract";
 import { PLUGIN_API_VERSION, PLUGIN_SECRET_NAME } from "@orcie/contract";
 import { checkPackage, type CheckOptions, type RefusedPackage } from "@orcie/plugin-sdk";
 import type { AuditLog, NotificationPrefs, PluginTarget } from "../ports.js";
@@ -57,6 +57,13 @@ export interface PluginHooks {
   dropTicks?(id: string): string[];
   /** A room's title, for the Remove confirm (§7); undefined when it is gone. */
   roomTitle?(conversationId: string): string | undefined;
+  /** #1601 §5 [automapal-orcie-be-3]: Disable and Remove answer the approvals pending for its tools "denied: plugin disabled". */
+  denyApprovals?(id: string): void;
+  /**
+   * #1601 §4.4 [automapal-orcie-be-3]: an approved update changed the tools. Every agent keeps ticks only for `keep` (a dropped tool
+   * loses them), and each tool in `held` (its label, description or inputSchema changed) is held at write until the owner looks again.
+   */
+  toolsChanged?(id: string, keep: readonly string[], held: readonly string[]): void;
 }
 
 export type PluginFailure = { ok: false; status: number; code: string; field?: string; range?: string; reason?: UrlSlotReason };
@@ -137,6 +144,23 @@ export function compareVersions(a: string, b: string): number {
     return p < q ? -1 : 1;
   }
   return 0;
+}
+
+// ---- tools (#1601 §4.4) [automapal-orcie-be-3] ----
+const toolJson = (t: PluginToolDecl): string => canonical({ label: t.label, description: t.description, inputSchema: t.inputSchema });
+const canonical = (v: unknown): string => Array.isArray(v) ? `[${v.map(canonical).join(",")}]`
+  : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`
+  : JSON.stringify(v) ?? "null";
+/** How `after`'s tools differ from `before`'s: names new in `after`, names in both whose label, description or inputSchema changed. */
+export function toolChanges(before: readonly PluginToolDecl[] | undefined, after: readonly PluginToolDecl[] | undefined): { added: string[]; changed: string[] } {
+  const was = new Map((before ?? []).map((t) => [t.name, t]));
+  const added: string[] = [], changed: string[] = [];
+  for (const t of after ?? []) {
+    const o = was.get(t.name);
+    if (!o) added.push(t.name);
+    else if (toolJson(o) !== toolJson(t)) changed.push(t.name);
+  }
+  return { added, changed };
 }
 
 // ---- grants ----
@@ -306,7 +330,9 @@ export function createPluginHost(o: {
   const docker = () => hooks.docker?.() !== false;
 
   /** A pending update that asks for more than the running version holds: it waits for the owner and doesn't expire (§3 "Not now"). */
-  const isHeld = (r: PluginRecord): boolean => !!(r.pending && r.current?.grants && !grantsWithin(requestedGrants(r.pending.manifest), r.current.grants));
+  // #1601 §4.4 [automapal-orcie-be-3]: a new or changed tool holds it, too.
+  const isHeld = (r: PluginRecord): boolean => !!(r.pending && r.current?.grants && (!grantsWithin(requestedGrants(r.pending.manifest), r.current.grants)
+    || (() => { const c = toolChanges(r.current.manifest.tools, r.pending.manifest.tools); return c.added.length + c.changed.length > 0; })()));
   /** Takes the pending upload off the record: the whole record when nothing was approved yet, else only its package. */
   const dropPending = (r: PluginRecord) => {
     if (!r.pending) return;
@@ -565,6 +591,11 @@ export function createPluginHost(o: {
         const { source: _was, ...rest } = r;
         let done: PluginRecord = { ...rest, current: next, pending: undefined, ...(p.source ? { source: p.source } : {}) };
         store.put(done);
+        if (r.current) {
+          // #1601 §4.4 [automapal-orcie-be-3]: a dropped tool loses its ticks; a changed one keeps them, held at write.
+          const tools = next.manifest.tools ?? [];
+          hooks.toolsChanged?.(id, tools.map((t) => t.name), toolChanges(r.current.manifest.tools, tools).changed);
+        }
         audit("plugin.approved", grantsLine(id, next.version, g, urlHosts) + messagesLine(granted.map((e) => e.id), hooks.targets?.(id)));
         // A first install is "Approve and turn on" (§3); a failed start keeps the approval and leaves it off.
         if (first) {
@@ -602,6 +633,7 @@ export function createPluginHost(o: {
       if (!r.enabled) return { ok: true, status: 200, value: row(r) };
       await stopRunning(r);
       hooks.revokeSessions?.(id);
+      hooks.denyApprovals?.(id);
       const off = { ...r, enabled: false };
       store.put(off);
       audit("plugin.disabled", `${id} by ${by}`);
@@ -617,6 +649,7 @@ export function createPluginHost(o: {
       for (const ch of channels) { notifier.unregister(ch); prefs.forgetChannel(ch); }
       const targets = hooks.targets?.(id).size ?? 0;
       // #1601 §5 [automapal-orcie-be-4]: no agent keeps a tick for its tools, so nothing lists them after Remove or a reinstall.
+      hooks.denyApprovals?.(id);
       const ticks = hooks.dropTicks?.(id).length ?? 0;
       await hooks.remove?.({ id, installId: r.installId });
       store.remove(id);
@@ -682,7 +715,7 @@ export function createPluginHost(o: {
         return out;
       };
       const merged = [
-        ...scan("plugin.", (d) => d === id || d.startsWith(`${id} `)),
+        ...scan("plugin.", (d) => d === id || d.startsWith(`${id} `) || d.startsWith(`${id}.`)),
         ...scan("notify.", (d) => d.startsWith(`${id}--`)),
       ].sort((a, b) => b.seq - a.seq).slice(0, PLUGIN_AUDIT_LINES);
       return { lines: merged.map(({ at, kind, detail }) => ({ at, kind, detail })) };
