@@ -27,7 +27,7 @@ import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
-import { pairingFingerprint, ROOM_NOTE_MAX } from "@orcie/contract";
+import { pairingFingerprint, ROOM_NOTE_MAX, MAX_PINS } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
@@ -3450,7 +3450,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** #1317 decision 6: audit kinds a scoped owner never reads, even about an in-scope agent: people, invites, sign-in, secrets, the vault. */
   const SCOPED_AUDIT_HIDDEN = ["vault.", "codehost.", "secret", "2fa.", "person.", "invite.", "member.", "member_dm.", "access.", "grant.", "password.", "signin.", "session.", "owner.", "external.token_", "external.link_code"];
   const SCOPED_OPEN_ROUTES = new Set([
-    "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "POST /api/me/notifications/:id/link", "DELETE /api/me/notifications/:id/link", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
+    "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "POST /api/me/notifications/:id/link", "DELETE /api/me/notifications/:id/link", "GET /api/me/pins", "PUT /api/me/pins", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
     "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
     "GET /api/usage", "GET /api/agents/activity", "GET /api/audit",
   ]);
@@ -3630,6 +3630,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   ];
   /** D115: neither owner sees the other's direct messages (the first owner's is `dm-<agent>`, a co-owner's `dm-<agent>-<id>`). */
   const dmHiddenFrom = (p: { id: string }, cid: string) => { const o = store.dmOwnerOf(cid); return o !== undefined && o !== p.id; };
+  /** #1639 [automapal-orcie-be-4]: a conversation the person may pin is one GET /api/conversations lists for them. */
+  const pinVisible = (p: Person, cid: string): boolean => {
+    if (p.role !== "owner") return canSee(p, cid);
+    const c = store.conversation(cid);
+    return c !== undefined && c.kind !== "peerdm" && !dmHiddenFrom(p, cid) && (!scopeOf(p) || canSee(p, cid));
+  };
   /** A co-owner's own DM with every agent, made when they need it (the list is read, or a message is posted). */
   const ensureCoOwnerDms = (p: Person) => { if (isCoOwner(p)) for (const a of store.agents()) store.ensureCoOwnerDm(a.id, p.id); };
   /** D115: old posts of the first owner are stored as "Owner"; every owner line shows its owner's current name. */
@@ -4616,6 +4622,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "locale" || typeof b["locale"] !== "string" || !(LOCALES as readonly string[]).includes(b["locale"])) return send(res, 400, { error: "bad_request", code: "bad_request" });
           people.setLocale(session!.person.id, b["locale"] as Locale);
           return send(res, 200, { locale: b["locale"] });
+        }
+        case "GET /api/me/pins": {
+          // #1639: the person's own pins, in their order. A pin the person can no longer see (archived, deleted, access lost) is dropped.
+          req.resume();
+          const me = session!.person, stored = people.pins(me.id), pins = stored.filter((cid) => pinVisible(me, cid));
+          if (pins.length !== stored.length) people.setPins(me.id, pins);
+          return send(res, 200, { pins });
+        }
+        case "PUT /api/me/pins": {
+          // #1639: replaces the person's whole pin list; nobody else's pins change. Ids the person can't see now (or that don't exist)
+          // and repeats are dropped, never refused, so a stale pin from another device can't fail a reorder. Only a malformed body is 400.
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          const ids = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "pins" ? b["pins"] : undefined;
+          if (!Array.isArray(ids) || ids.length > MAX_PINS || !ids.every((x) => typeof x === "string")) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const me = session!.person, pins = [...new Set(ids as string[])].filter((cid) => cid !== "" && pinVisible(me, cid));
+          people.setPins(me.id, pins);
+          return send(res, 200, { pins });
         }
         case "GET /api/me/notifications": {
           // #1444: the channels and this person's on/off for each. Ids and labels only, never a channel's address or secret.
