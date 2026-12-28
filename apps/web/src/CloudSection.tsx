@@ -530,7 +530,8 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
           ) : left ? (
             <p className="notice" role="status" data-testid="cloud-disconnected">{tr("settings.cloud.disconnected")}</p>
           ) : null}
-          <p>{tr("settings.cloud.connectLead")}</p>
+          {/* #263 [automapal-orcie-fe]: the intro uses the same small text as the other sections' intros. */}
+          <p className="admin-sub" data-testid="cloud-lead">{tr("settings.cloud.connectLead")}</p>
           <p className="admin-sub" data-testid="cloud-trust">{CLOUD_TEXT.relayTrust}</p>
           {/* D99: no name field until the Orcie is linked. */}
           {/* D110: the server's code says why; only our own words for it are shown. */}
