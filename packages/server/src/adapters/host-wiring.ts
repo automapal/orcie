@@ -56,6 +56,8 @@ export interface HostWiringDeps {
   cooldown?: ProviderCooldown;
   /** The model-call audit sink that honours a repeatKey (one row per cooldown's 429s). Absent: audit("model.call", ...). */
   modelAudit?(agentId: string, detail: string, repeatKey?: string): void;
+  /** [automapal-orcie-be-3] D46 betas amendment: a beta dropped from a host agent's call (as ClaudeProviderOptions.betaDropped). */
+  betaDropped?(agentId: string, name: string): void;
 }
 
 export interface HostWiring { tmux: { list(): Promise<TmuxSessionInfo[]> }; sessions: HostSessions; provider: AiProvider; tunnel: HostTunnelDeps; hook: HostHookDeps }
@@ -133,6 +135,7 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
     limiter: createModelLimiter(),
     cooldown: d.cooldown ?? createProviderCooldown(), cooldownKey: "",
     audit: d.modelAudit ? (id, detail, repeatKey) => d.modelAudit!(id, detail, repeatKey) : (id, detail) => d.audit("model.call", id, detail),
+    ...(d.betaDropped ? { betaDropped: d.betaDropped } : {}),
   };
   const hook: HostHookDeps = { keys, turns, files: (id) => { const a = d.agent(id); return a ? { folder: a.folder, dataDir: d.dataDir } : undefined; }, enabled: d.enabled, isHost: (id) => d.agent(id) !== undefined, audit: (id, detail) => d.audit("host.tool", id, detail), ...(d.connectors ? { connectors: (id: string) => d.connectors!(id) } : {}) };
   return { tmux: { list: () => listTmuxSessions(runner, d.cfg.tmux) }, sessions, provider, tunnel, hook };
