@@ -323,7 +323,9 @@ describe("#1440 plugin supervisor (§3, §4)", () => {
     await notifier.notify(["p1"], { title: "T", text: "X", link: "/requests" });
     const sent = procs[0]!.calls.find((c) => c.method === "notify.send")!;
     expect(sent.params).toEqual({ id: "bot", personRef: host.personRef("feishu", "p1"), notice: { title: "T", text: "X", link: "/requests" } });
-    expect(JSON.stringify(sent)).not.toContain("p1");
+    // The personRef is 43 random base64url chars and may contain "p1" by chance: check the rest by text.
+    const { personRef: _ref, ...rest } = sent.params as Record<string, unknown>;
+    expect(JSON.stringify({ ...sent, params: rest })).not.toContain("p1");
   });
 });
 
