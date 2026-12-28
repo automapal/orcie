@@ -24,7 +24,7 @@ export function supervisorHooks(d: SupervisorHooksDeps): PluginHooks {
   return {
     async start(p) {
       const packageDir = d.unpack(p.id, p.version, p.digest);
-      host.set({ pluginId: p.id, packageDir, entry: p.manifest.entry, grants: p.grants });
+      host.set({ pluginId: p.id, packageDir, entry: p.manifest.entry, grants: p.grants, name: p.manifest.name });
       host.start(p.id);
       // A start that fails leaves the plugin off: the routes answer 502 and keep the record off, so the supervisor mustn't restart it.
       try { await host.ready(p.id); } catch (e) { host.disable(p.id); throw e; }

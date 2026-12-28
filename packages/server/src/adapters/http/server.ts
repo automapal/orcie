@@ -66,7 +66,7 @@ import { openSqliteNotices } from "../sqlite-notices.js";
 import { deviceLabel, noticeName, unusualDevice, widensAccess, type SensitiveAction } from "../../domain/sensitive.js";
 import { eventForViewer, messageForViewer, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
-import { parsePostBody, SAVED_PASSWORD } from "../../domain/messages.js";
+import { MEMBER_TEXT_MAX, parsePostBody, SAVED_PASSWORD } from "../../domain/messages.js";
 import { revealsEmail, sanitizeDisplayName } from "../../domain/display-name.js";
 import type { RosterEntry } from "../../domain/turns.js";
 import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js";
@@ -1668,12 +1668,48 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // #1440 slice 2 [automapal-orcie-be]: the plugin supervisor (domain/plugin-host.ts). With no plugins it starts nothing, but
   // forgetPerson still runs on every person-delete path, so a later plugin gets the queue.
   const pluginRuntimeStore = openSqlitePlugins(opts.dataDir, workspaceId);
+  // #1601 §3.1 [automapal-orcie-be-2]: a plugin may post only in a room of this Orcie (no mirror, DM or archived room), and in a
+  // thread only under one of its visible top-level posts.
+  const pluginTargetOk = (cid: string): boolean => {
+    const c = store.conversation(cid);
+    return c !== undefined && c.kind === "room" && c.archived !== true && !mirrors.byConversation(cid) && store.memberDmOf(cid) === undefined;
+  };
+  const pluginIsThread = (cid: string, seq: number): boolean => {
+    if (!isValidSeq(seq)) return false;
+    const m = store.messageBySeq?.(cid, seq);
+    return m !== undefined && m.parentSeq === undefined && deliveryVisible(m.delivery, "other");
+  };
   const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(),
     processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
     // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
     // so a `{{secret:..}}` answers secret_not_set.
     fetcher: pluginFetcher({ audit, secretValue: () => undefined,
-      resolve: pluginResolve }) });
+      resolve: pluginResolve }),
+    // #1601 §3 [automapal-orcie-be-2]: `messages.post` posts like a member: the room checks, the member POST's text and person checks,
+    // then the append and the wake. Closures, since the store, router and canSee are made further down.
+    messages: {
+      canPost: (cid, pid) => {
+        if (!pluginTargetOk(cid)) return false;
+        if (pid === undefined) return true;
+        const p = people.get(pid);
+        return p !== undefined && canSee(p, cid) && (p.role === "owner" || canPost(p));
+      },
+      isThread: (cid, seq) => pluginIsThread(cid, seq),
+      checkText: (t) => (findCredential(t) || holdsVaultSecret(t) ? "holds_secret" : t.length > MEMBER_TEXT_MAX ? "too_long" : undefined),
+      personIds: () => people.list().map((p) => p.id),
+      post: (m) => {
+        const p = m.personId !== undefined ? people.get(m.personId) : undefined;
+        // A linked owner's post is still a member post: tainted, senderRole "member" (§3.3).
+        const r = store.append({ conversationId: m.conversationId, senderId: m.senderId,
+          senderName: p ? (p.role === "owner" ? ownerName(p) : memberLabel(p)) : m.senderName, senderRole: "member", text: m.text,
+          ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}), viaPlugin: m.viaPlugin, viaPluginName: m.viaPluginName });
+        if (r.status !== "created") throw new Error(`plugin post: ${r.status}`);
+        const room = [...(store.conversation(m.conversationId)?.memberIds ?? [])];
+        router.onMessage(m.conversationId, { senderId: r.message.senderId, senderRole: "member", text: m.text,
+          ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), addressable: p && p.role !== "owner" ? addressableFor(p, m.conversationId) : room });
+        return r.message.seq;
+      },
+    } });
   for (const p of opts.plugins?.installed ?? []) pluginHost.add(p);
   // #1440 slice 6 [automapal-orcie-be-2]: with a runtime, the routes start and stop the plugins through the supervisor, and every
   // approved plugin is added now, running if it was on. One that can't be unpacked is left out and shows as failing.
@@ -1683,7 +1719,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!r.current?.grants) continue;
       try {
         const packageDir = pluginStore.unpack(r.id, r.current.version, r.current.digest);
-        pluginHost.add({ pluginId: r.id, packageDir, entry: r.current.manifest.entry, grants: r.current.grants }, r.enabled);
+        pluginHost.add({ pluginId: r.id, packageDir, entry: r.current.manifest.entry, grants: r.current.grants, name: r.current.manifest.name }, r.enabled);
       } catch { audit.record({ kind: "plugin.failing", detail: `${r.id} unpack_failed` }, clock.now()); }
     }
   }
@@ -1693,7 +1729,21 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const orcieKeys = [...(opts.pluginOrcieKeys ?? []), ...(testStore?.orcieKey ? [testStore.orcieKey] : [])];
   const loopback = testStore?.loopback === true;
   const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(), urlSlot: { resolve: pluginResolve },
-    ...(orcieKeys.length ? { orcieKeys } : {}), ...(pluginHooks ? { hooks: pluginHooks } : {}) });
+    ...(orcieKeys.length ? { orcieKeys } : {}),
+    // #1601 §3.1 [automapal-orcie-be-2]: the target hooks are core's own, so they are there with or without a runtime.
+    hooks: { ...pluginHooks,
+      targetOk: (cid, ps) => pluginTargetOk(cid) && (ps === undefined || pluginIsThread(cid, ps)),
+      setTarget: (pid, e, t) => pluginRuntimeStore.setTarget(pid, e, t),
+      targets: (pid) => pluginRuntimeStore.targets(pid),
+      // #1601 §5 [automapal-orcie-be-4]: a plugin's tools are ticked under its id as the server; Remove drops them for every agent,
+      // with a line in each agent's audit as a forgotten connector gets.
+      tickedAgents: (pid) => mcpStore.tickedAgents(pid),
+      dropTicks: (pid) => {
+        const had = mcpStore.dropServer(pid);
+        for (const agentId of had) audit.record({ kind: "connector.removed", agentId, detail: `${pid}: plugin removed` }, clock.now());
+        return had;
+      },
+      roomTitle: (cid) => store.conversation(cid)?.title } });
   // #1538 [automapal-orcie-be]: the plugin store's index and its 6-hour refresh (domain/plugin-store-index.ts).
   const storeConf = pluginStoreConfig(opts.pluginStoreIndex, process.env, loopback);
   const storeIndex = createPluginStoreIndex({
@@ -8356,6 +8406,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!r) return notFound(res);
           if (r === "not-archived") return send(res, 409, { error: "archive the room first", code: "not_archived" });
           for (const fid of r.fileIds) if (store.fileRowExists?.(fid) !== true) fileDisk.remove(fid);
+          pluginRuntimeStore.dropTargetsIn(id!); // #1601 §3.1 [automapal-orcie-be-2]: a deleted room is no plugin's target
           audit.record({ kind: "room.deleted", detail: `${id}: ${r.messages} messages, ${r.fileIds.length} files` }, clock.now());
           store.publishEvent({ type: "resync" }); // every client refetches: the room leaves their lists
           res.writeHead(204).end(); return;
@@ -8714,6 +8765,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const body = await readJson(req, 16 * 1024);
           if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
           return pluginSend(res, await plugins.setSecret(id!, hit.params["name"] ?? "", body.value));
+        }
+        // #1601 §3.1 [automapal-orcie-be-2]: where a `messages` entry posts. An owner action with the second step, like approve.
+        case "PUT /api/plugins/:id/messages/:entry/target": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
+          const body = await readJson(req, 16 * 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          return pluginSend(res, await plugins.setTarget(id!, hit.params["entry"] ?? "", body.value, pluginBy(session!)));
         }
         case "DELETE /api/plugins/:id/secrets/:name": {
           req.resume();

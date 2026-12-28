@@ -548,7 +548,8 @@ export function createRouter(d: RouterDeps): Router {
     }
     try {
       // Trust: the turn's taint is "local" only if this room's own unreviewed member lines are all of it.
-      const localOnly = tainted && batchTainted && (rv?.orgs.length ?? 0) === 0 && !(sessionTainted && !ownerClears) && retry?.tainted !== true;
+      // #1601 §3.3: a plugin's post is outside text, so a turn it taints is never local (request #87 never trusts it).
+      const localOnly = tainted && batchTainted && (rv?.orgs.length ?? 0) === 0 && rv?.plugin !== true && !(sessionTainted && !ownerClears) && retry?.tainted !== true;
       d.turnStarted?.(agentId, conversationId);
       try { await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos, orgs, localOnly, omitted, leftOwnerOnly, rtAtStart); }
       finally { d.turnEnded?.(agentId, conversationId); }
