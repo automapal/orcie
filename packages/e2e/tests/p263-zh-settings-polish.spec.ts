@@ -18,10 +18,11 @@ async function shortLastLines(page: Page) {
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       const s = n.textContent ?? "";
       for (let i = 0; i < s.length; i++) {
-        if (!s[i].trim()) continue;
+        const ch = s[i] ?? "";
+        if (!ch.trim()) continue;
         const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1);
         const b = r.getClientRects()[0];
-        if (b) chars.push({ c: s[i], top: Math.round(b.top) });
+        if (b) chars.push({ c: ch, top: Math.round(b.top) });
       }
     }
     const tops = Array.from(new Set(chars.map((c) => c.top)));
