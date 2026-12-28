@@ -158,6 +158,12 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** The latest plan HR proposed in its DM (agents.ts HirePlanView), 404 when none. */
   { method: "GET", pattern: "/api/conversations/:id/hire-plan", access: "owner" },
   { method: "GET", pattern: "/api/search", access: "viewer", perm: "rooms.read" },
+  /** #1669 [automapal-orcie-be] (d1669-personal-todos.md §2): the caller's open to-dos (todos.ts TodoListBody). */
+  { method: "GET", pattern: "/api/todos", access: "viewer", perm: "rooms.read" },
+  /** #1669: the recipient acts on an open to-do (body todos.ts TodoActionBody, answers TodoBody); 409 todo_closed when not open. */
+  { method: "POST", pattern: "/api/todos/:id/complete", access: "viewer", perm: "rooms.read" },
+  { method: "POST", pattern: "/api/todos/:id/rework", access: "viewer", perm: "rooms.read" },
+  { method: "POST", pattern: "/api/todos/:id/reject", access: "viewer", perm: "rooms.read" },
   { method: "GET", pattern: "/api/providers", access: "owner" },
   /** P1: save or delete a provider's API key (providers.ts). Never returns the key. */
   { method: "PUT", pattern: "/api/providers/:id", access: "owner" },
