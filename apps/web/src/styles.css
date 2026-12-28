@@ -881,6 +881,18 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .req-snooze { display: inline-flex; gap: 10px; flex-wrap: wrap; }
 .req-answer { margin: 0; font-size: 13px; color: var(--muted); }
 @media (pointer: coarse) { .req-options button { min-height: 44px; flex: 1 1 140px; } }
+/* #1669 slice 4 [automapal-orcie-fe-2]: To-dos on Needs you. The room link sits in the line, not pushed right as a request's is. */
+.todos { max-width: 760px; margin-bottom: 8px; }
+.todos-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: 6px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; vertical-align: middle; }
+.todo-card .req-head .gs-link { margin-left: 0; }
+.todo-card .req-meta { overflow-wrap: anywhere; }
+.todo-links { margin: 0; padding-left: 18px; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+.todo-links a { overflow-wrap: anywhere; }
+.todo-card .todo-no-access { margin: 0; padding: 6px 10px; font-size: 12px; }
+.todo-note-label { font-size: 12px; color: var(--muted); }
+.todo-note { width: 100%; box-sizing: border-box; min-height: 52px; resize: vertical; font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; }
+.todo-card .req-options button[aria-disabled="true"] { opacity: .6; cursor: progress; }
+@media (max-width: 640px) { .todo-card .req-options button { min-height: 44px; flex: 1 1 96px; } }
 /* U10 files: chips in the message box, attachments in messages. U9: highlighted search snippets. */
 .mbox-files { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0 12px 4px; list-style: none; }
 .mbox-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 3px 4px 3px 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; background: color-mix(in srgb, var(--fg) 4%, transparent); }

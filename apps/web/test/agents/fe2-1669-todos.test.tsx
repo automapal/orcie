@@ -108,7 +108,7 @@ describe.each(["en", "zh-CN"] as const)("#1669 To-dos on Needs you (%s)", (lang)
     expect(link).toHaveAttribute("href", "https://git.example.com/mr/12");
     expect(link).toHaveAttribute("target", "_blank");
     expect(link.getAttribute("rel")).toContain("noopener");
-    expect(c.getByTestId("todo-due")).toHaveTextContent(todoDueDay("2026-12-30", lang));
+    expect(c.getByTestId("todo-due")).toHaveTextContent(todoDueDay("2026-12-30"));
     expect(c.getByTestId("todo-no-access")).toHaveTextContent(t("todos.noAccess"));
     expect(c.queryByTestId("todo-tainted")).toBeNull();
     const d = within(cardOf("td_2"));

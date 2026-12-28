@@ -17,6 +17,7 @@ import { t, useT, type TKey, type TVars } from "./i18n";
 import { lanPowerText } from "./notEncrypted";
 import { bytesText } from "./exportImport";
 import { isCannotSend } from "./ProfileHistory";
+import { Todos } from "./Todos";
 
 export type NeedsTab = "open" | "snoozed" | "fyi" | "history";
 const TABS: readonly { id: NeedsTab; key: TKey }[] = [
@@ -77,7 +78,7 @@ export function answerWords(r: RequestView, viewer: NeedsViewer = {}): string {
 /** #1317 [automapal-orcie-fe-3]: approval and password requests stay the owner's, so a manager is never offered them. */
 export const MEMBER_KINDS: ReadonlySet<RequestView["kind"]> = new Set(["decision", "input", "fyi"]);
 
-export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, roomPendingChanges = 0, onInvitesCount, onRoomRequestsCount, onOpenConversation, onAddPassword, onSignedOut, onBack, onCount, viewer }: {
+export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, roomPendingChanges = 0, onInvitesCount, onRoomRequestsCount, onOpenConversation, onAddPassword, onSignedOut, onBack, onCount, viewer, onTodosCount, todosChanges = 0, requests = true }: {
   api: Api;
   agents: readonly { id: string; name: string }[];
   /** For the grants picker on an access request (D78). */
@@ -104,8 +105,16 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   onCount: (openCount: number) => void;
   /** #1317 [automapal-orcie-fe-3]: a manager's view: only their agents' decision, input and fyi requests, and whose answer it was. */
   viewer?: NeedsViewer | undefined;
+  /** #1669 [automapal-orcie-fe-2]: the reader's to-dos show (and report their count) when this is given. */
+  onTodosCount?: ((open: number) => void) | undefined;
+  /** #1669: bumps when the to-dos may have changed (a resync); the list also reads itself once a minute. */
+  todosChanges?: number;
+  /** #1669: false for a member who answers no requests but has to-dos: the page shows only the to-dos and reads no requests. */
+  requests?: boolean;
 }) {
   const tr = useT();
+  const [todosOpen, setTodosOpen] = useState(0);
+  const reportTodos = useCallback((n: number) => { setTodosOpen(n); onTodosCount?.(n); }, [onTodosCount]);
   const [waiting, setWaiting] = useState(0);
   // D94: open security notices; while there are any, the page doesn't say nothing needs the owner.
   const [noticesOpen, setNoticesOpen] = useState(0);
@@ -156,7 +165,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
       if (current()) setOverdue(rows);
     }
   }, [api, onSignedOut, onCount, viewer?.member]);
-  useEffect(() => { setLoading(true); void load(tab); }, [tab, changes, load]);
+  useEffect(() => { if (!requests) return; setLoading(true); void load(tab); }, [tab, changes, load, requests]);
 
   /**
    * #857 [automapal-orcie-fe-4]: `answered` is the card just answered, whose options go away. If the card is still listed
@@ -200,8 +209,10 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
         <h1>{tr("needs.title")}</h1>
       </div>
-      <p className="admin-sub page-lead">{tr(viewer?.member ? "needs.lead.member" : "needs.lead")}</p>
+      <p className="admin-sub page-lead">{tr(!requests ? "needs.lead.todos" : viewer?.member ? "needs.lead.member" : "needs.lead")}</p>
       {viewOnly ? <p className="admin-note" id={readOnlyId} data-testid="needs-read-only">{tr("needs.readOnly")}</p> : null}
+      {onTodosCount ? <Todos api={api} changes={todosChanges} onCount={reportTodos} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} /> : null}
+      {!requests ? null : <>
       {/* #285 [automapal-orcie-fe-3]: an ARIA tab list: one tab stop (the selected tab), arrows and Home/End move and select, and the
           tab controls the panel below. No aria-pressed: it isn't allowed on a tab, and aria-selected already says which one. */}
       <div className="audit-filters" role="tablist" aria-label={tr("needs.tabs")} onKeyDown={onTabKey}>
@@ -219,7 +230,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
       {tab === "open" && onNoticesCount ? <SecurityNotices api={api} lan={api.lanListener} changes={noticesChanges} rooms={rooms} agents={agents} onCount={reportNotices} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} /> : null}
       {error ? <p className="error" role="alert" data-testid="needs-error">{error}</p> : null}
       <p className="sr-only" role="status" data-testid="needs-status">{said}</p>
-      {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty" tabIndex={-1}>{tab === "open" ? (waiting > 0 || noticesOpen > 0 || invitesOpen > 0 || roomReqOpen > 0 ? tr("needs.empty.else") : tr("needs.empty.none")) : tr("needs.empty.here")}</p> : null}
+      {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty" tabIndex={-1}>{tab === "open" ? (waiting > 0 || noticesOpen > 0 || invitesOpen > 0 || roomReqOpen > 0 || todosOpen > 0 ? tr("needs.empty.else") : tr("needs.empty.none")) : tr("needs.empty.here")}</p> : null}
       <ol className="needs-list">
         {list.map((r) => <RequestCard key={r.id} r={r} viewer={viewer} viewOnly={viewOnly ? readOnlyId : undefined} agentName={name(r.agentId)} onOpenConversation={onOpenConversation} onAddPassword={onAddPassword} act={act} api={api} />)}
       </ol>
@@ -237,6 +248,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
         </>
       ) : null}
       </div>
+      </>}
     </section>
   );
 }
