@@ -26,9 +26,6 @@ In **Settings → Plugins**, scroll down to the two tabs, **Installed** and **Br
 "Plugins from the Orcie plugin store. Installing one opens the same approval card as a file: nothing runs until you approve
 it."
 
-> **Still being built:** this server doesn't serve the store yet, so **Browse** says "This server doesn't offer the plugin
-> store." The rest of this section describes the tab as it will work. [automapal-orcie-fe-2]
-
 ### Find a plugin
 
 Type in **Search plugins** to filter by name, id, author or summary. Under **Category**, choose **All**, **Notifications**,
