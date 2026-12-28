@@ -375,3 +375,52 @@ describe("#1669 §9 delivery", () => {
     expect((await resultMsgs(w, b))[0]).toMatchObject({ meta: { todoId: b, state: "rejected" } });
   });
 });
+
+// #1669 (#7458) [automapal-orcie-be]: a scoped owner (D153) gets their own to-dos like their notifications: the four routes are in
+// SCOPED_OPEN_ROUTES, and the handler only ever reads and acts on the caller's own to-dos.
+const PW = "correct horse battery";
+/** A scoped co-owner "max" whose scope lists the external agent; room "Far" holds only that agent, so max sees it. */
+async function scopedWorld() {
+  const w = await world();
+  const ask = { role: "owner", ownerScope: { agents: [w.ext], orgNodes: [], vault: [] } };
+  let made = await call(w.owner, "POST", "/api/invite-links", ask);
+  if (made.status === 409) made = await call(w.owner, "POST", "/api/invite-links", { ...ask, confirmScope: ((await json(made)).agents as Array<{ id: string }>).map((a) => a.id) });
+  expect(made.status).toBe(201);
+  const t = String((await json(made)).url).split("/join/")[1]!;
+  const joined = await fetch(`${srv!.url}/api/join/${t}/password`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "max@example.test", password: PW }) });
+  expect(joined.status).toBe(201);
+  const sid = (r: Response) => (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+  const held: S = { cookie: sid(joined), csrf: (await sessionOf(sid(joined))).csrfToken, id: "" };
+  const en = await json(await call(held, "POST", "/api/2fa/enroll", {}));
+  const conf = await call(held, "POST", "/api/2fa/confirm", { code: codeAt(base32Decode(en.secret), Math.floor(Date.now() / 30_000)) });
+  expect(conf.status).toBe(200);
+  const me = await sessionOf(sid(conf));
+  const max: S = { cookie: sid(conf), csrf: me.csrfToken, id: me.personId };
+  const far = (await json(await call(w.owner, "POST", "/api/rooms", { title: "Far", agentIds: [w.ext] }))).id as string;
+  expect((await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms: [w.room, far], agents: ["echo"] })).status).toBe(200);
+  return { ...w, max, far };
+}
+
+describe("#1669 a scoped owner's to-dos (D153)", () => {
+  it("the to-do routes are open to a scoped owner, not 403 full_owner_only; an owner-only route still is", async () => {
+    const w = await scopedWorld();
+    for (const [method, path] of [["GET", "/api/todos"], ["POST", "/api/todos/td_x/complete"], ["POST", "/api/todos/td_x/rework"], ["POST", "/api/todos/td_x/reject"]] as const) {
+      const r = await call(w.max, method, path, method === "POST" ? {} : undefined);
+      expect(r.status, `${method} ${path}`).not.toBe(403);
+    }
+    const owned = await call(w.max, "GET", "/api/providers");
+    expect(owned.status).toBe(403);
+    expect((await json(owned)).code).toBe("full_owner_only");
+  });
+  it.fails("a scoped owner lists and acts on only their own to-dos; another person's is not listed and is 404", async () => {
+    const w = await scopedWorld();
+    await turnOf(w, w.mia, "please ask max and me to review", w.far);
+    const own = await json(await x(w.tok, "POST", "/todos", { conversationId: w.far, recipientId: w.max.id, title: "Max reviews", action: "Review it", key: "m" }));
+    const hers = await json(await x(w.tok, "POST", "/todos", { conversationId: w.far, recipientId: w.mia.id, title: "Mia reviews", action: "Review it", key: "h" }));
+    expect((await queue(w.max)).map((t) => t.id)).toEqual([own.todoId]);
+    for (const a of ["complete", "rework", "reject"] as const) expect((await act(w.max, hers.todoId, a)).status).toBe(404);
+    expect((await queue(w.mia)).map((t) => t.id)).toEqual([hers.todoId]);
+    expect((await act(w.max, own.todoId, "complete")).status).toBe(200);
+    expect(await queue(w.max)).toEqual([]);
+  });
+});
