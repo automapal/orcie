@@ -43,10 +43,19 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     memberLineAfter(c, seq, among, webOnly) {
       if (among && among.length === 0) return false;
       // A trusted room: its members' lines count as reviewed; an agent line counts unless its taint was only this room's members' lines.
-      const agentsOnly = webOnly ? ` AND sender_role='agent'${cols().has("taint_local") ? " AND taint_local=0" : ""}` : "";
+      // #1601 §3.3 [automapal-orcie-be-2]: a plugin's post is outside text, like a connector result: never reviewed by trust.
+      const has = cols();
+      const agentLine = `sender_role='agent'${has.has("taint_local") ? " AND taint_local=0" : ""}`;
+      const agentsOnly = webOnly ? (has.has("via_plugin") ? ` AND ((${agentLine}) OR (via_plugin IS NOT NULL AND via_plugin<>''))` : ` AND ${agentLine}`) : "";
       const only = among ? ` AND seq IN (${among.map(() => "?").join(",")})` : "";
-      const orgs = cols().has("taint_orgs") ? " AND (taint_orgs IS NULL OR taint_orgs='' OR taint_orgs='[]')" : "";
+      const orgs = has.has("taint_orgs") ? " AND (taint_orgs IS NULL OR taint_orgs='' OR taint_orgs='[]')" : "";
       return q(`SELECT 1 FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq>? AND tainted=1 AND sender_role<>'owner' AND (sender_org IS NULL OR sender_org='')${orgs}${agentsOnly} ${only} LIMIT 1`).get(workspaceId, c, seq, ...(among ?? [])) !== undefined;
+    },
+    pluginLineAfter(c, seq, among) {
+      if (among && among.length === 0) return false;
+      if (!cols().has("via_plugin")) return false;
+      const only = among ? ` AND seq IN (${among.map(() => "?").join(",")})` : "";
+      return q(`SELECT 1 FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq>? AND via_plugin IS NOT NULL AND via_plugin<>''${only} LIMIT 1`).get(workspaceId, c, seq, ...(among ?? [])) !== undefined;
     },
     peerKeysAfter(c, seq, among) {
       if (among && among.length === 0) return [];

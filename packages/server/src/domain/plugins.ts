@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import type { PluginBadge, PluginGrants, PluginManifest, PluginPeopleGrant, PluginPorts } from "@orcie/contract";
 import { PLUGIN_API_VERSION, PLUGIN_SECRET_NAME } from "@orcie/contract";
 import { checkPackage, type CheckOptions, type RefusedPackage } from "@orcie/plugin-sdk";
-import type { AuditLog, NotificationPrefs } from "../ports.js";
+import type { AuditLog, NotificationPrefs, PluginTarget } from "../ports.js";
 import type { Notifier } from "./notifications.js";
 import { pluginChannelId } from "./plugin-channel.js";
 import type { PendingVersion, PluginRecord, PluginStore, PluginVersion } from "../adapters/plugin-store.js";
@@ -42,6 +42,15 @@ export interface PluginHooks {
   docker?(): boolean;
   /** The supervisor's state for an enabled plugin. */
   status?(id: string): PluginRunStatus | undefined;
+  /**
+   * #1601 §3.1 [automapal-orcie-be-2]: whether a `messages` entry may post here: the room exists and isn't a mirror, a DM or
+   * archived; with `parentSeq`, that is one of its top-level posts. Absent: no target can be set.
+   */
+  targetOk?(conversationId: string, parentSeq?: number): boolean;
+  /** Sets (or with undefined clears) an entry's target. */
+  setTarget?(id: string, entryId: string, t: PluginTarget | undefined): void;
+  /** The plugin's targets by entry id. */
+  targets?(id: string): ReadonlyMap<string, PluginTarget>;
 }
 
 export type PluginFailure = { ok: false; status: number; code: string; field?: string; range?: string; reason?: UrlSlotReason };
@@ -62,6 +71,8 @@ export interface PluginRow {
   readonly held?: { readonly version: string; readonly newGrants: PluginGrants };
   /** The upload waiting for approve, for **Review** and **Review update**. */
   readonly pendingId?: string;
+  /** #1601 §3.1: each granted `messages` entry's target, if it has one. */
+  readonly targets?: readonly { readonly entry: string; readonly conversationId: string; readonly parentSeq?: number; readonly asMember: boolean }[];
 }
 /** What an upload answers, and what `GET packages/:pendingId` answers again. */
 export interface PluginUpload {
@@ -82,6 +93,8 @@ export interface PluginHost {
   enable(id: string, by: string): Promise<PluginResult<PluginRow>>;
   disable(id: string, by: string): Promise<PluginResult<PluginRow>>;
   remove(id: string): Promise<PluginResult<undefined>>;
+  /** #1601 §3.1: the owner changes (or with `target: null` clears) one `messages` entry's target. */
+  setTarget(id: string, entryId: string, body: unknown, by: string): Promise<PluginResult<PluginRow>>;
   /** A URL slot's value is checked first (400 `url_refused`); a host other than the approved one is held (202 `{held: true}`), nothing saved. */
   setSecret(id: string, name: string, body: unknown): Promise<PluginResult<{ name: string; set: true; setAt: string } | { held: true }>>;
   clearSecret(id: string, name: string): PluginResult<{ name: string; set: false }>;
@@ -123,11 +136,15 @@ export function requestedGrants(m: PluginManifest): PluginGrants {
 const sub = (a: readonly string[], b: readonly string[]) => a.every((x) => b.includes(x));
 const portKeys = (p: PluginPorts) => ({
   signin: (p.signin ?? []).map((e) => e.id), notify: (p.notify ?? []).map((e) => `${e.id}${e.link ? "+link" : ""}`), hooks: (p.hooks ?? []).map((e) => e.path),
+  messages: (p.messages ?? []).map(msgKey),
 });
+/** #1601: an entry that may also post as a member is a different grant from one that posts only as itself. */
+const msgKey = (e: { id: string; as: readonly string[] }) => `${e.id}:${[...e.as].sort().join("+")}`;
 /** True when `a` needs nothing that `b` doesn't already hold (§7 Update: "same or fewer grants"). */
 export function grantsWithin(a: PluginGrants, b: PluginGrants): boolean {
   const pa = portKeys(a.ports), pb = portKeys(b.ports);
-  return sub(a.net, b.net) && sub(a.secrets, b.secrets) && sub(a.people, b.people) && sub(pa.signin, pb.signin) && sub(pa.notify, pb.notify) && sub(pa.hooks, pb.hooks);
+  return sub(a.net, b.net) && sub(a.secrets, b.secrets) && sub(a.people, b.people) && sub(pa.signin, pb.signin) && sub(pa.notify, pb.notify) && sub(pa.hooks, pb.hooks)
+    && sub(pa.messages, pb.messages);
 }
 /** What `a` asks for that `b` doesn't hold: the update card's "new" list. */
 export function grantsBeyond(a: PluginGrants, b: PluginGrants): PluginGrants {
@@ -135,21 +152,27 @@ export function grantsBeyond(a: PluginGrants, b: PluginGrants): PluginGrants {
   const signin = (a.ports.signin ?? []).filter((e) => !pb.signin.includes(e.id));
   const notify = (a.ports.notify ?? []).filter((e) => !pb.notify.includes(`${e.id}${e.link ? "+link" : ""}`));
   const hooks = (a.ports.hooks ?? []).filter((e) => !pb.hooks.includes(e.path));
+  const messages = (a.ports.messages ?? []).filter((e) => !pb.messages.includes(msgKey(e)));
   return {
-    ports: { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}) },
+    ports: { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}), ...(messages.length ? { messages } : {}) },
     net: a.net.filter((x) => !b.net.includes(x)), secrets: a.secrets.filter((x) => !b.secrets.includes(x)), people: a.people.filter((x) => !b.people.includes(x)),
   };
 }
 const notifyChannels = (id: string, g: PluginGrants | undefined) => (g?.ports.notify ?? []).map((e) => pluginChannelId(id, e.id));
 /**
- * `<id> <version> net: a, b; secrets: N; [url: NAME=host, ...; ]ports: signin, notify, hooks[; people: link]` (§7). A URL slot's
+ * `<id> <version> net: a, b; secrets: N; [url: NAME=host, ...; ]ports: signin, notify, hooks, messages[; people: link]` (§7). A URL slot's
  * approved host is on the line (#6728), never its path or query.
  */
 function grantsLine(id: string, version: string, g: PluginGrants, urlHosts: Readonly<Record<string, string>> = {}): string {
-  const ports = (["signin", "notify", "hooks"] as const).filter((k) => (g.ports[k]?.length ?? 0) > 0);
+  const ports = (["signin", "notify", "hooks", "messages"] as const).filter((k) => (g.ports[k]?.length ?? 0) > 0);
   const list = (xs: readonly string[]) => (xs.length ? xs.join(", ") : "none");
   const urls = Object.entries(urlHosts).map(([n, h]) => urlGrantText(n, h));
   return `${id} ${version} net: ${list(g.net)}; secrets: ${g.secrets.length}; ${urls.length ? `${urls.join(", ")}; ` : ""}ports: ${list(ports)}${g.people.length ? `; people: ${g.people.join(", ")}` : ""}`;
+}
+
+/** `; messages: e→<conv>, f→none` for the approve line (§6): never a thread seq. */
+function messagesLine(ids: readonly string[], targets: ReadonlyMap<string, PluginTarget> | undefined): string {
+  return ids.length ? `; messages: ${ids.map((e) => `${e}→${targets?.get(e)?.conversationId ?? "none"}`).join(", ")}` : "";
 }
 
 // ---- refusal codes ----
@@ -171,9 +194,9 @@ export function uploadRefusal(c: Pick<RefusedPackage, "code" | "problems">): { c
   return { code: c.code };
 }
 
-const APPROVE_KEYS = new Set(["pendingId", "grants", "secrets", "acceptUnsigned"]);
+const APPROVE_KEYS = new Set(["pendingId", "grants", "secrets", "acceptUnsigned", "messages"]);
 const GRANT_KEYS = new Set(["net", "secrets", "people", "ports"]);
-const PORT_KEYS = new Set(["signin", "notify", "hooks"]);
+const PORT_KEYS = new Set(["signin", "notify", "hooks", "messages"]);
 export const SECRET_VALUE_MAX = 8192;
 const PENDING_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -182,8 +205,11 @@ const strList = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 6
 const portTick = (k: string, v: unknown): string | undefined =>
   typeof v === "string" ? v : isObj(v) ? ((k === "hooks" ? v.path : v.id) as unknown as string | undefined) : undefined;
 
-/** Turns the owner's ticks into grants; undefined fields mean "all it asks for". A code when the body is bad or asks for more. */
-function pickGrants(m: PluginManifest, raw: unknown): PluginGrants | string {
+/**
+ * Turns the owner's ticks into grants; undefined fields mean "all it asks for". A code when the body is bad or asks for more.
+ * `msgIds`: the entries the approve's `messages` list names (#1601), the `messages` ticks when `ports` leaves that kind out.
+ */
+function pickGrants(m: PluginManifest, raw: unknown, msgIds?: readonly string[]): PluginGrants | string {
   const want = requestedGrants(m);
   if (raw === undefined) return want;
   if (!isObj(raw) || Object.keys(raw).some((k) => !GRANT_KEYS.has(k))) return "bad_body";
@@ -202,7 +228,8 @@ function pickGrants(m: PluginManifest, raw: unknown): PluginGrants | string {
       if (ids.some((x) => typeof x !== "string")) return "bad_body";
       ticks[k] = ids as string[];
     }
-    const pick = <E extends { id?: string; path?: string }>(k: "signin" | "notify" | "hooks", entries: readonly E[] | undefined): E[] | string => {
+    if (ticks.messages === undefined && msgIds) ticks.messages = [...msgIds];
+    const pick = <E extends { id?: string; path?: string }>(k: "signin" | "notify" | "hooks" | "messages", entries: readonly E[] | undefined): E[] | string => {
       const ids = ticks[k];
       // A kind the body leaves out is not granted: the UI sends every kind it shows (§3).
       if (ids === undefined) return [];
@@ -211,14 +238,41 @@ function pickGrants(m: PluginManifest, raw: unknown): PluginGrants | string {
       return (entries ?? []).filter((e) => ids.includes(key(e)));
     };
     const signin = pick("signin", m.ports.signin), notify = pick("notify", m.ports.notify), hooks = pick("hooks", m.ports.hooks);
-    for (const x of [signin, notify, hooks]) if (typeof x === "string") return x;
+    const messages = pick("messages", m.ports.messages);
+    for (const x of [signin, notify, hooks, messages]) if (typeof x === "string") return x;
     ports = {
       ...((signin as unknown[]).length ? { signin: signin as never } : {}),
       ...((notify as unknown[]).length ? { notify: notify as never } : {}),
       ...((hooks as unknown[]).length ? { hooks: hooks as never } : {}),
+      ...((messages as unknown[]).length ? { messages: messages as never } : {}),
     };
   }
   return { ports, net: [...new Set(net)], secrets: [...new Set(secrets)], people: [...new Set(people)] as PluginPeopleGrant[] };
+}
+
+type MsgPick = { id: string; target?: PluginTarget };
+/** #1601 §3.1: the approve's `messages` list, `[{id, target: {conversationId, parentSeq?} | null, asMember?}]`; a code when it is bad. */
+function parseMsgPicks(v: unknown): MsgPick[] | string {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > 64) return "bad_body";
+  const out: MsgPick[] = [];
+  for (const x of v) {
+    if (!isObj(x) || Object.keys(x).some((k) => !["id", "target", "asMember"].includes(k)) || typeof x.id !== "string") return "bad_body";
+    if (out.some((o) => o.id === x.id)) return "bad_body";
+    const t = parseTarget(x.target, x.asMember);
+    if (typeof t === "string") return t;
+    out.push({ id: x.id, ...(t ? { target: t } : {}) });
+  }
+  return out;
+}
+/** `{conversationId, parentSeq?}` (or null / absent for none) plus `asMember`, as a stored target. */
+function parseTarget(t: unknown, asMember: unknown): PluginTarget | undefined | string {
+  if (asMember !== undefined && typeof asMember !== "boolean") return "bad_body";
+  if (t === undefined || t === null) return undefined;
+  if (!isObj(t) || Object.keys(t).some((k) => k !== "conversationId" && k !== "parentSeq")) return "bad_body";
+  if (typeof t.conversationId !== "string" || t.conversationId === "" || t.conversationId.length > 200) return "bad_body";
+  if (t.parentSeq !== undefined && !(Number.isSafeInteger(t.parentSeq) && (t.parentSeq as number) > 0)) return "bad_body";
+  return { conversationId: t.conversationId, ...(t.parentSeq !== undefined ? { parentSeq: t.parentSeq as number } : {}), asMember: asMember === true };
 }
 
 export function createPluginHost(o: {
@@ -299,7 +353,14 @@ export function createPluginHost(o: {
       signInOnly: hooks.signinOnly?.(r.id).length ?? 0, grants, slots,
       ...(r.pending && r.current?.grants && isHeld(r) ? { held: { version: r.pending.version, newGrants: grantsBeyond(requestedGrants(r.pending.manifest), r.current.grants) } } : {}),
       ...(r.pending ? { pendingId: r.pending.pendingId } : {}),
+      ...targetsView(r),
     };
+  };
+  const targetsView = (r: PluginRecord): Pick<PluginRow, "targets"> => {
+    const ids = (r.current?.grants?.ports.messages ?? []).map((e) => e.id);
+    if (!ids.length || !hooks.targets) return {};
+    const all = hooks.targets(r.id);
+    return { targets: ids.flatMap((entry) => { const t = all.get(entry); return t ? [{ entry, ...t }] : []; }) };
   };
   const startArgs = (r: PluginRecord, v: PluginVersion): PluginStartArgs => ({
     id: r.id, installId: r.installId, version: v.version, digest: v.digest, manifest: v.manifest, grants: v.grants!,
@@ -430,8 +491,28 @@ export function createPluginHost(o: {
         if (!p || p.pendingId !== body.pendingId) return fail(410, "expired");
         if (!docker()) return refuse(id, 409, "needs_docker");
         if (p.badge === "unsigned" && body.acceptUnsigned !== true) return fail(400, "unsigned_not_accepted");
-        const g = pickGrants(p.manifest, body.grants);
+        const picks = parseMsgPicks(body.messages);
+        if (typeof picks === "string") return fail(400, picks);
+        const g = pickGrants(p.manifest, body.grants, body.messages === undefined ? undefined : picks.map((x) => x.id));
         if (typeof g === "string") return fail(400, g);
+        // #1601 §3.1: the targets the new version posts to. Without a `messages` list an update keeps the old ones of entries still granted.
+        const granted = g.ports.messages ?? [];
+        const plan = new Map<string, PluginTarget | undefined>();
+        for (const x of picks) {
+          const e = granted.find((ge) => ge.id === x.id);
+          if (!e) return fail(400, "grant_not_requested");
+          if (x.target?.asMember && (!e.as.includes("member") || !g.people.includes("link"))) return fail(400, "grant_not_requested");
+          if (x.target && hooks.targetOk?.(x.target.conversationId, x.target.parentSeq) !== true) return fail(400, "bad_target");
+          plan.set(x.id, x.target);
+        }
+        const oldTargets = new Map(hooks.targets?.(id) ?? []);
+        for (const [eid, t] of oldTargets) {
+          if (plan.has(eid)) continue;
+          const e = granted.find((ge) => ge.id === eid);
+          // Kept only while the grant still covers it: the entry, and posting as a member if the target does.
+          const keep = body.messages === undefined && e && (!t.asMember || (e.as.includes("member") && g.people.includes("link")));
+          plan.set(eid, keep ? t : undefined);
+        }
         const secrets = body.secrets ?? {};
         if (!isObj(secrets)) return fail(400, "bad_body");
         for (const [name, v] of Object.entries(secrets)) {
@@ -456,7 +537,12 @@ export function createPluginHost(o: {
           version: p.version, digest: p.digest, badge: p.badge, manifest: p.manifest, grants: g, ...(Object.keys(urlHosts).length ? { urlHosts } : {}),
         };
         // Secrets go in before the swap so the new version starts with them; a failed start puts the old ones back (#6584 item 2).
-        const undo = stageSecrets(id, secrets as Record<string, string>, g);
+        const undoSecrets = stageSecrets(id, secrets as Record<string, string>, g);
+        for (const [eid, t] of plan) hooks.setTarget?.(id, eid, t);
+        const undo = () => {
+          undoSecrets();
+          for (const eid of plan.keys()) hooks.setTarget?.(id, eid, oldTargets.get(eid));
+        };
         if (r.current && r.enabled && !(await swap(r, next, undo))) return refuse(id, 502, "start_failed");
         for (const name of Object.keys(secrets)) audit("plugin.secret.set", `${id} ${name}`);
         const first = !r.current;
@@ -464,7 +550,7 @@ export function createPluginHost(o: {
         const { source: _was, ...rest } = r;
         let done: PluginRecord = { ...rest, current: next, pending: undefined, ...(p.source ? { source: p.source } : {}) };
         store.put(done);
-        audit("plugin.approved", grantsLine(id, next.version, g, urlHosts));
+        audit("plugin.approved", grantsLine(id, next.version, g, urlHosts) + messagesLine(granted.map((e) => e.id), hooks.targets?.(id)));
         // A first install is "Approve and turn on" (§3); a failed start keeps the approval and leaves it off.
         if (first) {
           if (!(await start(done, next))) return refuse(id, 502, "start_failed");
@@ -514,11 +600,27 @@ export function createPluginHost(o: {
       // Every channel id either version could have registered, so a later install of the same id starts off for everyone (§7).
       const channels = new Set([r.current, r.pending].flatMap((v) => (v ? (v.manifest.ports.notify ?? []).map((e) => pluginChannelId(id, e.id)) : [])));
       for (const ch of channels) { notifier.unregister(ch); prefs.forgetChannel(ch); }
+      const targets = hooks.targets?.(id).size ?? 0;
       await hooks.remove?.({ id, installId: r.installId });
       store.remove(id);
       const v = (r.current ?? r.pending)!;
-      audit("plugin.removed", `${id} ${v.version} ${v.badge}`);
+      audit("plugin.removed", `${id} ${v.version} ${v.badge} targets ${targets}`);
       return { ok: true, status: 204, value: undefined };
+    }),
+
+    setTarget: (id, entryId, body, by) => exclusive(id, async () => {
+      const r = store.get(id);
+      const e = r?.current?.grants?.ports.messages?.find((x) => x.id === entryId);
+      if (!r || !e) return fail(404, "not_found");
+      if (!isObj(body) || Object.keys(body).some((k) => k !== "target" && k !== "asMember") || !Object.hasOwn(body, "target")) return fail(400, "bad_body");
+      const t = parseTarget(body.target, body.asMember);
+      if (typeof t === "string") return fail(400, t);
+      if (t?.asMember && (!e.as.includes("member") || !r.current!.grants!.people.includes("link"))) return fail(400, "grant_not_requested");
+      if (t && hooks.targetOk?.(t.conversationId, t.parentSeq) !== true) return fail(400, "bad_target");
+      if (!hooks.setTarget) return fail(400, "bad_target");
+      hooks.setTarget(id, entryId, t);
+      audit("plugin.target", `${id} ${entryId} ${t?.conversationId ?? "none"} by ${by}`);
+      return { ok: true, status: 200, value: row(r) };
     }),
 
     setSecret: async (id, name, body) => {

@@ -291,7 +291,7 @@ describe("#1440 slice 5: the owner's lifecycle and its audit lines (§7, §8)", 
       "plugin.secret.set acme-chat ACME_TOKEN",
       "plugin.secret.cleared acme-chat ACME_TOKEN",
       "plugin.disabled acme-chat by owner",
-      "plugin.removed acme-chat 1.0.1 unverified",
+      "plugin.removed acme-chat 1.0.1 unverified targets 0",
     ]);
     // No secret value anywhere in the audit.
     const all = JSON.stringify((await j(await call(o, "GET", "/api/audit?limit=500"))).entries);
