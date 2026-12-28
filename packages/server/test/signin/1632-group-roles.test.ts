@@ -68,6 +68,11 @@ describe("#1632 slice 4: the decision", () => {
     expect(groupRoleDecision(p({ state: "pending", role: "member" }), ["Guests", "Staff"], map)).toEqual({ kind: "suggest", role: "member" });
     expect(groupRoleDecision(p({ state: "pending", role: "member" }), ["Other"], map)).toEqual({ kind: "suggest", role: null });
   });
+
+  it("pending with an emptied map: the old suggestion is cleared, not kept (lead #7405) [automapal-orcie-be-4]", () => {
+    expect(groupRoleDecision(p({ state: "pending" }), ["Staff"], [])).toEqual({ kind: "suggest", role: null });
+    expect(groupRoleDecision(p({ state: "pending", role: "owner" }), ["Staff"], [])).toEqual({ kind: "skip" });
+  });
 });
 
 describe("#1632 slice 4: stores", () => {
@@ -218,6 +223,19 @@ describe("#1632 slice 4 on the server", { timeout: 60_000 }, () => {
     await w.pluginSignIn(ann, ["Guests"]);
     expect(await w.person(ann)).toMatchObject({ role: "viewer", canSend: false });
     expect((await w.audit()).some((e) => e.kind === "people.role" && e.detail === `${ann} member→viewer group-map acme--main`)).toBe(true);
+  });
+
+  it("pending, then the owner empties the map: the next sign-in clears the suggestion and an approve with no role is the default (lead #7405) [automapal-orcie-be-4]", async () => {
+    const w = await boot();
+    const ann = await w.stranger("sub-ann", "ann@acme.example");
+    expect((await w.api(w.owner, "PUT", "/api/settings/signin/acme--main/groups", MAP)).status).toBe(200);
+    await w.pluginSignIn(ann, ["Staff"]);
+    const card = async () => ((await w.json(w.owner, "GET", "/api/people/requests")).body.requests as any[]).find((r) => r.id === ann);
+    expect(await card()).toMatchObject({ suggestedRole: "member" });
+    expect((await w.api(w.owner, "PUT", "/api/settings/signin/acme--main/groups", { groups: [] })).status).toBe(200);
+    await w.pluginSignIn(ann, ["Staff"]);
+    expect(await card()).not.toHaveProperty("suggestedRole");
+    expect(await w.json(w.owner, "POST", `/api/people/${ann}/approve`, {})).toMatchObject({ status: 200, body: { role: "viewer" } });
   });
 
   it("approved: groups raise and lower; no groups field leaves the role; no mapped group falls back to the approval role", async () => {

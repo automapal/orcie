@@ -43,10 +43,12 @@ export function groupRoleDecision(
   groups: readonly string[],
   map: readonly GroupRole[],
 ): GroupRoleDecision {
-  if (person.role === "owner" || map.length === 0) return { kind: "skip" };
+  if (person.role === "owner") return { kind: "skip" };
   const best = highestMapped(groups, map);
+  // Before the empty-map check: an emptied map clears a pending person's old suggestion (lead #7405), so an approve with no role
+  // doesn't take a role the map no longer gives. [automapal-orcie-be-4]
   if (person.state === "pending") return { kind: "suggest", role: best };
-  if (person.state !== "approved" || person.roleByHand) return { kind: "skip" };
+  if (map.length === 0 || person.state !== "approved" || person.roleByHand) return { kind: "skip" };
   const to = best ?? person.admitRole;
   return to !== undefined && to !== person.role ? { kind: "set", from: person.role, to } : { kind: "skip" };
 }

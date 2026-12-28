@@ -3235,7 +3235,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const person = people.get(personId);
       if (!person) return;
       const d = groupRoleDecision(person, groups, signinSourceStore.groupRoles(sourceId));
-      if (d.kind === "suggest") { people.setRoleMarks(personId, { suggestedRole: d.role }); publishAccess(); }
+      if (d.kind === "suggest") { if ((person.suggestedRole ?? null) !== d.role) { people.setRoleMarks(personId, { suggestedRole: d.role }); publishAccess(); } }
       else if (d.kind === "set" && people.setRole(personId, d.to)) audit.record({ kind: "people.role", detail: `${personId} ${d.from}→${d.to} group-map ${sourceId}` }, clock.now());
     },
   });
