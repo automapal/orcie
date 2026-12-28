@@ -25,6 +25,8 @@ export interface ExternalListenerView { readonly listener: { readonly host: stri
  */
 /** The external listener's base path. */
 export const EXTERNAL_BASE = "/x/v1";
+/** #1669: the /x/v1 to-do routes, "METHOD pattern" (relative to EXTERNAL_BASE). */
+export const EXTERNAL_TODO_ROUTES = ["GET /todos/recipients", "POST /todos", "GET /todos/:id", "POST /todos/:id/withdraw"] as const;
 export const EXTERNAL_LIMITS = {
   textMax: 20_000, waitMaxSeconds: 30, readMax: 200, inboxBatch: 50, denyMax: 100,
   requestsPerMinute: 120, failedAuthPerAddress: 10, lockoutMs: 60_000, linkCodeTtlMs: 600_000,
@@ -89,6 +91,12 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // GET  /x/v1/conversations/:id/messages?after&limit -> {messages: ExternalMessage[]} (read_room). 403 tainted while any of its
 //      conversations holds a member message with no newer owner message it has handled (04.7).
 // POST /x/v1/conversations/:id/messages {text} -> {posted: ExternalMessage} (send_message; always tainted, D43).
+// #1669 [automapal-orcie-be] personal to-dos (todos.ts, d1669-personal-todos.md §2), the same checks as the agent tools:
+// GET  /x/v1/todos/recipients?conversationId= -> TodoRecipientsBody (list_todo_recipients)
+// POST /x/v1/todos {AssignTodoBody}            -> AssignTodoResult (assign_todo); Idempotency-Key header = `key`
+// GET  /x/v1/todos/:id                         -> TodoBody (check_todo); 404 unless this agent assigned it
+// POST /x/v1/todos/:id/withdraw                -> TodoBody (withdraw_todo); 409 todo_closed when not open
+//      A result reaches the agent as a `senderRole: "system"` message in the room's inbox item, with todoId and state.
 // An open inbox poll ends with 401 once the token is rotated or revoked or the agent is laid off.
 // Refusals as {error, code}: 401 (bad token; 10 failures from one address lock it out for 60 s, 429), 404 not_found (also for a
 // conversation it cannot see), 400 bad_body, 413 too_long, 423 blocked, 403 tainted, 429 rate_limited.
