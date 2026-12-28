@@ -39,7 +39,7 @@ test.describe("L2.2 people and sessions, scenario 12", () => {
   test("sign-in methods are open and reveal only whether Google is set up", async ({ request }) => {
     const r = await request.get("/api/auth/methods");
     expect(r.status()).toBe(200);
-    expect(await r.json()).toEqual({ google: false });
+    expect(await r.json()).toEqual({ google: false, sources: [{ id: "password", kind: "password", label: "Password", state: "ok" }] });
   });
 
   test("a new person starts pending: only their session and sign-out, everything else 403 pending", async ({ playwright }) => {

@@ -71,7 +71,7 @@ test.describe("Google sign-in and linking across browsers", () => {
     await expect.poll(async () => (await fetch(`http://127.0.0.1:${h.port}/api/health`).catch(() => undefined))?.status, { timeout: 20_000 }).toBe(200);
     const o = await owner();
     expect((await o.req("PUT", "/api/settings/google", { clientId: "qa-client-id.apps", clientSecret: "qa-client-secret-123" })).status).toBeLessThan(300);
-    expect((await new Browser(h.port).req("GET", "/api/auth/methods")).json).toEqual({ google: true });
+    expect((await new Browser(h.port).req("GET", "/api/auth/methods")).json).toEqual({ google: true, sources: [{ id: "google", kind: "google", label: "Google", state: "ok" }, { id: "password", kind: "password", label: "Password", state: "ok" }] });
   });
   // Failed callbacks count toward the per-client limit (5 in 15 minutes); every test here comes from one address.
   test.beforeEach(async () => {
