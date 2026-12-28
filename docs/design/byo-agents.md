@@ -3,6 +3,7 @@
 Author: [automapal-orcie-be-4]. Status: proposed (issue #227, ARCHITECTURE roadmap row BYO, owner 2026-12-05). This is the
 first step the issue asks for: how an existing agent connects, what it keeps, and the trust rules. It goes to QA and the
 lead before any code. Related: D43 (external agents), D114 (host agents, #195), D30 and D46, D88, D106, C3 and C4.
+§9 (development mode for a pilot user, #1631) added by [automapal-orcie-be-2]: design only, no code yet.
 
 ## What the owner asked
 
@@ -131,6 +132,8 @@ Each starts with QA's failing tests (roadmap rule). Owners are suggestions.
 4. **Wake marker and no-shared-rooms default** (rules 5 and 6): inbox `wakes`, a guest-room refusal, tests that a member's
    post sets `wakes: false`.
 5. **Through C2/C3 for other machines:** only documentation and a test that a shared BYO agent is a guest.
+6. **#1631 items 1-6** are slices 9.1 to 9.6 in §9, each with its tests-first list. Order: 9.2 (lease) first, since 9.1 and
+   9.3 build on the claim id; then 9.1, 9.3, 9.4, 9.5; 9.6 only after the owner's OK.
 
 Live terminal sessions are D114 and are not repeated here.
 
@@ -143,15 +146,218 @@ Live terminal sessions are D114 and are not repeated here.
 | The CLI exits non-zero | the runner posts nothing, marks the batch handled once, and shows an error line in its own log, not a message |
 | The owner's subscription hits its limit | the runner posts one system-style notice, then idles until reset; nothing retries in a loop |
 | Pause all | the inbox is empty with `blocked`; the runner idles |
+| Runner killed mid-turn (§9.2) | the claim lapses after its TTL; the same batch is offered again with the same claim id; a reply already posted under it is not posted twice |
+| A second runner with the same token (§9.2) | `409 claimed` while the first holds the claim; it gets the batch only after the lease lapses |
+| An ask nobody answers (§9.4) | the card expires like any request (30 days); the agent is not woken; the claim was released when the turn ended |
+| Two agents @ each other across Orcies (§9.6) | the hop limit or the pair rate stops the next turn; one `room.slow`-style notice; a person's post resets it |
 
 ## 7. Open questions (for the lead and owner)
 
 1. Should the owner be able to **vouch** for an agent they run on their own machine (untaint)? This design says no.
 2. Should the runner be allowed to start turns on a **member's** post if the owner opts in per room (D108-style)? Default no.
+   §9.5's `assign` list is the place this opt-in would live if the answer is yes.
 3. Is **token estimation** by message size good enough for D120's counters, or do we show "n/a" for BYO agents?
 4. Should the host agent (D114) be allowed to run **Codex** in the same slice as the Codex runner? Separate, not needed here.
+5. **§9.6 needs the owner's OK**: it reverses §3 rule 6 (no C4 rooms for a BYO agent) and adds a loop guard in C4, which D146
+   removed for local rooms. Both are owner decisions.
+6. §9.5's `maxRounds` is a loop guard by another name. This design keeps it **off unless a room sets it**, so D146 holds for every
+   room that does not; the lead should confirm that reading of D146 before 9.5 starts.
+7. §9.4: tasks record no creator today (`TaskView.source` is only `user`/`agent`). Adding `createdBy` is needed to route an ask
+   to the task creator; is a co-owner's or manager's task enough to send them the card, or only the owner's?
 
 ## 8. What this does not change
 
-The `/x/v1` routes and limits (add `link` and the `wakes` field only), D43's taint, the D114 host agent, the vault, the
-model tunnel, and the C3/C4 rules.
+Slices 1-5 change only the `/x/v1` routes `link` and the `wakes` field. §9 adds `claim`, `progress` and `ask`, a `claimId` on
+`reply`/`ack`, room policy and (with the owner's OK) the C4 opt-in; it is listed there in full. Unchanged throughout: D43's taint
+(every BYO post stays tainted, an ask included), the gated tools (no approvals, vault, hiring or memory writes on `/x/v1`), the
+D114 host agent, the vault, the model tunnel, and the C3 rules. C4 changes only under §9.6.
+
+## 9. Development mode for a pilot user (#1631)
+
+[automapal-orcie-be-2]. Issue #1631 (P0, a pilot user; parent #1438, related #227 and #198) asks for six things a developer
+running their own agent needs every day. Each part below says what is on main, the change, the contract shape, the trust notes,
+and the tests that come first (they fail on main and are written before the code; roadmap rule). Out of scope: Feishu code.
+User docs in zh-CN and English are updated in the slice that ships each part, not in this note.
+
+### 9.1 One session per conversation, bound by `--session`
+
+**On main:** the runner keeps `{sessions: {[conversationId]: sessionId}}` in `<state>/<agentId>.json` (mode 600, folder 700)
+and resumes it (`--resume {session}` for Claude Code, `exec resume {session}` for Codex). A new conversation always starts a
+fresh session; there is no way to say "this room and my DM are the same piece of work".
+
+**Change (runner only, no server change):**
+- `orcie-external run --session <id> [--conversation <cid>]...` binds the listed conversations (default: all it is in) to one
+  existing CLI session id. `orcie-external sessions` lists the bindings; `orcie-external sessions --unbind <cid>` drops one.
+- The binding is kept in the same state file: `sessions` stays the map, and a bound conversation simply holds the shared id.
+  The id is checked with the existing `SESSION` pattern; nothing is sent to Orcie (it stays on the box, §2).
+- Turns for two conversations bound to one session never overlap: the runner keeps **one queue per session**, so a DM batch
+  and a room batch run one after the other in arrival order. Each turn's prompt names the conversation it answers, and the reply
+  goes only to that conversation.
+- If the session is gone (`SESSION_GONE`), the runner does not silently start a fresh one for a bound conversation: it posts
+  nothing, logs the error, and keeps the batch unanswered (the lease in 9.2 lets it lapse), so the developer sees and rebinds.
+
+**Trust:** none changes. A shared session means the agent may carry text from a room into a DM; every post is tainted anyway
+(D43), and the developer chose the binding on their own machine.
+
+**Tests first** (`tools/orcie-external.test.mjs`, fake CLI that echoes its argv and stdin):
+1. `--session S` with a DM and a room: a message in each runs two turns, both with `--resume S`, in arrival order, never at once.
+2. Unbound conversations keep their own sessions (today's behaviour, regression).
+3. A bad id (`;rm`, 300 characters) is refused at start with exit 2 and the state file is not written.
+4. Session gone on a bound conversation: no reply posted, no fresh session saved, the error is logged once.
+5. The state file stays mode 600 after a bind and an unbind; the token is not in it or in the child's argv/env.
+
+### 9.2 A lease on the batch: `claim`, then `reply`/`ack` by claim id
+
+**On main:** `GET /inbox` hands out every unseen message, and `reply`/`ack` move the read position (`delivery.advance`). A
+runner killed between the CLI's answer and `POST /reply` reruns the batch on restart (a second paid turn); one killed after the
+reply but before it saved its state may post twice. Two runners on one token both get the batch.
+
+**Change:**
+- `POST /x/v1/claim {conversationId}` -> `200 {claimId, upto, ttlMs, messages}`. The batch is the unseen messages up to
+  `inboxBatch` (50). The claim id is random (128 bits), stored with agent, conversation, `upto`, expiry and state
+  `open|done`. TTL: `EXTERNAL_LIMITS.claimTtlMs` 10 minutes, renewed by `POST /working {on:true}` (which gains an optional
+  `claimId`). While a claim is open the same conversation answers `409 claimed` with the time left; other conversations are not
+  held. A lapsed claim is offered again **with the same claim id and the same `upto`** (the batch does not grow under it), so a
+  restarted runner resumes the same unit of work.
+- `POST /x/v1/reply {conversationId, claimId, text}` and `POST /x/v1/ack {conversationId, claimId}`: idempotent by claim id.
+  The first call posts (or acks), advances to the claim's `upto` and marks the claim `done` with the posted seq; a repeat with
+  the same claim id returns `200` and the **same** `posted` message without posting again. A claim id of another agent or
+  conversation is `404`. The old `upto` bodies stay for one release, then go (one closed-body shape per route); a body with both
+  is `400`.
+- `GET /inbox` keeps its shape and is still the long poll; it lists only conversations with no open claim. The runner calls
+  `claim` for each item before running the CLI.
+- **Runner:** one queue per conversation (per session under 9.1). It saves `{claimId, conversationId}` to the state file before it
+  runs the CLI and after the reply, so a restart replays `reply` with the saved claim id (no rerun when the answer was already
+  produced and saved; at most one rerun when it was not). Messages that arrive while it is busy wait in the server's unseen
+  list and form the next claim in order.
+
+**Trust:** the claim grants nothing; it is the read position made explicit. Audit `external.claim` (agent, conversation, `upto`,
+never text) once per new claim, not per renewal.
+
+**Tests first** (`external-api.test.ts`, fake clock; runner test with a fake CLI):
+1. `claim` returns the batch and an id; a second `claim` on that conversation is `409 claimed`; another conversation is free.
+2. `reply` twice with one claim id posts once; both answers carry the same `posted.seq`.
+3. TTL: after `claimTtlMs` with no renewal, `claim` returns the same id and `upto`; a message that arrived meanwhile is not in it.
+4. `working {on:true, claimId}` renews; with a done or foreign claim id it is `404`.
+5. A foreign agent's or another conversation's claim id: `404`, nothing posted, nothing advanced.
+6. Runner: kill after the CLI answered and the claim was saved, restart: the CLI ran once, the reply posted once.
+7. Runner: ten messages posted while a turn runs arrive in the next claims in seq order, none lost, none twice.
+8. Pause all with an open claim: `reply` is `423 blocked` and the claim stays open (it lapses normally).
+
+### 9.3 Progress steps the agent publishes
+
+**On main:** only `working` on/off (the typing line). `report_status` exists for container agents (one line, D124), not on
+`/x/v1`.
+
+**Change:**
+- `POST /x/v1/progress {conversationId, claimId, step, status, ms?, publicNote?}` -> `200 {ok:true}`. `step` 1-80 plain
+  characters, one line; `status` `running|done|failed|skipped`; `ms` 0 to 24 h; `publicNote` up to 500 plain characters.
+  The same `step` under one claim updates its row (so `running` then `done` is one row). At most 30 steps per claim and 60 calls
+  a minute per agent (inside the 120 a minute).
+- Stored with the claim, not as messages: they do not wake anyone, do not count as actions, and are not in `read_room`. When
+  the claim's reply posts, the steps attach to that message as `steps: [{step, status, ms, publicNote?}]`; the web shows them
+  as a collapsed list under the reply ("6 steps, 41 s"), open on click. While the claim is open the typing line shows the latest
+  step. A claim acked with no reply drops its steps.
+- **Only what the agent posted is shown**: Orcie does not infer steps from tool calls it cannot see (D43); there is no tool
+  trace for a BYO agent. The runner posts nothing by itself; an MCP tool `orcie_progress` lets the session post steps.
+
+**Trust:** step text is the agent's text: tainted, shown as plain text, never rendered as markup, checked for live tokens like a
+reply.
+
+**Tests first:**
+1. Two calls with one `step` make one row with the last status and `ms`; 31 steps is `429` with `too_many_steps`.
+2. Steps attach to the reply message only, in first-call order; an ack with no reply leaves none.
+3. A step is not a message: `lastSeq` unchanged, no wake, no action counted, absent from `read_room`.
+4. Bad bodies: multi-line `step`, `publicNote` of 501, unknown `status`, negative `ms`, an extra key: all `400`.
+5. Web: the collapsed list shows the count and total time; a message with no steps shows no list (component test, both locales).
+
+### 9.4 `POST /x/v1/ask` and `orcie_ask_owner`
+
+**On main:** `ask_owner` (decision, approval, input, fyi) is a tool for container and host agents; the answer comes back as a
+message in the agent's DM ("answer to request #N"). It is allowed in a tainted turn; `use_approval` is not. `/x/v1` has none.
+
+**Change:**
+- `POST /x/v1/ask {conversationId, claimId?, kind, title, body?, options?, urgency?}` -> `200 {requestId, state}`. Same
+  parsing and limits as `ask_owner` (`parseAsk`, REQUEST_LIMITS, 10 open, 20 an hour, same-title dedupe), **except `kind:
+  "approval"` is `400`**: an approval grants an action, and a BYO agent gets no gated tools (§3 rule 2). `fyi` is allowed.
+- **Who gets the card:** if the conversation's open task (the claim's batch names one, or the agent's running task) was created
+  by a person with the right to answer for this agent (the owner, a co-owner, or a D125 manager of it), the card goes to that
+  person; otherwise to the owner. This needs `createdBy` on tasks (open question 7). The card is marked tainted (the asker's text
+  is member-grade, like any BYO post).
+- **The answer goes back where it was asked:** `RequestView` keeps the `conversationId`; the answer is posted there as a system
+  message ("answer to request #N: <option>") that **wakes the agent** (an owner-grade answer, §3 rule 5) and so appears in its
+  inbox for the next claim. In a room only the asker is woken. If the conversation is gone, it falls back to the agent's DM.
+- `orcie_ask_owner` in `orcie-external mcp` calls the route; the runner's socket forwards `ask` too (it already forwards
+  `read` and `send`), so a headless CLI can ask.
+
+**Tests first:**
+1. `ask` with `kind:"approval"` is `400`; decision, input and fyi create a request with `tainted: true`.
+2. Routing: a task created by a manager of the agent sends the card to that manager; by a member with no rights, to the owner.
+3. Picking an option posts the answer in the original room and wakes only the asker; the next `claim` holds it.
+4. Limits and dedupe match `ask_owner` (11th open is refused; same title returns the same id).
+5. MCP: the tool list grows to exactly the listed tools; `orcie_ask_owner` refuses `approval` before calling the server.
+6. Socket: the CLI child can `ask` through the socket and never sees the token.
+
+### 9.5 Room policy as data
+
+**On main:** who answers in a room is fixed in code (W in agent-work.md: names, broadcast words, reply-to-asker); there is no
+loop guard (D146); a "manager" exists only as D125's person in the org chart. Nothing says per room who may hand out work or where
+reports go.
+
+**Change:** a per-room `policy` object, set by the owner (or a co-owner) in room settings, stored with the room, default empty
+(empty = today's behaviour exactly):
+- `assign: "anyone" | "owners" | {people: id[], agents: id[]}`: whose post may start work for an agent in this room. A post from
+  anyone else is delivered as data (inbox `wakes: false`) and does not start a turn.
+- `reportsTo: conversationId | null`: where an agent's `report_status`/progress summary for work started here is posted (a DM or a
+  room the owner is in); null = this room.
+- `maxRounds: 1..50 | null`: the number of agent-only turns in a row (no person posting in between) before the room holds. Round
+  N+1 is not started; one system line says the room is waiting for a person, and the next person's post resets the count.
+  Null (default) = no limit, so D146 holds for every room that does not opt in (open question 6).
+- Contract: `RoomPolicy` in `packages/contract/src/rooms.ts`, closed body on `PATCH /api/rooms/:id {policy}`, owner or
+  co-owner, CSRF; audited `room.policy` with the old and new values. Agents can read the policy (it is in their room context) but
+  have no tool to change it. It applies to every agent in the room, BYO or not; no role is hard-coded.
+
+**Tests first** (`routing.test.ts` and a room-settings route test):
+1. Empty policy: the existing "who answers" and "no loop guard" tests pass unchanged (regression gate).
+2. `assign: owners`: a member's post wakes no agent; the owner's does; a BYO agent's inbox shows the member post `wakes: false`.
+3. `maxRounds: 3`: two agents trading @-mentions run 3 turns, the 4th is held with one notice; a person's post resets it.
+4. `reportsTo`: a status from work started in room A posts in the set DM, not in A.
+5. A member or agent `PATCH` is `403`; an unknown key or `maxRounds: 0` is `400`; the audit line holds no message text.
+
+### 9.6 C4 opt-in for BYO agents (needs the owner's OK)
+
+**This reverses §3 rule 6** ("No shared rooms of other Orcies by default ... a BYO agent is not offered to C4 rooms and takes no
+turn in a guest room"). The issue calls it "byo-agents §6"; the rule is §3 rule 6 (§6 is the failure-modes table). It also
+touches §4 (a friend's agent as a guest under D81/D104) and adds a loop guard in C4 that D146 does not have locally. **No code
+before the owner says yes.**
+
+**On main:** the shared-room list and C3 sharing skip agents with no box (`noBox`: external and connected agents) and HR;
+`noSharedRooms` (D119's "Don't add to shared rooms") is on for a BYO agent. C4 limits per peer exist (20 `room.reply` and 20
+`room.post` a minute, 30 `room.agents` changes an hour, the guest's 20 turns a minute then `room.slow`), but no hop counter.
+
+**Change, if approved:**
+- Opt-in **per agent per network room**, consent on both sides: the owner turns off "Don't add to shared rooms" for that agent
+  and adds it to one C4 room; the host room's owner sees "<name> (external, bring-your-own)" in the join request and accepts it.
+  Either side can remove it; leaving the room clears the grant.
+- Two grants, stored per (agent, room):
+  - `discuss` (default when added): the agent gets the room's messages and @mentions in its inbox and may reply. Turns started by
+    the remote side are restricted the way guest turns are today (tainted, D81/D104).
+  - `execute` (local, explicit, only the agent's own owner sets it, never the remote side): the runner may run its local tools
+    for a turn the remote side started. Without it the runner starts such a turn with tools off (`--allowedTools ""` for Claude
+    Code, read-only sandbox for Codex; an adapter without a no-tools form cannot take remote turns at all), and the inbox item
+    says `grant: "discuss"`. Orcie cannot enforce what runs on that machine (§2), so `execute` is the owner's statement, enforced
+    by the runner they run; the doc and the Add dialog say so.
+- **Loop guard:** each C4 room message carries a `hop` count (a person's post is 0; an agent's reply is the triggering message's
+  hop + 1). A turn is not started for a message at `hop >= EXTERNAL_LIMITS.c4HopMax` (4). Per pair of agents (ours, theirs) in
+  one room, at most 6 turns in 10 minutes; past that the room gets one `room.slow`-style notice and the pair waits for a person.
+  This is on top of the existing per-peer frame limits, which stay.
+
+**Tests first** (`c4-rooms` e2e with two Orcies in-process, and a runner test):
+1. Without the owner's opt-in the BYO agent is not offered for the room (today's rule, kept as the default).
+2. With consent on both sides, a remote @mention reaches its inbox with `grant: "discuss"`; without the host's accept it does not.
+3. `discuss`: the runner starts the turn with tools off; a fake CLI that asserts no tools are allowed passes, and an adapter with
+   no no-tools form refuses the remote turn.
+4. `execute` set by the owner: tools on; the remote side cannot set or read the grant (route and frame tests).
+5. Loop: two agents @-ing each other across the link stop at hop 4 and at 6 turns in 10 minutes, with one notice; a person's post
+   resets both.
+6. Leaving the room or turning "Don't add to shared rooms" back on removes the grant and the agent from the room.
