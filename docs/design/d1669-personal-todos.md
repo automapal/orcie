@@ -20,7 +20,7 @@ approval: it can never satisfy `use_approval`, it grants nothing, and it disappe
 
 ## 2. Calls (contract first: `packages/contract/src/todos.ts`)
 
-`ask_owner` and the request kinds stay exactly as they are. Two new agent tools, mirrored on `/x/v1` for external agents
+`ask_owner` and the request kinds stay exactly as they are. Four new agent tools, mirrored on `/x/v1` for external agents
 (byo-agents.md):
 
 | Built-in tool | /x/v1 route | What it does |
@@ -32,7 +32,8 @@ approval: it can never satisfy `use_approval`, it grants nothing, and it disappe
 
 People's routes (session auth, member-reachable, so each has a `perm` per #1633):
 
-- `GET /api/todos` → B's open to-dos (`TodoCard[]`), newest due first. Perm `rooms.read`.
+- `GET /api/todos` → B's open to-dos (`TodoCard[]`), soonest due first; those without a due date come after, oldest first.
+  Perm `rooms.read`.
 - `POST /api/todos/:id/complete|rework|reject {note?}` → `{todo}`. Perm `rooms.read`; only the recipient may call it.
 
 Types:
@@ -44,7 +45,7 @@ export interface TodoCard {
   source: { conversationId: string; roomTitle: string; agentId: string; agentName: string; onBehalfOf?: { id: string; name: string } };
   title: string; body?: string; action?: string;      // action: one suggested step, e.g. "Review and merge the MR"
   links?: { label: string; url: string }[];            // https only, at most TODO_LIMITS.links
-  due?: string;                                        // ISO date (day), optional
+  due?: string;                                        // ISO date (day), optional; today .. today + maxAgeDays
   createdAt: string; handledBy?: string; handledAt?: string; note?: string;
   tainted?: true;                                      // as requests: member-influenced text is marked
 }
@@ -62,8 +63,9 @@ with the result; do not poll."
 `assign_todo` passes only when every line holds; otherwise 403 with a code and nothing is stored:
 
 1. **The agent may act in the room.** The agent is a member of the source room (`room_members`), and the room is not
-   archived, not a mirror (C4), not a peer DM. A scheduled turn or an agent-pair conversation is refused (`not_a_room`).
-2. **The person behind the turn may post.** If the turn serves A, A holds `rooms.post` through `allowed(A, "rooms.post")`
+   archived, not a mirror (C4), not a peer DM. An agent-pair conversation is refused (`not_a_room`). A scheduled turn in
+   a room is allowed: it has no on-behalf-of, so check 2 is skipped and the card shows no "on behalf of".
+2. **The person behind the turn may post.** Only when the turn serves a person A: A holds `rooms.post` through `allowed(A, "rooms.post")`
    (#1633 table, d1632 §5a), and A's `canSee(A, room)` holds. A viewer's turn cannot assign (`forbidden_perm`). Until
    `allowed()` lands in the server, the same check is today's `canPost` (server.ts) and the test pins it either way.
 3. **The recipient can see the room now.** B is an approved person, `canSee(B, room)` is true (the same function the
@@ -72,7 +74,8 @@ with the result; do not poll."
    the check cannot disagree (one function, `eligibleRecipients(room)`, used by both).
 4. **Same room only (phase 1).** `conversationId`, when given, must be the source room; another room is
    `cross_room` (400). Cross-org and cross-instance recipients are out of scope (follows #1631 item 6).
-5. **Limits.** `TODO_LIMITS` above; over them is 429 `too_many_todos`. A link that is not `https:` is 400.
+5. **Limits.** `TODO_LIMITS` above; over them is 429 `too_many_todos`. A link that is not `https:` is 400. A `due` before
+   today or after today + `maxAgeDays` is 400 `bad_due`, so no to-do can be due after it expires.
 
 **Never an approval, never access.** To-dos live in their own `todos` table, not in `requests`, and have their own ids
 (`td_…`). `use_approval` looks ids up only in `requests` with `kind: "approval"`, so a to-do id is `not_found` there, and
@@ -100,13 +103,19 @@ server code path for an action writes only the `todos` row, its audit row and th
   sweep cannot let B act on a room they can no longer see (403 `recipient_not_eligible`). The assigner is woken with
   `withdrawn (recipient lost access)`; the reason names no one else's settings.
 - The agent losing room membership, or being deleted, withdraws its open to-dos the same way.
+- **When A changes.** Check 2 runs only at assign time. If A is removed from the workspace, A's open to-dos are withdrawn
+  (`handled_by: system`, the agent is woken with `withdrawn (requester removed)`). If A only loses `rooms.post` or the
+  room, open to-dos stay: they grant nothing, and B's own access (check 3) still decides. The agent cannot assign new ones on
+  A's behalf, since check 2 then fails.
 - Withdrawn, handled and expired to-dos leave `GET /api/todos` at once (a `todos.changed` event on B's stream).
 
 ## 6. Delivering the result
 
 - On complete, rework or reject, the server posts a **system message in the source room** (the to-do's conversation):
   `To-do td_… for <agent>: <state> by <B's name> — "<note>"`, with `meta: {todoId, state}`. Only the assigning agent is
-  woken by it (the same rule as an answered request, byo-agents.md §9.4), so other agents in the room are not triggered.
+  woken by it, so other agents in the room are not triggered. This is the rule for an answered request ("In a room only the
+  asker is woken", byo-agents.md §9.4 `POST /x/v1/ask`), done in code by the `askers` set in `onMessage`'s wake
+  step (`packages/server/src/domain/conversation-router.ts`, reply-to-asker).
 - **Built-in agents** get it as their next turn's input and can read details with `check_todo`.
 - **External agents** see it in `GET /x/v1/inbox` as a `senderRole: "system"` message in that room's item, carrying
   `todoId` and `state`; `GET /x/v1/todos/:id` gives the card. No new inbox shape is needed.
@@ -135,9 +144,12 @@ The table is new, so the migration is `CREATE … IF NOT EXISTS` only. Export/im
 
 ## 9. Tests (slice 1 lands them failing, slice 2 makes them pass)
 
-- **Permissions:** an agent not in the room; a viewer's turn; a scheduled turn; a recipient without the room grant, pending,
+- **Permissions:** an agent not in the room; a viewer's turn; a recipient without the room grant, pending,
   removed, in an archived room or a mirror; another room's id. Each is refused with its code and stores nothing.
-  `list_todo_recipients` equals the set check 3 accepts, and never lists an agent.
+  `list_todo_recipients` equals the set check 3 accepts, and never lists an agent. A scheduled turn in a room assigns, with
+  no on-behalf-of. A `due` past `maxAgeDays` is `bad_due`.
+- **Requester changes:** removing A withdraws A's open to-dos and wakes the agent; A losing `rooms.post` leaves them open
+  and refuses a new assign on A's behalf.
 - **Not an approval:** `use_approval` with a to-do id is `not_found`; completing a to-do leaves grants, roles,
   `role_perms_off` and shares byte-for-byte unchanged.
 - **Dedupe:** the same key twice is one row and one card; the header and the argument are the same key; a double complete
