@@ -1,6 +1,7 @@
 // #1440 slice 5: where installed plugins live on disk (docs/design/plugin-host.md §6, §7) [automapal-orcie-be-2].
 // <dataDir>/plugins/<workspaceId>/
 //   state.json            the records (ids, install ids, author keys, versions, grants, on/off); mode 0600
+//   expired.json          #1592: tombstones of first installs that expired, pendingId → {id, at}; pruned after 7 days; mode 0600
 //   secrets.json          the secret slots' values, each sealed like a vault item under vault id `plugin:<id>`, with when it was set; mode 0600
 //   <id>/<version>.orcieplugin (+ .sig)   each version's package, kept so an update can roll back
 //   <id>/<version>/        that package unpacked, for the container's read-only /plugin mount; dirs 0755, files 0644 (the
@@ -70,7 +71,18 @@ export interface PluginStore {
   dropSecret(id: string, name: string): void;
   /** Remove: the record, the packages and the secrets. */
   remove(id: string): void;
+  /**
+   * #1592 [automapal-orcie-be-4]: a first install's upload expired at `at`, so a late approve of `pendingId` answers 410 rather than
+   * 404 once the record is gone, also after a restart. Kept PLUGIN_EXPIRED_KEEP_MS, at most PLUGIN_EXPIRED_MAX (the oldest go first).
+   */
+  markExpired(pendingId: string, id: string, at: Date): void;
+  /** The plugin id of an expired first install's `pendingId`, or undefined; drops tombstones older than PLUGIN_EXPIRED_KEEP_MS at `now`. */
+  expiredId(pendingId: string, now: Date): string | undefined;
 }
+
+/** #1592: how long an expired first install's tombstone is kept, and how many at most. */
+export const PLUGIN_EXPIRED_KEEP_MS = 7 * 24 * 3600_000;
+export const PLUGIN_EXPIRED_MAX = 100;
 
 const VAULT_NS = (id: string) => `plugin:${id}`;
 
@@ -89,12 +101,27 @@ export function readJsonFile<T>(path: string, empty: T): T {
 export function openPluginStore(dataDir: string, workspaceId: string, key: () => Buffer): PluginStore {
   const root = join(dataDir, "plugins", workspaceId);
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  const statePath = join(root, "state.json"), secretsPath = join(root, "secrets.json");
+  const statePath = join(root, "state.json"), secretsPath = join(root, "secrets.json"), expiredPath = join(root, "expired.json");
   const recs = new Map<string, PluginRecord>(readJsonFile<PluginRecord[]>(statePath, []).map((r) => [r.id, r]));
   const sealed = readJsonFile<Record<string, Record<string, { v: string; at: string }>>>(secretsPath, {});
   const saveState = () => writeAtomic(statePath, JSON.stringify([...recs.values()]));
   const saveSecrets = () => writeAtomic(secretsPath, JSON.stringify(sealed));
   const dirOf = (id: string) => join(root, id);
+  const tombs = new Map(Object.entries(readJsonFile<Record<string, { id: string; at: string }>>(expiredPath, {})));
+  const saveTombs = () => writeAtomic(expiredPath, JSON.stringify(Object.fromEntries(tombs)));
+  /** Drops tombstones past their keep (or unreadable) and the oldest past the cap; true when any went. */
+  const pruneTombs = (now: Date): boolean => {
+    const before = tombs.size;
+    for (const [k, v] of tombs) {
+      const at = Date.parse(v?.at);
+      if (typeof v?.id !== "string" || !Number.isFinite(at) || now.getTime() - at >= PLUGIN_EXPIRED_KEEP_MS) tombs.delete(k);
+    }
+    if (tombs.size > PLUGIN_EXPIRED_MAX) {
+      const oldest = [...tombs].sort((a, b) => Date.parse(a[1].at) - Date.parse(b[1].at)).slice(0, tombs.size - PLUGIN_EXPIRED_MAX);
+      for (const [k] of oldest) tombs.delete(k);
+    }
+    return tombs.size !== before;
+  };
 
   return {
     list: () => [...recs.values()].sort((a, b) => a.id.localeCompare(b.id)),
@@ -163,6 +190,16 @@ export function openPluginStore(dataDir: string, workspaceId: string, key: () =>
       if (sealed[id]) { delete sealed[id]; saveSecrets(); }
       recs.delete(id); saveState();
       rmSync(dirOf(id), { recursive: true, force: true });
+    },
+    markExpired(pendingId, id, at) {
+      tombs.set(pendingId, { id, at: at.toISOString() });
+      pruneTombs(at);
+      saveTombs();
+    },
+    expiredId(pendingId, now) {
+      if (tombs.size === 0) return undefined;
+      if (pruneTombs(now)) saveTombs();
+      return tombs.get(pendingId)?.id;
     },
   };
 }

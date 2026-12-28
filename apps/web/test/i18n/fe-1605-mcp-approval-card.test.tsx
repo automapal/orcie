@@ -53,7 +53,7 @@ describe("#1605 Needs you: the MCP approval card", () => {
   it("Chinese names", async () => {
     act(() => setLocale("zh-CN"));
     await mount(req({ mcp: facts({ triggeredBy: ["owner", "p-ann", "p-bo"] }) }), { personName: named });
-    expect(txt("request-mcp-by")).toBe("在处理 你, Ann, 某人 的消息时提出");
+    expect(txt("request-mcp-by")).toBe("在处理 你、Ann、某人 的消息时提出");
   });
   it("Chinese", async () => {
     act(() => setLocale("zh-CN"));
