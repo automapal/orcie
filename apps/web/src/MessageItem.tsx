@@ -27,6 +27,14 @@ import { useBusy } from "./busy";
 const roleWord = (r: MessageView["senderRole"]): string => (r === "member" ? t("msg.role.member") : "");
 const LONG_PRESS_MS = 450;
 
+/** #1601 §3.3: a plugin's name, as plain text, cut to 40 characters (by code point, so no half of a pair is left). */
+export function pluginName(name: string): string {
+  const chars = Array.from(name.trim());
+  return chars.length > 40 ? `${chars.slice(0, 39).join("")}…` : chars.join("");
+}
+/** #1601 §3.3: a post in a plugin's own name (its sender id is `plugin:<pluginId>:<install prefix>`). */
+export const fromPluginSelf = (m: Pick<MessageView, "senderId">): boolean => m.senderId.startsWith("plugin:");
+
 
 /**
  * A short badge for a download card, from the type the server found in the file's bytes (never the name's extension, so a
@@ -95,7 +103,13 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   // (sr-only) before the marks and the text; a lead post shows both, so it is hidden there. Either way the post's buttons are
   // described by it, so "Copy link" says whose message it copies.
   const whoId = useId();
-  const who = system ? "" : tr("msg.who", { name: m.senderName, time });
+  // #1601 [automapal-orcie-fe-2]: a plugin's post reads "name (plugin)", a linked member's "name via plugin"; neither passes
+  // for a person, an agent or the owner (it is stored as a member's line and never carries owner authority).
+  const pluginSelf = !system && fromPluginSelf(m);
+  const viaName = !system && !pluginSelf && m.viaPlugin ? pluginName(m.viaPluginName || m.viaPlugin) : undefined;
+  const author = pluginSelf ? pluginName(m.senderName) : m.senderName;
+  const who = system ? "" : pluginSelf ? tr("msg.who.plugin", { name: author, time })
+    : viaName ? tr("msg.who.via", { name: author, plugin: viaName, time }) : tr("msg.who", { name: author, time });
   const marks = <>
     {showTainted ? <TrustMark testId="post-tainted" label={tr("msg.tainted")} note={tr("msg.tainted.title")} /> : null}
     {fromService ? <UntrustedReplyMark /> : null}
@@ -128,15 +142,18 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
     <li ref={row} className={classes} data-testid="message" data-seq={m.seq} tabIndex={-1} {...(focused ? { "data-highlighted": "true" } : {})}
       onTouchStart={startPress} onTouchEnd={endPress} onTouchMove={endPress} onBlur={() => setTouchOpen(false)}>
       <div className="post-gutter">
-        {showHeader && !system ? <Avatar name={m.senderName} /> : <time className="post-hover-time" dateTime={m.createdAt} aria-hidden={system ? undefined : true}>{system ? "" : time}</time>}
+        {showHeader && !system && pluginSelf ? <span className="avatar avatar-md avatar-plugin" data-testid="avatar-plugin" aria-hidden="true"><Icon name="tool" /></span>
+          : showHeader && !system ? <Avatar name={m.senderName} /> : <time className="post-hover-time" dateTime={m.createdAt} aria-hidden={system ? undefined : true}>{system ? "" : time}</time>}
       </div>
       <div className="post-main">
         {showHeader && !system ? (
           <div className="post-head">
-            <span className={`post-author name-hue-${hueOf(m.senderName)}`}>{m.senderName}</span>
+            <span className={pluginSelf ? "post-author post-author-plugin" : `post-author name-hue-${hueOf(m.senderName)}`}>{author}</span>
+            {pluginSelf ? <span className="post-role post-plugin" data-testid="post-plugin">{tr("msg.plugin.tag")}</span> : null}
+            {viaName ? <span className="post-via" data-testid="post-via">{tr("msg.via", { plugin: viaName })}</span> : null}
             {m.senderOrg ? <span className="post-org" data-testid="post-org"> · {m.senderOrg}</span> : ownOrg ? <span className="post-org" data-testid="post-own-org"> · {ownOrg}</span> : null}
             {/* D105: a person from another Orcie holds no role in this org, so the org label stands alone. */}
-            {roleWord(m.senderRole) && !m.senderOrg ? <span className="post-role" data-testid="post-role">{roleWord(m.senderRole)}</span> : null}
+            {roleWord(m.senderRole) && !m.senderOrg && !pluginSelf ? <span className="post-role" data-testid="post-role">{roleWord(m.senderRole)}</span> : null}
             <time dateTime={m.createdAt}>{time}</time>
             {marks}
             <span hidden id={whoId}>{who}</span>
