@@ -1,0 +1,6 @@
+{
+  "google": false,
+  "sources": [
+    { "id": "x", "kind": "ldap", "label": "X", "state": "ok" }
+  ]
+}

@@ -122,7 +122,14 @@ export interface PluginHost {
    * ends or restarts fails with `closed`, so a route never reaches a newer run it didn't look up.
    */
   mounted(): MountedRun[];
+  /**
+   * #1632 slice 2 [automapal-orcie-be-4]: every granted `signin` entry of an added plugin the owner hasn't disabled, with the granted
+   * label. `ok` when the current run said `ready` and registered it; otherwise (starting, stopped, failing, never registered) `unavailable`.
+   */
+  signinSources(): PluginSigninSource[];
 }
+
+export interface PluginSigninSource { readonly pluginId: string; readonly signinId: string; readonly label: string; readonly state: "ok" | "unavailable" }
 
 /** One live run as the `/plugins/` routes see it (structurally the adapter's MountedPlugin). */
 export interface MountedRun {
@@ -640,6 +647,15 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       deps.store.dropLink(c.s.plugin.pluginId, c.entry.id, ref);
     },
     stderrLog: (pluginId) => slots.get(pluginId)?.log ?? "",
+    signinSources() {
+      const out: PluginSigninSource[] = [];
+      for (const s of slots.values()) {
+        if (s.status === "disabled") continue;
+        const r = s.run, live = !!r && r.ready && !r.rpc.closed && s.status === "running";
+        for (const e of s.plugin.grants.ports.signin ?? []) out.push({ pluginId: s.plugin.pluginId, signinId: e.id, label: e.label, state: live && r!.signin.has(e.id) ? "ok" : "unavailable" });
+      }
+      return out;
+    },
     mounted() {
       const out: MountedRun[] = [];
       for (const s of slots.values()) {

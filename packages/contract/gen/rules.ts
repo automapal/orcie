@@ -13,6 +13,10 @@ export type OwnerStreamEventStatus = "idle" | "working" | "browsing" | "stopped"
 export type PersonViewState = "pending" | "approved" | "disabled";
 export type PersonViewRole = "owner" | "member" | "viewer";
 export type PersonPatchState = "approved" | "disabled";
+export type SigninSourceViewKind = "google" | "password" | "plugin";
+export type SigninSourceViewState = "ok" | "unavailable";
+export type SigninSourceSettingKind = "google" | "password" | "plugin";
+export type SigninSourceSettingState = "ok" | "unavailable";
 export type SigninOutcomeSignin = "failed" | "rate_limited" | "disabled";
 export type PeopleRefusalError = "pending" | "not_found" | "owner_record" | "bad_request";
 export type SessionBodyRole = "owner" | "member" | "viewer";
@@ -476,6 +480,86 @@ export const RULES = {
     },
     "memberPassword": {
       "kind": "bool"
+    },
+    "sources": {
+      "kind": "message",
+      "message": "orcie.v1.SigninSourceView",
+      "repeated": true
+    }
+  },
+  "orcie.v1.SigninSourceView": {
+    "id": {
+      "kind": "string",
+      "required": true
+    },
+    "kind": {
+      "kind": "string",
+      "allowed": [
+        "google",
+        "password",
+        "plugin"
+      ],
+      "required": true
+    },
+    "label": {
+      "kind": "string",
+      "required": true
+    },
+    "state": {
+      "kind": "string",
+      "allowed": [
+        "ok",
+        "unavailable"
+      ],
+      "required": true
+    }
+  },
+  "orcie.v1.SigninSettings": {
+    "sources": {
+      "kind": "message",
+      "message": "orcie.v1.SigninSourceSetting",
+      "repeated": true
+    }
+  },
+  "orcie.v1.SigninSourceSetting": {
+    "id": {
+      "kind": "string",
+      "required": true
+    },
+    "kind": {
+      "kind": "string",
+      "allowed": [
+        "google",
+        "password",
+        "plugin"
+      ],
+      "required": true
+    },
+    "label": {
+      "kind": "string",
+      "required": true
+    },
+    "enabled": {
+      "kind": "bool",
+      "required": true
+    },
+    "state": {
+      "kind": "string",
+      "allowed": [
+        "ok",
+        "unavailable"
+      ],
+      "required": true
+    },
+    "reachesOwner": {
+      "kind": "bool",
+      "required": true
+    }
+  },
+  "orcie.v1.SigninSourceUpdate": {
+    "enabled": {
+      "kind": "bool",
+      "required": true
     }
   },
   "orcie.v1.GoogleSettings": {

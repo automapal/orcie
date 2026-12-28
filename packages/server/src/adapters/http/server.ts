@@ -57,7 +57,9 @@ import { hashToken, LINK_DAYS_DEFAULT, LINK_DAYS_MAX, LINK_USES_MAX, openSqliteI
 import { DEFAULT_ACCOUNT_ID, accountCredentialName, accountCredentials } from "../../domain/provider-accounts.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, type IdentityProvider } from "../google-idp.js";
-import { googleSigninSource } from "../signin-source.js";
+import { googleSigninSource, LEGACY_SOURCES } from "../signin-source.js";
+import { openSqliteSigninSources } from "../sqlite-signin-sources.js";
+import { createSigninSources, GOOGLE_SOURCE, PASSWORD_SOURCE } from "../../domain/signin-sources.js";
 import { lanRefusal } from "../../domain/lan-routes.js";
 import { loadLanTls, type TlsCreds } from "../../domain/lan-tls-creds.js";
 import { createLanManager, type LanManager } from "./lan-manager.js";
@@ -1935,6 +1937,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   cloudRefresh.unref();
   if (cloud?.instanceId()) void cloud.refreshKeys().catch(() => undefined);
   const googleConfigured = () => viaCloud() || !!(credentials.get("signin", "google-client-id") && credentials.get("signin", "google-client-secret"));
+  // #1632 slice 2 (d1632 §1) [automapal-orcie-be-4]: the sign-in sources and the owner's switch for each. Google here is every flow the
+  // Google button starts (directly or through the cloud); the owner reaches it with a bound Google, cloud or Automapal account.
+  const signinSourceStore = openSqliteSigninSources(opts.dataDir, workspaceId);
+  const legacySources: readonly string[] = LEGACY_SOURCES;
+  const signinSources = createSigninSources({
+    store: signinSourceStore, googleConfigured, plugins: () => pluginHost.signinSources(),
+    ownerReaches: (id, kind) => {
+      if (kind === "google") return !!people.get(OWNER_ID)?.googleSub || people.links(OWNER_ID).some((l) => legacySources.includes(l.source));
+      if (kind === "password") return passwords.has(OWNER_ID) && passwords.ownerLogin() !== undefined;
+      return people.links(OWNER_ID).some((l) => l.source === id);
+    },
+  });
   type Flow = { kind: "signin" | "link"; via?: "cloud"; preHash?: string; sessionKey?: string; nonce: string; verifier: string; redirectUri: string; created: number; used: boolean; result?: { sub: string; email: string }; done?: boolean; returnTo?: string; /** D113: the hash of the invite-link token this sign-in carries (the token itself is never kept). */ joinHash?: string };
   const FLOW_MS = 10 * 60_000;
   const flows = new Map<string, Flow>(); // keyed by the state value
@@ -3213,6 +3227,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     secureCookies: (req) => isPub(req) || isTs(req) || isLanTls(req),
     signedIn: opts.plugins?.signedIn ?? (async () => ({ ok: false, code: "not_available" })),
     now: () => clock.now().getTime(),
+    sources: () => signinSources.list().flatMap((r) => (r.kind === "plugin" ? [{ pluginId: r.pluginId!, signinId: r.signinId!, enabled: r.enabled, state: r.state }] : [])),
   });
   // 2FA refusals are the contract's TwoFactorRefusal / TooManyAttempts shapes: the code alone, no text (spec 04 section 2).
   const TWOFA_STATUS: Record<TwoFactorRefusalCode, number> = { bad_code: 400, too_many_attempts: 429, not_enrolled: 409, already_enrolled: 409, "2fa_key_unavailable": 503 };
@@ -4487,6 +4502,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           const addr = clientAddress(req);
           if (limited(`joinpw:${addr}`, 10, 3_600_000, true)) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
+          // #1632 slice 2: joining with a password signs in with one, so an off password source refuses it too.
+          if (!signinSources.enabled(PASSWORD_SOURCE)) return send(res, 403, { error: "source_off", code: "source_off" });
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "email,password" || typeof b["email"] !== "string" || typeof b["password"] !== "string") return send(res, 400, { error: "bad_request", code: "bad_request" });
           const email = b["email"].trim();
           if (email.length > 254 || !/^[^\s@<>"',;:()\[\]\\]+@[^\s@<>"',;:()\[\]\\]+\.[^\s@<>"',;:()\[\]\\]+$/.test(email)) return send(res, 400, { error: "bad_request", code: "bad_email" });
@@ -4540,6 +4557,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           const addr = clientAddress(req);
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "email,password" || typeof b["email"] !== "string" || typeof b["password"] !== "string" || b["email"].length > 254 || b["password"].length > 1024) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          // #1632 slice 2: with the password source off no password signs in (a session it made earlier stays).
+          if (!signinSources.enabled(PASSWORD_SOURCE)) { audit.record({ kind: "password.signin_failed", detail: "source_off" }, clock.now()); return send(res, 403, { error: "source_off", code: "source_off" }); }
           const email = normalizeLogin(b["email"]);
           if (passwords.lockedUntil(email, clock.now()) !== undefined || passwords.locked(email, addr, clock.now())) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
           // D137: the owner's own login name (set with PUT /api/owner/password). Any other email goes the member way; a member can't take the owner's name.
@@ -4749,8 +4768,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/auth/methods": {
           // D149 PR 2 (lead #37): on the https home-network address with the cloud, one "Sign in with your Automapal account" button (the
           // same start as Google: the cloud's hosted page has Google and email/password) and the member form behind a toggle.
-          const automapal = lan && isLanTls(req) && viaCloud();
-          return send(res, 200, { google: !ts && (lan ? automapal : googleConfigured()), ...(lan ? { lan: true } : {}), ...(automapal ? { automapal: true, memberPassword: true } : {}) });
+          // #1632 slice 2: an off source is not offered. `sources` lists the enabled ones (Google only where its button shows); the
+          // home-network and local sign-ins are no source and are never listed.
+          const googleOn = signinSources.enabled(GOOGLE_SOURCE);
+          const automapal = lan && isLanTls(req) && viaCloud() && googleOn;
+          const google = !ts && (lan ? automapal : googleConfigured()) && googleOn;
+          const sources = signinSources.list().filter((r) => r.enabled && (r.kind !== "google" || google)).map((r) => ({ id: r.id, kind: r.kind, label: r.label, state: r.state }));
+          return send(res, 200, { google, ...(lan ? { lan: true } : {}), ...(automapal ? { automapal: true, memberPassword: true } : {}), sources });
         }
         case "GET /api/auth/google/start":
         case "GET /api/auth/google/link": {
@@ -4761,6 +4785,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const linking = key === "GET /api/auth/google/link";
           const client0 = clientAddress(req);
           if (!linking && limited(`start:${client0}`, 10, 5 * 60_000, true)) return redirect("/?signin=rate_limited");
+          // #1632 slice 2: an off Google source starts no sign-in (linking the owner's own account stays possible).
+          if (!linking && !signinSources.enabled(GOOGLE_SOURCE)) { audit.record({ kind: "google.signin_refused", detail: "source_off" }, clock.now()); return redirect("/?signin=failed"); }
           const cloudFlow = viaCloud();
           if (!client && !cloudFlow) return redirect(linking ? "/settings?link=failed" : "/?signin=failed");
           // Google sends the browser back to the address it started from: the public name over https, or this machine. The cloud
@@ -4822,6 +4848,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           flow.used = true;
           // Each flow comes back only on its own callback: a cloud code on the Google route, or the reverse, is refused.
           if ((flow.via === "cloud") !== (key === "GET /api/auth/cloud/callback")) return fail("the callback does not match the flow");
+          // #1632 slice 2: turned off after the start, the sign-in is not finished either (the state is spent, nothing is traded).
+          if (flow.kind === "signin" && !signinSources.enabled(GOOGLE_SOURCE)) return fail("source_off");
           if (flow.kind === "signin") {
             const pre = readCookie(req.headers.cookie, preSigninCookieName(isPub(req)));
             if (!pre || !flow.preHash || !sameToken(hash(pre), flow.preHash)) return fail("the sign-in was started in another browser");
@@ -4950,6 +4978,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           people.setSub(OWNER_ID, null);
           audit.record({ kind: "google.unlinked", detail: "owner" }, clock.now());
           return send(res, 204);
+        }
+        // #1632 slice 2 (d1632 §1) [automapal-orcie-be-4]: every sign-in source and the owner's switch for each. Turning one off ends
+        // no session; the last enabled one that reaches the owner stays on (409 last_owner_source).
+        case "GET /api/settings/signin": {
+          req.resume();
+          return send(res, 200, { sources: signinSources.list().map((r) => ({ id: r.id, kind: r.kind, label: r.label, enabled: r.enabled, state: r.state, reachesOwner: r.reachesOwner })) });
+        }
+        case "PUT /api/settings/signin/:id": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!secondStepPassed(session!)) return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "enabled" || typeof b["enabled"] !== "boolean") return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const r = signinSources.set(id ?? "", b["enabled"], clock.now());
+          if (!r.ok) return send(res, r.code === "not_found" ? 404 : 409, { error: r.code, code: r.code });
+          audit.record({ kind: "signin.source", detail: `${r.row.id} ${r.row.enabled ? "on" : "off"}` }, clock.now());
+          return send(res, 200, { id: r.row.id, kind: r.row.kind, label: r.row.label, enabled: r.row.enabled, state: r.row.state, reachesOwner: r.row.reachesOwner });
         }
         case "GET /api/settings/google": {
           const id = credentials.get("signin", "google-client-id");
@@ -9705,6 +9749,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         invites.close();
         inviteLinks.close();
         passwords.close();
+        signinSourceStore.close();
         memory.close();
         delivery.close();
         audit.close();
