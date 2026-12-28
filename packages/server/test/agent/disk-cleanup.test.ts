@@ -89,6 +89,32 @@ describe("cleanAgentDisk: what goes and what stays", () => {
     expect(existsSync(at("work/app/dist/x"))).toBe(true);
   });
 
+  // QA #1470 [automapal-orcie-be-2]: the gaps found after PR 1562 merged; each failed before the fix.
+  it("keeps an output folder that holds a folder named memory (memory is never removed, nor what holds it)", async () => {
+    repo("work/app");
+    mk("work/app/dist/memory", "note.md"); mk("work/app/coverage/.claude/projects/p/memory", "m.md");
+    await cleanAgentDisk(exec);
+    expect(existsSync(at("work/app/dist/memory/note.md"))).toBe(true);
+    expect(existsSync(at("work/app/coverage/.claude/projects/p/memory/m.md"))).toBe(true);
+  });
+
+  it("an untracked file counts as uncommitted work even when the config hides untracked files", async () => {
+    repo("work/app");
+    git("work/app", "config", "status.showUntrackedFiles", "no");
+    mk("work/app/dist");
+    writeFileSync(at("work/app/new.txt"), "new");
+    await cleanAgentDisk(exec);
+    expect(existsSync(at("work/app/dist/x"))).toBe(true);
+  });
+
+  it("keeps an output folder with a checkout inside a node_modules in it (that checkout is never looked at)", async () => {
+    repo("work/app");
+    repo("work/app/dist/node_modules/dep");
+    writeFileSync(at("work/app/dist/node_modules/dep/wip.txt"), "uncommitted");
+    await cleanAgentDisk(exec);
+    expect(existsSync(at("work/app/dist/node_modules/dep/wip.txt"))).toBe(true);
+  });
+
   it("keeps an ignored folder that holds a force-added file", async () => {
     repo("work/app");
     mk("work/app/dist");
@@ -136,6 +162,19 @@ describe("pickDeletes (pure)", () => {
     const repos = ["/data/r"], outputs = ["/data/r/../x/dist", "/data/r/a\nb", "/etc/dist"];
     const facts = new Map([["/data/r", { dirty: false, ignored: new Set(outputs) }]]);
     expect(pickDeletes({ repos, outputs }, facts)).toEqual([...CACHE_DIRS]);
+  });
+
+  it("find prints memory and node_modules (as held) before pruning them; an output holding one is kept, its neighbours go", () => {
+    const found = parseFind(["/data/r/.git", "/data/r/dist", "/data/r/dist/memory", "/data/r/build", "/data/r/build/node_modules", "/data/r/coverage", "/data/r/memory"].join("\0"));
+    expect(found.held).toEqual(["/data/r/dist/memory", "/data/r/build/node_modules", "/data/r/memory"]);
+    const facts = new Map([["/data/r", { dirty: false, ignored: new Set(["/data/r/dist", "/data/r/build", "/data/r/coverage"]) }]]);
+    expect(pickDeletes(found, facts)).toEqual([...CACHE_DIRS, "/data/r/coverage"]);
+  });
+
+  it("an output inside one that goes is not named again", () => {
+    const found = parseFind(["/data/r/.git", "/data/r/build", "/data/r/build/dist"].join("\0"));
+    const facts = new Map([["/data/r", { dirty: false, ignored: new Set(["/data/r/build", "/data/r/build/dist"]) }]]);
+    expect(pickDeletes(found, facts)).toEqual([...CACHE_DIRS, "/data/r/build"]);
   });
 
   it("an output in a checkout past MAX_REPOS is kept, not credited to the clean outer checkout that ignores its folder", () => {
@@ -227,6 +266,9 @@ describe("createDiskCleanup: when it runs and when it tells the owner", () => {
     used.a1 = 18;
     await make({ enabled: false }).tick();
     expect(notices).toEqual([["a1", 90]]);
+    expect(cleaned).toEqual([]); // past the line, still no early cleanup while off
+    now += 2 * CLEANUP_EVERY_MS; await make({ enabled: false }).tick();
+    expect(cleaned).toEqual([]);
   });
 
   it("no disk limit: no line, no notice", async () => {

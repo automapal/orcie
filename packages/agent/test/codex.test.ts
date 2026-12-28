@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { GIT_HELPER_ENV } from "../src/claude.js";
 import { CODEX_DISABLED_FEATURES, codexArgs, codexEnv, createCodexRunner, parseCodexLine, removeCodexDotenv, tomlString, writeCodexSkills } from "../src/codex.js";
 import { snapshot } from "./skills-snapshot.js";
 import { symlinkSync } from "node:fs";
@@ -63,7 +64,7 @@ describe("tomlString", () => {
 describe("codexEnv", () => {
   it("keeps only the basics, Codex's home, the hook's port and token and the turn's model key; nothing else", () => {
     const src = { PATH: "/bin", HOME: "/data", OPENAI_API_KEY: "sk-real", CODEX_API_KEY: "real", AGENT_TOKEN: "agent", ORCIE_EXEC_REAPER: "/r" };
-    expect(codexEnv(src, "/data/.codex", { port: 7000, token: "hooktok" }, access)).toEqual({ PATH: "/bin", HOME: "/data", CODEX_HOME: "/data/.codex", AGENT_PORT: "7000", ORCIE_HOOK_TOKEN: "hooktok", ORCIE_MODEL_KEY: "turnkey" });
+    expect(codexEnv(src, "/data/.codex", { port: 7000, token: "hooktok" }, access)).toEqual({ PATH: "/bin", HOME: "/data", CODEX_HOME: "/data/.codex", AGENT_PORT: "7000", ORCIE_HOOK_TOKEN: "hooktok", ...GIT_HELPER_ENV, ORCIE_MODEL_KEY: "turnkey" });
   });
 });
 

@@ -7,7 +7,7 @@ import { CSRF, signInAsOwner } from "./helpers";
 // drops focus to the page. Back on a phone left focus on <body>. The repo has no axe, so this spec locks in the fixed facts at 390:
 // ARIA tab attributes, and focus on a control (or the first new row) after each action.
 
-const LANGS = [["en", { changes: "Changes", calls: "Tool calls", title: "Audit log" }], ["zh-CN", { changes: "更改", calls: "工具调用", title: "审计日志" }]] as const;
+const LANGS = [["en", { changes: "Changes", calls: "Tool calls", title: "Audit log", show: "Show" }], ["zh-CN", { changes: "更改", calls: "工具调用", title: "审计日志", show: "显示" }]] as const;
 const setLang = (page: Page, lang: string) => page.addInitScript((l) => { try { localStorage.setItem("orcie.locale", l); } catch { /* none */ } }, lang);
 const focused = (page: Page) => page.evaluate(() => {
   const el = document.activeElement as HTMLElement | null;
@@ -57,11 +57,13 @@ for (const [lang, words] of LANGS) {
     await expect(changes).toHaveAttribute("aria-selected", "true");
 
     // A filter reloads the list but leaves focus on the filter, which shows it is on.
-    const rooms = page.locator('[data-testid="audit-filter"][data-area="room."]');
-    await rooms.focus();
-    await page.keyboard.press("Enter");
-    await expect(rooms).toHaveAttribute("aria-pressed", "true");
-    await expect(rooms).toBeFocused();
+    // PR 136 / #480 [automapal-orcie-fe-2]: one Show drop-down, named by its label.
+    const show = page.getByRole("combobox", { name: words.show });
+    await expect(show).toHaveAttribute("data-testid", "audit-filter");
+    await show.focus();
+    await show.selectOption("room.");
+    await expect(show).toHaveValue("room.");
+    await expect(show).toBeFocused();
 
     // Load older: focus stays on the button while there is more, and goes to the first new row once the button is gone.
     const more = page.getByTestId("audit-more");

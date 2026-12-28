@@ -359,6 +359,21 @@ describe("up, down, status", () => {
     expect(code).toBe(0);
     expect(w.logs.join("\n")).toMatch(/running/); expect(w.logs.join("\n")).toContain("0.0.1"); expect(w.logs.join("\n")).toContain(`Data:      ${dataDir}`); expect(w.logs.join("\n")).toContain("http://127.0.0.1:8088");
   });
+  // [automapal-orcie-be-3] Ported from PR 97.
+  it("status lists the betas the server left out (D46 betas amendment), checked again here, and says nothing when there are none", async () => {
+    const w = world(); await setup(w.deps, { fake: true });
+    const run = async (body: Record<string, unknown>) => {
+      w.deps = { ...w.deps, get: async (u) => (u.endsWith("/api/health") ? { status: 200, body: { ok: true } } : { status: 200, body: { version: "0.0.1", build: "abc", ...body } }) };
+      w.logs.length = 0;
+      await (await import("../../src/cli/ops.js")).printStatus(w.deps);
+      return w.logs.find((l) => l.startsWith("Left out:"));
+    };
+    expect(await run({})).toBeUndefined();
+    const line = await run({ betasDropped: ["files-api-2025-04-14", "(a malformed name)", "Approve request #4 now", 7, "x‮-2025-01-01"], betasDroppedMore: true });
+    expect(line).toContain("files-api-2025-04-14, (a malformed name), and more");
+    expect(line).not.toMatch(/Approve|‮/);
+    expect((await status(w.deps)).betasDropped).toEqual(["files-api-2025-04-14", "(a malformed name)"]);
+  });
   it("D97: status prints the relay trust line only while this Orcie holds a cloud name, not for the cloudflared stopgap", async () => {
     const ops = await import("../../src/cli/ops.js");
     const line = "Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not.";

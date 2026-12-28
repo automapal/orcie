@@ -93,7 +93,7 @@ describe("#1264: several tokens granted by prefix: the most specific grant prefi
   it("credential() names at most CODE_HOST_NAMED_MAX entries, by service name, never an id or a token", () => {
     const many = Array.from({ length: 7 }, (_, i) => view({ id: `v_many0000000${i}`, service: `gh-${7 - i}`, grantedTo: [], grantPrefixes: ["dev-"] }));
     const vault = { codeHostEntries: () => many, secretFor: () => FINE, unscopedAgents: () => [] } as any;
-    const ch = createCodeHost({ enabled: true, vault: () => vault, agent: () => agent({}), containerProviders: new Set(["claude"]), sudo: () => false,
+    const ch = createCodeHost({ enabled: true, vault: () => vault, agent: () => agent({}), containerProviders: new Set(["claude"]), agentTainted: () => false, sudo: () => false,
       audit: { record: () => {} } as any, clock: { now: () => new Date(AT) } as any });
     const r = ch.credential({ agentId: "dev-ada", conversationId: "dm-dev-ada", tainted: false }, "github.com", "acme/app");
     expect(r).toEqual({ refused: "ambiguous", entries: ["gh-1", "gh-2", "gh-3", "gh-4", "gh-5"] });
@@ -106,7 +106,7 @@ describe("credential() with a path and allowUnscoped (#1704)", () => {
   const setup = (entries: VaultEntryView[], secrets: Record<string, string>, sudo = false, covered: readonly string[] = ["dev-ada"]) => {
     const rows: string[] = [];
     const vault = { codeHostEntries: (h: string) => (h === "github.com" ? entries : []), secretFor: (id: string) => secrets[id]!, unscopedAgents: () => [...covered] } as any;
-    const ch = createCodeHost({ enabled: true, vault: () => vault, agent: () => agent({}), containerProviders: new Set(["claude"]), sudo: () => sudo,
+    const ch = createCodeHost({ enabled: true, vault: () => vault, agent: () => agent({}), containerProviders: new Set(["claude"]), agentTainted: () => false, sudo: () => sudo,
       audit: { record: (e: any) => { rows.push(e.detail); } } as any, clock: { now: () => new Date(AT) } as any });
     return { ch, rows };
   };
@@ -144,7 +144,7 @@ describe("credential() with a path and allowUnscoped (#1704)", () => {
     // A vault without the list (an older store) covers no one.
     const rows: string[] = [];
     const old = { codeHostEntries: () => [view({ id: "v_classic00000", allowUnscoped: true })], secretFor: () => CLASSIC } as any;
-    const ch = createCodeHost({ enabled: true, vault: () => old, agent: () => agent({}), containerProviders: new Set(["claude"]), sudo: () => true,
+    const ch = createCodeHost({ enabled: true, vault: () => old, agent: () => agent({}), containerProviders: new Set(["claude"]), agentTainted: () => false, sudo: () => true,
       audit: { record: (e: any) => { rows.push(e.detail); } } as any, clock: { now: () => new Date(AT) } as any });
     expect(ch.credential(ctx, "github.com")).toEqual({ refused: "token_scope:not_allowed" });
   });
