@@ -11,7 +11,6 @@ Some features are not on Orcie's main branch yet, and this guide marks them:
   (§3, "Who may use a tool").
 - **once PR 1433 ships**: an owner can set a tool's read/write label, and a changed read tool is held at write until an
   owner looks again (§3, "Labels"). The web controls for this come with PRs 1429 and 1422.
-- **planned (§10.2)**: write approval. OpenAPI imports already show each tool's label (§5).
 
 Everything else describes how Orcie works today.
 
@@ -135,7 +134,7 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
   - The label sets who may use the tool by default (see "Who may use a tool" below). Orcie reads the annotations from the
     last **Refresh**, so a changed hint takes effect after the owner refreshes.
   - An owner can override the label (see "Labels" below), and the owner's label wins over the annotations.
-  - **Planned (§10.2):** write tools will also need the owner's approval for each call's exact arguments.
+  - A `write` tool also asks an owner before each call by default (see "Approval per call" below).
 - **Labels.** Each tool of a connector has one label, `read` or `write`, shared by every agent that uses the connector. The
   owner sees where it came from: the tool's hints (annotations), the API method (OpenAPI imports, §5), or an owner.
   - An owner can set a tool to **Read** or **Write**, and **Use default** drops that choice so the label comes from the
@@ -168,9 +167,29 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
     that gains `readOnlyHint` opens to members once an owner clears its hold (see "Labels"). A who the owner
     chose is kept as chosen. A stored who that can't be read counts as `owners`.
   - *This part by [automapal-orcie-frontend].*
+- **Approval per call.** After the who check, Orcie checks whether a `write` tool call needs an owner's approval first.
+  Read tools never ask.
+  - On the agent's profile, each ticked write tool has a choice under **Before <agent> uses <tool>**: **Ask an owner in
+    Needs you each time** (the default) or **Don't ask**. **Don't ask** still asks when the turn has read untrusted content
+    (web pages, files or tool results) before the call.
+  - When a call needs approval, it doesn't reach your server. Orcie opens an approval in the owner's **Needs you**. It shows
+    the plugin, the tool, its label, the arguments as plain text, and who the agent was answering. The agent is told
+    `waiting for owner approval #<id>; call again with the same arguments after approval`. The audit log has
+    `connector.called` with `<connector>.<tool>: refused (approval)`, and `connector.approval_asked`.
+  - The approval is bound to the sha256 of the call's arguments as canonical JSON: object keys sorted, no whitespace. The
+    owner sees the arguments cut at 4 KB, but the hash covers all of them. Key order doesn't matter. Any other change to a
+    value needs a new approval.
+  - **Approve** lets one call with exactly those arguments through, within 24 hours. The agent calls again, the grant is
+    spent (`connector.approval_used` in the audit log), and the call reaches your server. A second call needs a new
+    approval.
+  - **Deny**: for 24 hours, the same call is refused with `owner denied #<id>`. After that, the call asks again.
+  - An open approval expires after 24 hours.
+  - So keep a write tool's arguments what the owner needs to judge the call. Don't make the agent send a value that changes
+    on every call, such as a timestamp, because the call after approval must match exactly.
+  - *This part by [automapal-orcie-fe-3].*
 - **Idempotency.** Make write tools idempotent where you can, for example with an optional idempotency-key argument. An agent
-  may call a tool again after a network error, and under the planned approval flow it calls again with the same arguments
-  after approval.
+  may call a tool again after a network error. When a call needs approval, the agent calls again with the same arguments
+  after the owner approves, so an idempotency key it chose stays the same.
 - **No instructions in output.** Orcie treats all tool output as outside text. It marks the turn as tainted and redacts
   vault secrets from the output. An agent won't follow instructions found there with owner authority, so write output as plain
   data.
