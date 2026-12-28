@@ -8,13 +8,14 @@ import { signedInLine, type AccountView } from "./account";
 import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { OrgToggle, treeIndent } from "./OrgTreeList";
 import { ChangePassword } from "./Password";
-import { versionText, type AppVersion } from "./api";
+import { PINS_MAX, versionText, type AppVersion } from "./api";
 import { Avatar } from "./Avatar";
 import { countsTowardOwnerUnread, type AgentStatus, type ConversationView } from "./contract";
 import { externalPresence, footerStatus, isBusy, uiStatus } from "./status";
 import { Icon, Logo, type IconName } from "./Icons";
 import { applyTheme, savedTheme, THEMES, type ThemeId } from "./themes";
 import { t, useT, type TKey } from "./i18n";
+import { matchConversations, movePin, movePinTo } from "./pins";
 
 export interface SidebarAgent {
   readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly dmId: string;
@@ -60,10 +61,22 @@ interface RowProps {
   onSelect: (c: ConversationView) => void;
   /** The org tree in the Agents section: how deep the row sits, and its collapse toggle when it has reports. */
   tree?: { depth: number; toggle?: { open: boolean; under: number; unreadUnder: number; onToggle: () => void } | undefined; spacer: boolean } | undefined;
+  /** #1639 [automapal-orcie-frontend]: an archived (or ended) room listed outside "Archived (N)", in a search or under Pinned, says so. */
+  archivedTag?: boolean;
+  /** #1639: a room row's menu (Pin, Unpin, Move): right-click, a long press, Shift+F10 or the menu key. */
+  onMenu?: ((row: HTMLElement) => void) | undefined;
+  /** #1639: a pinned row moves with Alt+Up and Alt+Down (the keyboard way to drag), and by dragging. */
+  onMove?: ((delta: number) => void) | undefined;
+  drag?: { readonly over: boolean; readonly onStart: () => void; readonly onOver: () => void; readonly onDrop: () => void; readonly onEnd: () => void } | undefined;
 }
 /** D116: the member a member DM belongs to, in the owners' view (absent until the server names them). */
 const memberName = (c: ConversationView): string | undefined => { const n = (c as unknown as { member?: { name?: unknown } }).member?.name; return typeof n === "string" && n.length > 0 ? n.slice(0, 60) : undefined; };
-function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree }: RowProps) {
+const LONG_PRESS_MS = 500;
+function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree, archivedTag = false, onMenu, onMove, drag }: RowProps) {
+  // A long press opens the menu; the tap that ends it then doesn't open the room.
+  const press = useRef<{ timer?: number | undefined; fired: boolean }>({ fired: false });
+  const endPress = () => { if (press.current.timer !== undefined) window.clearTimeout(press.current.timer); press.current.timer = undefined; };
+  useEffect(() => endPress, []);
   const preview = (c as { lastPreview?: unknown }).lastPreview;
   // Busy shows on the row whether the agent works in this conversation or anywhere else (an agent's DM row lights up while it
   // answers in a room), so the sidebar alone tells you who is working.
@@ -75,15 +88,28 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree
   // report_status: the agent's own one-line status, under its name (plain text; the whole of it and when, in the title).
   const report = c.kind === "owner-dm" ? agentReport(agent) : undefined;
   return (
-    <li className={tree ? "tree-li" : undefined} data-depth={tree ? tree.depth : undefined}
-      style={tree ? treeIndent(tree.depth) : undefined}>
+    <li className={[tree ? "tree-li" : "", drag?.over ? "drop-over" : ""].filter(Boolean).join(" ") || undefined} data-depth={tree ? tree.depth : undefined}
+      style={tree ? treeIndent(tree.depth) : undefined} draggable={drag ? true : undefined} data-drop-over={drag?.over ? "true" : undefined}
+      onDragStart={drag ? (e) => { e.dataTransfer?.setData("text/plain", c.id); if (e.dataTransfer) e.dataTransfer.effectAllowed = "move"; drag.onStart(); } : undefined}
+      onDragOver={drag ? (e) => { e.preventDefault(); drag.onOver(); } : undefined}
+      onDrop={drag ? (e) => { e.preventDefault(); drag.onDrop(); } : undefined}
+      onDragEnd={drag ? () => drag.onEnd() : undefined}>
       {tree?.toggle ? (
         <OrgToggle open={tree.toggle.open} under={tree.toggle.under} name={c.title} unreadUnder={tree.toggle.unreadUnder} agentId={agent?.id} onToggle={tree.toggle.onToggle} />
       ) : tree && (tree.spacer || tree.depth > 0) ? <span className="tree-spacer" aria-hidden="true" /> : null}
       <button type="button" className="row" data-testid="conversation-item" data-id={c.id}
         aria-current={selected ? "page" : undefined} data-pinned={pinned ? "true" : undefined}
         data-unread={c.unread > 0 ? "true" : undefined} data-working={busy ? "true" : undefined} data-off={agent?.host?.off ? "true" : undefined}
-        title={[agent?.profile?.role, report ? `${report.text} (${reportedWhen(report)})` : undefined, typeof preview === "string" ? preview : undefined].filter(Boolean).join(" · ") || undefined} onClick={() => onSelect(c)}>
+        title={[agent?.profile?.role, report ? `${report.text} (${reportedWhen(report)})` : undefined, typeof preview === "string" ? preview : undefined].filter(Boolean).join(" · ") || undefined}
+        data-archived={archivedTag ? "true" : undefined} aria-haspopup={onMenu ? "menu" : undefined}
+        onClick={() => { if (press.current.fired) { press.current.fired = false; return; } onSelect(c); }}
+        onContextMenu={onMenu ? (e) => { e.preventDefault(); endPress(); onMenu(e.currentTarget); } : undefined}
+        onKeyDown={onMenu || onMove ? (e) => {
+          if (onMenu && ((e.shiftKey && e.key === "F10") || e.key === "ContextMenu")) { e.preventDefault(); onMenu(e.currentTarget); }
+          else if (onMove && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); onMove(e.key === "ArrowUp" ? -1 : 1); }
+        } : undefined}
+        onTouchStart={onMenu ? (e) => { const el = e.currentTarget; endPress(); press.current.fired = false; press.current.timer = window.setTimeout(() => { press.current.timer = undefined; press.current.fired = true; onMenu(el); }, LONG_PRESS_MS); } : undefined}
+        onTouchMove={onMenu ? endPress : undefined} onTouchEnd={onMenu ? endPress : undefined} onTouchCancel={onMenu ? endPress : undefined}>
         {c.kind === "room" ? <span className="room-mark" aria-hidden="true">#</span>
           : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (busy ? busyState : agent.kind === "external" ? externalPresence(agent.lastSeenAt, Date.now(), () => "").dot : uiStatus(agent.status)) : undefined} />}
         {report ? (
@@ -92,6 +118,7 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree
             <span className="row-report" data-testid="row-report">{report.text}</span>
           </span>
         ) : <span className="title" title={c.title}>{c.title}</span>}
+        {archivedTag ? <span className="tag archived-tag" data-testid="row-archived-tag">{tr("side.archivedTag")}</span> : null}
         {c.kind === "member-dm" && memberName(c) ? <span className="tag" data-testid="member-dm-tag">{memberName(c)}</span> : null}
         {pinned && c.title.trim().toUpperCase() !== "HR" ? <span className="tag">HR</span> : null}
         {agent?.host ? (() => { const t = hostTag(agent.host); return <span className={`tag host-tag${t.warn ? " warn" : ""}`} data-testid="host-tag" title={t.title}>{t.text}</span>; })() : null}
@@ -132,6 +159,43 @@ function Section({ id, label, items, collapsed, onToggle, render, add, extra, em
   );
 }
 
+/** #1639 [automapal-orcie-frontend]: a room row's menu. The first item takes focus; arrows, Home and End move; Esc or Tab closes it
+ * and puts focus back on the row; a click outside closes it. */
+function RowMenu({ c, row, pinned, index, count, onClose, onPin, onMove }: {
+  c: ConversationView; row: HTMLElement; pinned: boolean; index: number; count: number; onClose: () => void;
+  onPin: (c: ConversationView, on: boolean) => void; onMove: (c: ConversationView, delta: number) => void;
+}) {
+  const tr = useT();
+  const ref = useRef<HTMLDivElement>(null);
+  const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+  useEffect(() => { items()[0]?.focus(); }, []);
+  useEffect(() => {
+    const down = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
+    document.addEventListener("mousedown", down);
+    return () => document.removeEventListener("mousedown", down);
+  }, [onClose]);
+  const close = (back = true) => { onClose(); if (back && row.isConnected) row.focus(); };
+  const act = (f: () => void) => { close(); f(); };
+  const box = row.getBoundingClientRect();
+  return (
+    <div ref={ref} className="row-menu pop" role="menu" data-testid="row-menu" data-id={c.id} aria-label={tr("side.pins.menu", { title: c.title })}
+      style={{ position: "fixed", top: box.bottom, left: box.left, zIndex: 50 }}
+      onKeyDown={(e) => {
+        const list = items(), at = list.indexOf(document.activeElement as HTMLElement);
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+        else if (e.key === "Tab") { e.preventDefault(); close(); }
+        else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); list[(at + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length]?.focus(); }
+        else if (e.key === "Home" || e.key === "End") { e.preventDefault(); (e.key === "Home" ? list[0] : list[list.length - 1])?.focus(); }
+      }}>
+      <button type="button" role="menuitem" tabIndex={-1} data-testid="row-menu-pin" data-pinned={pinned ? "true" : "false"} onClick={() => act(() => onPin(c, !pinned))}>
+        {tr(pinned ? "side.pins.unpin" : "side.pins.pin")}
+      </button>
+      {pinned && index > 0 ? <button type="button" role="menuitem" tabIndex={-1} data-testid="row-menu-up" onClick={() => act(() => onMove(c, -1))}>{tr("side.pins.moveUp")}</button> : null}
+      {pinned && index >= 0 && index < count - 1 ? <button type="button" role="menuitem" tabIndex={-1} data-testid="row-menu-down" onClick={() => act(() => onMove(c, 1))}>{tr("side.pins.moveDown")}</button> : null}
+    </div>
+  );
+}
+
 // The HR direct message goes first. Only a direct message can be pinned.
 function pinFirst(items: readonly ConversationView[], id: string | undefined): readonly ConversationView[] {
   if (id === undefined) return items;
@@ -143,7 +207,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
 export const memberDmOwnersLine = (owners: unknown, coOwners?: unknown): string =>
   coOwners === true || (typeof owners === "number" && Number.isInteger(owners) && owners >= 2) ? t("side.memberDm.owners") : t("side.memberDm.owner");
 
-export function Sidebar({ noPeople = false, agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenAgents, agentsOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
+export function Sidebar({ noPeople = false, agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenAgents, agentsOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, pins, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
   /** D94: who is signed in, shown at the top of the account menu. */
   me?: AccountView["me"];
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
@@ -175,6 +239,8 @@ export function Sidebar({ noPeople = false, agentsLoaded = false, version, onRel
   phoneNotice?: ReactElement | undefined;
   /** Owner only: the Needs you bell (U6) with the open count. */
   onOpenNeeds?: (() => void) | undefined; needsOpen?: boolean; needsCount?: number;
+  /** #1639 [automapal-orcie-frontend]: the signed-in person's pinned rooms, in order, and saving a new order (rejects when it fails). */
+  pins?: { readonly ids: readonly string[]; readonly onChange: (ids: readonly string[]) => Promise<void> } | undefined;
   /** U9: Ctrl+K opens the quick switcher instead of focusing the filter box. */
   onQuickSwitch?: (() => void) | undefined;
   /** X (owner): add an agent that runs on another machine. Not a hire, so it is not the Agents "+". */
@@ -207,26 +273,81 @@ export function Sidebar({ noPeople = false, agentsLoaded = false, version, onRel
     return () => window.removeEventListener("keydown", onKey);
   }, [onQuickSwitch]);
 
-  const q = query.trim().toLowerCase();
-  const shown = q ? conversations.filter((c) => c.title.toLowerCase().includes(q)) : conversations;
+  // #1639 [automapal-orcie-frontend]: a search matches the room or chat name, the agent behind a DM and the member a member DM
+  // belongs to: a case-insensitive substring (飞书 finds 飞书对接), with no pinyin. Only what is in `conversations` (what this
+  // person can see) is searched.
+  const q = query.trim();
+  const byDm = new Map(agents.map((a) => [a.dmId, a]));
+  const agentById = new Map(agents.map((a) => [a.id, a.name]));
+  const shown = matchConversations(conversations, query, (c) => [
+    c.kind === "owner-dm" ? byDm.get(c.id)?.name : undefined, memberName(c),
+    ...(c.kind === "agent-pair" ? (c.memberIds ?? []).map((id) => agentById.get(id)) : []),
+  ]);
+  // #1639: Pinned rooms come first, in the person's order, and only there (not again under Rooms or Archived). A room this person
+  // can no longer see drops out, and the next save leaves it out.
+  const roomById = new Map(conversations.filter((c) => c.kind === "room").map((c) => [c.id, c]));
+  const pinIds = (pins?.ids ?? []).filter((id) => roomById.has(id));
+  const pinSet = new Set(pinIds);
+  const shownIds = new Set(shown.map((c) => c.id));
+  const pinnedShown = pinIds.flatMap((id) => (shownIds.has(id) ? [roomById.get(id)!] : []));
+  const [pinSaid, setPinSaid] = useState("");
+  const [menuFor, setMenuFor] = useState<{ id: string; row: HTMLElement } | undefined>(undefined);
+  const [dragId, setDragId] = useState<string | undefined>(undefined);
+  const [overId, setOverId] = useState<string | undefined>(undefined);
+  // The row to focus once the pins have moved it: a pinned or unpinned room changes section (a new element), so wait until it
+  // is in the right one before focusing it, then let go.
+  const refocus = useRef<{ id: string; pinned: boolean } | undefined>(undefined);
+  useEffect(() => {
+    const want = refocus.current;
+    if (want === undefined || pinSet.has(want.id) !== want.pinned) return;
+    refocus.current = undefined;
+    document.querySelector<HTMLElement>(`[data-testid="conversation-item"][data-id="${CSS.escape(want.id)}"]`)?.focus();
+  });
+  const savePins = (next: readonly string[], said: string, focusId?: string) => {
+    if (!pins) return;
+    setPinSaid(said);
+    if (focusId !== undefined) refocus.current = { id: focusId, pinned: next.includes(focusId) };
+    pins.onChange(next).catch(() => { refocus.current = undefined; setPinSaid(tr("side.pins.failed")); });
+  };
+  const setPinned = (c: ConversationView, on: boolean) => {
+    if (on && !pinSet.has(c.id) && pinIds.length >= PINS_MAX) { setPinSaid(tr("side.pins.full", { max: PINS_MAX })); return; }
+    savePins(on ? [...pinIds.filter((id) => id !== c.id), c.id] : pinIds.filter((id) => id !== c.id), tr(on ? "side.pins.pinned" : "side.pins.unpinned", { title: c.title }), c.id);
+  };
+  const movedSaid = (c: ConversationView, next: readonly string[]) => tr("side.pins.moved", { title: c.title, pos: next.indexOf(c.id) + 1, count: next.length });
+  const moveBy = (c: ConversationView, delta: number) => {
+    const next = movePin(pinIds, c.id, delta);
+    if (next.join() === pinIds.join()) { setPinSaid(movedSaid(c, next)); return; }
+    savePins(next, movedSaid(c, next), c.id);
+  };
   // Owner: an archived room isn't listed with the others. The owner alone gets one folded "Archived (N)" link under Rooms;
   // it opens by itself while an archived room is the one open, so the open room is always in the list.
   // #1537 [automapal-orcie-fe-2]: a room that has ended is listed there too, and a search opens the list so it still finds them.
-  const archivedRooms = memberView ? [] : shown.filter(inArchivedList);
+  const archivedRooms = memberView ? [] : shown.filter((c) => inArchivedList(c) && !pinSet.has(c.id));
   const [archivedOpen, setArchivedOpen] = useState(false);
   const archivedShown = archivedOpen || q !== "" || (selectedId !== undefined && archivedRooms.some((c) => c.id === selectedId));
-  const byDm = new Map(agents.map((a) => [a.dmId, a]));
   // "Former agents" starts collapsed, unless one of them has unread messages (so the badges still add up to the title's count);
   // every other section starts open.
   const formerUnread = conversations.some((c) => c.unread > 0 && agentsLoaded && agents.length > 0 && c.kind === "owner-dm" && !byDm.has(c.id));
   const isCollapsed = (c: Record<string, boolean>, id: string) => (id === "section-former" ? (c[id] ?? !formerUnread) : !!c[id]);
   const toggle = (id: string) => setCollapsed((c) => { const next = { ...c, [id]: !isCollapsed(c, id) }; writeCollapsed(next); return next; });
   const total = conversations.filter((c) => countsTowardOwnerUnread(c.kind) && !isEndedRoom(c)).reduce((n, c) => n + c.unread, 0);
-  const row = (c: ConversationView) => (
+  const row = (c: ConversationView, extra: Partial<RowProps> = {}) => (
     <Row key={c.id} c={c} selected={c.id === selectedId} pinned={c.kind === "owner-dm" && c.id === hrDmId} working={workingIn.has(c.id)}
       agent={c.kind === "owner-dm" ? byDm.get(c.id) : undefined} help={c.kind === "owner-dm" && helpAgents.has(byDm.get(c.id)?.id ?? "")} onSelect={onSelect}
-      tree={treeOf.get(c.id)} />
+      tree={treeOf.get(c.id)} archivedTag={q !== "" && inArchivedList(c)}
+      onMenu={pins && c.kind === "room" ? (el) => setMenuFor({ id: c.id, row: el }) : undefined} {...extra} />
   );
+  const pinnedRow = (c: ConversationView) => row(c, {
+    archivedTag: inArchivedList(c), onMove: (d) => moveBy(c, d),
+    drag: { over: overId === c.id && dragId !== c.id, onStart: () => setDragId(c.id), onOver: () => setOverId(c.id), onEnd: () => { setDragId(undefined); setOverId(undefined); },
+      onDrop: () => {
+        const from = dragId; setDragId(undefined); setOverId(undefined);
+        const moving = from === undefined ? undefined : roomById.get(from);
+        if (!moving || from === c.id || !pinSet.has(from!)) return;
+        const next = movePinTo(pinIds, from!, pinIds.indexOf(c.id));
+        savePins(next, movedSaid(moving, next));
+      } },
+  });
   // A laid-off agent's DM keeps its history (spec 02.4) but is no longer an agent you work with: once the agent list has
   // loaded, a DM with no agent behind it moves to "Former agents", collapsed until opened (commander: the footer said 1 agent
   // while Agents listed 3).
@@ -260,7 +381,7 @@ export function Sidebar({ noPeople = false, agentsLoaded = false, version, onRel
   // A DM whose agent isn't known yet (the agent list still loading) stays listed, after the tree.
   for (const c of directAll) if (!byDm.has(c.id)) directShown.push(c);
   const sections: [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined][] = [
-    ["section-rooms", tr("side.rooms"), shown.filter((c) => c.kind === "room" && !(memberView ? isArchivedRoom(c) : inArchivedList(c))), onNewRoom ? { label: tr("gs.room.action"), testId: "new-room", onClick: onNewRoom } : undefined],
+    ["section-rooms", tr("side.rooms"), shown.filter((c) => c.kind === "room" && !pinSet.has(c.id) && !(memberView ? isArchivedRoom(c) : inArchivedList(c))), onNewRoom ? { label: tr("gs.room.action"), testId: "new-room", onClick: onNewRoom } : undefined],
     // A member's DMs are their own section ("Agents", below); the owner's empty one would be a second "Agents" heading.
     ...(memberView && shown.some((c) => c.kind === "member-dm") ? [] : [["section-direct", tr("side.agents"), directShown, onNewAgent ? { label: tr("side.hireAgent"), testId: "new-agent", onClick: onNewAgent } : undefined] as [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined]]),
     // #194 [automapal-orcie-frontend]: a member has no empty "Agent chats" (a heading and toggle over an empty list, with nothing to say).
@@ -279,9 +400,19 @@ export function Sidebar({ noPeople = false, agentsLoaded = false, version, onRel
         </div>
         {phoneNotice ? <div className="phone-notice">{phoneNotice}</div> : null}
         <input ref={search} className="search" data-testid="sidebar-search" type="search" placeholder={searchHint()} aria-label={tr("side.search.aria")} value={query} onChange={(e) => setQuery(e.target.value)}
+          // #1639 [automapal-orcie-frontend]: Enter opens the first match (in the order listed: Pinned, then each open section, then
+          // Archived); Esc clears the box.
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && query !== "") { e.preventDefault(); e.stopPropagation(); setQuery(""); }
+            else if (e.key === "Enter" && q !== "") {
+              const first = [isCollapsed(collapsed, "section-pinned") ? [] : pinnedShown, ...sections.filter(([id]) => !isCollapsed(collapsed, id)).map(([, , items]) => items), archivedRooms].find((l) => l.length > 0)?.[0];
+              if (first) { e.preventDefault(); setQuery(""); onSelect(first); }
+            }
+          }}
           onFocus={(e) => { if (onQuickSwitch && touchFirst()) { e.currentTarget.blur(); onQuickSwitch(); } }} />
         {/* #194 [automapal-orcie-frontend]: a search that finds nothing is said, not only shown under each heading. */}
-        <p className="sr-only" role="status" data-testid="sidebar-search-status">{q && archivedRooms.length === 0 && sections.every(([, , items]) => items.length === 0) ? tr("side.noMatches") : ""}</p>
+        <p className="sr-only" role="status" data-testid="sidebar-search-status">{q && archivedRooms.length === 0 && pinnedShown.length === 0 && sections.every(([, , items]) => items.length === 0) ? tr("side.noMatches") : ""}</p>
+        <p className="sr-only" role="status" data-testid="sidebar-pins-status">{pinSaid}</p>
       </div>
       <div className="sidebar-sections">
         <ul className="side-nav" aria-label={tr("side.pages")}>
@@ -304,8 +435,11 @@ export function Sidebar({ noPeople = false, agentsLoaded = false, version, onRel
           {onOpenPage ? <NavRow icon="gear" label={tr("side.settings")} testId="open-settings" current={page === "settings"} onClick={() => onOpenPage("settings")} hint={tr(memberView ? "side.settings.memberHint" : "side.settings.hint")} /> : null}
           {onSetUpTwoFactor ? <NavRow icon="shield" label={tr("gs.twofa.action")} testId="twofa-setup" onClick={onSetUpTwoFactor} attention hint={tr("side.twofa.hint")} /> : null}
         </ul>
+        {pinnedShown.length > 0 ? (
+          <Section id="section-pinned" label={tr("side.pinned")} items={pinnedShown} collapsed={isCollapsed(collapsed, "section-pinned")} onToggle={() => toggle("section-pinned")} render={pinnedRow} />
+        ) : null}
         {sections.map(([id, label, items, add]) => (
-          <Section key={id} id={id} label={label} items={items} collapsed={isCollapsed(collapsed, id)} onToggle={() => toggle(id)} render={row} add={add}
+          <Section key={id} id={id} label={label} items={items} collapsed={isCollapsed(collapsed, id)} onToggle={() => toggle(id)} render={(c) => row(c)} add={add}
             empty={q ? (items.length === 0 ? tr("side.noMatches") : undefined) : (memberView ? memberEmpty(id) : emptyText(id))}
             extra={id === "section-direct" && onAddExternal ? { label: tr("side.addExternal"), testId: "external-add", onClick: onAddExternal } : undefined}
             after={id === "section-rooms" && archivedRooms.length > 0 ? (
@@ -313,11 +447,15 @@ export function Sidebar({ noPeople = false, agentsLoaded = false, version, onRel
                 <button type="button" className="section-extra" data-testid="archived-toggle" aria-expanded={archivedShown} onClick={() => setArchivedOpen((o) => !o)}>
                   {tr("side.archived", { count: archivedRooms.length })}
                 </button>
-                {archivedShown ? <ul data-testid="archived-list">{archivedRooms.map(row)}</ul> : null}
+                {archivedShown ? <ul data-testid="archived-list">{archivedRooms.map((c) => row(c))}</ul> : null}
               </div>
             ) : null} />
         ))}
       </div>
+      {menuFor && roomById.has(menuFor.id) ? (
+        <RowMenu c={roomById.get(menuFor.id)!} row={menuFor.row} pinned={pinSet.has(menuFor.id)} index={pinIds.indexOf(menuFor.id)} count={pinIds.length}
+          onClose={() => setMenuFor(undefined)} onPin={(c, on) => setPinned(c, on)} onMove={(c, d) => moveBy(c, d)} />
+      ) : null}
       <p className="sidebar-footer" data-testid="sidebar-footer">
         {/* A member gets no agent list, so their line counts the agents shared with them (commander's nit on #166). */}
         <span>{memberView ? memberFooter(shown.filter((c) => c.kind === "member-dm").length, live) : footerStatus(agents, live)}</span>

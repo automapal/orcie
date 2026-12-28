@@ -17,6 +17,11 @@ import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceV
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, AgentPluginToolsView, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
+import { OWNER_ONLY_PERMISSIONS, type EditableRole, type PermissionKey, type RolePerms } from "./contract";
+import { parsePerms } from "./permGates";
+
+/** #1633: an editable role's keys and the keys it can be given (its ceiling, never an owner-only key). */
+export interface RoleGrant { readonly perms: readonly PermissionKey[]; readonly ceiling: readonly PermissionKey[] }
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
@@ -408,6 +413,16 @@ export function signinStartHref(id: string): string | undefined {
   const at = id.indexOf("--");
   if (at <= 0) return undefined;
   return `/plugins/${id.slice(0, at)}/signin/start?entry=${encodeURIComponent(id.slice(at + 2))}`;
+}
+/** #1639 [automapal-orcie-frontend]: at most this many pinned rooms are kept. */
+export const PINS_MAX = 200;
+/** #1639: a GET/PUT /api/me/pins answer (`{pins: string[]}`), untrusted: well-formed ids only, no repeats, in order. */
+export function pinsOf(v: unknown): string[] {
+  const raw = v && typeof v === "object" ? (v as { pins?: unknown }).pins : undefined;
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const id of raw) if (typeof id === "string" && isValidId(id) && !out.includes(id) && out.length < PINS_MAX) out.push(id);
+  return out;
 }
 
 export class ApiError extends Error {
@@ -1555,6 +1570,17 @@ export class Api {
     return (await res.json()) as T;
   }
 
+  /** #1639 [automapal-orcie-frontend]: the signed-in person's pinned rooms, in their order (GET /api/me/pins). `undefined` while the
+   * server has no such route (404 or 405): the page keeps the pins in this browser until it does. */
+  async pins(): Promise<string[] | undefined> {
+    try { return pinsOf(await this.call<unknown>("GET", "/api/me/pins")); } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return undefined; throw e; }
+  }
+  /** #1639: saves the whole ordered list (PUT /api/me/pins `{pins}`); answers what the server kept, or `undefined` with no route yet. */
+  async setPins(ids: readonly string[]): Promise<string[] | undefined> {
+    const pins = ids.filter((id) => isValidId(id)).slice(0, PINS_MAX);
+    try { return pinsOf(await this.call<unknown>("PUT", "/api/me/pins", { pins })); } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return undefined; throw e; }
+  }
+
   private static id(value: string): string {
     if (!isValidId(value)) throw new Error("invalid id");
     return value;
@@ -1593,6 +1619,8 @@ export class Api {
   scopedOwner = false;
   /** #1317 [automapal-orcie-fe-3]: the signed-in person's id from the last GET /api/session, so a manager's own answer reads as theirs. */
   personId: string | undefined = undefined;
+  /** #1633 [automapal-orcie-fe-3]: the keys the last GET /api/session held (known keys only); undefined from a server that sends none. */
+  perms: readonly PermissionKey[] | undefined = undefined;
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
   publicAddress = false;
   /** D136: the listener the last GET /api/session came in on (`via`); undefined when the server doesn't say (older servers). */
@@ -1617,7 +1645,30 @@ export class Api {
     this.firstOwner = s.role === "owner" && (s as { firstOwner?: unknown }).firstOwner === true;
     this.scopedOwner = s.role === "owner" && (s as { scopedOwner?: unknown }).scopedOwner === true;
     this.personId = typeof s.personId === "string" && isValidId(s.personId) ? s.personId : undefined;
+    this.perms = parsePerms((s as { perms?: unknown }).perms);
     return s;
+  }
+  /**
+   * #1633 (D1632 §5) [automapal-orcie-fe-3]: each editable role's keys and ceiling (GET /api/roles, full owner). A ceiling is
+   * the server's known keys minus the owner-only ones, and a role's keys are clamped to its ceiling.
+   */
+  async rolePerms(): Promise<Record<EditableRole, RoleGrant>> {
+    const body = await this.call<unknown>("GET", "/api/roles");
+    const list = (body as { roles?: unknown } | null)?.roles;
+    const rows = Array.isArray(list) ? list as Partial<Record<keyof RolePerms, unknown>>[] : [];
+    const grant = (role: EditableRole): RoleGrant => {
+      const row = rows.find((r) => r?.role === role);
+      const ceiling = (parsePerms(row?.ceiling) ?? []).filter((k) => !OWNER_ONLY_PERMISSIONS.includes(k));
+      return { ceiling, perms: (parsePerms(row?.perms) ?? []).filter((k) => ceiling.includes(k)) };
+    };
+    return { member: grant("member"), viewer: grant("viewer") };
+  }
+  /** #1633: sets a role's keys (PUT /api/roles/:role). Never sends a key past the role's ceiling; answers the saved list. */
+  async saveRolePerms(role: EditableRole, keys: readonly PermissionKey[], ceiling: readonly PermissionKey[]): Promise<readonly PermissionKey[]> {
+    const perms = keys.filter((k) => ceiling.includes(k));
+    const body = await this.call<unknown>("PUT", `/api/roles/${role}`, { perms });
+    const saved = parsePerms((body as { perms?: unknown } | null)?.perms);
+    return saved ? saved.filter((k) => ceiling.includes(k)) : perms;
   }
   async twoFactorStatus(): Promise<TwoFactorStatus> {
     return this.call<TwoFactorStatus>("GET", "/api/2fa");
