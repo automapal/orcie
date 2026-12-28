@@ -158,7 +158,8 @@ test.describe("#1364 OAuth sign-in for a workspace connector", () => {
     const hire = await request.post("/api/agents", { data: { name: "oauthuser", providerId: "claude" }, headers: { [CSRF]: csrf } });
     expect(hire.status(), await hire.text()).toBe(201);
     const agent = (await hire.json()) as { id: string; dmId: string };
-    const tick = await request.put(`/api/agents/${agent.id}/mcp-connectors`, { data: { connectors: [{ server: NAME, tools: ["search"] }] }, headers: { [CSRF]: csrf } });
+    // #1604 [automapal-orcie-be]: search has no annotations, so it is a write tool and would ask the owner; this spec is about OAuth.
+    const tick = await request.put(`/api/agents/${agent.id}/mcp-connectors`, { data: { connectors: [{ server: NAME, tools: [{ name: "search", approval: "never" }] }] }, headers: { [CSRF]: csrf } });
     expect(tick.status(), await tick.text()).toBe(200);
     await srv.advance(40_000);
     const before = Math.max(0, ...(await turns()).map((t) => t.seq));

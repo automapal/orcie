@@ -28,7 +28,8 @@ export interface ReviewDeps {
 
 export interface Review {
   /** True if the agent's turn here is tainted by unreviewed lines (with `among`, by those of the listed seqs only); `orgs` are the peer ids among them (for `taint_orgs`). */
-  tainting(conversationId: string, agentId: string, among?: readonly number[], pulled?: boolean): { tainted: boolean; orgs: string[] };
+  /** `plugin` (#1601 §3.3): an unreviewed line is a plugin's post, so the taint isn't only this room's members'. */
+  tainting(conversationId: string, agentId: string, among?: readonly number[], pulled?: boolean): { tainted: boolean; orgs: string[]; plugin?: boolean };
   /** Seq of the latest local-owner post that @mentions the agent (0 if none). */
   mentionSeq(conversationId: string, agentId: string): number;
   /** Members' lines after the owner's latest post: the owner can clear them by posting. Always false on a mirror. */
@@ -57,9 +58,11 @@ export function createReview(d: ReviewDeps): Review {
       // agent lines and peer lines (another Orcie's, or carrying taint_orgs) still taint. The room's own turns are never affected.
       const webOnly = pulled === true && !d.isMirror(conversationId) && d.trusted?.(conversationId) === true;
       // `among`: only these lines count (the ones a turn is shown from another conversation); the rule for "reviewed" is the same.
-      const members = d.src.memberLineAfter(conversationId, d.src.lastOwnerSeq(conversationId), among, webOnly);
+      const last = d.src.lastOwnerSeq(conversationId);
+      const members = d.src.memberLineAfter(conversationId, last, among, webOnly);
       const orgs = d.src.peerKeysAfter(conversationId, mentionSeqs(conversationId, memberOf(agentId)).get(agentId) ?? 0, among);
-      return { tainted: members || orgs.length > 0, orgs };
+      const plugin = members && d.src.pluginLineAfter?.(conversationId, last, among) === true;
+      return { tainted: members || orgs.length > 0, orgs, ...(plugin ? { plugin } : {}) };
     },
     clearable(conversationId) {
       if (d.isMirror(conversationId)) return false;

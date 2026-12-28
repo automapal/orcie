@@ -1,7 +1,8 @@
 // #1364 slice 1 (docs/design/agent-skills-mcp.md §10.2): a connector tool's read/write label and who may trigger a ticked tool.
 // Pure: the store keeps the owner's label overrides and each tick's `who`; the server resolves people; the router asks before
 // every call. Author: [automapal-orcie-be-2].
-import type { McpToolLabel, McpToolWho } from "@orcie/contract";
+import { createHash } from "node:crypto";
+import type { McpToolApproval, McpToolLabel, McpToolWho } from "@orcie/contract";
 import { openApiLabel } from "./mcp-openapi.js";
 
 /** The label from a tool's annotations: read only when it says read-only and not destructive. Unknown is write. */
@@ -93,3 +94,24 @@ export function whoAllows(who: McpToolWho, t: ToolTrigger): boolean {
 
 /** The words for a refused trigger: `not allowed for owner` / `not allowed for member`. */
 export const notAllowed = (t: ToolTrigger) => `not allowed for ${t.owner ? "owner" : "member"}`;
+
+/**
+ * #1604 [automapal-orcie-be] (docs/design/agent-skills-mcp.md §10.2 slice 2): whether this call goes to the owner first. Read
+ * tools never ask. A write tool asks when its tick says always (the default for a tick with no approval) and, even with never,
+ * in a tainted turn.
+ */
+export const needsApproval = (label: McpToolLabel, approval: McpToolApproval | undefined, tainted: boolean): boolean =>
+  label === "write" && (tainted || (approval ?? "always") === "always");
+
+/** JSON with object keys sorted and no whitespace, so the same arguments always hash the same. */
+export function argsJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map((x) => argsJson(x === undefined ? null : x)).join(",")}]`;
+  if (v !== null && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${argsJson(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+export const argsHash = (args: unknown): string => createHash("sha256").update(argsJson(args ?? {})).digest("hex");
+/** The approval's action: one grant covers exactly this tool with exactly these arguments. */
+export const mcpAction = (server: string, tool: string, hash: string) => `mcp ${server}.${tool} ${hash}`;

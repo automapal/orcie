@@ -16,7 +16,7 @@ import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEq
 import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
-import type { AgentMcpView, AgentSkillsView, DoctorBody, LocalMcpView, McpConnectorView, McpToolLabelsView, McpToolWho, OpenApiImportView, OpenApiParseView, RefreshMcpView, StartMcpOAuthView, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
+import type { AgentMcpView, AgentSkillsView, DoctorBody, LocalMcpView, McpConnectorView, McpToolLabelsView, McpToolApproval, McpToolWho, OpenApiImportView, OpenApiParseView, RefreshMcpView, StartMcpOAuthView, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
 import { ExportRace, exportAgents } from "../bundle-export.js";
 import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
@@ -66,7 +66,7 @@ import { openSqliteNotices } from "../sqlite-notices.js";
 import { deviceLabel, noticeName, unusualDevice, widensAccess, type SensitiveAction } from "../../domain/sensitive.js";
 import { eventForViewer, messageForViewer, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
-import { parsePostBody, SAVED_PASSWORD } from "../../domain/messages.js";
+import { MEMBER_TEXT_MAX, parsePostBody, SAVED_PASSWORD } from "../../domain/messages.js";
 import { revealsEmail, sanitizeDisplayName } from "../../domain/display-name.js";
 import type { RosterEntry } from "../../domain/turns.js";
 import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js";
@@ -168,7 +168,7 @@ import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteDownloads } from "../sqlite-downloads.js";
 import { openSqliteSkills } from "../sqlite-skills.js";
 import { openSqliteMcpConnectors, type ConnectorRow, type ConnectorTool, type HeaderSecret, type OpenApiImport, type StdioDef } from "../sqlite-mcp-connectors.js";
-import { defaultWho, LABEL_HELD_BY, notAllowed, parseWho, toolLabel as mcpToolLabel, toolsGone, toolsToHold, whoAllows } from "../../domain/mcp-permissions.js";
+import { argsHash, defaultWho, LABEL_HELD_BY, mcpAction, needsApproval, notAllowed, parseWho, toolLabel as mcpToolLabel, toolsGone, toolsToHold, whoAllows } from "../../domain/mcp-permissions.js";
 import { createMcpOAuth, discoverOAuthServer, McpOAuthError, OAUTH_LIMITS, sameAuth, type OAuthAuth } from "../../domain/mcp-oauth.js";
 import { callMcpTool, callToolOn, connectorUrl, discoverMcp, foundView, headerNameOk, listMcpTools, listToolsOn, McpError, MCP_LIMITS, openStdioMcp, stdioPin, stdioRefusal, type Fetch, type McpSession } from "../../domain/mcp-connectors.js";
 import { createConnectorSidecars } from "../../domain/connector-sidecars.js";
@@ -193,7 +193,7 @@ import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
 import { pluginFetcher } from "../plugin-fetch.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
 import { createNotifier } from "../../domain/notifications.js";
-import { agentRequestView, answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
+import { agentRequestView, answerMessage, APPROVAL_TTL_MS, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
 import type { RequestTools } from "../../domain/agent-tools.js";
 import { openSqliteControl } from "../sqlite-control.js";
 import { openSqliteActivity } from "../sqlite-activity.js";
@@ -970,6 +970,41 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     }
     return undefined;
   };
+  /**
+   * #1604 (§10.2 slice 2) [automapal-orcie-be]: the owner's per-call approval for a write tool. undefined: go ahead (no approval
+   * needed, or an approved, unused, unexpired grant for these exact args, now spent). Otherwise the refusal the agent reads: a new
+   * or still-open ask, or a denial answered within the approval window (after that, asking again is a fresh question).
+   */
+  const mcpApprove = (agentId: string, server: string, tool: string, args: unknown, o: { tainted: boolean; senders: readonly string[] }): string | undefined => {
+    const label = mcpLabelOf(server, tool).label;
+    const pick = mcpStore.agent(agentId).find((p) => p.server === server);
+    if (!needsApproval(label, pick?.approval?.[tool], o.tainted)) return undefined;
+    const agent = store.agent(agentId); if (!agent) return "unknown agent";
+    const hash = argsHash(args), action = mcpAction(server, tool, hash), now = clock.now();
+    const last = requests.latestApproval(agentId, action);
+    if (last?.state === "answered") {
+      if (last.grant && !last.grant.used && Date.parse(last.grant.expiresAt) > now.getTime()) {
+        if (requests.redeem(agentId, last.id, action, now) === "used") {
+          audit.record({ kind: "connector.approval_used", agentId, detail: `${server}.${tool}: #${last.id} ${hash}` }, now);
+          const r = requests.get(last.id); if (r) publishRequest(r);
+          return undefined;
+        }
+      } else if (!last.grant && last.answeredAt !== undefined && now.getTime() - Date.parse(last.answeredAt) < APPROVAL_TTL_MS) return `owner denied #${last.id}`;
+    }
+    const json = JSON.stringify(args ?? {});
+    const cut = json.length > 4096;
+    const title = `Run ${server}.${tool} [${hash.slice(0, 8)}]?`.slice(0, REQUEST_LIMITS.titleMax);
+    const body = `${agent.name} wants to call the write tool ${tool} on the connector ${server}. Approve to let this one call with exactly the arguments shown run once; other arguments need a new approval.${o.tainted ? " The turn read untrusted content (web pages, files or tool results) before asking." : ""}`;
+    const r = requests.ask(agentId, agent.dmId, { kind: "approval", title, body, urgency: "normal", action,
+      mcp: { server, tool, label: "write", args: cut ? json.slice(0, 4096) : json, ...(cut ? { argsTruncated: true as const } : {}), argsHash: hash,
+        ...(o.tainted ? { tainted: true as const } : {}), triggeredBy: o.senders.map((s) => (s === "owner" ? OWNER_ID : s)) } }, o.tainted, now);
+    if (!("request" in r) || !r.request) return "error" in r && typeof r.error === "string" ? r.error : "could not ask the owner";
+    if (!r.existing) {
+      newRequest(r.request);
+      audit.record({ kind: "connector.approval_asked", agentId, detail: `${server}.${tool}: #${r.request.id} ${hash}` }, now);
+    } else if (r.marked) publishRequest(r.request);
+    return `waiting for owner approval #${r.request.id}; call again with the same arguments after approval`;
+  };
   /** The header values for a connector, from the vault at call time (a vault entry removed since: refused). */
   const mcpHeaders = (headers: Readonly<Record<string, HeaderSecret>>): { headers: Record<string, string>; secrets: string[] } => {
     if (!vault) throw new McpError("the vault is not open", "vault_closed");
@@ -1633,12 +1668,48 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // #1440 slice 2 [automapal-orcie-be]: the plugin supervisor (domain/plugin-host.ts). With no plugins it starts nothing, but
   // forgetPerson still runs on every person-delete path, so a later plugin gets the queue.
   const pluginRuntimeStore = openSqlitePlugins(opts.dataDir, workspaceId);
+  // #1601 §3.1 [automapal-orcie-be-2]: a plugin may post only in a room of this Orcie (no mirror, DM or archived room), and in a
+  // thread only under one of its visible top-level posts.
+  const pluginTargetOk = (cid: string): boolean => {
+    const c = store.conversation(cid);
+    return c !== undefined && c.kind === "room" && c.archived !== true && !mirrors.byConversation(cid) && store.memberDmOf(cid) === undefined;
+  };
+  const pluginIsThread = (cid: string, seq: number): boolean => {
+    if (!isValidSeq(seq)) return false;
+    const m = store.messageBySeq?.(cid, seq);
+    return m !== undefined && m.parentSeq === undefined && deliveryVisible(m.delivery, "other");
+  };
   const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(),
     processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
     // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
     // so a `{{secret:..}}` answers secret_not_set.
     fetcher: pluginFetcher({ audit, secretValue: () => undefined,
-      resolve: pluginResolve }) });
+      resolve: pluginResolve }),
+    // #1601 §3 [automapal-orcie-be-2]: `messages.post` posts like a member: the room checks, the member POST's text and person checks,
+    // then the append and the wake. Closures, since the store, router and canSee are made further down.
+    messages: {
+      canPost: (cid, pid) => {
+        if (!pluginTargetOk(cid)) return false;
+        if (pid === undefined) return true;
+        const p = people.get(pid);
+        return p !== undefined && canSee(p, cid) && (p.role === "owner" || canPost(p));
+      },
+      isThread: (cid, seq) => pluginIsThread(cid, seq),
+      checkText: (t) => (findCredential(t) || holdsVaultSecret(t) ? "holds_secret" : t.length > MEMBER_TEXT_MAX ? "too_long" : undefined),
+      personIds: () => people.list().map((p) => p.id),
+      post: (m) => {
+        const p = m.personId !== undefined ? people.get(m.personId) : undefined;
+        // A linked owner's post is still a member post: tainted, senderRole "member" (§3.3).
+        const r = store.append({ conversationId: m.conversationId, senderId: m.senderId,
+          senderName: p ? (p.role === "owner" ? ownerName(p) : memberLabel(p)) : m.senderName, senderRole: "member", text: m.text,
+          ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}), viaPlugin: m.viaPlugin, viaPluginName: m.viaPluginName });
+        if (r.status !== "created") throw new Error(`plugin post: ${r.status}`);
+        const room = [...(store.conversation(m.conversationId)?.memberIds ?? [])];
+        router.onMessage(m.conversationId, { senderId: r.message.senderId, senderRole: "member", text: m.text,
+          ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), addressable: p && p.role !== "owner" ? addressableFor(p, m.conversationId) : room });
+        return r.message.seq;
+      },
+    } });
   for (const p of opts.plugins?.installed ?? []) pluginHost.add(p);
   // #1440 slice 6 [automapal-orcie-be-2]: with a runtime, the routes start and stop the plugins through the supervisor, and every
   // approved plugin is added now, running if it was on. One that can't be unpacked is left out and shows as failing.
@@ -1648,7 +1719,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!r.current?.grants) continue;
       try {
         const packageDir = pluginStore.unpack(r.id, r.current.version, r.current.digest);
-        pluginHost.add({ pluginId: r.id, packageDir, entry: r.current.manifest.entry, grants: r.current.grants }, r.enabled);
+        pluginHost.add({ pluginId: r.id, packageDir, entry: r.current.manifest.entry, grants: r.current.grants, name: r.current.manifest.name }, r.enabled);
       } catch { audit.record({ kind: "plugin.failing", detail: `${r.id} unpack_failed` }, clock.now()); }
     }
   }
@@ -1658,7 +1729,21 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const orcieKeys = [...(opts.pluginOrcieKeys ?? []), ...(testStore?.orcieKey ? [testStore.orcieKey] : [])];
   const loopback = testStore?.loopback === true;
   const plugins = createPluginHost({ store: pluginStore, audit, notifier, prefs: notifyPrefs, now: () => clock.now(), urlSlot: { resolve: pluginResolve },
-    ...(orcieKeys.length ? { orcieKeys } : {}), ...(pluginHooks ? { hooks: pluginHooks } : {}) });
+    ...(orcieKeys.length ? { orcieKeys } : {}),
+    // #1601 §3.1 [automapal-orcie-be-2]: the target hooks are core's own, so they are there with or without a runtime.
+    hooks: { ...pluginHooks,
+      targetOk: (cid, ps) => pluginTargetOk(cid) && (ps === undefined || pluginIsThread(cid, ps)),
+      setTarget: (pid, e, t) => pluginRuntimeStore.setTarget(pid, e, t),
+      targets: (pid) => pluginRuntimeStore.targets(pid),
+      // #1601 §5 [automapal-orcie-be-4]: a plugin's tools are ticked under its id as the server; Remove drops them for every agent,
+      // with a line in each agent's audit as a forgotten connector gets.
+      tickedAgents: (pid) => mcpStore.tickedAgents(pid),
+      dropTicks: (pid) => {
+        const had = mcpStore.dropServer(pid);
+        for (const agentId of had) audit.record({ kind: "connector.removed", agentId, detail: `${pid}: plugin removed` }, clock.now());
+        return had;
+      },
+      roomTitle: (cid) => store.conversation(cid)?.title } });
   // #1538 [automapal-orcie-be]: the plugin store's index and its 6-hour refresh (domain/plugin-store-index.ts).
   const storeConf = pluginStoreConfig(opts.pluginStoreIndex, process.env, loopback);
   const storeIndex = createPluginStoreIndex({
@@ -2820,7 +2905,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, allowed: mcpAllowed, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, allowed: mcpAllowed, approve: mcpApprove, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -7069,16 +7154,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // #1364 slice 1 [automapal-orcie-be-2]: a tick is a tool name (who: the default for its label, at call time) or
           // {name, who?}; an object without who stores the default for the tool's label now.
           const tickOk = (t: unknown) => typeof t === "string" ? CONNECTOR_TOOL.test(t)
-            : !!t && typeof t === "object" && !Array.isArray(t) && Object.keys(t).every((k) => k === "name" || k === "who") && typeof (t as Record<string, unknown>)["name"] === "string"
-              && CONNECTOR_TOOL.test((t as Record<string, string>)["name"]!) && ((t as Record<string, unknown>)["who"] === undefined || parseWho((t as Record<string, unknown>)["who"]) !== undefined);
+            : !!t && typeof t === "object" && !Array.isArray(t) && Object.keys(t).every((k) => k === "name" || k === "who" || k === "approval") && typeof (t as Record<string, unknown>)["name"] === "string"
+              && CONNECTOR_TOOL.test((t as Record<string, string>)["name"]!) && ((t as Record<string, unknown>)["who"] === undefined || parseWho((t as Record<string, unknown>)["who"]) !== undefined)
+              // #1604 [automapal-orcie-be]: a write tool's per-call approval, never or always (none sent: the label's default at call time).
+              && ((t as Record<string, unknown>)["approval"] === undefined || (t as Record<string, unknown>)["approval"] === "never" || (t as Record<string, unknown>)["approval"] === "always");
           const pickOk = (c: unknown) => { const o = c as Record<string, unknown> | null; return !!o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).every((k) => k === "server" || k === "tools")
             && typeof o["server"] === "string" && Array.isArray(o["tools"]) && o["tools"].length <= MCP_LIMITS.tools && o["tools"].every(tickOk); };
-          if (!Array.isArray(list) || list.length > 100 || !list.every(pickOk)) return send(res, 400, { error: "send {connectors: [{server, tools: (string | {name, who?})[]}]}", code: "bad_body" });
+          if (!Array.isArray(list) || list.length > 100 || !list.every(pickOk)) return send(res, 400, { error: "send {connectors: [{server, tools: (string | {name, who?, approval?})[]}]}", code: "bad_body" });
           const a = store.agent(id ?? "");
           if (!a) return send(res, 404, { error: "not_found", code: "not_found" });
-          const sent = list as { server: string; tools: (string | { name: string; who?: unknown })[] }[];
+          const sent = list as { server: string; tools: (string | { name: string; who?: unknown; approval?: McpToolApproval })[] }[];
           if (new Set(sent.map((c) => c.server)).size !== sent.length) return send(res, 400, { error: "a server is named twice", code: "bad_body" });
-          const pick: { server: string; tools: string[]; who?: Record<string, McpToolWho> }[] = [];
+          const pick: { server: string; tools: string[]; who?: Record<string, McpToolWho>; approval?: Record<string, McpToolApproval> }[] = [];
           for (const c of sent) {
             const row = mcpStore.get(c.server);
             if (!row) return send(res, 409, { error: `${c.server} is not connected: refresh it first`, code: "connector_unknown" });
@@ -7093,9 +7180,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             for (const t of c.tools) if (typeof t !== "string" && t.who !== undefined) who[t.name] = parseWho(t.who)!;
             const unknown = Object.values(who).flatMap((w) => (typeof w === "object" ? w.people.filter((pid) => !people.get(pid)) : []));
             if (unknown.length) return send(res, 409, { error: "a person in who is not in this workspace", code: "person_unknown" });
-            pick.push({ server: c.server, tools: names, ...(Object.keys(who).length > 0 ? { who } : {}) });
+            const approval: Record<string, McpToolApproval> = {};
+            for (const t of c.tools) if (typeof t !== "string" && t.approval !== undefined) approval[t.name] = t.approval;
+            pick.push({ server: c.server, tools: names, ...(Object.keys(who).length > 0 ? { who } : {}), ...(Object.keys(approval).length > 0 ? { approval } : {}) });
           }
-          const tickKey = (c: { tools: readonly string[]; who?: Readonly<Record<string, McpToolWho>> }) => c.tools.map((t) => (c.who?.[t] !== undefined ? `${t} ${JSON.stringify(c.who[t])}` : t)).join("\n");
+          const tickKey = (c: { tools: readonly string[]; who?: Readonly<Record<string, McpToolWho>>; approval?: Readonly<Record<string, McpToolApproval>> }) =>
+            c.tools.map((t) => `${t}${c.who?.[t] !== undefined ? ` ${JSON.stringify(c.who[t])}` : ""}${c.approval?.[t] !== undefined ? ` approval=${c.approval[t]}` : ""}`).join("\n");
           const before = new Map(mcpStore.agent(a.id).map((c) => [c.server, tickKey(c)]));
           mcpStore.setAgent(a.id, pick);
           const after = mcpStore.agent(a.id);
@@ -8316,6 +8406,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!r) return notFound(res);
           if (r === "not-archived") return send(res, 409, { error: "archive the room first", code: "not_archived" });
           for (const fid of r.fileIds) if (store.fileRowExists?.(fid) !== true) fileDisk.remove(fid);
+          pluginRuntimeStore.dropTargetsIn(id!); // #1601 §3.1 [automapal-orcie-be-2]: a deleted room is no plugin's target
           audit.record({ kind: "room.deleted", detail: `${id}: ${r.messages} messages, ${r.fileIds.length} files` }, clock.now());
           store.publishEvent({ type: "resync" }); // every client refetches: the room leaves their lists
           res.writeHead(204).end(); return;
@@ -8674,6 +8765,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const body = await readJson(req, 16 * 1024);
           if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
           return pluginSend(res, await plugins.setSecret(id!, hit.params["name"] ?? "", body.value));
+        }
+        // #1601 §3.1 [automapal-orcie-be-2]: where a `messages` entry posts. An owner action with the second step, like approve.
+        case "PUT /api/plugins/:id/messages/:entry/target": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
+          const body = await readJson(req, 16 * 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          return pluginSend(res, await plugins.setTarget(id!, hit.params["entry"] ?? "", body.value, pluginBy(session!)));
         }
         case "DELETE /api/plugins/:id/secrets/:name": {
           req.resume();

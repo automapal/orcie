@@ -2,8 +2,8 @@
 // through a PluginProcessFactory, speaks JSON-RPC to it, registers its notify channels with the notifier, restarts it with backoff,
 // caps its stderr, computes personRefs, sends `person.forget` (queued when the plugin can't take it), and owns the session-bound
 // "Link my account" state. A plugin never sees a person id, a session or a cookie.
-import { createHash, createHmac, randomBytes } from "node:crypto";
-import { PLUGIN_API_VERSION, PLUGIN_LIMITS, type PluginGrants, type PluginNotifyEntry } from "@orcie/contract";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_LIMITS, type PluginGrants, type PluginNotifyEntry } from "@orcie/contract";
 import type { AuditLog, MemberNotification, NotificationPrefs, PluginProcess, PluginProcessFactory, PluginStore } from "../ports.js";
 import type { Notifier } from "./notifications.js";
 import { buildPluginChannel, pluginChannelId } from "./plugin-channel.js";
@@ -20,6 +20,24 @@ export interface InstalledPlugin {
    *  named here but not in `grants.secrets` is never filled. #1440 slice 3b [automapal-orcie-be]: a `"url": true` slot has no hosts and
    *  `urlHost`, the host the owner approved for its URL; `fetch` reaches it only as the whole URL `{{secret:NAME}}`. */
   readonly secretSlots?: readonly { readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string }[];
+  /** #1601 §3.3 [automapal-orcie-be-2]: the manifest's `name`, for a `self` post's sender name (else the id). */
+  readonly name?: string;
+}
+
+/** #1601 §3 [automapal-orcie-be-2]: what `messages.post` needs from the rooms. Unset: `messages.post` answers `not_implemented`. */
+export interface PluginMessagesDeps {
+  /** Whether a post may go to this conversation now (it exists, isn't a mirror or a DM); with `personId`, also whether that person
+   *  could post there themselves, by the member POST's check. */
+  canPost(conversationId: string, personId?: string): boolean;
+  /** Whether `seq` is a top-level post of the conversation (a thread's first line). */
+  isThread(conversationId: string, seq: number): boolean;
+  /** The member POST's text check: undefined if the text is fine, else `too_long` or `holds_secret`. */
+  checkText(text: string): "too_long" | "holds_secret" | undefined;
+  /** The current people's ids, to map a personRef back. */
+  personIds(): readonly string[];
+  /** Appends the post (always tainted, senderRole "member") and wakes the room's agents; returns its seq. */
+  post(m: { conversationId: string; parentSeq?: number; text: string; senderId: string; senderName: string; viaPlugin: string;
+    viaPluginName: string; personId?: string }): number;
 }
 
 /** One plugin's `fetch` (adapters/plugin-fetch.ts): the RPC params in, `{status, headers, body}` out, a refusal a PluginRpcError. */
@@ -34,6 +52,13 @@ export const PLUGIN_STDERR = { bytesPerMinute: 64 * 1024, keepBytes: 256 * 1024 
 export const PLUGIN_KV = { keyBytes: 256 } as const;
 export const LINK_STATE = { ttlMs: 10 * 60_000, max: 1000 } as const;
 const PERSON_REF_PURPOSE = "orcie-plugin-person-ref/v1";
+const THREAD_REF_PURPOSE = "orcie-plugin-thread-ref/v1";
+/** §3.3: a `self` post's name is the manifest name cut to this many code points ("…" included). */
+const PLUGIN_NAME_CHARS = 40;
+export const pluginSenderName = (name: string): string => {
+  const cps = [...name.replace(/\s+/g, " ").trim()];
+  return cps.length > PLUGIN_NAME_CHARS ? `${cps.slice(0, PLUGIN_NAME_CHARS - 1).join("")}…` : cps.join("");
+};
 /** A stderr line longer than this is written as its own record, so one endless line can't stay buffered. */
 const STDERR_LINE_MAX = 4096;
 
@@ -56,6 +81,7 @@ export interface PluginHostDeps {
   /** #1440 slice 3: builds a plugin's `fetch`. Called once per added plugin, so its 60-a-minute limit outlives a restart. Unset: `fetch`
    *  answers `not_implemented`. */
   readonly fetcher?: (p: InstalledPlugin) => PluginFetcher;
+  readonly messages?: PluginMessagesDeps;
 }
 
 export interface PluginHost {
@@ -125,6 +151,8 @@ interface Running {
   readonly waiters: Array<{ ok: () => void; fail: (e: Error) => void }>;
   /** stderr after its last newline, until the line ends (at most STDERR_LINE_MAX). */
   stderrTail: string;
+  /** #1601: the registered `messages` entry ids. */
+  readonly messages: Set<string>;
 }
 interface Slot {
   plugin: InstalledPlugin;
@@ -135,6 +163,8 @@ interface Slot {
   log: string;
   window: { start: number; bytes: number; capped: boolean };
   fetch?: PluginFetcher;
+  /** #1601 §3.5: post times for the per-plugin minute and day windows, per thread for its minute, and the audited minute. */
+  posts: { minute: number[]; day: number[]; threads: Map<string, number[]>; limited?: { start: number; count: number; entry: string } };
 }
 interface LinkState { readonly pluginId: string; readonly id: string; readonly sessionKey: string; readonly personId: string; readonly expires: number }
 
@@ -142,6 +172,8 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 /** plugins-settings-ui.md §6: the page gives these core codes their own text, so a plugin may not borrow them. */
 const CORE_LINK_CODES: ReadonlySet<string> = new Set(["state_expired", "state_used", "other_session", "plugin_unavailable"]);
 const errCode = (e: unknown) => (e instanceof PluginRpcError ? e.code : "error");
+
+const emptyPosts = (): Slot["posts"] => ({ minute: [], day: [], threads: new Map() });
 
 export function createPluginHost(deps: PluginHostDeps): PluginHost {
   const slots = new Map<string, Slot>();
@@ -217,6 +249,112 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     }
   };
 
+  const threadRef = (pluginId: string, conversationId: string, seq: number): string => {
+    const key = deps.serverKey.load(true);
+    if (!key) throw new Error("no server key");
+    const sub = createHmac("sha256", key).update(THREAD_REF_PURPOSE).digest();
+    return createHmac("sha256", sub).update(`${pluginId}\n${deps.store.installId(pluginId)}\n${conversationId}\n${seq}`).digest("base64url");
+  };
+  const safeEq = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
+
+  /** §3.5: the windows, pruned to now; undefined if a post may go, else how long until it may. */
+  const overLimit = (s: Slot, thread: string, t: number): number | undefined => {
+    const w = s.posts;
+    w.minute = w.minute.filter((x) => t - x < 60_000);
+    w.day = w.day.filter((x) => t - x < 86_400_000);
+    for (const [k, v] of w.threads) { const kept = v.filter((x) => t - x < 60_000); if (kept.length) w.threads.set(k, kept); else w.threads.delete(k); }
+    const th = w.threads.get(thread) ?? [];
+    const waits: number[] = [];
+    if (w.minute.length >= PLUGIN_AGENT_LIMITS.postsPerMinute) waits.push(w.minute[w.minute.length - PLUGIN_AGENT_LIMITS.postsPerMinute]! + 60_000 - t);
+    if (th.length >= PLUGIN_AGENT_LIMITS.postsPerThreadMinute) waits.push(th[th.length - PLUGIN_AGENT_LIMITS.postsPerThreadMinute]! + 60_000 - t);
+    if (w.day.length >= PLUGIN_AGENT_LIMITS.postsPerDay) waits.push(w.day[w.day.length - PLUGIN_AGENT_LIMITS.postsPerDay]! + 86_400_000 - t);
+    return waits.length ? Math.max(1, ...waits) : undefined;
+  };
+  /** §3.5/§6: a closed minute with more refusals than the first is audited with its count, on the plugin's next call. */
+  const flushLimited = (s: Slot, t: number) => {
+    const l = s.posts.limited;
+    if (!l || t - l.start < 60_000) return;
+    if (l.count > 1) audit("plugin.message.limited", `${s.plugin.pluginId} ${l.entry} ${l.count}`);
+    s.posts.limited = undefined;
+  };
+  /** The first refusal in each minute is audited at once, so a looping plugin writes at most two lines a minute. */
+  const auditLimited = (s: Slot, entry: string, t: number) => {
+    flushLimited(s, t);
+    const l = s.posts.limited;
+    if (l) { l.count++; return; }
+    s.posts.limited = { start: t, count: 1, entry };
+    audit("plugin.message.limited", `${s.plugin.pluginId} ${entry} 1`);
+  };
+
+  /** §3.2–§3.5. Every refusal is audited by code; never the text, a personRef or a threadRef. */
+  const postMessage = (s: Slot, r: Running, p: Record<string, unknown>): { thread: string; seq: number } => {
+    const id = s.plugin.pluginId;
+    const m = deps.messages;
+    if (!m) throw new PluginRpcError("not_implemented");
+    const entry = s.plugin.grants.ports.messages?.find((e) => e.id === p.entry);
+    // An ungranted entry is named "?" in the audit: the plugin's own string never reaches it.
+    const refuse = (code: string, data?: Record<string, number>): never => {
+      if (code !== "rate_limited") audit("plugin.message", `${id} ${entry?.id ?? "?"} refused ${code}`);
+      throw new PluginRpcError(code, data);
+    };
+    const t = now();
+    flushLimited(s, t);
+    if (typeof p.text !== "string" || p.text.trim() === "") throw new PluginRpcError("bad_params");
+    if (p.as !== undefined && typeof p.as !== "string") throw new PluginRpcError("bad_params");
+    if (p.thread !== undefined && typeof p.thread !== "string") throw new PluginRpcError("bad_params");
+    if (p.key !== undefined && (typeof p.key !== "string" || p.key === "" || [...p.key].length > PLUGIN_AGENT_LIMITS.postKeyChars)) throw new PluginRpcError("bad_key");
+    if (!entry || !r.messages.has(entry.id) || s.status !== "running") return refuse("not_granted");
+    const target = deps.store.getTarget(id, entry.id);
+    if (!target || !m.canPost(target.conversationId)) return refuse("no_target");
+    const text = p.text;
+    const bad = text.length > PLUGIN_AGENT_LIMITS.postTextChars ? "too_long" : m.checkText(text);
+    if (bad) return refuse(bad);
+    const key = p.key as string | undefined;
+    if (key !== undefined) {
+      const first = deps.store.keyGet(id, key, t, PLUGIN_AGENT_LIMITS.postKeyTtlMs);
+      if (first !== undefined) { audit("plugin.message", `${id} ${entry.id} duplicate`); return JSON.parse(first) as { thread: string; seq: number }; }
+    }
+    // §3.3: who it is from.
+    let personId: string | undefined;
+    const as = p.as ?? "self";
+    if (as !== "self") {
+      if (!entry.as.includes("member") || !target.asMember || !s.plugin.grants.people.includes("link")) return refuse("not_granted");
+      if (!deps.store.hasAnyLink(id, as as string)) return refuse("not_linked");
+      personId = m.personIds().find((pid) => safeEq(personRef(id, pid), as as string));
+      if (!personId) return refuse("not_linked");
+      if (!m.canPost(target.conversationId, personId)) return refuse("not_member");
+    }
+    // §3.1: where in the target.
+    // A threadRef is `<seq>.<HMAC(install, conversation, seq)>`: checked against the target, then the thread itself.
+    let parentSeq = target.parentSeq;
+    if (p.thread !== undefined) {
+      const ref = p.thread as string;
+      const seq = Number(ref.slice(0, Math.max(ref.indexOf("."), 0)));
+      const ok = Number.isSafeInteger(seq) && seq > 0 && safeEq(ref, `${seq}.${threadRef(id, target.conversationId, seq)}`)
+        && (target.parentSeq !== undefined ? seq === target.parentSeq : deps.store.hasThread(id, target.conversationId, seq));
+      if (!ok) return refuse("bad_thread");
+      parentSeq = seq;
+    }
+    const wait = overLimit(s, `${target.conversationId}\n${parentSeq ?? "new"}`, t);
+    if (wait !== undefined) { auditLimited(s, entry.id, t); return refuse("rate_limited", { retryAfterMs: wait }); }
+    const name = pluginSenderName(s.plugin.name ?? id) || id;
+    const selfId = `plugin:${id}:${deps.store.installId(id).slice(0, 8)}`;
+    const seq = m.post({
+      conversationId: target.conversationId, ...(parentSeq !== undefined ? { parentSeq } : {}), text,
+      senderId: personId ?? selfId, senderName: name, viaPlugin: id, viaPluginName: name, ...(personId ? { personId } : {}),
+    });
+    s.posts.minute.push(t);
+    s.posts.day.push(t);
+    const top = parentSeq ?? seq;
+    const tk = `${target.conversationId}\n${top}`;
+    s.posts.threads.set(tk, [...(s.posts.threads.get(tk) ?? []), t]);
+    if (parentSeq === undefined) deps.store.addThread(id, target.conversationId, seq);
+    const answer = { thread: `${top}.${threadRef(id, target.conversationId, top)}`, seq };
+    audit("plugin.message", `${id} ${entry.id} ${target.conversationId} ok as ${personId ?? "self"}`);
+    if (key !== undefined) deps.store.keyPut(id, key, JSON.stringify(answer), t, PLUGIN_AGENT_LIMITS.postKeyTtlMs, PLUGIN_AGENT_LIMITS.postKeys);
+    return answer;
+  };
+
   const onCall = (s: Slot, r: Running) => async (method: string, params: unknown): Promise<unknown> => {
     const p = (typeof params === "object" && params !== null && !Array.isArray(params) ? params : {}) as Record<string, unknown>;
     switch (method) {
@@ -232,6 +370,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           const e = typeof p.path === "string" ? s.plugin.grants.ports.hooks?.find((x) => x.path === p.path) : undefined;
           if (!e) throw new PluginRpcError("not_granted");
           r.hooks.set(e.path, e.maxBody === undefined ? { path: e.path } : { path: e.path, maxBody: e.maxBody });
+          return { ok: true };
+        }
+        if (p.port === "messages") {
+          const e = typeof p.id === "string" ? s.plugin.grants.ports.messages?.find((x) => x.id === p.id) : undefined;
+          if (!e) throw new PluginRpcError("not_granted");
+          r.messages.add(e.id);
           return { ok: true };
         }
         if (p.port !== "notify") throw new PluginRpcError("bad_port");
@@ -286,6 +430,10 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         if (!deps.store.kvPut(id, key, p.value, PLUGIN_LIMITS.kvBytes)) throw new PluginRpcError("kv_full");
         return { ok: true };
       }
+      case "messages.post": {
+        if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
+        return postMessage(s, r, p);
+      }
       default:
         throw new PluginRpcError("unknown_method");
     }
@@ -317,7 +465,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       onCall: (m, params) => onCall(s, r)(m, params),
       onProtocolError: (code) => { r.crashReason = code; proc.kill(); },
     });
-    r = { proc, rpc, channels: new Set(), signin: new Map(), hooks: new Map(), ready: false, waiters: [], stderrTail: "" };
+    r = { proc, rpc, channels: new Set(), signin: new Map(), hooks: new Map(), ready: false, waiters: [], stderrTail: "", messages: new Set() };
     s.run = r;
     proc.onStdout((c) => rpc.feed(c));
     proc.onStderr((c) => appendStderr(s, r, c));
@@ -380,7 +528,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
   const add = (p: InstalledPlugin, enabled = true) => {
     if (slots.has(p.pluginId)) throw new Error(`plugin ${p.pluginId} is already added`);
     pluginChannelId(p.pluginId, "x"); // the id rule (§2)
-    slots.set(p.pluginId, { plugin: p, status: enabled ? "stopped" : "disabled", crashes: [], log: "", window: { start: now(), bytes: 0, capped: false } });
+    slots.set(p.pluginId, { plugin: p, status: enabled ? "stopped" : "disabled", crashes: [], log: "", window: { start: now(), bytes: 0, capped: false }, posts: emptyPosts() });
     if (enabled) start(p.pluginId);
   };
 
@@ -410,6 +558,9 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       for (const [k, v] of states) if (v.pluginId === pluginId) states.delete(k);
       deps.store.dropLinks(pluginId);
       deps.store.dropKv(pluginId);
+      deps.store.dropTargets(pluginId);
+      deps.store.dropThreads(pluginId);
+      deps.store.dropKeys(pluginId);
       deps.store.dropQueue(pluginId);
       deps.store.dropInstall(pluginId);
       slots.delete(pluginId);

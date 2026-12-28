@@ -11,7 +11,8 @@ import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normal
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import { urlSlotReasonOf, type UrlSlotReason } from "./pluginUrlSlot";
-import { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginGrants, type PluginManifest, type PluginPorts, type PluginSecretSlot } from "./contract";
+import { messagesEntriesOf, toolEntriesOf, type PluginAgentPortsApproval } from "./pluginAgentPorts";
+import { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginGrants, type PluginManifest, type PluginSecretSlot } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, AgentPluginToolsView, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
@@ -337,6 +338,9 @@ export interface PluginRow {
   held?: { version: string; newGrants: PluginGrants };
   /** `unapproved`: the upload Review reopens (§2). */
   pendingId?: string;
+  /** #1601 slice 4a [automapal-orcie-fe-3] (plugin-agent-ports.md §7): what Remove takes, counted by the server: its tools, the agents
+   *  that have them, and the room it posts in (the title, plain text). Absent when the server doesn't say. */
+  removes?: { tools: number; agents: number; room: string };
 }
 export interface PluginsView { docker: boolean; plugins: PluginRow[] }
 /** #1440 step 3 slice 3 [automapal-orcie-fe-3]: an uploaded update not approved yet (§8 upload answer), as much of it as Update
@@ -368,7 +372,9 @@ export interface PluginStoreView {
   stale: boolean; offline: boolean; lastError: boolean; autoUpdate?: boolean; fetchedAt?: string; plugins: StoreRow[];
 }
 /** The approve body (§8): only what stayed ticked, and secret values for ticked slots that were filled in. */
-export interface PluginApproval { pendingId: string; grants: PluginGrants; secrets: Record<string, string>; acceptUnsigned?: true }
+/** #1601 slice 4a [automapal-orcie-fe-3]: plus the `messages` targets and the `tools` agents (plugin-agent-ports.md §3.1, §4.1), only for a
+ *  manifest that has them. */
+export interface PluginApproval extends PluginAgentPortsApproval { pendingId: string; grants: PluginGrants; secrets: Record<string, string>; acceptUnsigned?: true }
 
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
@@ -3425,10 +3431,13 @@ export function pluginRowOf(v: unknown): PluginRow | undefined {
     ? { version: (o.held as { version: string }).version.slice(0, 64), newGrants: grantsOf((o.held as { newGrants?: unknown }).newGrants) } : undefined;
   const restartTry = count(o.restartTry), exitCode = typeof o.exitCode === "number" && Number.isInteger(o.exitCode) ? o.exitCode : undefined;
   const pendingId = typeof o.pendingId === "string" && PENDING_ID.test(o.pendingId) ? o.pendingId : undefined;
+  const rm = (typeof o.removes === "object" && o.removes !== null ? o.removes : {}) as Record<string, unknown>;
+  const rmTools = count(rm.tools), rmAgents = count(rm.agents), rmRoom = str(rm.room, 128);
+  const removes = rmTools !== undefined && rmAgents !== undefined && rmRoom ? { tools: rmTools, agents: rmAgents, room: rmRoom } : undefined;
   return {
     id, name, version, author: str(o.author, 128) ?? "", badge, state, signInOnly: count(o.signInOnly) ?? 0, grants: grantsOf(o.grants), slots,
     ...(restartTry !== undefined ? { restartTry } : {}), ...(exitCode !== undefined ? { exitCode } : {}),
-    ...(held ? { held } : {}), ...(pendingId ? { pendingId } : {}),
+    ...(held ? { held } : {}), ...(pendingId ? { pendingId } : {}), ...(removes ? { removes } : {}),
   };
 }
 
@@ -3465,7 +3474,11 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
   const signin = entries(p.signin).map(({ id: i, label }) => ({ id: i, label }));
   const notify = entries(p.notify);
   const hooks = uniq(list(p.hooks).flatMap((h) => (typeof h.path === "string" && PLUGIN_HOOK_PATH.test(h.path) ? [{ path: h.path }] : [])).slice(0, PLUGIN_LIMITS.portsPerKind), (h) => h.path);
-  const ports: PluginPorts = { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}) };
+  const people = (Array.isArray(m.people) ? (m.people as unknown[]) : []).flatMap((x) => PLUGIN_PEOPLE_GRANTS.filter((k) => k === x));
+  // #1601 slice 4a [automapal-orcie-fe-3]: plugin-agent-ports.md §2's `messages` and `tools`, well-formed entries only.
+  const messages = messagesEntriesOf(p.messages, people);
+  const tools = toolEntriesOf(m.tools);
+  const ports: PluginManifest["ports"] = { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}), ...(messages.length ? { messages } : {}) };
   const net = uniq((Array.isArray(m.net) ? (m.net as unknown[]) : []).flatMap((h) => { const x = host(h); return x ? [x] : []; }), (h) => h).slice(0, PLUGIN_LIMITS.netHosts);
   // A slot whose hosts aren't all in `net` is malformed (§2), so it isn't offered. A §2 URL slot [automapal-orcie-be] is exactly
   // `"url": true` with no `hosts`: the owner's URL gives the host. Past `PLUGIN_LIMITS.urlSlots` of them the rest are left out, as the
@@ -3478,7 +3491,6 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
     const hosts = Array.isArray(x.hosts) ? (x.hosts as unknown[]).filter((h): h is string => typeof h === "string") : [];
     return hosts.length > 0 && hosts.every((h) => net.includes(h)) ? [{ name: x.name, label, hosts: uniq(hosts, (h) => h) }] : [];
   }), (x) => x.name).slice(0, PLUGIN_LIMITS.secrets);
-  const people = (Array.isArray(m.people) ? (m.people as unknown[]) : []).flatMap((x) => PLUGIN_PEOPLE_GRANTS.filter((k) => k === x));
   const runtime = m.runtime === "node20" ? m.runtime : "node20";
   return {
     pendingId: o.pendingId,
@@ -3486,7 +3498,7 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
     badge: PLUGIN_BADGES.find((b) => b === o.badge) ?? "unsigned",
     manifest: {
       id, name, version, author: str(m.author, PLUGIN_LIMITS.authorChars) ?? "", orcieApi: str(m.orcieApi, 40) ?? "", entry: str(m.entry, 255) ?? "", runtime,
-      ports, net, ...(secrets.length ? { secrets } : {}), ...(people.length ? { people: [...new Set(people)] } : {}),
+      ports, net, ...(secrets.length ? { secrets } : {}), ...(people.length ? { people: [...new Set(people)] } : {}), ...(tools.length ? { tools } : {}),
     },
   };
 }

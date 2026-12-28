@@ -34,6 +34,12 @@ export interface NewMessage {
   /** C4: the pairing (peer id) a `senderOrg` message came over; set by the server only. Lets the clear rule name our label for it. */
   readonly senderPeer?: string;
   /**
+   * #1601 §3.3 [automapal-orcie-be-2]: set by the plugin host only, on a `messages.post`: the plugin's id and its manifest name (cut
+   * to 40). Such a post is a member post (`senderRole: "member"`), always stored tainted, and never trusted under request #87.
+   */
+  readonly viaPlugin?: string;
+  readonly viaPluginName?: string;
+  /**
    * D91 narrow `taint_orgs`: the peer ids whose unreviewed text tainted the turn that wrote this message. Set by the router only,
    * on tainted agent posts. A line with any is a peer line for the clear rule (only the owner's @mention of an agent clears it).
    */
@@ -331,6 +337,8 @@ export interface RequestStore {
   dismiss(id: number): { request: RequestView; changed: boolean } | "not_found" | "answered";
   /** Marks the agent's approved grant used, atomically, when the action text is byte-equal; otherwise why not. */
   redeem(agentId: string, id: number, action: string, now: Date): RedeemResult;
+  /** #1604 [automapal-orcie-be]: this agent's newest approval for exactly this action, in any state. */
+  latestApproval(agentId: string, action: string): RequestView | undefined;
   /** Expires open approvals past 24 hours and wakes snoozed requests that are due; the ones it changed. */
   sweep(now: Date): { expired: RequestView[]; woken: RequestView[] };
 }
@@ -1018,7 +1026,30 @@ export interface PluginStore {
   kvDelete(pluginId: string, key: string): void;
   /** Remove: the plugin's whole kv (§7). */
   dropKv(pluginId: string): void;
+  /** #1601 §3.1 [automapal-orcie-be-2]: the owner's target for a `messages` entry: a room, or one thread of it (`parentSeq`). */
+  setTarget(pluginId: string, entryId: string, target: PluginTarget | undefined): void;
+  getTarget(pluginId: string, entryId: string): PluginTarget | undefined;
+  /** Every target of the plugin, entry id → target. */
+  targets(pluginId: string): Map<string, PluginTarget>;
+  /** Remove (§5): the plugin's targets; the count dropped. */
+  dropTargets(pluginId: string): number;
+  /** A deleted room: every plugin's targets in it are cleared (§3.1). */
+  dropTargetsIn(conversationId: string): void;
+  /** §3.2: the threads this install started, by their first seq. */
+  addThread(pluginId: string, conversationId: string, seq: number): void;
+  hasThread(pluginId: string, conversationId: string, seq: number): boolean;
+  dropThreads(pluginId: string): void;
+  /** §3.2 `key`: the first answer for the key, if it is younger than `ttlMs`. */
+  keyGet(pluginId: string, key: string, now: number, ttlMs: number): string | undefined;
+  /** Keeps at most `cap` keys per plugin (the oldest go first) and none older than `ttlMs`. */
+  keyPut(pluginId: string, key: string, answer: string, now: number, ttlMs: number, cap: number): void;
+  dropKeys(pluginId: string): void;
+  /** §3.3: the ref has an account link on any entry of this plugin. */
+  hasAnyLink(pluginId: string, personRef: string): boolean;
 }
+
+/** #1601 §3.1: where a `messages` entry posts. `asMember`: the owner's "as linked members" tick. */
+export interface PluginTarget { readonly conversationId: string; readonly parentSeq?: number; readonly asMember: boolean }
 
 /** D91: what the clear rule reads from the messages table. "Local owner" is senderRole owner with no senderOrg. */
 export interface ReviewSource {
@@ -1029,6 +1060,8 @@ export interface ReviewSource {
   /** A tainted line after `seq` that is not a peer line (a member's, or an agent's with no `taint_orgs`). */
   /** `webOnly` (a trusted room, Trust 2026-12-09): only agent lines tainted by the web count, not the members'. */
   memberLineAfter(conversationId: string, seq: number, among?: readonly number[], webOnly?: boolean): boolean;
+  /** #1601 §3.3 [automapal-orcie-be-2]: a plugin's post after `seq`. Its taint is never "local": a turn it reached posts unlocal. */
+  pluginLineAfter?(conversationId: string, seq: number, among?: readonly number[]): boolean;
   /** Distinct peer keys of tainted peer lines after `seq`: a `senderPeer` or `taint_orgs` id, or `label:<senderOrg>` for a line stored before peer ids. */
   peerKeysAfter(conversationId: string, seq: number, among?: readonly number[]): string[];
 }

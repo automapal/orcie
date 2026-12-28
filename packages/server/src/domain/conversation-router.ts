@@ -50,6 +50,12 @@ export interface RouterConnectors {
    */
   allowed?(agentId: string, server: string, tool: string, senders: readonly string[]): string | undefined;
   /**
+   * #1604 (§10.2 slice 2) [automapal-orcie-be]: the owner's per-call approval for a write tool, after `allowed`. Undefined: go
+   * ahead (a read tool, a write tick set to never in a clean turn, or an approved grant for these exact args, now spent). Else
+   * the words for the refusal: the request to wait for, or the owner's denial.
+   */
+  approve?(agentId: string, server: string, tool: string, args: unknown, o: { readonly tainted: boolean; readonly senders: readonly string[] }): string | undefined;
+  /**
    * #642 slice 3 [automapal-orcie-be-2]: leases the agent's connector sidecar for the turn when it has local (stdio) connectors.
    * `drop` names the servers whose tools are left out this turn (the sidecar could not start); `note` is told to the agent once.
    */
@@ -542,7 +548,8 @@ export function createRouter(d: RouterDeps): Router {
     }
     try {
       // Trust: the turn's taint is "local" only if this room's own unreviewed member lines are all of it.
-      const localOnly = tainted && batchTainted && (rv?.orgs.length ?? 0) === 0 && !(sessionTainted && !ownerClears) && retry?.tainted !== true;
+      // #1601 §3.3: a plugin's post is outside text, so a turn it taints is never local (request #87 never trusts it).
+      const localOnly = tainted && batchTainted && (rv?.orgs.length ?? 0) === 0 && rv?.plugin !== true && !(sessionTainted && !ownerClears) && retry?.tainted !== true;
       d.turnStarted?.(agentId, conversationId);
       try { await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos, orgs, localOnly, omitted, leftOwnerOnly, rtAtStart); }
       finally { d.turnEnded?.(agentId, conversationId); }
@@ -737,6 +744,10 @@ export function createRouter(d: RouterDeps): Router {
         if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this connector tool is not turned on for this agent"); }
         const no = d.connectors.allowed?.(agentId, server, tool, triggers);
         if (no !== undefined) { audit(`refused (${no})`); throw new Error(`this connector tool is ${no}`); }
+        // #1604 (§10.2 slice 2) [automapal-orcie-be]: a write tool asks the owner per call (always in a tainted turn), unless an
+        // approved grant for these exact arguments is waiting; the words say which request to wait for.
+        const wait = d.connectors.approve?.(agentId, server, tool, a, { tainted: ctx.tainted === true, senders: triggers });
+        if (wait !== undefined) { audit("refused (approval)"); throw new Error(wait); }
         taintNow(); // its result is outside text (a page, a ticket, an email), whatever it says
         try { const out = await d.connectors!.call(agentId, server, tool, a); audit("ok"); return redactor.quiet(out); }
         catch (e) { audit("error"); throw new Error(redactor.quiet(e instanceof Error ? e.message : `connector ${server} did not answer`)); }

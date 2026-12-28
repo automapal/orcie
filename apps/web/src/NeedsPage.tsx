@@ -283,8 +283,13 @@ export function requestText(r: RequestView, agentName: string, tr: (k: TKey, v?:
  * RequestView.mcp: server, tool, label and the arguments as the server sent them (cut at 4 KB, said when cut), and who was behind
  * the turn. All of it is the tool's or the agent's text, so it is shown as plain text only.
  */
-export function McpAsk({ m }: { m: RequestMcp }) {
+export function McpAsk({ m, viewer = {} }: { m: RequestMcp; viewer?: NeedsViewer | undefined }) {
   const tr = useT();
+  // QA-1 [automapal-orcie-frontend]: triggeredBy holds person ids ("owner" for the owner), so each is named: "you" for the
+  // reader's own id, "the owner" for a manager reading, a known person by name, else a neutral "a person"; never the raw id.
+  const me = viewer.member ? viewer.meId : "owner";
+  const who = (id: string) => (id === me ? tr("needs.mcp.you") : id === "owner" ? tr("needs.by.owner") : viewer.personName?.(id) ?? tr("needs.mcp.someone"));
+  const people = [...new Set((m.triggeredBy ?? []).map(who))].join(", ");
   return (
     <div className="req-action req-mcp" data-testid="request-mcp">
       <dl className="req-mcp-facts">
@@ -295,7 +300,7 @@ export function McpAsk({ m }: { m: RequestMcp }) {
       <span>{tr("needs.mcp.args")}</span>
       <code data-testid="request-mcp-args">{m.args}</code>
       {m.argsTruncated ? <span className="req-meta" data-testid="request-mcp-truncated">{tr("needs.mcp.truncated")}</span> : null}
-      {m.triggeredBy?.length ? <span className="req-meta" data-testid="request-mcp-by">{tr("needs.mcp.by", { people: m.triggeredBy.join(", ") })}</span> : null}
+      {m.triggeredBy?.length ? <span className="req-meta" data-testid="request-mcp-by">{tr("needs.mcp.by", { people })}</span> : null}
     </div>
   );
 }
@@ -385,7 +390,7 @@ function RequestCard({ r, viewer, viewOnly, agentName, onOpenConversation, onAdd
           <span className="req-meta">{tr("needs.addPassword.note")}</span>
         </div>
       ) : null}
-      {r.kind === "approval" && r.mcp ? <McpAsk m={r.mcp} /> : null}
+      {r.kind === "approval" && r.mcp ? <McpAsk m={r.mcp} viewer={viewer} /> : null}
       {r.kind === "approval" && r.action ? (
         <div className="req-action"><span>{tr("needs.wantsTo")}</span><code data-testid="request-action">{r.action}</code></div>
       ) : null}
