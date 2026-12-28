@@ -1,6 +1,6 @@
 # D1632: the generic sign-in plugin contract (several providers, stable links, join policy, errors, menu permissions)
 
-Status: proposed. Issue #1632 (parent #1440). Design only; no code lands with this note. [automapal-orcie-be]
+Status: proposed. Issues #1632 and #1633 (§5, §5a; parent #1440). Design only; no code lands with this note. [automapal-orcie-be]
 
 Builds on #1444 (the `IdentityProvider` port, Google behind it) and [plugin-host.md](plugin-host.md) §4 (the `signin` port:
 `begin`, `complete`, `linked`, core-owned callback, state and replay set). The owner's rule stands: Feishu OAuth, the tenant
@@ -140,6 +140,36 @@ Per source, the owner picks one `join_policy`:
 - Custom roles (an owner-named role with its own keys) are left for later (§7). The table is keyed by role name, so they fit
   without a migration.
 
+### 5a. #1633 details: the core table beyond sign-in
+
+#1633 splits item 5 out because it covers all of core, not only plugin sign-ins. These are the extra rules it needs.
+
+- **Storage.** `role_perms_off (workspace_id, role, perm, updated_at, PRIMARY KEY (workspace_id, role, perm))` stores only the
+  keys the owner turned off. The defaults live in code (`permissions.ts`: each key has a label, a menu or settings area, and
+  defaults per role). An empty table means today's behaviour. A key added in a later release takes its default and needs no
+  migration. A row for an unknown key or role is ignored.
+- **One check.** Today's scattered checks (`access: "member" | "viewer"`, viewer branches, `canSend`) become one function:
+  `allowed(session, perm)` in `domain/permissions.ts`. The router, the web shell (through `session.perms`) and stream/event
+  filters all call it. D125 manager checks and a scoped owner's `ownerScope` stay as they are, and run **after** `allowed`. So a
+  key can take something away from a manager, but never adds anything to one.
+- **Inventory first.** Slice 6 starts with a generated list of every route and menu that is reachable by a non-owner, each with
+  its key, in `docs/design/d1633-perm-inventory.md`. The route-table test then pins it: a new member-reachable route without a
+  `perm` fails CI.
+- **Settings → People → Roles** (owner only, two-step; `GET /api/roles`, `PUT /api/roles/:role` with the full key set, types in `permissions.ts`). It shows one column per role (`member`, `viewer`) and one row per key,
+  grouped by menu. Each row has a switch, and a key above the role's ceiling shows as locked. A save audits
+  `roles.set <role> -<key> +<key>` and sends `perms.changed` on the owner's stream. Open member sessions pick up the change on
+  their next request; their `session.perms` refreshes on the event, with no sign-out.
+- **A sign-in plugin's group map** (§3) assigns only `member` or `viewer` and never touches this table. That is acceptance line
+  4 of #1633.
+- **Docs.** The code slice ships `docs/guide/roles.md` and `docs/guide/roles.zh-CN.md`: what each key hides and why the API also
+  refuses. The keys' labels go in `apps/web/src/i18n/en.json` and `zh-CN.json`, and the existing i18n test checks both have every key.
+- **Tests (#1633's acceptance):**
+  - With an empty table, every existing member and viewer test passes unchanged.
+  - Turning off `agents.view` for `member` hides the Agents menu at 390 and 1280 px, and `GET /api/agents` answers 403 `forbidden_perm`.
+  - Turning it back on restores both.
+  - A ceiling-locked key cannot be set through the API (400 `outside_ceiling`).
+  - A plugin has no method that changes `role_perms_off`; a protocol-surface test lists the methods.
+
 ## 6. Contract changes (plugin-host.md §4 and the SDK)
 
 ```
@@ -191,7 +221,7 @@ signin.unlinked {id, personRef}                            // notification, new 
 3. Join policy (`invite`/`pending`/`auto`) and wiring of core's `signedIn` for plugins (ends `not_available`), plus the example plugin.
 4. Groups and the group→role map.
 5. Plugin refusals with messages (outcome id, text rendering).
-6. Permission keys, `RoutePolicy.perm`, `session.perms`, web menu gating, Settings → Roles.
+6. (#1633) Permission inventory, `role_perms_off`, `allowed()`, `RoutePolicy.perm`, `session.perms`, web menu gating, Settings → Roles, en/zh-CN guide.
 7. Settings → People linked identities with Unlink; plugin-host.md §4 and SDK docs.
 
 Slices 1-3 are the pilot's critical path; 4-7 can run in parallel after slice 1.
