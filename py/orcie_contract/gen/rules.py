@@ -18,6 +18,7 @@ SigninSourceViewKind = Literal["google", "password", "plugin"]
 SigninSourceViewState = Literal["ok", "unavailable"]
 SigninSourceSettingKind = Literal["google", "password", "plugin"]
 SigninSourceSettingState = Literal["ok", "unavailable"]
+SigninGroupRoleRole = Literal["member", "viewer"]
 SigninOutcomeSignin = Literal["failed", "rate_limited", "disabled"]
 PeopleRefusalError = Literal["pending", "not_found", "owner_record", "bad_request"]
 SessionBodyRole = Literal["owner", "member", "viewer"]
@@ -414,6 +415,9 @@ RULES = {
     "googleLinked": {
       "kind": "bool",
       "required": True
+    },
+    "roleByHand": {
+      "kind": "bool"
     }
   },
   "orcie.v1.PeopleList": {
@@ -561,6 +565,27 @@ RULES = {
     "enabled": {
       "kind": "bool",
       "required": True
+    }
+  },
+  "orcie.v1.SigninGroupRole": {
+    "group": {
+      "kind": "string",
+      "required": True
+    },
+    "role": {
+      "kind": "string",
+      "allowed": [
+        "member",
+        "viewer"
+      ],
+      "required": True
+    }
+  },
+  "orcie.v1.SigninGroupRoles": {
+    "groups": {
+      "kind": "message",
+      "message": "orcie.v1.SigninGroupRole",
+      "repeated": True
     }
   },
   "orcie.v1.GoogleSettings": {

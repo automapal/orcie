@@ -17,6 +17,7 @@ export type SigninSourceViewKind = "google" | "password" | "plugin";
 export type SigninSourceViewState = "ok" | "unavailable";
 export type SigninSourceSettingKind = "google" | "password" | "plugin";
 export type SigninSourceSettingState = "ok" | "unavailable";
+export type SigninGroupRoleRole = "member" | "viewer";
 export type SigninOutcomeSignin = "failed" | "rate_limited" | "disabled";
 export type PeopleRefusalError = "pending" | "not_found" | "owner_record" | "bad_request";
 export type SessionBodyRole = "owner" | "member" | "viewer";
@@ -413,6 +414,9 @@ export const RULES = {
     "googleLinked": {
       "kind": "bool",
       "required": true
+    },
+    "roleByHand": {
+      "kind": "bool"
     }
   },
   "orcie.v1.PeopleList": {
@@ -560,6 +564,27 @@ export const RULES = {
     "enabled": {
       "kind": "bool",
       "required": true
+    }
+  },
+  "orcie.v1.SigninGroupRole": {
+    "group": {
+      "kind": "string",
+      "required": true
+    },
+    "role": {
+      "kind": "string",
+      "allowed": [
+        "member",
+        "viewer"
+      ],
+      "required": true
+    }
+  },
+  "orcie.v1.SigninGroupRoles": {
+    "groups": {
+      "kind": "message",
+      "message": "orcie.v1.SigninGroupRole",
+      "repeated": true
     }
   },
   "orcie.v1.GoogleSettings": {
