@@ -21,8 +21,9 @@ export interface StoreIndexVersion {
 export interface StoreIndexPlugin { readonly id: string; readonly authorKey: string; readonly versions: readonly StoreIndexVersion[] }
 /** What this module needs of the store index: its plugins, and whether the cached copy is stale (§5.2 rule 7). */
 export interface StoreIndexView { readonly stale: boolean; readonly plugins: readonly StoreIndexPlugin[] }
-/** The workspace's switch and, for one plugin, the versions whose automatic update failed to start. */
-export interface AutoUpdateSettings { readonly autoUpdate: boolean; readonly failed: readonly string[] }
+/** The workspace's switch and, for one plugin, the versions whose automatic update failed to start and those whose downloaded
+ *  package asked for more grants than the index hint said (`StoreSettings.moreGrants`). */
+export interface AutoUpdateSettings { readonly autoUpdate: boolean; readonly failed: readonly string[]; readonly moreGrants?: readonly string[] }
 
 export type AutoUpdateSkip =
   | "not_store" | "owner_reviewing" | "switch_off" | "stale" | "author_key" | "no_update" | "major" | "not_verified" | "failed_before" | "more_grants";
@@ -81,7 +82,7 @@ export function autoUpdateFor(r: PluginRecord, index: StoreIndexView, s: AutoUpd
   if (!verified.length) return no("not_verified");
   const fresh = verified.filter((v) => !s.failed.includes(v.version));
   if (!fresh.length) return no("failed_before");
-  if (hintAsksMore(r, fresh[0]!)) return no("more_grants");
+  if (hintAsksMore(r, fresh[0]!) || s.moreGrants?.includes(fresh[0]!.version)) return no("more_grants");
   return { ok: true, version: fresh[0]!.version };
 }
 
@@ -105,13 +106,14 @@ export interface RunAutoUpdates {
 /**
  * §5.2: applies every automatic update due now, one plugin at a time. A plugin with nothing newer is left out of the result. A
  * failed start rolls back (the host restarts the old version), the pending upload is cancelled and the version is remembered so the
- * automatic path doesn't offer it again; a failed download is simply tried on the next run.
+ * automatic path doesn't offer it again. A package that asks for more grants than the index hint said is cancelled and its version
+ * remembered the same way, so it isn't downloaded again; a failed download is simply tried on the next run.
  */
 export async function runAutoUpdates(o: RunAutoUpdates): Promise<AutoUpdateOutcome[]> {
   const out: AutoUpdateOutcome[] = [];
   for (const r of o.store.list()) {
     if (!r.current) continue;
-    const d = autoUpdateFor(r, o.index, { autoUpdate: o.settings.autoUpdate(), failed: o.settings.failed(r.id) });
+    const d = autoUpdateFor(r, o.index, { autoUpdate: o.settings.autoUpdate(), failed: o.settings.failed(r.id), moreGrants: o.settings.moreGrants(r.id) });
     if (!d.ok) {
       if (d.reason !== "no_update") out.push({ id: r.id, outcome: "skipped", reason: d.reason });
       continue;
@@ -129,8 +131,18 @@ export async function runAutoUpdates(o: RunAutoUpdates): Promise<AutoUpdateOutco
       continue;
     }
     // §5.2 rule 6: more grants is never automatic. Cancel the upload so nothing is held; the row offers the update to the owner.
-    if (!update || update.moreGrants) {
+    // The index hint undercounted, so remember the version: later runs skip it without downloading it again (#501).
+    // No `update` means the host doesn't hold the installed version: that says nothing about grants, so cancel and retry next run.
+    if (!update) {
       await o.host.cancel(pendingId);
+      failed("not_installed");
+      continue;
+    }
+    if (update.moreGrants) {
+      // Remember the version only once the upload is really gone; a failed cancel leaves it pending (owner_reviewing next run).
+      const c = await o.host.cancel(pendingId);
+      if (!c.ok) { failed(c.code); continue; }
+      o.settings.markMoreGrants(r.id, version);
       out.push({ id: r.id, outcome: "skipped", reason: "more_grants" });
       continue;
     }

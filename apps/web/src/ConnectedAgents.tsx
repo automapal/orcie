@@ -258,7 +258,7 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
     }
   }
   return (
-    <div data-testid="connected-agents-section" ref={root}>
+    <div className="connected-agents" data-testid="connected-agents-section" ref={root}>
       <p className="sudo-text"><strong>{tr("connected.title")}</strong></p>
       <p className="admin-sub">{tr("connected.sub")}</p>
       {list === null ? <p role="status" data-testid="connector-loading">{tr("common.loading")}</p> : (

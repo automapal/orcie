@@ -227,6 +227,8 @@ On each index refresh, and at least every 6 hours, the server compares each inst
   fail with `author_changed` anyway. The row's **Update** button is `POST /api/plugins/store/:id/install` with that version, which
   opens the card as an update (plugins-settings-ui.md §5).
 - A version that failed to start (`start_failed`) isn't offered again by the automatic path; the button still offers it.
+- A version whose downloaded package answered `update.moreGrants: true` although the index's `grants` hint didn't ask for more is
+  cancelled and remembered the same way (`moreGrants` in `store.json`), so later runs don't download it again; the button still offers it.
 
 ### 5.2 The §9.8 auto-update rule
 
@@ -243,8 +245,10 @@ A plugin updates by itself only when **all** of these hold:
 The server then does what an owner's click would: `upload`, then `approve` with the plugin's current grants (the same ticks) and no new
 secret values, since no new slot exists. The swap, rollback and `start_failed` handling are the existing update path. The approve is
 done by the server under the owner's standing choice, so it needs no session; the audit line says `plugin.updated <id> <version>
-verified store auto`. If any condition fails, nothing is installed and the row shows "Update available" (or the held update when
-`moreGrants` is true). Downgrades and major versions are never automatic.
+verified store auto`. If any condition fails, nothing is installed and the row shows "Update available". When the upload answers
+`moreGrants: true`, the server cancels it (nothing is held) and remembers the version (§5.1); the owner applies it from the row's
+**Update** button. Only the highest eligible version is tried: a lower one within the current grants isn't installed in its place.
+Downgrades and major versions are never automatic.
 
 ## 6. Search, categories and the badge
 

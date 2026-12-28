@@ -120,6 +120,9 @@ export const pluginAuthorMessage = (id: string, version: string, sha256Hex: stri
   `orcie-plugin-author/v1\n${id}\n${version}\n${sha256Hex}`;
 export const pluginOrcieMessage = (id: string, version: string, sha256Hex: string, authorKey: string): string =>
   `orcie-plugin-verified/v1\n${id}\n${version}\n${sha256Hex}\n${authorKey}`;
+/** #1538 [automapal-orcie-be]: what the store index's `index.json.sig` covers (plugin-store.md §2.3): its seq and the SHA-256 of the exact index bytes. */
+export const pluginIndexMessage = (seq: number, sha256Hex: string): string =>
+  `orcie-plugin-index/v1\n${seq}\n${sha256Hex}`;
 
 // ---- The host↔plugin protocol (§4): JSON-RPC 2.0, one message per line on stdio ----
 

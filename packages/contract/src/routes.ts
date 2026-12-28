@@ -350,6 +350,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   // #1440 slice 5: the plugin host's owner actions (docs/design/plugin-host.md §7); a co-owner may; a member gets the unknown-route 404 and a scoped owner 403 full_owner_only, both audited owner.refused (lead #6439).
   // The routes as plugins-settings-ui.md §8 lists them (lead #6501). Every change but disable needs two-step passed (403 needs_2fa).
   { method: "GET", pattern: "/api/plugins", access: "owner" },
+  // #1538 [automapal-orcie-be]: the plugin store's rows (docs/design/plugin-store.md §7). Before the :id routes, as "store" is a valid plugin id.
+  { method: "GET", pattern: "/api/plugins/store", access: "owner" },
   // Before packages/:pendingId: a pendingId is 22 characters, so "audit" is never one, while a plugin may be called "packages".
   { method: "GET", pattern: "/api/plugins/:id/audit", access: "owner" },
   /** Multipart `file` and optional `sig`; answers {pendingId, manifest, badge, update?}. Nothing is applied until approve. */
