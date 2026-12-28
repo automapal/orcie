@@ -6,7 +6,7 @@ import type { PasswordAsk } from "./PasswordsPage";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { Avatar } from "./Avatar";
-import { REQUEST_LIMITS, type PromiseView, type RequestView } from "./contract";
+import { REQUEST_LIMITS, type PromiseView, type RequestMcp, type RequestView } from "./contract";
 import { ago, until } from "./relativeTime";
 import { AccessRequests } from "./AccessRequests";
 import { SecurityNotices } from "./SecurityNotices";
@@ -267,12 +267,37 @@ export function focusAfterAnswer(id: number, before: readonly RequestView[], row
  * approval's action ("download <url>"). Anything else, or a request without the facts, keeps its own title and body. All plain text.
  */
 export function requestText(r: RequestView, agentName: string, tr: (k: TKey, v?: TVars) => string): { title: string; body?: string } {
+  // #1605 [automapal-orcie-frontend]: a connector write-tool ask (#1604) is said from its facts too; the call itself is shown by McpAsk.
+  const m = r.kind === "approval" ? r.mcp : undefined;
+  if (m) return { title: tr("needs.mcp.title", { agent: agentName, tool: m.tool, server: m.server }), body: tr("needs.mcp.body", { agent: agentName }) };
   const d = r.kind === "approval" ? r.download : undefined;
   if (!d) return { title: r.title, ...(r.body ? { body: r.body } : {}) };
   const size = d.bytes !== undefined ? bytesText(d.bytes) : tr("needs.download.sizeUnknown");
   const url = r.action?.startsWith("download ") ? r.action.slice("download ".length).slice(0, 1500) : "";
   const body = url ? tr("needs.download.body", { agent: agentName, cap: d.capMb, url, limit: d.limitMb }) : tr("needs.download.bodyNoUrl", { agent: agentName, cap: d.capMb, limit: d.limitMb });
   return { title: tr("needs.download.title", { name: d.name, size, host: d.host }), body };
+}
+
+/**
+ * #1605 [automapal-orcie-frontend] (agent-skills-mcp.md §10.2 slice 6): the connector write-tool call an approval asks about, from
+ * RequestView.mcp: server, tool, label and the arguments as the server sent them (cut at 4 KB, said when cut), and who was behind
+ * the turn. All of it is the tool's or the agent's text, so it is shown as plain text only.
+ */
+export function McpAsk({ m }: { m: RequestMcp }) {
+  const tr = useT();
+  return (
+    <div className="req-action req-mcp" data-testid="request-mcp">
+      <dl className="req-mcp-facts">
+        <dt>{tr("needs.mcp.server")}</dt><dd data-testid="request-mcp-server">{m.server}</dd>
+        <dt>{tr("needs.mcp.tool")}</dt><dd data-testid="request-mcp-tool">{m.tool}</dd>
+        <dt>{tr("needs.mcp.label")}</dt><dd data-testid="request-mcp-label">{m.label === "write" ? tr("needs.mcp.write") : m.label}</dd>
+      </dl>
+      <span>{tr("needs.mcp.args")}</span>
+      <code data-testid="request-mcp-args">{m.args}</code>
+      {m.argsTruncated ? <span className="req-meta" data-testid="request-mcp-truncated">{tr("needs.mcp.truncated")}</span> : null}
+      {m.triggeredBy?.length ? <span className="req-meta" data-testid="request-mcp-by">{tr("needs.mcp.by", { people: m.triggeredBy.join(", ") })}</span> : null}
+    </div>
+  );
 }
 
 function RequestCard({ r, viewer, viewOnly, agentName, onOpenConversation, onAddPassword, act, api }: {
@@ -360,6 +385,7 @@ function RequestCard({ r, viewer, viewOnly, agentName, onOpenConversation, onAdd
           <span className="req-meta">{tr("needs.addPassword.note")}</span>
         </div>
       ) : null}
+      {r.kind === "approval" && r.mcp ? <McpAsk m={r.mcp} /> : null}
       {r.kind === "approval" && r.action ? (
         <div className="req-action"><span>{tr("needs.wantsTo")}</span><code data-testid="request-action">{r.action}</code></div>
       ) : null}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { onEscape } from "./busy";
 import { ApiError, SignedOutError, type Api } from "./api";
-import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolLabel, type McpToolLabelsView, type McpToolView, type McpToolWho, type SetAgentMcpBody, type VaultEntryView } from "./contract";
+import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolLabel, type McpToolApproval, type McpToolLabelsView, type McpToolView, type McpToolWho, type SetAgentMcpBody, type VaultEntryView } from "./contract";
 import { formatDate } from "./i18n/dates";
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
@@ -32,13 +32,23 @@ type Ticks = ReadonlyMap<string, McpToolWho | undefined>;
  * The tools ticked per server, as sent: a server with no tool ticked is left out (the server takes it away).
  * #1364 §10.2 [automapal-orcie-fe-2]: a tick with a who is sent as `{name, who}`; one without is the plain name, as before.
  */
-export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string> | Ticks>): SetAgentMcpBody["connectors"] {
+export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string> | Ticks>, approvals?: Approvals): SetAgentMcpBody["connectors"] {
   return [...pick].filter(([, t]) => t.size > 0).map(([server, t]) => ({
     server,
     tools: [...(t instanceof Set ? [...t].map((n) => [n, undefined] as const) : [...(t as Ticks)])].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([name, who]) => (who === undefined ? name : { name, who })),
+      .map(([name, who]) => {
+        const approval = approvals?.get(server)?.get(name);
+        return who === undefined && approval === undefined ? name : { name, ...(who === undefined ? {} : { who }), ...(approval === undefined ? {} : { approval }) };
+      }),
   })).sort((a, b) => a.server.localeCompare(b.server));
 }
+/**
+ * #1605 [automapal-orcie-frontend] (§10.2 slice 6): the write ticks whose approval was chosen, per server. A write tick not in it
+ * is sent without one and the server gives it `always`; a read tick is never sent one (read tools never ask).
+ */
+type Approvals = ReadonlyMap<string, ReadonlyMap<string, McpToolApproval>>;
+const approvalMap = (p: readonly AgentMcpPick[] | undefined): Map<string, ReadonlyMap<string, McpToolApproval>> =>
+  new Map((p ?? []).map((c) => [c.server, new Map(Object.entries(c.approval ?? {}).filter(([t]) => c.tools.includes(t)))] as const));
 /** Picks as read (#1364: `who` holds the tools whose trigger setting was chosen) to the ticks per server. */
 const pickMap = (p: readonly AgentMcpPick[] | undefined): Map<string, Ticks> =>
   new Map((p ?? []).map((c) => [c.server, new Map(c.tools.map((t): [string, McpToolWho | undefined] => [t, c.who?.[t]]))] as const));
@@ -74,6 +84,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
   const [needs2fa, setNeeds2fa] = useState(false);
   const [unserved, setUnserved] = useState(false);
   const [pick, setPick] = useState<ReadonlyMap<string, Ticks>>(new Map());
+  const [appr, setAppr] = useState<Approvals>(new Map());
   const touched = useRef(false);
   /** Header mappings being edited, per server; a connected server opens this only on "Change secrets" or header_unmapped. */
   const [drafts, setDrafts] = useState<Record<string, HeaderMap>>({});
@@ -134,7 +145,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
     try {
       const [v, entries] = await Promise.all([api.localMcp(agentId), api.vaultList().catch(() => [] as VaultEntryView[])]);
       setView(v); setVault(entries); setLoadError(undefined);
-      if (!touched.current) setPick(pickMap(v.picked));
+      if (!touched.current) { setPick(pickMap(v.picked)); setAppr(approvalMap(v.picked)); }
       if (retry) focusAfter({ testid: "connectors-title" });
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) { setUnserved(true); return; }
@@ -180,7 +191,10 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
     ...servers.map((s) => ({ name: s.name, server: s, ...(connectors.find((c) => c.name === s.name) ? { conn: connectors.find((c) => c.name === s.name)! } : {}) })),
     ...connectors.filter((c) => !servers.some((s) => s.name === c.name)).map((c) => ({ name: c.name, conn: c })),
   ];
-  const dirty = view !== undefined && sameKey(picksOf(pick)) !== sameKey(picksOf(pickMap(view.picked)));
+  /** #1605: a chosen approval is sent only for a tool that is write now (an owner may have relabelled it read since). */
+  const isWrite = (server: string, tool: string) => view?.connectors.find((c) => c.name === server)?.tools.find((t) => t.name === tool)?.label === "write";
+  const sendable = (a: Approvals): Approvals => new Map([...a].map(([server, m]) => [server, new Map([...m].filter(([t]) => isWrite(server, t)))]));
+  const dirty = view !== undefined && sameKey(picksOf(pick, sendable(appr))) !== sameKey(picksOf(pickMap(view.picked), sendable(approvalMap(view.picked))));
   const entryLabel = (id: string) => { const v = vault.find((x) => x.id === id); return v ? `${v.service} (${v.account})` : tr("connectors.entryMissing"); };
 
   const toggle = (server: string, tool: string, on: boolean) => {
@@ -190,6 +204,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
       if (on) { if (!t.has(tool)) t.set(tool, undefined); } else t.delete(tool);
       next.set(server, t); return next;
     });
+    if (!on) dropApproval(server, [tool]);
   };
   /**
    * #1364 §10.2: who may use one ticked tool, or undefined for its label's default (sent as the plain name). A chosen who,
@@ -199,6 +214,13 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
     touched.current = true; setSaved(false); setSaveError(undefined);
     setPick((p) => new Map(p).set(server, new Map(p.get(server) ?? []).set(tool, who)));
   };
+  /** #1605 [automapal-orcie-frontend] §10.2 slice 6: whether a call to one ticked write tool waits for an owner's yes. */
+  const setApproval = (server: string, tool: string, approval: McpToolApproval) => {
+    touched.current = true; setSaved(false); setSaveError(undefined);
+    setAppr((a) => new Map(a).set(server, new Map(a.get(server) ?? []).set(tool, approval)));
+  };
+  const dropApproval = (server: string, tools: readonly string[]) =>
+    setAppr((a) => { const m = new Map(a.get(server) ?? []); tools.forEach((t) => m.delete(t)); return new Map(a).set(server, m); });
   /**
    * #1364 §10.2: an owner's label for one tool, for every agent, or `null` to go back to the default; focus stays on the button
    * pressed, which keeps its place (Use default goes, so focus moves to the label's own button).
@@ -235,7 +257,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
       const { dropped: gone, ...conn } = got;
       setView((v) => v && { ...v, connectors: [...v.connectors.filter((c) => c.name !== row), conn] });
       setDropped((d) => ({ ...d, [row]: gone }));
-      if (gone.length) setPick((p) => { const t = new Map(p.get(row) ?? []); gone.forEach((g) => t.delete(g)); return new Map(p).set(row, t); });
+      if (gone.length) { setPick((p) => { const t = new Map(p.get(row) ?? []); gone.forEach((g) => t.delete(g)); return new Map(p).set(row, t); }); dropApproval(row, gone); }
       setRemap((s) => { const n = new Set(s); n.delete(row); return n; });
       inRow(row, "connector-refresh");
       setSaid(tr("connectors.connectedSaid", { server: row, n: conn.tools.length }));
@@ -252,9 +274,9 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
     if (!startBusy("save")) return;
     setSaveError(undefined); setSaved(false); setSaid(tr("connectors.savingSaid", { name }));
     try {
-      const got = await api.setAgentMcp(agentId, picksOf(pick));
+      const got = await api.setAgentMcp(agentId, picksOf(pick, sendable(appr)));
       setView((v) => v && { ...v, picked: got });
-      setPick(pickMap(got)); touched.current = false; setSaved(true);
+      setPick(pickMap(got)); setAppr(approvalMap(got)); touched.current = false; setSaved(true);
       focusAfter({ testid: "connectors-saved" });
     } catch (e) {
       const text = failText(e);
@@ -397,6 +419,15 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                                   <option value="owners">{tr("connectors.who.owners")}</option>
                                   {/* A list of people is kept as it was set (no way to pick people here yet), and can be chosen back. */}
                                   {people ? <option value="people">{tr("connectors.who.people", { n: people.people.length })}</option> : null}
+                                </select>
+                              </label> : null}
+                              {/* #1605 [automapal-orcie-frontend] §10.2 slice 6: a ticked write tool asks an owner in Needs you before each call (always, the default) or not (never). A read tool never asks, so it has no choice. */}
+                              {ticks && label === "write" ? <label className="profile-field connector-tool-approval">
+                                <span className="label-row">{tr("connectors.approvalLabel", { name, tool: t.name })}</span>
+                                <select data-testid="connector-tool-approval" value={appr.get(row)?.get(t.name) ?? "always"} disabled={busy !== undefined}
+                                  onChange={(e) => setApproval(row, t.name, e.target.value === "never" ? "never" : "always")}>
+                                  <option value="always">{tr("connectors.approval.always")}</option>
+                                  <option value="never">{tr("connectors.approval.never")}</option>
                                 </select>
                               </label> : null}
                             </li>

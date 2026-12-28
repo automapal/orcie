@@ -39,7 +39,6 @@ const hostOf = (raw: string): string | undefined => { try { return new URL(raw.t
  * "Add endpoint", and Edit for an endpoint added here. It takes a name, an https URL and, if the server needs one, a token picked
  * from the vault: there is no field to type a secret into, and the value never comes back to this page. The server's refusals
  * (a private address, a bad URL, a name in use) are shown on the field they are about. Owner only: the section that holds it is.
- * Labels and approval come later.
  * #1364 slice 6 [automapal-orcie-fe-3]: or "Sign in with OAuth" (add), and "Sign in again" for an OAuth endpoint (`signIn`): the
  * page asks the server to start a sign-in, keeps its `state` in this tab and goes to the server's sign-in page in the same tab.
  * ConnectorsSettingsSection finishes it when the owner comes back. The client ID is typed each time; a client secret, like a

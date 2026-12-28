@@ -14,7 +14,7 @@ import { urlSlotReasonOf, type UrlSlotReason } from "./pluginUrlSlot";
 import { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginGrants, type PluginManifest, type PluginPorts, type PluginSecretSlot } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
-import type { AgentMcpPick, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
+import type { AgentMcpPick, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
@@ -24,7 +24,7 @@ import { checkName, NAME_DOMAIN } from "./contract";
 import { BUNDLE_MAX_BYTES, type ExportRequest, type ExportView } from "./contract";
 import { normalizeExportList, normalizeExportView, normalizePreview, normalizeResult, type ImportDone, type Preview } from "./exportImport";
 import {
-  AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, type RequestDownload, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
+  AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, type RequestDownload, type RequestMcp, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -674,24 +674,35 @@ function mcpPicksOf(v: unknown): AgentMcpPick[] {
   if (!Array.isArray(v)) return [];
   const seen = new Set<string>();
   return v.flatMap((x): AgentMcpPick[] => {
-    const c = x as { server?: unknown; tools?: unknown; who?: unknown } | null;
+    const c = x as { server?: unknown; tools?: unknown; who?: unknown; approval?: unknown } | null;
     if (!c || typeof c.server !== "string" || c.server === "" || seen.has(c.server)) return [];
     seen.add(c.server);
     const tools = [...new Set(strList(c.tools))];
     const raw = c.who && typeof c.who === "object" && !Array.isArray(c.who) ? (c.who as Record<string, unknown>) : {};
     const who = Object.fromEntries(tools.flatMap((t): [string, McpToolWho][] => { const w = Object.hasOwn(raw, t) ? mcpWhoOf(raw[t]) : undefined; return w ? [[t, w]] : []; }));
-    return [{ server: c.server, tools, ...(Object.keys(who).length ? { who } : {}) }];
+    // #1605 [automapal-orcie-frontend]: `approval` (#1604) is read like `who`: only for ticked tools, and only always/never.
+    const rawA = c.approval && typeof c.approval === "object" && !Array.isArray(c.approval) ? (c.approval as Record<string, unknown>) : {};
+    const approval = Object.fromEntries(tools.flatMap((t): [string, McpToolApproval][] => { const a = Object.hasOwn(rawA, t) ? codeIn(MCP_TOOL_APPROVALS, rawA[t]) : undefined; return a ? [[t, a]] : []; }));
+    return [{ server: c.server, tools, ...(Object.keys(who).length ? { who } : {}), ...(Object.keys(approval).length ? { approval } : {}) }];
   });
 }
+/** #1605 [automapal-orcie-frontend]: the approvals a write tick may have (McpToolApproval, #1604). */
+const MCP_TOOL_APPROVALS = ["always", "never"] as const satisfies readonly McpToolApproval[];
 /** #1364 §10.2: `owners`, `owners_and_members`, or `{people}` (person ids, each once). */
 function mcpWhoOf(v: unknown): McpToolWho | undefined {
   if (v === "owners" || v === "owners_and_members") return v;
   const p = (v as { people?: unknown } | null)?.people;
   return v && typeof v === "object" && Array.isArray(p) ? { people: [...new Set(strList(p))] } : undefined;
 }
-/** #1364 §10.2 [automapal-orcie-fe-2]: picks as read, in the body's shape: a tool with a who is `{name, who}`, any other its name. */
+/**
+ * #1364 §10.2 [automapal-orcie-fe-2]: picks as read, in the body's shape: a tool with a who is `{name, who}`, any other its name.
+ * #1605 [automapal-orcie-frontend]: a chosen approval goes in the same tick, so it is kept too.
+ */
 export function mcpTicksBody(picks: readonly AgentMcpPick[]): SetAgentMcpBody["connectors"] {
-  return picks.map((c) => ({ server: c.server, tools: c.tools.map((n) => { const who = c.who?.[n]; return who === undefined ? n : { name: n, who }; }) }));
+  return picks.map((c) => ({ server: c.server, tools: c.tools.map((n) => {
+    const who = c.who?.[n], approval = c.approval?.[n];
+    return who === undefined && approval === undefined ? n : { name: n, ...(who === undefined ? {} : { who }), ...(approval === undefined ? {} : { approval }) };
+  }) }));
 }
 /** Where a tool's label came from, as McpToolView names them. */
 const MCP_LABEL_SOURCES = ["annotation", "owner", "openapi"] as const satisfies readonly NonNullable<McpToolView["labelSource"]>[];
@@ -1071,6 +1082,24 @@ export function requestDownloadOf(v: unknown): RequestDownload | undefined {
   return { name, ...(bytes !== undefined ? { bytes } : {}), host, capMb, limitMb };
 }
 
+/**
+ * #1605 [automapal-orcie-frontend]: a connector write-tool ask's facts (#1604), or undefined when any part is off (the card then
+ * shows the title, body and action only). The arguments are kept as sent; text longer than the server's 4 KB is cut and said so.
+ */
+export function requestMcpOf(v: unknown): RequestMcp | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const m = v as Record<string, unknown>;
+  const server = m["server"], tool = m["tool"], args = m["args"], argsHash = m["argsHash"], by = m["triggeredBy"];
+  const name = (x: unknown): x is string => typeof x === "string" && x.trim() !== "" && x.length <= 200;
+  if (!name(server) || !name(tool) || m["label"] !== "write" || typeof args !== "string" || !name(argsHash)) return undefined;
+  const cut = args.length > 4096;
+  const people = Array.isArray(by) ? by.filter(name).slice(0, 20) : [];
+  return {
+    server, tool, label: "write", args: cut ? args.slice(0, 4096) : args, ...(cut || m["argsTruncated"] === true ? { argsTruncated: true as const } : {}), argsHash,
+    ...(m["tainted"] === true ? { tainted: true as const } : {}), ...(people.length ? { triggeredBy: people } : {}),
+  };
+}
+
 export function normalizeRequests(v: unknown): RequestView[] {
   if (!Array.isArray(v)) return [];
   const out: RequestView[] = [];
@@ -1087,6 +1116,7 @@ export function normalizeRequests(v: unknown): RequestView[] {
     const site = kind === "password" ? requestSiteOf(r["site"]) : undefined;
     if (kind === "password" && !site) continue;
     const download = kind === "approval" ? requestDownloadOf(r["download"]) : undefined;
+    const mcp = kind === "approval" ? requestMcpOf(r["mcp"]) : undefined;
     const urgency = typeof r["urgency"] === "string" && URG.includes(r["urgency"]) ? r["urgency"] as RequestView["urgency"] : "normal";
     let options: string[] | undefined;
     if (kind === "approval") options = ["approve", "deny"];
@@ -1107,6 +1137,7 @@ export function normalizeRequests(v: unknown): RequestView[] {
       ...(kind === "approval" && typeof r["action"] === "string" ? { action: r["action"].slice(0, REQUEST_LIMITS.actionMax) } : {}),
       ...(site ? { site } : {}),
       ...(download ? { download } : {}),
+      ...(mcp ? { mcp } : {}),
       ...(r["tainted"] === true ? { tainted: true as const } : {}),
       ...(ISO(r["expiresAt"]) ? { expiresAt: r["expiresAt"] as string } : {}),
       ...(ISO(r["snoozedUntil"]) ? { snoozedUntil: r["snoozedUntil"] as string } : {}),
