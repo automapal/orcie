@@ -203,8 +203,9 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
 3. Change the URL to one that redirects, or one with a private address. Saving should fail with a clear error.
 4. Ask the same agent, as a member, to use a tool without annotations (a `write` tool). The call should be refused,
    and the audit log should show `refused (not allowed for member)`.
-5. Once write approval ships: tick a write tool and call it. Check that the owner is asked to approve the exact arguments
-   and that a call with different arguments asks again.
+5. Tick a write tool (left on **Ask an owner in Needs you each time**) and ask the agent, as an owner, to call it. Check
+   that **Needs you** shows the exact arguments and the audit log has `refused (approval)`. Approve, let the agent call
+   again, and check `connector.approval_used`. Then check that a call with different arguments asks again.
 
 ## 5. No MCP server yet? Import an OpenAPI spec
 
