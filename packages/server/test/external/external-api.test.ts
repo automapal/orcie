@@ -362,6 +362,23 @@ describe("progress steps (byo-agents §9.3)", () => {
     expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: id, text: "done" })).status).toBe(200);
     expect(((await lastAgent(s, a.agent.dmId)).steps as any[]).map((x) => x.step)).toEqual(["ok"]);
   });
+
+  it("5. at most 60 progress calls a minute per agent, inside the 120; the typing line carries the latest step", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const id = await claimed(s, a);
+    const typing: any[] = [];
+    srv.store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "typing" && e.conversationId === a.agent.dmId) typing.push(e); });
+    expect((await step(a, id, { step: "first look", status: "running" })).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ on: true, step: "first look" }); // the typing line names the latest step
+    for (let i = 1; i < EXTERNAL_LIMITS.progressPerMinute; i++) expect((await step(a, id, { step: "loop", status: "running", ms: i })).status).toBe(200);
+    const over = await step(a, id, { step: "loop", status: "done" });
+    expect(over.status).toBe(429);
+    expect((await j(over)).code).toBe("rate_limited");
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: id, text: "done" })).status).toBe(200);
+    expect((await lastAgent(s, a.agent.dmId)).steps).toEqual([{ step: "first look", status: "running" }, { step: "loop", status: "running", ms: EXTERNAL_LIMITS.progressPerMinute - 1 }]);
+    expect(typing.at(-1)).toMatchObject({ on: false });
+  });
 });
 
 // --- the runner ---

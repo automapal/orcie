@@ -366,6 +366,13 @@
  "msg.file.otherOrg": "对方的 Orcie",
  "msg.downloadName": "下载 {name}",
  "msg.worklog": "处理过程（{count}）",
+ "msg.step.running": "进行中",
+ "msg.step.done": "完成",
+ "msg.step.failed": "失败",
+ "msg.step.skipped": "跳过",
+ "msg.steps": {
+  "other": "{count} 个步骤，{seconds} 秒"
+ },
  "msg.actions": "消息操作",
  "msg.replyThread": "在话题中回复",
  "msg.copyText": "复制文字",

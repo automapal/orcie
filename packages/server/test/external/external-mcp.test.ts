@@ -40,12 +40,12 @@ function mcp(token: string, extra: Record<string, string> = {}) {
 }
 
 describe("orcie-external mcp", () => {
-  it("speaks MCP and lists exactly four tools", async () => {
+  it("speaks MCP and lists exactly five tools", async () => {
     const s = await login(); const a = await hire(s); const c = mcp(a.token);
     const init = await c.hello();
     expect(init.result.capabilities.tools).toBeDefined(); expect(init.result.serverInfo.name).toBe("orcie");
     const list = (await c.call("tools/list")).result.tools as any[];
-    expect(list.map((t) => t.name).sort()).toEqual(["orcie_inbox", "orcie_read_room", "orcie_send_message", "orcie_working"]);
+    expect(list.map((t) => t.name).sort()).toEqual(["orcie_inbox", "orcie_progress", "orcie_read_room", "orcie_send_message", "orcie_working"]);
     for (const t of list) expect(t.inputSchema.type).toBe("object");
     expect((await c.call("nope")).error.code).toBe(-32601);
     expect((await c.tool("orcie_other", {})).isError).toBe(true);
@@ -101,6 +101,10 @@ describe("orcie-external mcp", () => {
     expect((await c.tool("orcie_working", { conversationId: room.id, on: true })).isError).toBeFalsy();
     expect((await c.tool("orcie_working", { conversationId: room.id, on: false })).isError).toBeFalsy();
     expect((await c.tool("orcie_working", { conversationId: room.id, on: "yes" })).isError).toBe(true);
+    // [automapal-orcie-be-2] byo-agents §9.3: a session holding the token has no claim, so progress is refused before any call.
+    const p = await c.tool("orcie_progress", { conversationId: room.id, step: "look", status: "done" });
+    expect(p.isError).toBe(true); expect(p.content[0]!.text).toMatch(/orcie-external run/);
+    expect((await c.tool("orcie_progress", { conversationId: room.id, step: "look", status: "maybe" })).isError).toBe(true);
   });
 
   it("a wrong token is a tool error, not a crash, and the token never reaches stdout", async () => {

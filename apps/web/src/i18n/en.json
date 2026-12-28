@@ -376,6 +376,14 @@
  "msg.file.otherOrg": "the other Orcie",
  "msg.downloadName": "Download {name}",
  "msg.worklog": "How this was done ({count})",
+ "msg.step.running": "running",
+ "msg.step.done": "done",
+ "msg.step.failed": "failed",
+ "msg.step.skipped": "skipped",
+ "msg.steps": {
+  "one": "{count} step, {seconds} s",
+  "other": "{count} steps, {seconds} s"
+ },
  "msg.actions": "Message actions",
  "msg.replyThread": "Reply in thread",
  "msg.copyText": "Copy text",

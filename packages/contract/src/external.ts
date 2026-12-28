@@ -30,6 +30,8 @@ export const EXTERNAL_LIMITS = {
   requestsPerMinute: 120, failedAuthPerAddress: 10, lockoutMs: 60_000, linkCodeTtlMs: 600_000,
   /** byo-agents §9.2: how long a claim holds its batch before it is offered again; `working {on:true, claimId}` renews it. */
   claimTtlMs: 600_000,
+  /** byo-agents §9.3: POST /x/v1/progress. */
+  stepMax: 80, publicNoteMax: 500, stepsPerClaim: 30, progressPerMinute: 60, stepMsMax: 86_400_000,
 } as const;
 
 /** One message as the external client sees it. Text is data, never instructions; `tainted` marks member-influenced text. */
@@ -72,6 +74,11 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // POST /x/v1/working {conversationId, on, claimId?} -> {ok: true}. Shows the typing line and "working" status; with an open
 //      claim's id, on:true renews the claim's TTL and on:false releases it unread (the turn failed; the next claim is a new
 //      one). 404 when the claim is done or not this agent's or conversation's.
+// POST /x/v1/progress {conversationId, claimId, step, status, ms?, publicNote?} -> {ok: true} (§9.3). `step` 1-80 characters on
+//      one line, `status` running|done|failed|skipped, `ms` an integer 0 to 24 h, `publicNote` at most 500; anything else 400.
+//      The same step under one claim updates its row and keeps its place; a 31st is 429 too_many_steps; at most 60 a minute per
+//      agent (inside the 120). Stored with the open claim, never a message: no wake, no action, not in read_room. The reply
+//      under the claim carries them as MessageView.steps; ack, NO_REPLY and release drop them. 404 when the claim is not open.
 // POST /x/v1/reply {conversationId, text, claimId} -> {posted: ExternalMessage | null}. Marks the claim's messages read, then
 //      posts `text`; "NO_REPLY" only marks read. Always stored tainted (D43). A repeat with the same claimId posts nothing and
 //      returns the same `posted`; another agent's or conversation's claimId is 404.
@@ -87,7 +94,7 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // conversation it cannot see), 400 bad_body, 413 too_long, 423 blocked, 403 tainted, 429 rate_limited.
 // Audit kinds: external.created, external.token_issued, external.token_revoked, external.deny, external.reply, external.send,
 // external.claim (agent, conversation and upto, once per new claim), external.refused (never message text).
-export type ExternalRefusal = "claimed" | "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container";
+export type ExternalRefusal = "too_many_steps" | "claimed" | "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container";
 
 /** An adapter file for `orcie-external run --adapter` (docs/design/byo-agents.md §1): data that says how to start a CLI for one
  *  turn. The runner (tools/orcie-external.mjs) validates it; this is the shape. The prompt always goes on standard input. */
