@@ -10,7 +10,8 @@ import { setLocale } from "../../src/i18n";
 const entry = (id: number, kind = "room.updated"): AuditEntry => ({ id, at: "2026-12-04T10:00:00Z", kind, detail: "" });
 const page = (api: Partial<Api>) => render(<AuditPage api={api as Api} onSignedOut={() => undefined} onOpenConversation={() => undefined}
   agentName={() => undefined} conversationTitle={() => undefined} />);
-const filter = (area: string) => screen.getAllByTestId("audit-filter").find((b) => b.dataset.area === area)!;
+// PR 136 / #480 [automapal-orcie-fe-2]: the areas are one Show drop-down now, not a chip each.
+const pick = (area: string) => fireEvent.change(screen.getByTestId("audit-filter"), { target: { value: area } });
 
 afterEach(() => { setLocale("en"); });
 
@@ -26,7 +27,7 @@ describe("audit status (#196)", () => {
     await waitFor(() => expect(status).toHaveTextContent("100 entries shown"));
     fireEvent.click(await screen.findByTestId("audit-more"));
     await waitFor(() => expect(status).toHaveTextContent("101 entries shown"));
-    fireEvent.click(filter("browser."));
+    pick("browser.");
     await waitFor(() => expect(status).toBeEmptyDOMElement());
     await act(async () => { release([]); });
     expect(status).toHaveTextContent("Nothing recorded here yet.");
@@ -46,7 +47,7 @@ describe("audit status (#196)", () => {
     const waits: Record<string, (v: AuditEntry[]) => void> = {};
     const audit = vi.fn((q: { kind?: string }) => new Promise<AuditEntry[]>((r) => { waits[q.kind ?? ""] = r; }));
     page({ audit });
-    fireEvent.click(filter("agent."));
+    pick("agent.");
     await waitFor(() => expect(waits["agent."]).toBeDefined());
     await act(async () => { waits["agent."]!([entry(9, "agent.restarted")]); });
     await act(async () => { waits[""]!([entry(10, "room.updated"), entry(9, "agent.restarted")]); }); // the first read comes in last

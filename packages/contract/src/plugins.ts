@@ -64,6 +64,70 @@ export const PLUGIN_LIMITS = {
   kvBytes: 1024 * 1024,
 } as const;
 
+/**
+ * #1601 [automapal-orcie-be-2]: the agent ports' numbers (docs/design/plugin-agent-ports.md §2, §3, §4, §9.9), here so the pilot can
+ * tune them without a design change.
+ */
+export const PLUGIN_AGENT_LIMITS = {
+  /** §2 `ports.messages[]`. */
+  messagesEntries: 4,
+  messageLabelChars: 40,
+  /** §3.2 `messages.post`: the member's `MEMBER_TEXT_MAX`. */
+  postTextChars: 8000,
+  /** §3.5. */
+  postsPerMinute: 30,
+  postsPerThreadMinute: 10,
+  postsPerDay: 2000,
+  /** §3.2 `key`: idempotent for 24 h, at most 10 000 kept per install. */
+  postKeyChars: 128,
+  postKeyTtlMs: 24 * 60 * 60 * 1000,
+  postKeys: 10_000,
+  /** §2 `tools[]`. */
+  tools: 16,
+  toolDescriptionChars: 1024,
+  toolSchemaBytes: 16 * 1024,
+  /** §4.3 `tool.call`. */
+  toolTimeoutMs: 30_000,
+  toolInputBytes: 64 * 1024,
+  toolOutputBytes: 64 * 1024,
+  /** §4.5 reply guards: per thread in the window, and per plugin a day. */
+  repliesPerThread: 5,
+  replyWindowMs: 10 * 60 * 1000,
+  repliesPerDay: 200,
+} as const;
+
+/** §3.2 `as`: who a post may be from. `"member"` needs `people: ["link"]`. */
+export const PLUGIN_MESSAGE_AS = ["self", "member"] as const;
+export type PluginMessageAs = (typeof PLUGIN_MESSAGE_AS)[number];
+/** §3.2: the codes `messages.post` refuses with (`rate_limited` also carries `retryAfterMs`). */
+export const PLUGIN_POST_ERRORS = ["no_target", "not_granted", "not_linked", "not_member", "bad_thread", "too_long", "holds_secret", "rate_limited"] as const;
+export type PluginPostError = (typeof PLUGIN_POST_ERRORS)[number];
+/** §2 `tools[].label`: required, so the approval card never guesses. */
+export const PLUGIN_TOOL_LABELS = ["read", "write"] as const;
+export type PluginToolLabel = (typeof PLUGIN_TOOL_LABELS)[number];
+/** §2 `tools[].name`: the connectors' `CONNECTOR_TOOL` (packages/agent and packages/server). */
+export const PLUGIN_TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+/** The longest full name `mcp__<pluginId>__<name>` (the connectors' `TOOL_NAME_MAX`). */
+export const PLUGIN_TOOL_NAME_MAX = 64;
+export const pluginToolName = (pluginId: string, name: string): string => `mcp__${pluginId}__${name}`;
+/** §4.3: a `tool.call` error's code. */
+export const PLUGIN_TOOL_ERROR_CODE = /^[a-z0-9_]{1,32}$/;
+/**
+ * §4.2: plugin ids and connector server names are one namespace. These are Orcie's own (`RESERVED_CONNECTORS`), so no plugin may
+ * take them.
+ */
+export const PLUGIN_RESERVED_IDS = ["orcie", "browser"] as const;
+/**
+ * §4.2: true when `id` can't be used, because Orcie keeps it or a connector (or, read the other way, an installed plugin) already
+ * has it. Installing a plugin checks its id against the connector names; adding a connector checks its name against the plugin ids.
+ * Either way the refusal is `id_taken`.
+ */
+export function pluginIdTaken(id: string, taken: Iterable<string>): boolean {
+  if ((PLUGIN_RESERVED_IDS as readonly string[]).includes(id)) return true;
+  for (const t of taken) if (t === id) return true;
+  return false;
+}
+
 /** §2 `secrets[].name`: an upper-case slot name. */
 export const PLUGIN_SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 /** §2 `ports.hooks[].path`: one URL path segment under `/plugins/<id>/hook/`. */
@@ -72,10 +136,21 @@ export const PLUGIN_HOOK_PATH = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export interface PluginPortEntry { readonly id: string; readonly label: string }
 export interface PluginNotifyEntry extends PluginPortEntry { /** "Link my account" (§4). */ readonly link?: boolean }
 export interface PluginHookEntry { readonly path: string; /** Bytes; `hookBodyDefault` when left out. */ readonly maxBody?: number }
+/** #1601 §2: one `rooms:write` grant, a place the owner picks for the plugin to post. */
+export interface PluginMessagesEntry { readonly id: string; readonly label: string; readonly as: readonly PluginMessageAs[] }
 export interface PluginPorts {
   readonly signin?: readonly PluginPortEntry[];
   readonly notify?: readonly PluginNotifyEntry[];
   readonly hooks?: readonly PluginHookEntry[];
+  readonly messages?: readonly PluginMessagesEntry[];
+}
+/** #1601 §2: a tool the plugin offers to agents, as `mcp__<pluginId>__<name>`. */
+export interface PluginToolDecl {
+  readonly name: string;
+  readonly label: PluginToolLabel;
+  readonly description: string;
+  /** A JSON Schema whose top level is `{"type": "object"}`. */
+  readonly inputSchema: { readonly type: "object" } & Readonly<Record<string, unknown>>;
 }
 /** A secret sent only to fixed hosts. */
 export interface PluginHostSecretSlot { readonly name: string; readonly label: string; /** Each one also in `net`. */ readonly hosts: readonly string[]; readonly url?: undefined }
@@ -97,6 +172,8 @@ export interface PluginManifest {
   readonly net: readonly string[];
   readonly secrets?: readonly PluginSecretSlot[];
   readonly people?: readonly PluginPeopleGrant[];
+  /** #1601 §2: tools for agents. */
+  readonly tools?: readonly PluginToolDecl[];
 }
 
 // ---- Signatures (§8) ----
@@ -147,10 +224,17 @@ export interface PluginHostCalls {
   "link.forget": [{ id: string; personRef: string }, { ok: true }];
   "person.forget": [{ personRef: string }, { ok: true }];
   "hook.request": [{ path: string; headers: Record<string, string>; body: string }, { status: number; body?: string }];
+  /**
+   * #1601 §4.3: an agent calls a granted tool. `call.agent` is an agentRef (an HMAC like personRef); `person` is the trigger's
+   * personRef when one person is behind the turn; `thread` is the threadRef of the origin thread. A stopped plugin answers `stopped`.
+   */
+  "tool.call": [{ name: string; input: Record<string, unknown>; call: { agent: string; person?: string; thread?: string } }, { text: string } | { error: { code: string; message?: string } }];
 }
 /** Calls the plugin makes to the host. `register` has no `defaultOn`: plugin channels are always off by default (§4). */
 export interface PluginPluginCalls {
-  "register": [{ port: "signin" | "notify"; id: string; label: string } | { port: "hooks"; path: string }, { ok: true }];
+  "register": [{ port: "signin" | "notify"; id: string; label: string } | { port: "hooks"; path: string } | { port: "messages"; id: string } | { port: "tools"; name: string }, { ok: true }];
+  /** #1601 §3.2: post into the room the owner chose for `entry`. `as` is "self" (the default) or a personRef; `thread` a threadRef. */
+  "messages.post": [{ entry: string; text: string; as?: string; thread?: string; key?: string }, { thread: string; seq: number }];
   "ready": [Record<string, never>, { ok: true }];
   "fetch": [{ url: string; method: string; headers?: Record<string, string>; body?: string }, { status: number; headers: Record<string, string>; body: string }];
   "kv.get": [{ key: string }, { value: string | null }];

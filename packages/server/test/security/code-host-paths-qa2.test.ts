@@ -33,7 +33,7 @@ describe("QA-2 #1704: a path never reaches a token outside it", () => {
     const rows: string[] = [];
     const secrets: Record<string, string> = { v_acme00000000: FINE_A, v_app000000000: FINE_B };
     const vault = { codeHostEntries: (h: string) => (h === "github.com" ? entries : []), secretFor: (id: string) => secrets[id]! } as any;
-    const ch = createCodeHost({ enabled: true, vault: () => vault, agent: () => agentRow(), containerProviders: new Set(["claude"]), sudo: () => false,
+    const ch = createCodeHost({ enabled: true, vault: () => vault, agent: () => agentRow(), containerProviders: new Set(["claude"]), agentTainted: () => false, sudo: () => false,
       audit: { record: (e: any) => { rows.push(e.detail); } } as any, clock: { now: () => new Date(AT) } as any });
     return { ch, rows };
   };

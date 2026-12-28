@@ -22,6 +22,7 @@ export const NOTICE_REASONS = [
   // The owner's DM with an agent
   "agent.model_reset", "agent.model_retired", "agent.model_other_provider", "agent.switched_provider", "agent.switch_failed", "agent.switch_failed_kept",
   "agent.web_browser_default_on", "browser.no_capacity", "agent.disk_nearly_full", "browser.wrong_profile", "browser.start_failed",
+  "agent.beta_dropped", "agent.betas_dropped_more",
   "request.expired", "request.dismissed", "task.held_for_approval", "task.blocked",
   "member.dm_limit", "member.dm_limit_owner",
   // Rooms, shared rooms (mirrors) and guests

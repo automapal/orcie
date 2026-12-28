@@ -25,6 +25,7 @@ import { homedir, cpus, totalmem, networkInterfaces } from "node:os";
 import { defaultPeerHost, type Ifaces } from "./domain/lan-net.js";
 import { createAgentContainers } from "./domain/agent-containers.js";
 import { createProviderRegistry } from "./domain/provider-registry.js";
+import { createBetaDrops, type BetaDrops } from "./domain/beta-drops.js";
 import { startServer, type ProviderKeys } from "./adapters/http/server.js";
 import { HIRE_CAPS } from "./domain/hiring.js";
 import { parseGitlabPaths } from "./domain/gitlab-token-check.js";
@@ -86,7 +87,7 @@ const openaiIssuer = testOpenAIIssuer(env);
 const issuerOpt = openaiIssuer ? { issuer: openaiIssuer } : {};
 /** A disk size in whole GB from the environment (1 to 2000); anything else keeps the default. */
 const diskGb = (v: string | undefined, dflt: number) => (v !== undefined && /^[0-9]{1,4}$/.test(v) && Number(v) >= 1 && Number(v) <= 2000 ? Number(v) : dflt);
-let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; notSetUp?: string[]; buildProviderImage?: ProviderImageBuilder; localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]>; hostCooldown: ProviderCooldown; hostModelAudit: (agentId: string, detail: string, repeatKey?: string) => void; plugins: { processes: ReturnType<typeof dockerPluginProcesses> } } | undefined;
+let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; notSetUp?: string[]; buildProviderImage?: ProviderImageBuilder; localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]>; hostCooldown: ProviderCooldown; hostModelAudit: (agentId: string, detail: string, repeatKey?: string) => void; betaDrops: BetaDrops; plugins: { processes: ReturnType<typeof dockerPluginProcesses> } } | undefined;
 if (image) {
   const credentials = openFileCredentials(dataDir, workspaceId);
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
@@ -161,7 +162,9 @@ if (image) {
   diskAudit = (e) => modelAudit.record({ kind: e.kind, agentId: e.agentId, detail: "" }, new Date());
   // #1007 follow-up: one Claude cooldown per account, shared by the container agents and the host tunnel (the owner's sign-in, "").
   const claudeCooldown = createProviderCooldown();
-  providers.register(createClaudeProvider({ runtime, credentials, accountOf: (id) => containers.accountOf?.(id), agentToken: containers.token, modelAudit: audited, cooldown: claudeCooldown, modelLog: (line) => console.log(line) }));
+  // [automapal-orcie-be-3] D46 betas amendment: an unknown beta is dropped, audited and told to the owner once per name per run (shown in `orcie status`).
+  const betaDrops = createBetaDrops((agentId, detail) => modelAudit.record({ kind: "model.beta_dropped", agentId, detail }, new Date()));
+  providers.register(createClaudeProvider({ runtime, credentials, accountOf: (id) => containers.accountOf?.(id), agentToken: containers.token, modelAudit: audited, betaDropped: betaDrops.dropped, cooldown: claudeCooldown, modelLog: (line) => console.log(line) }));
   // D59: the page's pasted-token sign-in for Claude (owner, CSRF and two-step gated in the server).
   const providerKeys: Record<string, ProviderKeys> = { claude: claudeProviderKeys(credentials) };
   // D112: OpenRouter agents run Claude Code in the Claude image, so it needs no image of its own; the owner's key is the sign-in.
@@ -194,7 +197,7 @@ if (image) {
   const localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]> = (d) => createLocalProvider({ runtime, credentials, accountOf: d.accountOf, endpointOf: d.endpointOf, resolve: d.resolve, allModels: d.allModels, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) });
   // #1440 slice 6 [automapal-orcie-be-2]: plugins run as containers too, named by the same namespace; the server derives the
   // routes' hooks from this, so an approved, enabled plugin starts.
-  real = { providers, containers, providerKeys, localProvider, hostCooldown: claudeCooldown, hostModelAudit: audited,
+  real = { providers, containers, providerKeys, localProvider, hostCooldown: claudeCooldown, hostModelAudit: audited, betaDrops,
     plugins: { processes: dockerPluginProcesses({ workspaceId: dockerNamespace }) }, ...(notSetUp.length ? { notSetUp, buildProviderImage } : {}) };
 }
 // Without Docker (the e2e server), the test issuer adds OpenAI next to the fake provider so the Settings sign-in can be run
@@ -290,7 +293,7 @@ const hrStart = real ? hrProviderFor(registeredSignIn(real.providers.ids(), (id)
 const gitlabPaths = parseGitlabPaths(env["ORCIE_GITLAB_PATHS"], isCodeHost);
 const server = await startServer({
   ...(gitlabPaths.size ? { gitlabPaths } : {}),
-  ...(real ? { localProvider: real.localProvider } : {}),
+  ...(real ? { localProvider: real.localProvider, betaDrops: real.betaDrops } : {}),
   onStopRequest: () => stop(),
   // D121 head 4: the same condition that turns the runtime's host block on, so doctor reports it.
   ...(hostBlockOn && image ? { hostBlock: true } : {}),

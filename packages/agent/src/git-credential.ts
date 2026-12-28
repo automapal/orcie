@@ -34,6 +34,7 @@ const REASONS: Record<string, string> = {
   no_match: "the code-host entries for this host granted to this agent are for other repositories",
   bad_path: "the repository path git sent is not a plain repository path",
   tainted: "this turn read untrusted content, so no credential is given in it",
+  agent_tainted: "another turn of this agent read untrusted content and is still running, so no credential is given until it ends",
   vault_off: "the vault is not switched on", vault_closed: "the vault can't be opened", unreadable: "the entry can't be read",
   hr: "the HR agent never gets a code-host credential", not_container: "this agent doesn't run in an agent container",
   token_scope: "this agent has sudo, and the token is not one D73 allows for an agent with sudo",

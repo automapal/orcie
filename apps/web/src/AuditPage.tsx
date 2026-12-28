@@ -27,12 +27,20 @@ export const AUDIT_AREAS: readonly { id: string; label: TKey }[] = [
   { id: "google.", label: "audit.area.google" },
   { id: "browser.", label: "audit.area.browser" },
   { id: "model.", label: "audit.area.model" },
+  // PR 136 / #480 [automapal-orcie-fe-2]: every area with five or more recorded kinds has its own entry in the Show list.
+  { id: "vault.", label: "audit.area.vault" },
+  { id: "codehost.", label: "audit.area.codehost" },
+  { id: "task.", label: "audit.area.task" },
+  { id: "request.", label: "audit.area.request" },
+  { id: "file.", label: "audit.area.file" },
+  { id: "external.", label: "audit.area.external" },
+  { id: "cloud.", label: "audit.area.cloud" },
 ];
 /**
  * 1317 decision 6 [automapal-orcie-frontend]: a scoped owner reads only rows about agents in their scope. People, invites,
  * secrets, the vault and install-wide events stay hidden, so their filters are not offered and such a row is never shown.
  */
-export const SCOPED_HIDDEN_AREAS: ReadonlySet<string> = new Set(["person.", "session.", "2fa.", "google."]);
+export const SCOPED_HIDDEN_AREAS: ReadonlySet<string> = new Set(["person.", "session.", "2fa.", "google.", "vault.", "codehost.", "cloud."]); // cloud rows are install-wide, so a scoped owner would only ever see none
 // The same prefixes the server leaves out for a scoped owner (#1351's SCOPED_AUDIT_HIDDEN, with #1359's codehost.), plus Google sign-in and install-wide kinds.
 const SCOPED_HIDDEN_KINDS = /^(?:(?:person|session|2fa|google|signin|vault|invite|access|password|owner|settings|pause|member_dm|grant|member|codehost)\.|secret|external\.(?:token_|link_code))/;
 /** A row a scoped owner may read: about an agent (install-wide rows name none), and not about people, sign-in, secrets or the vault. */
@@ -99,6 +107,101 @@ const WORDS: Readonly<Record<string, TKey>> = {
   // #1538 [automapal-orcie-frontend]: the plugin store's Automatic updates switch (plugin-store.md §5.2). Its detail is "on by …" /
   // "off by …" with no plugin id, so it shows here and never in one plugin's Activity.
   "plugin.store.auto_update": "audit.kind.plugin.store.auto_update",
+  // PR 136 / #480 [automapal-orcie-fe-2]: words for the kinds that showed as raw codes ("task.created", "vault.get", ...).
+  "agent.contains_token": "audit.kind.agent.contains_token",
+  "agent.empty_turn": "audit.kind.agent.empty_turn",
+  "agent.model_reset": "audit.kind.agent.model_reset",
+  "agent.wake": "audit.kind.agent.wake",
+  "approval.refused": "audit.kind.approval.refused",
+  "approval.used": "audit.kind.approval.used",
+  "browser.decline": "audit.kind.browser.decline",
+  "browser.downloads_cleared": "audit.kind.browser.downloads_cleared",
+  "browser.help": "audit.kind.browser.help",
+  "browser.live_refused": "audit.kind.browser.live_refused",
+  "browser.no_capacity": "audit.kind.browser.no_capacity",
+  "browser.off": "audit.kind.browser.off",
+  "browser.release": "audit.kind.browser.release",
+  "browser.type": "audit.kind.browser.type",
+  "cloud.cert_active": "audit.kind.cloud.cert_active",
+  "cloud.connect_failed": "audit.kind.cloud.connect_failed",
+  "cloud.connect_started": "audit.kind.cloud.connect_started",
+  "cloud.device_cancelled": "audit.kind.cloud.device_cancelled",
+  "cloud.device_started": "audit.kind.cloud.device_started",
+  "cloud.disconnect": "audit.kind.cloud.disconnect",
+  "cloud.disconnect_confirmed": "audit.kind.cloud.disconnect_confirmed",
+  "cloud.keys_refused": "audit.kind.cloud.keys_refused",
+  "cloud.lan_link_cancelled": "audit.kind.cloud.lan_link_cancelled",
+  "cloud.lan_link_started": "audit.kind.cloud.lan_link_started",
+  "cloud.name_active": "audit.kind.cloud.name_active",
+  "cloud.name_changed": "audit.kind.cloud.name_changed",
+  "cloud.name_claimed": "audit.kind.cloud.name_claimed",
+  "cloud.name_lost": "audit.kind.cloud.name_lost",
+  "cloud.name_refused": "audit.kind.cloud.name_refused",
+  "cloud.name_repair": "audit.kind.cloud.name_repair",
+  "cloud.register_failed": "audit.kind.cloud.register_failed",
+  "cloud.register_started": "audit.kind.cloud.register_started",
+  "cloud.registered": "audit.kind.cloud.registered",
+  "cloud.traffic_warning": "audit.kind.cloud.traffic_warning",
+  "cloud.tunnel_up": "audit.kind.cloud.tunnel_up",
+  "codehost.check": "audit.kind.codehost.check",
+  "codehost.use": "audit.kind.codehost.use",
+  "disk.attach": "audit.kind.disk.attach",
+  "disk.migrate": "audit.kind.disk.migrate",
+  "disk.resize": "audit.kind.disk.resize",
+  "external.created": "audit.kind.external.created",
+  "external.deny": "audit.kind.external.deny",
+  "external.link_code": "audit.kind.external.link_code",
+  "external.linked": "audit.kind.external.linked",
+  "external.refused": "audit.kind.external.refused",
+  "external.reply": "audit.kind.external.reply",
+  "external.send": "audit.kind.external.send",
+  "external.token_issued": "audit.kind.external.token_issued",
+  "external.token_revoked": "audit.kind.external.token_revoked",
+  "file.fetched": "audit.kind.file.fetched",
+  "file.refused": "audit.kind.file.refused",
+  "file.shared": "audit.kind.file.shared",
+  "hr.plan": "audit.kind.hr.plan",
+  "member.posted": "audit.kind.member.posted",
+  "member.rate_limited": "audit.kind.member.rate_limited",
+  "member.send_refused": "audit.kind.member.send_refused",
+  "model.call": "audit.kind.model.call",
+  "person.access": "audit.kind.person.access",
+  "provider.signed_in": "audit.kind.provider.signed_in",
+  "provider.signed_out": "audit.kind.provider.signed_out",
+  "provider.signin_failed": "audit.kind.provider.signin_failed",
+  "provider.signin_started": "audit.kind.provider.signin_started",
+  "reminder.cancelled": "audit.kind.reminder.cancelled",
+  "request.answer_refused": "audit.kind.request.answer_refused",
+  "request.answered": "audit.kind.request.answered",
+  "request.asked": "audit.kind.request.asked",
+  "request.dismissed": "audit.kind.request.dismissed",
+  "request.expired": "audit.kind.request.expired",
+  "request.refused": "audit.kind.request.refused",
+  "request.snoozed": "audit.kind.request.snoozed",
+  "request.tainted": "audit.kind.request.tainted",
+  "signin.public": "audit.kind.signin.public",
+  "signin.public_link": "audit.kind.signin.public_link",
+  "task.created": "audit.kind.task.created",
+  "task.refused": "audit.kind.task.refused",
+  "task.started": "audit.kind.task.started",
+  "task.cancel": "audit.kind.task.cancel",
+  "task.approve": "audit.kind.task.approve",
+  "task.retry": "audit.kind.task.retry",
+  "turn.abandoned": "audit.kind.turn.abandoned",
+  "turn.retry": "audit.kind.turn.retry",
+  "vault.created": "audit.kind.vault.created",
+  "vault.egress_refused": "audit.kind.vault.egress_refused",
+  "vault.fill": "audit.kind.vault.fill",
+  "vault.get": "audit.kind.vault.get",
+  "vault.grants": "audit.kind.vault.grants",
+  "vault.grants_removed": "audit.kind.vault.grants_removed",
+  "vault.list": "audit.kind.vault.list",
+  "vault.off": "audit.kind.vault.off",
+  "vault.redacted": "audit.kind.vault.redacted",
+  "vault.redacted_ungranted": "audit.kind.vault.redacted_ungranted",
+  "vault.removed": "audit.kind.vault.removed",
+  "vault.turn_stopped": "audit.kind.vault.turn_stopped",
+  "vault.updated": "audit.kind.vault.updated",
 };
 
 /**
@@ -119,7 +222,7 @@ export function auditWords(kind: string): string {
 
 /** Problems stand out: refusals, failures and locks. */
 export function isWarning(kind: string): boolean {
-  return /(refused|failed|locked|unavailable)/.test(kind);
+  return /(refused|failed|locked|unavailable|abandoned|exhausted|rate_limited|contains_token|traffic_warning)/.test(kind);
 }
 
 export function AuditPage({ api, agentName, conversationTitle, onOpenConversation, onSignedOut, onBack, toolCalls, scoped = false }: {
@@ -258,11 +361,14 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
       {tab === "calls" && toolCalls ? toolCalls : <>
       <p className="admin-sub page-lead">{tr(scoped ? "audit.leadScoped" : "audit.lead")}</p>
       {closed ? <p className="admin-note" role="status" data-testid="audit-closed">{tr("audit.closed")}</p> : <>
-      <div className="audit-filters" role="group" aria-label={tr("audit.show")}>
-        {areas.map((a) => (
-          <button key={a.id || "all"} type="button" className="chip" data-testid="audit-filter" data-area={a.id} aria-pressed={area === a.id} onClick={() => { setFirstNew(undefined); setArea(a.id); }}>{tr(a.label)}</button>
-        ))}
-      </div>
+      {/* PR 136 / #480 [automapal-orcie-fe-2]: one Show drop-down, not a chip per area: 18 chips took five rows on a phone
+          before the first entry (UI review 2). */}
+      <label className="audit-show">
+        <span>{tr("audit.show")}</span>
+        <select data-testid="audit-filter" value={area} onChange={(ev) => { setFirstNew(undefined); setArea(ev.target.value); }}>
+          {areas.map((a) => <option key={a.id || "all"} value={a.id}>{tr(a.label)}</option>)}
+        </select>
+      </label>
       {/* #196: what the list now shows, said once after a filter or Load older (the error has its own alert). */}
       <p className="sr-only" role="status" data-testid="audit-status">{loading || error ? "" : entries.length === 0 ? tr(more ? "audit.emptyMore" : "audit.empty") : tr("audit.shown", { count: entries.length })}</p>
       {error ? <p className="error" role="alert" id={`${ids}-error`} data-testid="audit-error">{error}</p> : null}
@@ -271,6 +377,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
         {entries.map((e) => {
           const agent = e.agentId ? names.agent(e.agentId) ?? tr("audit.deleted") : undefined;
           const conv = e.conversationId ? names.room(e.conversationId) : undefined;
+          const parts = e.detail ? detailParts(e.kind, e.detail, names) : []; // a task id alone says nothing: no empty detail line
           return (
             <li key={e.id} ref={e.id === firstNew ? firstNewRef : undefined} tabIndex={e.id === firstNew ? -1 : undefined} className={isWarning(e.kind) ? "audit-row warn" : "audit-row"} data-testid="audit-row" data-kind={e.kind}>
               <time dateTime={e.at} title={formatDate(e.at, FULL)}>{ago(e.at)}</time>
@@ -278,7 +385,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
                 <b id={`${ids}-kind-${e.id}`}>{auditWords(e.kind)}</b>
                 {agent ? <span className="audit-agent" title={e.agentId}> · {agent}</span> : null}
                 {e.conversationId && conv ? <> · <button type="button" className="gs-link" data-testid="audit-conversation" aria-describedby={`${ids}-kind-${e.id}`} onClick={() => onOpenConversation(e.conversationId!)}>{conv}</button></> : null}
-                {e.detail ? <small data-testid="audit-detail">{renderDetailParts(detailParts(e.kind, e.detail, names))}</small> : null}
+                {parts.length > 0 ? <small data-testid="audit-detail">{renderDetailParts(parts)}</small> : null}
                 {e.detail && capHint(e.kind, e.detail) ? <small className="audit-hint" data-testid="audit-cap-hint">{capHint(e.kind, e.detail)}</small> : null}
               </span>
             </li>
@@ -326,7 +433,20 @@ function fieldWord(f: string): string {
   const key = Object.prototype.hasOwnProperty.call(FIELD_WORDS, f) ? FIELD_WORDS[f] : undefined;
   return key ? t(key) : t("audit.field.other");
 }
+// PR 136 / #480 [automapal-orcie-fe-2]: task rows carry the task id first ("t-… source user", "t-… attempt 2"); the id
+// means nothing on this page, so the row says who added the task, whether it waits for approval, or which attempt it is.
+const TASK_ID = /^t-[A-Za-z0-9_-]+\s*/;
+function taskWords(kind: string, detail: string): string {
+  const rest = detail.replace(TASK_ID, "");
+  if (kind === "task.created") {
+    const by = /\bsource user\b/.test(rest) ? t("audit.task.byYou") : /\bsource agent\b/.test(rest) ? t("audit.task.byAgent") : "";
+    return [by, /\bheld\b/.test(rest) ? t("audit.task.held") : ""].filter(Boolean).join(t("audit.listSep"));
+  }
+  const attempt = /^attempt (\d+)$/.exec(rest);
+  return attempt ? t("audit.task.attempt", { n: attempt[1]! }) : rest;
+}
 export function detailWords(kind: string, detail: string): string {
+  if (kind.startsWith("task.") && TASK_ID.test(detail)) return taskWords(kind, detail);
   if (kind !== "agent.profile_changed") return detail;
   let list: string;
   let tail = "";
@@ -576,7 +696,7 @@ function applyVault(parts: readonly DetailPart[], names: DetailNames): DetailPar
  */
 export function detailParts(kind: string, detail: string, names: DetailNames = NO_NAMES): DetailPart[] {
   if (kind.startsWith("browser.download_")) detail = downloadSizes(kind, detail);
-  if (kind === "agent.profile_changed") { const words = detailWords(kind, detail); if (words !== detail) return plain(words); }
+  if (kind === "agent.profile_changed" || kind.startsWith("task.")) { const words = detailWords(kind, detail); if (words !== detail) return plain(words); }
   let parts: DetailPart[] = structuredParts(kind, detail, names) ?? plain(detail);
   if (kind === "vault.refused") {
     parts = applyPattern(parts, /\b(member|co-owner) (p_[A-Za-z0-9_-]+)\b/, (m) => [{ text: `${m[1]} ` }, named(m[2]!, names.person(m[2]!))]);
