@@ -27,7 +27,7 @@ import { normalizeExportList, normalizeExportView, normalizePreview, normalizeRe
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, type RequestDownload, type RequestMcp, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type SigninSettings, type SigninSourceSetting, type SigninSourceUpdate, type SigninSourceView, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
@@ -375,6 +375,40 @@ export interface PluginStoreView {
 /** #1601 slice 4a [automapal-orcie-fe-3]: plus the `messages` targets and the `tools` agents (plugin-agent-ports.md §3.1, §4.1), only for a
  *  manifest that has them. */
 export interface PluginApproval extends PluginAgentPortsApproval { pendingId: string; grants: PluginGrants; secrets: Record<string, string>; acceptUnsigned?: true }
+
+/** #1632 slice 2 [automapal-orcie-frontend]: a sign-in source id, `google`, `password` or `<pluginId>--<signinId>`. */
+const SIGNIN_SOURCE_ID = /^[a-z][a-z0-9-]{0,127}$/;
+const SIGNIN_KINDS: ReadonlySet<string> = new Set(["google", "password", "plugin"]);
+const SIGNIN_LABEL_MAX = 200;
+function signinSourceOf(v: unknown): SigninSourceView | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.id !== "string" || !SIGNIN_SOURCE_ID.test(o.id) || typeof o.kind !== "string" || !SIGNIN_KINDS.has(o.kind)) return undefined;
+  if (typeof o.label !== "string" || o.label.trim() === "" || o.label.length > SIGNIN_LABEL_MAX) return undefined;
+  if (o.kind === "plugin" && !o.id.includes("--")) return undefined;
+  if (o.state !== "ok" && o.state !== "unavailable") return undefined;
+  return { id: o.id, kind: o.kind as SigninSourceView["kind"], label: o.label, state: o.state };
+}
+/** The login page's list; undefined when the body has none (the booleans are used then). A bad entry is dropped. */
+export function signinSourcesOf(v: unknown): readonly SigninSourceView[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return v.map(signinSourceOf).filter((x): x is SigninSourceView => x !== undefined);
+}
+function signinSettingOf(v: unknown): SigninSourceSetting | undefined {
+  const s = signinSourceOf(v);
+  const o = v as Record<string, unknown> | undefined;
+  if (!s || typeof o?.enabled !== "boolean") return undefined;
+  return { ...s, enabled: o.enabled, reachesOwner: o.reachesOwner === true };
+}
+export function signinSettingsOf(v: unknown): readonly SigninSourceSetting[] {
+  return Array.isArray(v) ? v.map(signinSettingOf).filter((x): x is SigninSourceSetting => x !== undefined) : [];
+}
+/** Where a plugin source's button goes: split at the first "--" (a plugin id never holds one). */
+export function signinStartHref(id: string): string | undefined {
+  const at = id.indexOf("--");
+  if (at <= 0) return undefined;
+  return `/plugins/${id.slice(0, at)}/signin/start?entry=${encodeURIComponent(id.slice(at + 2))}`;
+}
 
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
@@ -1613,7 +1647,26 @@ export class Api {
   async authMethods(): Promise<AuthMethods> {
     const r = await this.call<AuthMethods>("GET", "/api/auth/methods");
     // The home-network listener (lan: true): the server says google only on its https listener through the cloud (#184).
-    return { google: r?.google === true, lan: r?.lan === true, automapal: r?.automapal === true, memberPassword: r?.automapal === true && r.memberPassword === true }; // D149 PR 2
+    const base = { google: r?.google === true, lan: r?.lan === true, automapal: r?.automapal === true, memberPassword: r?.automapal === true && r.memberPassword === true }; // D149 PR 2
+    // #1632 slice 2 [automapal-orcie-frontend]: the enabled sources in the server's order. Without the list (an older server)
+    // the page goes by the booleans above.
+    const sources = signinSourcesOf((r as { sources?: unknown } | undefined)?.sources);
+    return sources ? { ...base, sources } : base;
+  }
+  /** #1632 slice 2: Settings → Sign-in (owner only). Every source with its switch; undefined when the server doesn't serve it. */
+  async signinSettings(): Promise<SigninSettings | undefined> {
+    try {
+      const r = await this.call<{ sources?: unknown }>("GET", "/api/settings/signin");
+      return { sources: signinSettingsOf(r?.sources) };
+    } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** #1632 slice 2: body exactly {enabled}. Needs two-step (403 2fa_setup_required); 409 last_owner_source keeps the owner's
+   *  last way in on. Answers the updated row. */
+  async setSigninSource(id: string, enabled: boolean): Promise<SigninSourceSetting> {
+    if (!SIGNIN_SOURCE_ID.test(id)) throw new Error("invalid source id");
+    const row = signinSettingOf(await this.call<unknown>("PUT", `/api/settings/signin/${encodeURIComponent(id)}`, { enabled } satisfies SigninSourceUpdate));
+    if (!row) throw new Error("bad sign-in source");
+    return row;
   }
   async people(): Promise<readonly PersonView[]> {
     return (await this.call<{ people: PersonView[] }>("GET", "/api/people")).people.filter((p) => isValidId(p.id));
