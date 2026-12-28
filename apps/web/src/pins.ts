@@ -41,6 +41,9 @@ function writeLocal(personId: string | undefined, ids: readonly string[]) {
   try { window.localStorage.setItem(storeKey(personId), JSON.stringify(ids)); } catch { /* storage may be unavailable */ }
 }
 
+/** #525: waits before trying a failed GET /api/me/pins again; after the last one, it is tried on window focus. */
+export const PINS_RETRY_MS: readonly number[] = [2000, 5000, 15000];
+
 export interface Pins {
   readonly ids: readonly string[];
   /** The server answered: false until the first GET is back (nothing is written before then). */
@@ -66,14 +69,32 @@ export function usePins(api: Pick<Api, "pins" | "setPins">, personId: string | u
     let live = true;
     ready.current = false;
     setLoaded(false);
-    // An Api without the methods (an older one, or a test double) is treated like a server without the route.
-    (typeof api.pins === "function" ? api.pins() : Promise.resolve(undefined)).then((got) => {
-      if (!live) return;
-      local.current = got === undefined;
-      const next = got ?? readLocal(personId);
-      current.current = next; ready.current = true; setIds(next); setLoaded(true); setFailed(false);
-    }, () => { if (live) { setLoaded(true); setFailed(true); } });
-    return () => { live = false; };
+    // [automapal-orcie-fe-3] A failed GET is tried again after PINS_RETRY_MS, then on each window focus until one succeeds, so a
+    // blip at page load doesn't leave pins unsaveable for the whole visit. It only sets `failed` (no toast), so it can't loop on screen.
+    let attempt = 0, inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onFocus: (() => void) | undefined;
+    const stopFocus = () => { if (onFocus) window.removeEventListener("focus", onFocus); onFocus = undefined; };
+    const load = () => {
+      timer = undefined; inFlight = true;
+      // An Api without the methods (an older one, or a test double) is treated like a server without the route.
+      (typeof api.pins === "function" ? api.pins() : Promise.resolve(undefined)).then((got) => {
+        inFlight = false;
+        if (!live) return;
+        stopFocus();
+        local.current = got === undefined;
+        const next = got ?? readLocal(personId);
+        current.current = next; ready.current = true; setIds(next); setLoaded(true); setFailed(false);
+      }, () => {
+        inFlight = false;
+        if (!live) return;
+        setLoaded(true); setFailed(true);
+        if (attempt < PINS_RETRY_MS.length) timer = setTimeout(load, PINS_RETRY_MS[attempt++]);
+        else if (!onFocus) { onFocus = () => { if (live && !inFlight && !ready.current) load(); }; window.addEventListener("focus", onFocus); }
+      });
+    };
+    load();
+    return () => { live = false; if (timer !== undefined) clearTimeout(timer); stopFocus(); };
   }, [api, personId, enabled]);
   const set = useCallback(async (next: readonly string[]) => {
     if (!ready.current) { setFailed(true); throw new Error("pins not loaded"); }
