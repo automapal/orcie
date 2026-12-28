@@ -230,7 +230,7 @@ describe.each(["en", "zh-CN"] as const)("#1639 sidebar search and Pinned (%s)", 
 });
 
 describe("#1639 usePins: GET/PUT /api/me/pins", () => {
-  async function apiWith(handler: (method: string, body: unknown) => Response) {
+  async function apiWith(handler: (method: string, body: unknown) => Response | Promise<Response>) {
     const calls: { method: string; body: unknown }[] = [];
     const api = new Api({ fetch: (async (url: string | URL | Request, init?: RequestInit) => {
       const u = String(url), method = init?.method ?? "GET";
@@ -266,6 +266,30 @@ describe("#1639 usePins: GET/PUT /api/me/pins", () => {
     await act(async () => { await expect(result.current.set(["r_1", "r_2"])).rejects.toBeTruthy(); });
     expect(result.current.ids).toEqual(["r_1"]);
     expect(result.current.failed).toBe(true);
+  });
+
+  it("won't save before a load has succeeded, so the server's pins are never replaced from an empty start", async () => {
+    let get: (r: Response) => void = () => undefined;
+    let failGet = true;
+    const { api, calls } = await apiWith((method) => {
+      if (method === "PUT") return json({ pins: ["r_9"] });
+      if (failGet) return json({ error: "boom" }, 500);
+      return new Promise<Response>((res) => { get = res; });
+    });
+    const { result, unmount } = renderHook(() => usePins(api, api.personId));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.failed).toBe(true);
+    await act(async () => { await expect(result.current.set(["r_9"])).rejects.toBeTruthy(); });
+    expect(result.current.ids).toEqual([]);
+    unmount();
+    failGet = false;
+    const slow = renderHook(() => usePins(api, api.personId));
+    await act(async () => { await expect(slow.result.current.set(["r_9"])).rejects.toBeTruthy(); });
+    expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
+    await act(async () => { get(json({ pins: ["r_1", "r_2"] })); });
+    await waitFor(() => expect(slow.result.current.ids).toEqual(["r_1", "r_2"]));
+    await act(() => slow.result.current.set(["r_1", "r_2", "r_9"]));
+    expect(calls.at(-1)).toEqual({ method: "PUT", body: { pins: ["r_1", "r_2", "r_9"] } });
   });
 
   it("keeps pins in this browser, per person, until the server has the route (404)", async () => {

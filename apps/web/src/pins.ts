@@ -58,20 +58,25 @@ export function usePins(api: Pick<Api, "pins" | "setPins">, personId: string | u
   const [failed, setFailed] = useState(false);
   const local = useRef(false);
   const current = useRef<readonly string[]>([]);
+  // [automapal-orcie-frontend] Saving is blocked until a load has succeeded: a PUT replaces the whole list, so saving from an empty
+  // or stale start would wipe the pins the person already has on the server.
+  const ready = useRef(false);
   useEffect(() => {
     if (!enabled) return;
     let live = true;
+    ready.current = false;
     setLoaded(false);
     // An Api without the methods (an older one, or a test double) is treated like a server without the route.
     (typeof api.pins === "function" ? api.pins() : Promise.resolve(undefined)).then((got) => {
       if (!live) return;
       local.current = got === undefined;
       const next = got ?? readLocal(personId);
-      current.current = next; setIds(next); setLoaded(true);
-    }, () => { if (live) setLoaded(true); });
+      current.current = next; ready.current = true; setIds(next); setLoaded(true); setFailed(false);
+    }, () => { if (live) { setLoaded(true); setFailed(true); } });
     return () => { live = false; };
   }, [api, personId, enabled]);
   const set = useCallback(async (next: readonly string[]) => {
+    if (!ready.current) { setFailed(true); throw new Error("pins not loaded"); }
     const before = current.current;
     const want = next.filter((id, i) => isValidId(id) && next.indexOf(id) === i).slice(0, PINS_MAX);
     current.current = want; setIds(want); setFailed(false);
