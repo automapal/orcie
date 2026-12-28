@@ -331,6 +331,8 @@ export interface RequestStore {
   dismiss(id: number): { request: RequestView; changed: boolean } | "not_found" | "answered";
   /** Marks the agent's approved grant used, atomically, when the action text is byte-equal; otherwise why not. */
   redeem(agentId: string, id: number, action: string, now: Date): RedeemResult;
+  /** #1604 [automapal-orcie-be]: this agent's newest approval for exactly this action, in any state. */
+  latestApproval(agentId: string, action: string): RequestView | undefined;
   /** Expires open approvals past 24 hours and wakes snoozed requests that are due; the ones it changed. */
   sweep(now: Date): { expired: RequestView[]; woken: RequestView[] };
 }

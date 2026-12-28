@@ -188,7 +188,7 @@ describe("#1364 slice 3: adding a connector by URL", () => {
   it("re-checks the address at call time: a name that moves to a private address is refused", async () => {
     const s = await setup();
     expect((await add(s, "https://mcp.example/")).status).toBe(201);
-    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: [{ server: "ws", tools: ["search"] }] })).status).toBe(200);
+    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: [{ server: "ws", tools: [{ name: "search", approval: "never" }] }] })).status).toBe(200);
     const go = async (id: string) => {
       s.fake.script([{ text: "done", tools: [{ name: "mcp__ws__search", args: {} }] }]);
       expect((await s.call("POST", `/api/conversations/${s.agent.dmId}/messages`, { text: "go", clientMessageId: id })).status).toBe(201);
@@ -260,7 +260,7 @@ describe("#1364 slice 3: adding a connector by URL", () => {
     store.put({ name: "fromcfg", url: "https://cfg.example/", headers: {}, tools, refreshedAt: new Date().toISOString() });
     store.close();
     const servers = ["body", "proj", "old", "fromcfg"];
-    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: servers.map((server) => ({ server, tools: ["search"] })) })).status).toBe(200);
+    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: servers.map((server) => ({ server, tools: [{ name: "search", approval: "never" }] })) })).status).toBe(200);
     // One tool per turn: a connector's output taints the rest of its turn.
     let n = 0;
     const one = async (sv: string) => {
