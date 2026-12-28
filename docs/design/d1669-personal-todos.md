@@ -107,12 +107,19 @@ server code path for an action writes only the `todos` row, its audit row and th
   (`handled_by: system`, the agent is woken with `withdrawn (requester removed)`). If A only loses `rooms.post` or the
   room, open to-dos stay: they grant nothing, and B's own access (check 3) still decides. The agent cannot assign new ones on
   A's behalf, since check 2 then fails.
+- **Expiry wakes the assigner.** An `open` to-do older than `TODO_LIMITS.maxAgeDays` becomes `expired` in the same
+  periodic sweep that expires requests today (`refreshRequests` in server.ts, `requests.sweep`), with `handled_by: system`
+  and `handled_at` the sweep time, and an audit row `todo.expired <id>`. Unlike a request's expiry (a notice only), the
+  assigner **is woken**: the §6 result message is posted with `state: expired`, so the agent can ask again, pick
+  someone else or tell A. B is not notified beyond the card leaving the queue. The action routes check the age too, so B
+  cannot act on a to-do the sweep has not reached yet (409 `todo_closed`).
 - Withdrawn, handled and expired to-dos leave `GET /api/todos` at once (a `todos.changed` event on B's stream).
 
 ## 6. Delivering the result
 
-- On complete, rework or reject, the server posts a **system message in the source room** (the to-do's conversation):
-  `To-do td_… for <agent>: <state> by <B's name> — "<note>"`, with `meta: {todoId, state}`. Only the assigning agent is
+- On complete, rework or reject, on a withdrawal the assigner did not ask for (§5), and on expiry, the server posts a **system message in the source room** (the to-do's conversation):
+  `To-do td_… for <agent>: <state> by <B's name> — "<note>"`, with `meta: {todoId, state}` (for a system change:
+  `To-do td_… for <agent>: expired (no action in 30 days)` or `withdrawn (<B's name> lost access)`, no note, not tainted). Only the assigning agent is
   woken by it, so other agents in the room are not triggered. This is the rule for an answered request ("In a room only the
   asker is woken", byo-agents.md §9.4 `POST /x/v1/ask`), done in code by the `askers` set in `onMessage`'s wake
   step (`packages/server/src/domain/conversation-router.ts`, reply-to-asker).
@@ -156,6 +163,10 @@ The table is new, so the migration is `CREATE … IF NOT EXISTS` only. Export/im
   is one result and one wake.
 - **Revocation:** remove B's room grant → the to-do is `withdrawn`, leaves B's queue, the agent is woken, and B's
   `complete` answers 403. The same for a `perms.changed` that turns off `rooms.read` for B's role.
+- **Expiry:** move the clock past `maxAgeDays` → B's `complete` answers 409 `todo_closed` even before the sweep; after the
+  sweep the to-do is `expired` with `handledBy: system` in `check_todo`, leaves B's queue (`todos.changed`), the audit has
+  `todo.expired`, and the assigner — only it, not a second agent in the room — is woken exactly once (a second sweep
+  posts nothing). A to-do one minute short of `maxAgeDays` stays `open`.
 - **Delivery:** complete wakes only the assigner (a second agent in the room is not woken); an external agent finds the
   result in `/x/v1/inbox` with `todoId`; the note is tainted.
 
