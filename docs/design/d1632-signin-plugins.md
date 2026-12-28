@@ -1,4 +1,4 @@
-# D1632: the generic sign-in plugin contract (several providers, stable links, join policy, errors, menu permissions)
+# D1632: the generic sign-in plugin contract (several providers, stable links, join policy, errors)
 
 Status: proposed. Issue #1632 (parent #1440). Design only; no code lands with this note. [automapal-orcie-be]
 
@@ -39,7 +39,8 @@ One registry in core: **sign-in sources**. Each source has an id, a label, a kin
   old booleans stay for one release. A plugin that is stopped or "failing" (supervisor, plugin-host.md §7) is listed as
   `unavailable`: the button shows but is disabled, and `/plugins/<id>/signin/start` answers 503 without calling it.
 - Labels come from the manifest (already checked: plain text, length-capped). The web renders them as text and gives plugin
-  buttons one neutral style. No plugin-supplied icon, colour or HTML.
+  buttons one neutral style. No plugin-supplied icon, colour or HTML. A `signin` label that contains "Orcie" (case-folded,
+  after NFKC) is refused at `register` (`bad_label`), so neither the button nor "‹label› said:" (§4) can pass for core.
 - Settings → Sign-in (owner only, two-step like other access settings) lists every source with its switch and join policy (§3).
   Turning a source off ends no sessions (an open choice, §7), but it refuses new sign-ins and `start`.
 - The owner's own sign-in is never locked out: the last enabled source that can reach the owner cannot be turned off (409
@@ -55,13 +56,23 @@ identity_links (workspace_id, source_id, tenant, sub, person_id, created_at, las
 INDEX identity_links_by_person (workspace_id, person_id)
 ```
 
-- `tenant` is the issuer or tenant the source vouches for. For Google it is the token `iss`, and for password it is `""`. For a
+- `tenant` is the issuer or tenant the source vouches for. For Google it is one fixed value, `accounts.google.com`: core never
+  stores the raw `iss`, because Google sends it with or without `https://`, and storing it raw would split one person into two
+  links. Google's `hd` is not the tenant either (a Google sub is unique across Google, and `hd` changes when an account moves
+  domain); it stays a display hint. For password the tenant is `""`. For a
   plugin, `signin.complete` may return `tenant` (same text rule as `sub`: 1-255 of `[A-Za-z0-9._:-]`). A missing one is stored as
   `""`. A **different tenant with the same sub is a different identity** and never reaches the first person.
 - Sign-in finds the person by `(source_id, tenant, sub)` only. Email from a source is a display hint (shown, updated on the
   person's card) and is **never** used to find, merge or link a person. Changing email at the provider changes nothing here.
-- Migration: one step copies each `people.google_sub` into `identity_links ('google', <google iss>, sub, id)`. Owner cloud subs
-  (`cloud:` prefix) map to source `cloud`. The column stays read-only for one release, then goes.
+- Migration: one step copies each `people.google_sub` into `identity_links ('google', 'accounts.google.com', sub, id)`. Owner
+  cloud subs (`cloud:` prefix) map to source `cloud`. The column stays read-only for one release, then goes. The step:
+  - is **safe to run twice**: `INSERT ... ON CONFLICT (workspace_id, source_id, tenant, sub) DO NOTHING`, inside one transaction
+    with a `schema_migrations` row, so a crash halfway leaves nothing and a rerun adds nothing;
+  - **never matches by email**: it reads only `people.id` and `people.google_sub`; a person without a sub gets no link, and
+    two people with the same email stay two people;
+  - is **tested on a copy of a pre-upgrade database** (a fixture made by the last released server, with owner, members, a
+    pending person, a `cloud:` owner and a removed person), checking row counts, that each old sub signs in as the same
+    person, and that a second run changes nothing.
 - A person may have several links (Google and a plugin, say). New links come only from: a first sign-in that the join policy
   lets in (§3), an invite link the person opened, or plugin-host.md's "Link my account" while signed in. Never by matching email.
 - Settings → People → a person shows "Signed in with": source label, tenant (shortened), first and last use. **The sub is never
@@ -90,6 +101,11 @@ Per source, the owner picks one `join_policy`:
   `signin_group_roles (workspace_id, source_id, group, role)`, where role is `member` or `viewer`. On **every** sign-in (first
   and later) core computes the role from the map: the highest mapped role among the person's groups. Otherwise it falls back to
   the join role (first sign-in) or leaves the role unchanged (later ones).
+- A **pending** person's mapped role is computed at sign-in and shown on the owner's "asks to join" card as the suggested role;
+  it applies only when the owner approves (the owner may pick another, which counts as set by hand). Before approval the person
+  has no access whatever the map says.
+- An **invite's role** wins over the map on the first sign-in through that invite (the owner chose it for this person) and counts
+  as set by hand (rule 2 below).
 - Precedence, so a map can never surprise the owner:
   1. An owner or scoped owner is never changed by a map.
   2. A role the owner set by hand on a person marks the person "set by hand", and the map leaves it alone until the owner clears
@@ -119,26 +135,12 @@ Per source, the owner picks one `join_policy`:
 - The same path carries core's own refusals (`not_invited`, `denied`, `source_off`, `not_available`) with core's translated text.
 - Throwing, timing out or a malformed reply stay core codes (`plugin_error`, `timeout`, `bad_reply`) with the generic text.
 
-## 5. A role→permission table plugins cannot widen
+## 5. Menu and API permissions: see #1633
 
-- Core keeps a fixed list of **permission keys**, one per menu or settings area. Examples: `rooms.read`, `rooms.post`,
-  `agents.view`, `agents.manage`, `people.view`, `people.manage`, `vault.use`, `settings.signin`, `settings.plugins`,
-  `settings.billing`, `audit.view`. The list lives in `@orcie/contract` (`permissions.ts`), so web and server share it.
-- **Roles → keys** is a table in core. `owner` holds every key and cannot be edited. `member` and `viewer` have defaults equal
-  to what their `access` levels allow today, so nothing changes on upgrade. The owner may **remove** keys from `member` or
-  `viewer` in Settings → People → Roles, and may add back only keys from that role's ceiling. The ceiling is the defaults;
-  owner-only keys like `settings.*` are never grantable to a non-owner in v1.
-- Enforcement in both places from the same table:
-  - **API:** each `RoutePolicy` gains an optional `perm` key. The router checks `access` as today, then `perm` against the
-    session's role and answers **403 `{code: "forbidden_perm"}`**. A route-table test fails if a member-reachable route has no `perm`.
-  - **Web:** `GET /api/session` gains `perms: string[]`, and the shell hides menus, tabs and settings without them. Hiding is
-    for comfort only; the API check is the rule.
-- **Plugins cannot widen it.** The plugin protocol has no call that reads or writes roles, perms or the map. A group map only
-  chooses among existing roles, so it cannot add a key. A plugin's own settings page (plugins-settings-ui.md) is gated by
-  `settings.plugins` like any other. D125 managers and scoped owners keep their own rules on top. A key only ever narrows what
-  a role reaches, never widens D125's scope.
-- Custom roles (an owner-named role with its own keys) are left for later (§7). The table is keyed by role name, so they fit
-  without a migration.
+Item 5 of #1632 (a role→permission table that hides menus in the web, answers 403 in the API, and that plugins cannot widen)
+moved to #1633, because it covers all of core and not only plugin sign-ins. It gets its own design note. The only tie to this
+note: a group map (§3) picks among existing roles, so it can never add a permission, and the plugin protocol has no call that
+reads or writes roles or permissions.
 
 ## 6. Contract changes (plugin-host.md §4 and the SDK)
 
@@ -152,6 +154,11 @@ signin.unlinked {id, personRef}                            // notification, new 
 
 - plugin-host.md §4 gets these lines and a pointer here. `@orcie/plugin-sdk` gets the types, a `refuse(code, message)` helper,
   and harness checks (tenant/group/message limits). `PLUGIN_PORT_CODES` stays core's list, and plugin codes are separate.
+- The new fields are additive, so this is a **minor bump of `@orcie/plugin-sdk`** (the package's `version` and the
+  `sdkVersion` a plugin reports at `register`), with a changelog line. Core accepts both: a plugin built on the old SDK returns
+  `{sub, email?, name?}` only, which reads as `tenant: ""` and no groups, and an old-style thrown error stays `plugin_error`.
+  A test runs the example plugin built against the previous released SDK and checks that it still signs in, links as
+  `(source, "", sub)`, and gets no group-map role.
 - The manifest is unchanged. `ports.signin` and the `people: ["link"]` grant still gate everything; without the grant
   `complete` is refused before any link is looked up.
 - An example plugin (`plugins/example-signin`, a fake IdP in a test container, no vendor) is the acceptance fixture, and the
@@ -162,10 +169,9 @@ signin.unlinked {id, personRef}                            // notification, new 
 1. **Turning a source off: end its sessions?** Recommend no: refuse new sign-ins only. Unlink ends sessions, and the owner has
    "sign out everywhere" per person.
 2. **Groups on later sign-ins lowering a role.** Recommend yes (the map is the owner's rule), except for "set by hand" (§3).
-3. **Custom roles in v1.** Recommend not yet. Fixed `member`/`viewer`, with keys the owner may narrow.
-4. **Message length.** Recommend 200 characters per locale. Long enough for "your tenant is not on the allow list, ask IT",
+3. **Message length.** Recommend 200 characters per locale. Long enough for "your tenant is not on the allow list, ask IT",
    too short for a phishing page.
-5. **Auto-join limits.** Recommend reusing the signup rate limit (`signups` table) per client, plus a per-source cap of
+4. **Auto-join limits.** Recommend reusing the signup rate limit (`signups` table) per client, plus a per-source cap of
    20 auto-joins a day. Past it, the policy acts as `pending`, and the owner sees one card.
 
 ## 8. Tests the code PRs must carry (one per acceptance line of #1632)
@@ -178,10 +184,12 @@ signin.unlinked {id, personRef}                            // notification, new 
   link → `not_invited`.
 - Group map on first and later sign-ins, incl. lowering, "set by hand" untouched, owner never changed.
 - Plugin refusal: en and zh-CN text shown; `<b>x</b>` shows as text; 201 characters cut; audit has the code only.
-- A member without `agents.manage`: the menu is hidden and the API answers 403 `forbidden_perm`; the route-table test covers
-  every member route.
+- A plugin label containing "Orcie" (any case) is refused at `register`. Google tokens with `iss` `accounts.google.com` and
+  `https://accounts.google.com` reach the same link.
+- A plugin on the previous released `@orcie/plugin-sdk` (no tenant, no groups) still signs in (§6).
 - Unlink: the row is gone, sessions through it end, the plugin gets `signin.unlinked`, and the audit line is written.
-- Migration: existing `google_sub` people sign in unchanged.
+- Migration, on a copy of a pre-upgrade database (§2): every old `google_sub` person signs in as the same person; a second run
+  changes nothing; no link is made from email.
 - A grep test: no vendor names in `packages/server/src` sign-in code.
 
 ## 9. Slices
@@ -191,9 +199,10 @@ signin.unlinked {id, personRef}                            // notification, new 
 3. Join policy (`invite`/`pending`/`auto`) and wiring of core's `signedIn` for plugins (ends `not_available`), plus the example plugin.
 4. Groups and the group→role map.
 5. Plugin refusals with messages (outcome id, text rendering).
-6. Permission keys, `RoutePolicy.perm`, `session.perms`, web menu gating, Settings → Roles.
-7. Settings → People linked identities with Unlink; plugin-host.md §4 and SDK docs.
+6. Settings → People linked identities with Unlink; plugin-host.md §4 and SDK docs.
 
-Slices 1-3 are the pilot's critical path; 4-7 can run in parallel after slice 1.
+Permission keys and menu gating are #1633's slices, not these.
+
+Slices 1-3 are the pilot's critical path; 4-6 can run in parallel after slice 1.
 
 — [automapal-orcie-be]
