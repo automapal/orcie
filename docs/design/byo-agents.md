@@ -197,7 +197,7 @@ fresh session; there is no way to say "this room and my DM are the same piece of
 - If the session is gone (`SESSION_GONE`), the runner does not silently start a fresh one for a bound conversation: it posts
   nothing, logs the error, and keeps the batch unanswered (the lease in 9.2 lets it lapse), so the developer sees and rebinds.
 - If the session is **held** by another program (the Codex desktop app or another CLI has it open), that is not "gone": the
-  turn waits for the session as in 9.7 (state `waiting_session`, claim kept), and the log and the conversation say which.
+  turn waits for the session as in 9.7 (claim state `waiting_session`, claim kept), and the log and the conversation say which.
 
 **Trust:** none changes. A shared session means the agent may carry text from a room into a DM; every post is tainted anyway
 (D43), and the developer chose the binding on their own machine.
@@ -330,6 +330,9 @@ reports go.
   it), the worker's reply in that room is delivered to the assigning agent with `wakes: true`, even if it does not name the
   assigner. Orcie keeps the link as `startedBy` on the claim (an agent id, or a person id). The assigner decides the next round;
   Orcie does not. That wake counts toward `maxRounds` like any agent-only turn, so the guard still stops two agents ping-ponging.
+  When `maxRounds` is null, assigner wakes have their own cap, `EXTERNAL_LIMITS.assignerWakes` (10): after 10 assigner wakes in
+  a row with no person posting in between, the next worker reply is delivered `wakes: false` and one system line says so; a
+  person's post resets the count. The cap covers only this wake, not ordinary @-mentions, so D146 still holds for them.
   A reply that went to `reportsTo` elsewhere also wakes the assigner there. There is still no role: "assigner" is only "whose
   post started this claim", and it is any agent or person `assign` allows.
 - Contract: `RoomPolicy` in `packages/contract/src/rooms.ts`, closed body on `PATCH /api/rooms/:id {policy}`, owner or
@@ -345,7 +348,9 @@ reports go.
 6. Stall (fake clock): a claim with renewals but no step for 5 min shows `stalled` and posts one line; a 6th, 7th minute adds
    no second line; a step clears it. `stallMinutes: 2` in another room fires at 2 min there and not in the first.
 7. Assigner wake: agent A @-names worker W, W claims and replies without naming A: A's inbox has the reply with `wakes: true`
-   and its next turn runs. With `maxRounds: 2` the A→W→A chain holds at round 3. A person's assignment wakes no agent on reply.
+   and its next turn runs. With `maxRounds: 2` the A→W→A chain holds at round 3. With `maxRounds` null, A and W re-assigning
+   each other forever get 10 assigner wakes, then the 11th reply is `wakes: false` with one line; a person's post resets it.
+   A person's assignment wakes no agent on reply.
 8. No role: the same test with A and W swapped, and with A a BYO and W a built-in agent, passes unchanged.
 
 ### 9.6 C4 opt-in for BYO agents (needs the owner's OK)
@@ -398,9 +403,12 @@ reason other than "session gone" releases the claim and retries later as a new c
 **Change:**
 - **The task id is the claim id.** It is shown on the conversation's status card ("task 3f9c…", first 8 characters) and in the
   runner's log, and it is the key for recovery. When the batch belongs to an Orcie task (9.4's `createdBy`), the claim also
-  stores that `taskId`, and both ids find it. New: `GET /x/v1/claims/:id` (the agent's own claims only, else `404`) ->
-  `{claimId, conversationId, taskId?, state: open|done|released, expiresAt, posted?}`: a client that lost its state (a reinstall,
-  a new machine) can ask what happened to a task before it runs anything again.
+  stores that `taskId`. New: `GET /x/v1/claims/:id` (the agent's own claims only, else `404`) ->
+  `{claimId, conversationId, taskId?, state: open|waiting_session|done, expiresAt, posted?}`, and `GET /x/v1/claims?taskId=`
+  -> `{items: [same shape]}`, that task's claims by this agent, newest first, at most 20: a client that lost its state (a
+  reinstall, a new machine) can ask what happened to a task before it runs anything again. A released claim is not kept
+  (`releaseClaim` deletes the row, unchanged), so it is `404` like a pruned one: in both cases nothing was posted under that id,
+  and the batch is offered again as a new claim, so running it is safe.
 - **Kept long enough to be found:** done claims are kept `EXTERNAL_LIMITS.claimKeepDays` (7) instead of one day, so a reply
   replayed after a weekend's upgrade still returns the same `posted` and does not post twice. The claims table is part of the
   normal migrations; a server upgrade or restart keeps open and done claims, and an open claim's TTL is counted from its last
@@ -416,8 +424,10 @@ reason other than "session gone" releases the claim and retries later as a new c
 - **A session that is not loaded is woken, not skipped:** work for a conversation whose CLI session is not running starts it
   headless with `resumeArgs` (today's behaviour, now a stated rule). If the session is held by another program, the adapter's
   new optional key `sessionBusy` (one regex as data, at most 200 characters, matched against the last 8000 characters of
-  stderr) says so; the runner then keeps the claim, posts the step `waiting for session` with status `running`, and retries every
-  30 s. The status card shows "waiting for the session" with the queue length behind it. The desktop app and the connector never
+  stderr) says so; the runner then keeps the claim, renews it with `working {on:true, claimId, waiting:"session"}`, which puts
+  the claim in state `waiting_session`, and retries every 30 s; the next renewal without `waiting`, a step or the reply clears it.
+  That one state is what the status card shows ("waiting for the session", with the queue length behind it), what
+  `GET /x/v1/claims/:id` returns and what the runner logs; it is not a progress step. The desktop app and the connector never
   use the session at once, because the runner only starts the CLI and the CLI's own lock decides.
 - **Busy work queues:** one queue per conversation, or per session under 9.1; messages that arrive during a turn form the next
   claims in seq order (9.2, unchanged). The status card's "queued (N waiting)" is the count of unseen messages after the claim's
@@ -428,15 +438,17 @@ as its `MessageView`, which the agent could read anyway). `sessionBusy` is check
 
 **Tests first** (`external-api.test.ts` with a fake clock and an in-process restart; `tools/orcie-external.test.mjs`):
 1. The pilot's case end to end: the runner is up, the fake CLI says "session busy" for 70 min, then frees it: one turn runs,
-   one reply posts, the claim id is the one from the start, and the card showed `waiting for session` throughout.
+   one reply posts, the claim id is the one from the start, and the claim was in state `waiting_session` throughout (card and
+   `GET /x/v1/claims/:id`).
 2. Idle for 2 h (fake clock), the runner is still polling; it exits only on 401, 426 or SIGTERM.
 3. A 2 h turn with renewals every 25 s: the claim stays open, then the reply posts once with total time on the card.
 4. Server restart between `reply` and a repeated `reply` with the same claim id: one message, same `posted.seq`.
 5. Client upgrade: a state file written by the previous release with a saved answer is replayed by the new runner; the CLI does
    not run. An unreadable state file: exit 2, file untouched.
 6. Day 6 after a reply, a repeat returns the same `posted`; day 8 it is `404` and nothing posts.
-7. `GET /x/v1/claims/:id`: own claim -> state and `posted`; another agent's -> `404`; the body holds no message text beyond the
-   posted `MessageView`.
+7. `GET /x/v1/claims/:id`: own claim -> state and `posted`; another agent's -> `404`; a released claim -> `404`; the body holds
+   no message text beyond the posted `MessageView`. `GET /x/v1/claims?taskId=` returns only this agent's claims for that task,
+   newest first, at most 20; an unknown or another agent's task -> `{items: []}`.
 8. A bad `sessionBusy` (not a string, 201 characters, not a valid regex) is refused at start.
 
 ### 9.8 One protocol for every vendor, documented so an agent can connect itself (#1631 item E)
