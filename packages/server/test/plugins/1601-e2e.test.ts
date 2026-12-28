@@ -1,7 +1,7 @@
 // #1601 slice 5 [automapal-orcie-be-2]: the e2e of docs/design/plugin-agent-ports.md §8 item 5. A signed test plugin with
 // hooks, messages, notify and sign-in goes through the §0 loop on the real server (the vendor calls the hook, the plugin posts
 // into the room, the agent's turn wakes tainted and replies), then is removed: nothing in §5's Remove column is left, while the
-// room's history and the audit stay. The tool step (§4, `mcp__<plugin>__send_reply`) waits for be-4's tools PR; see the todo.
+// room's history and the audit stay. The tool step (§4, `mcp__<plugin>__send_reply`) waits for be-3's tools PR (be3/1601-slice2-tools); see the todo.
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -165,10 +165,15 @@ describe("#1601 slice 5: the §0 loop end to end, then remove", () => {
     const reply = after.find((m) => m.senderId === ada && m.text === "On it: resetting your password.")!;
     // The reply was written in a turn the plugin's text tainted, so it is tainted too, and it answers in the post's thread or room.
     expect(reply).toMatchObject({ tainted: true });
-    // A second hook call from the same conversation lands in the plugin's thread.
-    expect((await hook("Customer 42: thanks")).status).toBe(202);
+    // A second hook call from the same conversation lands in the plugin's thread: the first post is its top line.
+    expect(post.parentSeq).toBeUndefined();
+    expect(plugin.thread).toMatch(new RegExp(`^${posted}\\.`));
+    const h2 = await hook("Customer 42: thanks");
+    expect(h2.status).toBe(202);
+    const posted2 = (await j(h2)).seq as number;
     await srv.idle();
     expect((await msgs()).filter((m) => m.viaPlugin === "acme-chat").map((m) => m.text)).toEqual(["Customer 42: I can't log in", "Customer 42: thanks"]);
+    expect((await msgs()).find((m) => m.seq === posted2)).toMatchObject({ text: "Customer 42: thanks", parentSeq: posted });
 
     // 5. Remove (two-step): the run is stopped and every row of §5's Remove column is gone.
     const half = await ownerSession(srv.url, dataDir, false);
@@ -205,11 +210,15 @@ describe("#1601 slice 5: the §0 loop end to end, then remove", () => {
     const again = procs.at(-1)!;
     expect(again).not.toBe(plugin);
     expect((((await j(await call(o, "GET", "/api/plugins"))).plugins as any[]).find((p) => p.id === "acme-chat").targets ?? [])).toEqual([]);
-    for (let i = 0; i < 100; i++) { const r = await hook("again"); if (r.status !== 404) { expect(await j(r)).toEqual({ seq: null, error: "no_target" }); break; } await new Promise((res) => setTimeout(res, 20)); }
+    let againHook: Response | undefined;
+    for (let i = 0; i < 100; i++) { againHook = await hook("again"); if (againHook.status !== 404) break; await new Promise((res) => setTimeout(res, 20)); }
+    // The loop must end on the new run's hook, not on running out of tries with the route still 404.
+    expect(againHook!.status).toBe(202);
+    expect(await j(againHook!)).toEqual({ seq: null, error: "no_target" });
     expect((await again.call("messages.post", { entry: "chat", text: "x", thread: plugin.thread })).error?.data?.code).toBe("no_target");
   });
 
-  // §0 step 4 and §5's tool rows: be-4's tools PR (§4) adds the `tools` port. Once it lands this case installs the plugin with a
+  // §0 step 4 and §5's tool rows: be-3's tools PR (§4) adds the `tools` port. Once it lands this case installs the plugin with a
   // `send_reply` tool, ticks it for Ada with "Answer its own messages", scripts `mcp__acme-chat__send_reply` in the woken turn and
   // checks tool.call {name, input, call:{agent, thread}}, the reply, `plugin.tool.called … ok`, and after remove: the tool gone
   // from the agent's tools, the turn offer and /host-mcp, pending approvals denied, `plugin.removed … ticks 1 targets 1`.
