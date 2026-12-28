@@ -111,4 +111,10 @@ describe("#1633 Settings → People → Roles", () => {
     fireEvent.click(screen.getByTestId("roles-save-member"));
     expect((await screen.findByTestId("roles-error")).getAttribute("role")).toBe("alert");
   });
+  it("a load that throws at once is the section's alert, not a crash of the page around it", async () => {
+    const api = fake({ rolePerms: vi.fn(() => { throw new ApiError(500, "internal"); }) });
+    render(<main><p data-testid="around">People</p><RolesSection api={api} onSignedOut={() => {}} /></main>);
+    expect((await screen.findByTestId("roles-error")).getAttribute("role")).toBe("alert");
+    expect(screen.getByTestId("around")).toBeTruthy();
+  });
 });

@@ -26,7 +26,8 @@ export function RolesSection({ api, onSignedOut }: { api: Api; onSignedOut: () =
 
   useEffect(() => {
     let live = true;
-    api.rolePerms().then((r) => { if (!live) return; setRoles(r.roles); setPicked(r.roles); setServed(r.served); }, (e: unknown) => { if (live) fail(e); });
+    // Promise.resolve: a throw inside rolePerms becomes this section's error, never a crash of the People page around it.
+    Promise.resolve().then(() => api.rolePerms()).then((r) => { if (!live) return; setRoles(r.roles); setPicked(r.roles); setServed(r.served); }, (e: unknown) => { if (live) fail(e); });
     return () => { live = false; };
   }, [api, fail]);
 
