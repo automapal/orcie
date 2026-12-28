@@ -40,6 +40,8 @@ One registry in core: **sign-in sources**. Each source has an id, a label, a kin
   `unavailable`: the button shows but is disabled, and `/plugins/<id>/signin/start` answers 503 without calling it.
 - Labels come from the manifest (already checked: plain text, length-capped). The web renders them as text and gives plugin
   buttons one neutral style. No plugin-supplied icon, colour or HTML.
+- A plugin sign-in label that contains "Orcie" (any case, after trimming) is refused at
+  `register` with `bad_label`, so a plugin button cannot pass for core's own sign-in. Core's sources are labelled by core.
 - Settings → Sign-in (owner only, two-step like other access settings) lists every source with its switch and join policy (§3).
   Turning a source off ends no sessions (an open choice, §7), but it refuses new sign-ins and `start`.
 - The owner's own sign-in is never locked out: the last enabled source that can reach the owner cannot be turned off (409
@@ -55,13 +57,16 @@ identity_links (workspace_id, source_id, tenant, sub, person_id, created_at, las
 INDEX identity_links_by_person (workspace_id, person_id)
 ```
 
-- `tenant` is the issuer or tenant the source vouches for. For Google it is the token `iss`, and for password it is `""`. For a
-  plugin, `signin.complete` may return `tenant` (same text rule as `sub`: 1-255 of `[A-Za-z0-9._:-]`). A missing one is stored as
-  `""`. A **different tenant with the same sub is a different identity** and never reaches the first person.
+- `tenant` is the issuer or tenant the source vouches for. For password it is `""`. For Google it is the fixed
+  `accounts.google.com`, not the raw `iss`. Google signs with both `https://accounts.google.com` and `accounts.google.com`, and
+  both are checked against the issuer list first, so one Google account is always one link whichever form a token carries. For a
+  plugin, `signin.complete` may return `tenant`: 1-255 printable ASCII characters with no spaces, so URL issuers fit. A missing
+  one is stored as `""`, so an old SDK's reply still signs in. A **different tenant with the same sub is a different identity**
+  and never reaches the first person.
 - Sign-in finds the person by `(source_id, tenant, sub)` only. Email from a source is a display hint (shown, updated on the
   person's card) and is **never** used to find, merge or link a person. Changing email at the provider changes nothing here.
-- Migration: one step copies each `people.google_sub` into `identity_links ('google', <google iss>, sub, id)`. Owner cloud subs
-  (`cloud:` prefix) map to source `cloud`. The column stays read-only for one release, then goes.
+- Migration: one step copies each `people.google_sub` into `identity_links ('google', 'accounts.google.com', sub, id)`.
+  Owner cloud subs (`cloud:` prefix) map to source `cloud`. The column stays read-only for one release, then goes.
 - A person may have several links (Google and a plugin, say). New links come only from: a first sign-in that the join policy
   lets in (§3), an invite link the person opened, or plugin-host.md's "Link my account" while signed in. Never by matching email.
 - Settings → People → a person shows "Signed in with": source label, tenant (shortened), first and last use. **The sub is never
@@ -96,6 +101,10 @@ Per source, the owner picks one `join_policy`:
      it. This is the same idea as D125's `profileBy`.
   3. A group map can raise or lower between `member` and `viewer`. Losing every mapped group under `auto` keeps the person at the
      join role. Under `pending`/`invite`, losing every mapped group falls back to the role set at approval.
+  4. A **pending** person's role is not changed by a map. The map's role is shown on the owner's "asks to join" card as the
+     suggested role, and the owner's approval sets the role. The map applies from the first sign-in after approval.
+  5. **An invite's role wins.** A person who joins through an invite link gets the invite's role, and it counts as set by hand
+     (rule 2), because the owner chose it for that person. The map leaves it alone until the owner clears it.
 - A role change made by a map is audited `people.role <personId> <from>→<to> group-map <sourceId>`, never with the group names
   (they can be internal org names).
 - The plugin never picks a role, a grant or a person. It reports `sub`, `tenant`, `groups` and display hints, and core decides.
@@ -207,6 +216,9 @@ signin.unlinked {id, personRef}                            // notification, new 
 - `auto` as member → approved member on first sign-in. `pending` → a pending person and one owner card. `invite` without a
   link → `not_invited`.
 - Group map on first and later sign-ins, incl. lowering, "set by hand" untouched, owner never changed.
+- Group map leaves a pending person alone (suggested role only) and never overrides an invite's role.
+- `register` refuses a plugin label containing "Orcie" in any case.
+- Google tenant is `accounts.google.com` for both `iss` forms; a plugin URL tenant is stored as given.
 - Plugin refusal: en and zh-CN text shown; `<b>x</b>` shows as text; 201 characters cut; audit has the code only.
 - A member without `agents.manage`: the menu is hidden and the API answers 403 `forbidden_perm`; the route-table test covers
   every member route.
