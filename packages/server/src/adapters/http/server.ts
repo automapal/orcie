@@ -2773,6 +2773,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const gitlabRecheck = setInterval(recheckGitlab, 30 * 60_000);
   gitlabRecheck.unref();
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
+    agentTainted: (agentId) => router.agentTainted(agentId), // D66: the router is made below; asked only at a turn's git call
     containerProviders: new Set([...CODE_HOST_CONTAINER_PROVIDERS, ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true,
     gitlabCheck: (e, secret) => gitlabChecks.ensure(e.id, e.host ?? "", secret, e.allowApi === true), pathOf: (e) => gitlabPathOf(e) ?? e.repoScope });
   // A mirror room's turns are chat-only and tainted; the test hook, if set, is asked first.
