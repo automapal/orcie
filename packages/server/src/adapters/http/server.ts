@@ -27,7 +27,7 @@ import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
-import { pairingFingerprint, ROOM_NOTE_MAX } from "@orcie/contract";
+import { pairingFingerprint, ROOM_NOTE_MAX, MAX_PINS } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
@@ -190,6 +190,9 @@ import { openSqliteSelfEdit } from "../sqlite-self-edit.js";
 import { createSelfEdit } from "../../domain/self-edit.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
 import { openSqliteNotificationPrefs } from "../sqlite-notification-prefs.js";
+import { openSqliteRolePerms } from "../sqlite-role-perms.js";
+import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
+import { MEMBER_AGENT_ROUTES, MEMBER_BROWSER_ROUTES, memberOpenRoute } from "../../domain/member-reach.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
 import { createPluginHost as createPluginRuntime, type InstalledPlugin } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
@@ -631,22 +634,7 @@ export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/ap
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 /** D109: public POSTs that take a secret in the body (a token or a password) and have no session yet, so no CSRF token to send. The public listener still requires the exact Origin. */
 const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/password", "/api/reset/:token"]);
-/** #1317 [automapal-orcie-be-3]: owner routes a D125 manager reaches for an agent they manage (`:id`), by "METHOD pattern". "read" needs only
- * an approved member; "write" also needs canSend. Any other agent answers 404 and a read-only member's write 403, both audited owner.refused.
- * The lead's call on limits and autonomy: a manager may only lower them; the handler answers a raise 403 only_lower, audited owner.refused.
- * Writes that would put member text into a prompt as the owner's (revert, runbook writes, proposal approve) are not here: the self-edit
- * versions and runbooks have no member-writer mark yet, and contract self-edit.ts says a member's message never rewrites a prompt. */
-/* #1320 [automapal-orcie-be-3]: stop, pause and resume are write; a manager can't resume an owner's pause (403 paused_by_owner). */
-const MEMBER_AGENT_ROUTES = new Map<string, "read" | "write">([
-  ["GET /api/agents/:id/limits", "read"], ["PUT /api/agents/:id/limits", "write"], ["PUT /api/agents/:id/autonomy", "write"],
-  ["GET /api/agents/:id/profile/history", "read"], ["GET /api/agents/:id/runbooks", "read"], ["GET /api/agents/:id/runbooks/:name", "read"],
-  ["GET /api/agents/:id/proposals", "read"], ["POST /api/agents/:id/proposals/:pid/reject", "write"],
-  ["POST /api/agents/:id/stop", "write"], ["POST /api/agents/:id/pause", "write"], ["POST /api/agents/:id/resume", "write"],
-]);
-/** #1317 item 1 [automapal-orcie-be-3] (lead #347): list routes a manager reads (GET only), filtered in the handler to the agents they
- * manage (managedListIds); a member who manages nobody, or names another agent, gets 404, audited. Every write on them stays owner-only.
- * Lead #349 [automapal-orcie-be-3]: and usage (D120), counted over the managed agents' rows only. */
-const MEMBER_READ_LISTS = new Set(["/api/reminders", "/api/promises", "/api/tasks", "/api/activity", "/api/usage"]);
+// #1317 MEMBER_AGENT_ROUTES and MEMBER_READ_LISTS, and the member gate's route list: domain/member-reach.ts (#1633).
 /** D115 (owner's decision, 2026-12-13): a co-owner has the full owner's permissions, so the only routes left to the first owner alone are the Google account the first owner is bound to. Making, demoting and removing owners are checked in their own handlers. */
 const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
   pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink";
@@ -1659,6 +1647,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // #1444: how members are told something (domain/notifications.ts). The built-in in-app channel writes a "notify" event that
   // only that person's own streams carry (stream-filter.ts); the channels given in opts come after it.
   const notifyPrefs = openSqliteNotificationPrefs(opts.dataDir, workspaceId);
+  // #1633 [automapal-orcie-be-4]: roles → permission keys (d1632 §5). No row: the role's defaults, today's access.
+  const rolePermsDb = openSqliteRolePerms(opts.dataDir, workspaceId);
+  const roles = rolePerms(rolePermsDb);
   const notifier = createNotifier({ prefs: notifyPrefs, audit, now: () => clock.now() });
   notifier.register({ id: "inbox", label: "In Orcie", defaultOn: true,
     send: (to, n) => { store.publishEvent({ type: "notify", personId: to.personId, title: n.title, text: n.text, ...(n.link ? { link: n.link } : {}) }); } });
@@ -3459,7 +3450,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     "POST /api/agents/:id/browser/take", "POST /api/agents/:id/browser/type",
   ]);
   /** #1780: the agent browser routes (the live view among them). Who reaches them for an agent: `browserAllowed`. */
-  const BROWSER_AGENT_ROUTES = new Set([...SCOPED_AGENT_ROUTES].filter((k) => k.includes("/api/agents/:id/browser")));
+  const BROWSER_AGENT_ROUTES = MEMBER_BROWSER_ROUTES;
   /**
    * #1780: may this person use an agent's browser (view, take, type, hand back, downloads)? A full owner: any agent. A scoped
    * owner (D153): an in-scope agent. An approved member (D125): an agent that reports to them. Nobody else. Read fresh each call.
@@ -3477,7 +3468,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** #1317 decision 6: audit kinds a scoped owner never reads, even about an in-scope agent: people, invites, sign-in, secrets, the vault. */
   const SCOPED_AUDIT_HIDDEN = ["vault.", "codehost.", "secret", "2fa.", "person.", "invite.", "member.", "member_dm.", "access.", "grant.", "password.", "signin.", "session.", "owner.", "external.token_", "external.link_code"];
   const SCOPED_OPEN_ROUTES = new Set([
-    "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "POST /api/me/notifications/:id/link", "DELETE /api/me/notifications/:id/link", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
+    "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "POST /api/me/notifications/:id/link", "DELETE /api/me/notifications/:id/link", "GET /api/me/pins", "PUT /api/me/pins", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
     "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
     "GET /api/usage", "GET /api/agents/activity", "GET /api/audit",
   ]);
@@ -3657,6 +3648,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   ];
   /** D115: neither owner sees the other's direct messages (the first owner's is `dm-<agent>`, a co-owner's `dm-<agent>-<id>`). */
   const dmHiddenFrom = (p: { id: string }, cid: string) => { const o = store.dmOwnerOf(cid); return o !== undefined && o !== p.id; };
+  /** #1639 [automapal-orcie-be-4]: a conversation the person may pin is one GET /api/conversations lists for them. */
+  const pinVisible = (p: Person, cid: string): boolean => {
+    if (p.role !== "owner") return canSee(p, cid);
+    const c = store.conversation(cid);
+    return c !== undefined && c.kind !== "peerdm" && !dmHiddenFrom(p, cid) && (!scopeOf(p) || canSee(p, cid));
+  };
   /** A co-owner's own DM with every agent, made when they need it (the list is read, or a message is posted). */
   const ensureCoOwnerDms = (p: Person) => { if (isCoOwner(p)) for (const a of store.agents()) store.ensureCoOwnerDm(a.id, p.id); };
   /** D115: old posts of the first owner are stored as "Owner"; every owner line shows its owner's current name. */
@@ -3699,6 +3696,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (p.state !== "approved") return NOBODY;
     return {
       role: "member", personId: p.id, canSeeConversation: (cid) => canSee(p, cid), named: ownerNamed,
+      roleNow: () => { const now = people.get(p.id); return now?.state === "approved" ? now.role : undefined; },
       sharesAgent: (aid) => people.grants(p.id).rooms.some((r) => { const c = store.conversation(r); return c?.kind === "room" && c.memberIds.includes(aid); }),
     };
   };
@@ -4079,13 +4077,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const memberRoute = !!pat && !pat.startsWith("/api/2fa");
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
           // GAPS 149: and reading a file (GET only; upload is an owner route), which answers 404 unless the file's room is granted.
-          const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id" || pat === "/api/requests" || MEMBER_READ_LISTS.has(pat ?? "")))
-            || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents"))
-            // #1317: the requests of a managed agent; the handler filters the list and checks the agent and the kind.
-            || (method === "POST" && (pat === "/api/requests/:id/answer" || pat === "/api/requests/:id/snooze" || pat === "/api/requests/:id/dismiss"))
-            // #1317 decision 3 (lead #349): cancel a managed agent's task; the handler checks the task's agent. Create, approve and retry stay the owner's.
-            || (method === "POST" && pat === "/api/tasks/:id/cancel")
-            || (method === "PATCH" && pat === "/api/org/agents/:id") || (method === "POST" && pat === "/api/org/agents"));
+          // GAPS 149, #1317 (list reads, a managed agent's requests and task cancel), org edits: the list is domain/member-reach.ts.
+          const memberOk = !!hit && memberOpenRoute(method, pat ?? "");
           // #1780: a member uses the browser of an agent that reports to them (D125); any other browser route is refused and audited.
           const browserRoute = !!hit && BROWSER_AGENT_ROUTES.has(`${method} ${pat}`);
           const browserOk = browserRoute && browserAllowed(session.person, hit!.params["id"] ?? "");
@@ -4109,6 +4102,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               return send(res, 403, { error: "cannot_send", code: "cannot_send" });
             }
           } else if (!(memberRoute && (memberOk || browserOk))) { req.resume(); return send(res, 404, { error: "not_found" }); }
+          // #1633 [automapal-orcie-be-4] (d1632 §5): access first, then the route's key. Only a key the owner removed from this
+          // role is refused here; a key outside the role's defaults keeps today's answers above and in the handler.
+          const perm = hit?.policy.perm;
+          if (perm && roles.removed(session.person.role, perm)) {
+            req.resume(); audit.record({ kind: "owner.refused", detail: `${method} ${pat} (no ${perm})` }, clock.now());
+            return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm });
+          }
         }
       }
       // Public listener and home network: two-step sign-in is required, and enrolling happens only on this computer's own page.
@@ -4644,6 +4644,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "locale" || typeof b["locale"] !== "string" || !(LOCALES as readonly string[]).includes(b["locale"])) return send(res, 400, { error: "bad_request", code: "bad_request" });
           people.setLocale(session!.person.id, b["locale"] as Locale);
           return send(res, 200, { locale: b["locale"] });
+        }
+        case "GET /api/me/pins": {
+          // #1639: the person's own pins, in their order. A pin the person can no longer see (archived, deleted, access lost) is dropped.
+          req.resume();
+          const me = session!.person, stored = people.pins(me.id), pins = stored.filter((cid) => pinVisible(me, cid));
+          if (pins.length !== stored.length) people.setPins(me.id, pins);
+          return send(res, 200, { pins });
+        }
+        case "PUT /api/me/pins": {
+          // #1639: replaces the person's whole pin list; nobody else's pins change. Ids the person can't see now (or that don't exist)
+          // and repeats are dropped, never refused, so a stale pin from another device can't fail a reorder. Only a malformed body is 400.
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          const ids = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "pins" ? b["pins"] : undefined;
+          if (!Array.isArray(ids) || ids.length > MAX_PINS || !ids.every((x) => typeof x === "string")) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const me = session!.person, pins = [...new Set(ids as string[])].filter((cid) => cid !== "" && pinVisible(me, cid));
+          people.setPins(me.id, pins);
+          return send(res, 200, { pins });
         }
         case "GET /api/me/notifications": {
           // #1444: the channels and this person's on/off for each. Ids and labels only, never a channel's address or secret.
@@ -5236,6 +5254,29 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "member_dm.cap_set", detail: `${person.id}: ${b["perDay"] ?? "default"}` }, clock.now());
           return send(res, 200, { perDay: people.dmCap(person.id) });
         }
+        // #1633 [automapal-orcie-be-4] (d1632 §5): Settings → People → Roles. Owner routes, so two-step and scoped owners are the gate's.
+        case "GET /api/roles": return send(res, 200, { roles: roles.list() });
+        case "PUT /api/roles/:role": {
+          // #1633: editing what a role may do needs the owner's second step, as other owner settings do.
+          if (!secondStepPassed(session!)) {
+            req.resume();
+            audit.record({ kind: "owner.refused", detail: "PUT /api/roles/:role needs_2fa" }, clock.now());
+            return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
+          }
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "perms") return send(res, 400, { error: "bad_request", detail: "exactly {perms: string[]}" });
+          if (!isEditableRole(hit.params["role"] ?? "") && hit.params["role"] !== "owner") return notFound(res); // #1633: no such role
+          const r = roles.update(hit.params["role"] ?? "", b["perms"], clock.now());
+          if (!r.ok) return send(res, 400, { error: r.code, code: r.code, ...(r.perm ? { perm: r.perm } : {}) });
+          const role = hit.params["role"]!;
+          // D1632 §5a: "<role> -<key> +<key>", what the save turned off and back on.
+          const diff = [...r.before.filter((k) => !r.after.includes(k)).map((k) => `-${k}`), ...r.after.filter((k) => !r.before.includes(k)).map((k) => `+${k}`)];
+          audit.record({ kind: "roles.set", detail: `${role} ${diff.join(" ") || "(no change)"}` }, clock.now());
+          // D1632 §5a: open sessions of this role swap their session.perms without a reload (stream-filter: only that role's streams)
+          if (diff.length > 0) store.publishEvent({ type: "perms.changed", role, perms: r.after });
+          return send(res, 200, roles.list().find((x) => x.role === role));
+        }
         case "PUT /api/people/:id/access": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
@@ -5660,6 +5701,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             ...(scoped ? { scopedOwner: true } : {}),
             ...(status ? { status } : {}),
             ...(!isOwner && status === "approved" ? { canSend: me.role === "member" && me.canSend } : {}),
+            // #1633: the keys this person's role holds; the shell hides what is missing, the API check is the rule.
+            perms: status === undefined || status === "approved" ? roles.of(me.role) : [],
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
             // #492 [automapal-orcie-fe-4]: twoFactor: /api/2fa serves this person (an owner, or a password member under passwordSecondFactor).
@@ -9711,7 +9754,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         delivery.close();
         audit.close();
         reminders.close(); tasks.close(); selfEditStore.close(); notices.close(); skillStore.close(); mcpStore.close();
-        requests.close(); notifyPrefs.close(); pluginRuntimeStore.close();
+        requests.close(); notifyPrefs.close(); rolePermsDb.close(); pluginRuntimeStore.close();
         control.close();
         activity.close();
         turns.close();

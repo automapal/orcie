@@ -159,6 +159,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "PUT /api/invites/:id",
   "PUT /api/people/:id/access",
   "PUT /api/people/:id/dm-cap",
+  "PUT /api/roles/:role", // #1633 [automapal-orcie-be-4]: changing what a role may do is other people's access
   "PUT /api/rooms/:id/trust",
   "PUT /api/safety/host-agents",
   "PUT /api/safety/relaxed",
@@ -192,6 +193,8 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "PUT /api/me/notifications/:id",
   "POST /api/me/notifications/:id/link",
   "DELETE /api/me/notifications/:id/link",
+  "GET /api/me/pins",
+  "PUT /api/me/pins",
   "POST /api/session/logout",
   "GET /api/2fa",
   "POST /api/2fa/verify",
@@ -294,6 +297,7 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "POST /api/pause",
   "POST /api/resume",
   "GET /api/audit",
+  "GET /api/roles", // #1633 [automapal-orcie-be-4]: reads the role table; no secret
   "GET /api/requests",
   "POST /api/requests/:id/snooze",
   "POST /api/requests/:id/dismiss",

@@ -2,6 +2,7 @@ import type { AutonomyLevel } from "./autonomy.js";
 import type { ProfileBy } from "./org-managers.js";
 // Agents and rooms (L1.2, L1.6). Owner-only routes; spec 02 and 01 section 7b.
 import type { AgentStatus } from "./events.js";
+import type { PluginToolLabel } from "./plugins.js";
 import type { ConversationView } from "./conversations.js";
 
 /** "external": no container; a remote client drives it over the external listener (spec 07.5). */
@@ -723,6 +724,11 @@ export interface AgentMcpPick {
   readonly server: string; readonly tools: readonly string[]; readonly who?: Readonly<Record<string, McpToolWho>>;
   /** #1604 [automapal-orcie-be]: the tools whose approval was chosen; a tool not in it uses its label's default (write: always). */
   readonly approval?: Readonly<Record<string, McpToolApproval>>;
+  /**
+   * #1601 slice 4b [automapal-orcie-fe-2] (plugin-agent-ports.md §4.5): on a plugin's pick (`server` is the plugin id, §4.2), the
+   * ticked tools the owner let answer the plugin's own messages without `who` or `approval`. Unticked unless listed here.
+   */
+  readonly ownReplies?: Readonly<Record<string, true>>;
 }
 /**
  * #1604 [automapal-orcie-be] (§10.2 slice 2): whether a write tool asks the owner before each call. Read tools never ask; a write
@@ -730,9 +736,23 @@ export interface AgentMcpPick {
  */
 export type McpToolApproval = "never" | "always";
 /** #1364 slice 1 [automapal-orcie-be-2]: one tick in the new body shape. A tick without `who` gets its label's default when saved. */
-export interface AgentMcpTick { readonly name: string; readonly who?: McpToolWho; readonly approval?: McpToolApproval }
+export interface AgentMcpTick { readonly name: string; readonly who?: McpToolWho; readonly approval?: McpToolApproval; /** #1601 §4.5 [automapal-orcie-fe-2]: plugin tools only. */ readonly ownReplies?: true }
+/**
+ * #1601 slice 4b [automapal-orcie-fe-2] (plugin-agent-ports.md §4.1 item 2): an installed plugin's tools as Agent settings lists
+ * them, next to connector tools. `id` is the pick's `server` (plugin ids and connector names share one namespace, §4.2); ticks
+ * are kept per install, so a pick made under an earlier `installId` is never in `picked`. Only tools the owner approved are listed.
+ * `name` and `description` are the plugin's own words, shown as plain text.
+ */
+export interface AgentPluginToolsView {
+  readonly id: string; readonly installId: string; readonly name: string;
+  readonly tools: readonly { readonly name: string; readonly label: PluginToolLabel; readonly description?: string }[];
+}
 /** GET /api/local/mcp?agentId=…&folder=… (owner, second step): what was found, what is connected, and the agent's ticks (with agentId). */
-export interface LocalMcpView { readonly servers: readonly McpServerView[]; readonly connectors: readonly McpConnectorView[]; readonly picked?: readonly AgentMcpPick[] }
+export interface LocalMcpView {
+  readonly servers: readonly McpServerView[]; readonly connectors: readonly McpConnectorView[]; readonly picked?: readonly AgentMcpPick[];
+  /** #1601 slice 4b [automapal-orcie-fe-2]: installed plugins with approved tools; absent from a server without plugin tools. */
+  readonly plugins?: readonly AgentPluginToolsView[];
+}
 /** PUT /api/agents/:id/mcp-connectors, owner, second step, CSRF. Closed body: the agent's whole pick (empty removes it). Every tool starts unticked. */
 export interface SetAgentMcpBody { readonly connectors: readonly { readonly server: string; readonly tools: readonly (string | AgentMcpTick)[] }[] }
 export interface AgentMcpView { readonly connectors: readonly AgentMcpPick[] }
