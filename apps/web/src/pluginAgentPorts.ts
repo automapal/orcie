@@ -1,28 +1,9 @@
 // #1601 slice 4a [automapal-orcie-fe-3] (docs/design/plugin-agent-ports.md §2, §3, §4.1, §7): the manifest's `ports.messages` and
-// `tools`, and what the approval card asks for them. These types follow slice 1's manifest schema (§2); once slice 1's contract types
-// merge, `PluginMessagesEntry`, `PluginToolEntry` and `AgentPortsManifest` are swapped for the contract imports.
-// The approval fields (`messages`, `tools`) wait for slice 2's server; until then they are only sent for a manifest that has them.
-import type { ConversationView, PluginManifest } from "./contract";
-
-export type PluginPostAs = "self" | "member";
-/** §2 `ports.messages[]`: one `rooms:write` grant. `label` is the plugin's plain text. */
-export interface PluginMessagesEntry { readonly id: string; readonly label: string; readonly as: readonly PluginPostAs[] }
-/** §2 `tools[]`. `description` is the plugin's plain text. */
-export interface PluginToolEntry {
-  readonly name: string; readonly label: "read" | "write"; readonly description: string; readonly inputSchema: { readonly type: "object" };
-}
-/** A manifest as the card reads it: slice 1's `messages` and `tools` on top of today's contract manifest. */
-export type AgentPortsManifest = PluginManifest & {
-  readonly ports: PluginManifest["ports"] & { readonly messages?: readonly PluginMessagesEntry[] };
-  readonly tools?: readonly PluginToolEntry[];
-};
-
-/** §2 limits. */
-export const PLUGIN_MESSAGES_MAX = 4;
-export const PLUGIN_TOOLS_MAX = 16;
-export const PLUGIN_MESSAGES_LABEL_CHARS = 40;
-export const PLUGIN_TOOL_DESCRIPTION_CHARS = 1024;
-export const PLUGIN_TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+// `tools` (slice 1's contract types), and what the approval card asks for them.
+import {
+  PLUGIN_AGENT_LIMITS, PLUGIN_ID_MAX, PLUGIN_MESSAGE_AS, PLUGIN_PORT_ID, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME,
+  type ConversationView, type PluginMessageAs, type PluginMessagesEntry, type PluginToolDecl, type PluginToolLabel,
+} from "./contract";
 
 /** §3.1: where one ticked entry posts. No `parentSeq`: each post starts a new thread in the room; with it, every post replies there. */
 export interface PluginMessagesTarget { readonly conversationId: string; readonly parentSeq?: number }
@@ -49,32 +30,33 @@ export function messagesEntriesOf(v: unknown, people: readonly string[]): Plugin
     if (typeof e !== "object" || e === null) continue;
     const o = e as Record<string, unknown>;
     const id = o.id, label = o.label;
-    if (typeof id !== "string" || !/^[a-z][a-z0-9-]*$/.test(id) || id.length > 32 || seen.has(id)) continue;
-    if (typeof label !== "string" || label.length < 1 || [...label].length > PLUGIN_MESSAGES_LABEL_CHARS) continue;
-    const as = Array.isArray(o.as) ? [...new Set((o.as as unknown[]).filter((x): x is PluginPostAs => x === "self" || x === "member"))] : [];
+    if (typeof id !== "string" || !PLUGIN_PORT_ID.test(id) || id.length > PLUGIN_ID_MAX || seen.has(id)) continue;
+    if (typeof label !== "string" || label.trim().length < 1 || label.length > PLUGIN_AGENT_LIMITS.messageLabelChars) continue;
+    const isAs = (x: unknown): x is PluginMessageAs => (PLUGIN_MESSAGE_AS as readonly unknown[]).includes(x);
+    const as = Array.isArray(o.as) ? [...new Set((o.as as unknown[]).filter(isAs))] : [];
     if (as.length === 0 || (as.includes("member") && !people.includes("link"))) continue;
     seen.add(id);
     out.push({ id, label, as });
   }
-  return out.slice(0, PLUGIN_MESSAGES_MAX);
+  return out.slice(0, PLUGIN_AGENT_LIMITS.messagesEntries);
 }
 
 /** The well-formed `tools` of an untrusted manifest (§2). */
-export function toolEntriesOf(v: unknown): PluginToolEntry[] {
+export function toolEntriesOf(v: unknown): PluginToolDecl[] {
   if (!Array.isArray(v)) return [];
   const seen = new Set<string>();
-  const out: PluginToolEntry[] = [];
+  const out: PluginToolDecl[] = [];
   for (const e of v as unknown[]) {
     if (typeof e !== "object" || e === null) continue;
     const o = e as Record<string, unknown>;
     const { name, label, description } = o;
     const schema = o.inputSchema as Record<string, unknown> | null | undefined;
     if (typeof name !== "string" || !PLUGIN_TOOL_NAME.test(name) || seen.has(name)) continue;
-    if (label !== "read" && label !== "write") continue;
-    if (typeof description !== "string" || description.length < 1 || description.length > PLUGIN_TOOL_DESCRIPTION_CHARS) continue;
+    if (!(PLUGIN_TOOL_LABELS as readonly unknown[]).includes(label)) continue;
+    if (typeof description !== "string" || description.trim().length < 1 || description.length > PLUGIN_AGENT_LIMITS.toolDescriptionChars) continue;
     if (typeof schema !== "object" || schema === null || schema.type !== "object") continue;
     seen.add(name);
-    out.push({ name, label, description, inputSchema: { type: "object" } });
+    out.push({ name, label: label as PluginToolLabel, description, inputSchema: { type: "object" } });
   }
-  return out.slice(0, PLUGIN_TOOLS_MAX);
+  return out.slice(0, PLUGIN_AGENT_LIMITS.tools);
 }

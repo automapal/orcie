@@ -11,8 +11,8 @@ import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normal
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import { urlSlotReasonOf, type UrlSlotReason } from "./pluginUrlSlot";
-import { messagesEntriesOf, toolEntriesOf, type AgentPortsManifest, type PluginAgentPortsApproval } from "./pluginAgentPorts";
-import { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginGrants, type PluginSecretSlot } from "./contract";
+import { messagesEntriesOf, toolEntriesOf, type PluginAgentPortsApproval } from "./pluginAgentPorts";
+import { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginGrants, type PluginManifest, type PluginSecretSlot } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
@@ -353,7 +353,7 @@ export interface PluginPackage {
 }
 /** #1440 step 3 slice 2 [automapal-orcie-fe-4]: an uploaded package waiting for approval (§8 `POST /api/plugins/packages`).
  * Nothing in it runs yet. `manifest` keeps only well-formed entries; every string in it is plugin-supplied and shown as text. */
-export interface PluginPending { pendingId: string; manifest: AgentPortsManifest; badge: PluginBadge }
+export interface PluginPending { pendingId: string; manifest: PluginManifest; badge: PluginBadge }
 /** #1538 step 4 [automapal-orcie-frontend]: the store's categories (plugin-store.md §6), from a package's ports. */
 export const STORE_CATEGORIES = ["notify", "signin", "hooks"] as const;
 export type StoreCategory = (typeof STORE_CATEGORIES)[number];
@@ -3424,7 +3424,7 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
   // #1601 slice 4a [automapal-orcie-fe-3]: plugin-agent-ports.md §2's `messages` and `tools`, well-formed entries only.
   const messages = messagesEntriesOf(p.messages, people);
   const tools = toolEntriesOf(m.tools);
-  const ports: AgentPortsManifest["ports"] = { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}), ...(messages.length ? { messages } : {}) };
+  const ports: PluginManifest["ports"] = { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}), ...(messages.length ? { messages } : {}) };
   const net = uniq((Array.isArray(m.net) ? (m.net as unknown[]) : []).flatMap((h) => { const x = host(h); return x ? [x] : []; }), (h) => h).slice(0, PLUGIN_LIMITS.netHosts);
   // A slot whose hosts aren't all in `net` is malformed (§2), so it isn't offered. A §2 URL slot [automapal-orcie-be] is exactly
   // `"url": true` with no `hosts`: the owner's URL gives the host. Past `PLUGIN_LIMITS.urlSlots` of them the rest are left out, as the
