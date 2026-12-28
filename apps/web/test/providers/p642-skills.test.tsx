@@ -135,7 +135,7 @@ describe("#642 skills: picker", () => {
 
   it("a 401 signs out", async () => {
     const onSignedOut = vi.fn();
-    const { api } = fakeApi(() => json({ error: "signed out" }, 401));
+    const { api } = fakeApi(() => json({ error: "signed out", code: "session_expired" }, 401));
     await api.session();
     render(<SkillsSection api={api} agentId="a1" name="Ada" onSignedOut={onSignedOut} />);
     await waitFor(() => expect(onSignedOut).toHaveBeenCalled());

@@ -10,6 +10,8 @@ export { ID_PATTERN, isValidId, isValidSeq, assertNever, noticeVisibleToMembers,
 // #1633 [automapal-orcie-fe-3]: permission keys (D1632 §5).
 export { PERMISSION_KEYS, EDITABLE_ROLES, OWNER_ONLY_PERMISSIONS, isPermissionKey } from "@orcie/contract";
 export type { PermissionKey, EditableRole, RolePerms, RolesBody } from "@orcie/contract";
+export { SESSION_ENDED_CODES, sessionEndedCode, SIGNIN_UNAVAILABLE_HEADER } from "@orcie/contract"; // #1660 §6
+export type { SessionEndedBody, SessionEndedCode } from "@orcie/contract";
 export type { SessionBody, PostMessageBody, MessagesQuery, AgentView, CreateAgentBody, CreateRoomBody } from "@orcie/contract";
 export { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, ROOM_NOTE_MAX } from "@orcie/contract";
 export type { AgentRole, AgentResources } from "@orcie/contract";

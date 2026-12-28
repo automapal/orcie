@@ -131,6 +131,21 @@ describe("App", () => {
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={20} />);
     expect(await screen.findByTestId("signed-out", {}, { timeout: 15_000 })).toBeInTheDocument();
   });
+  it("#1660 §6 [automapal-orcie-fe-2]: a poll that can't reach the server shows the retry banner and keeps the member signed in", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    let n = 0; let down: Error | undefined;
+    const api = fakeApi({ session: vi.fn(async () => { if (++n > 1 && down) throw down; return session; }) });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={20} />);
+    await screen.findByText("hello there");
+    down = new TypeError("Failed to fetch");
+    expect(await screen.findByTestId("conn-problem", {}, { timeout: 15_000 })).toHaveTextContent("Can't reach the server. Retrying…");
+    down = new ApiError(503, "signin_unavailable");
+    await waitFor(() => expect(screen.getByTestId("conn-problem")).toHaveTextContent(/sign-in/i), { timeout: 15_000 });
+    expect(screen.queryByTestId("signed-out")).toBeNull();
+    down = undefined;
+    await waitFor(() => expect(screen.queryByTestId("conn-problem")).toBeNull(), { timeout: 15_000 });
+    expect(screen.queryByTestId("signed-out")).toBeNull();
+  });
 });
 
 describe("App signed-out screen", () => {

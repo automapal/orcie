@@ -43,3 +43,19 @@ export type TooManyAttempts = Omit<Wire<TooManyAttemptsJson>, "error"> & { reado
 
 /** Sent as `X-CSRF-Token`. */
 export const CSRF_HEADER = "x-csrf-token";
+
+/**
+ * #1660 §6 [automapal-orcie-fe-2]: the body of a 401 that ends a session (401 stays the status). `session_expired` is the idle or
+ * absolute limit; `signed_out` is revoked, forced, deactivated, or the sign-in plugin said no. A 401 without one of these codes
+ * (an older server, or one that is restarting) is not a sign-out on its own: the web checks GET /api/session again first.
+ */
+export const SESSION_ENDED_CODES = ["session_expired", "signed_out"] as const;
+export type SessionEndedCode = (typeof SESSION_ENDED_CODES)[number];
+export interface SessionEndedBody { readonly code: SessionEndedCode }
+/** An untrusted body: a session-ended code, else undefined. */
+export function sessionEndedCode(body: unknown): SessionEndedCode | undefined {
+  const c = body && typeof body === "object" ? (body as { code?: unknown }).code : undefined;
+  return (SESSION_ENDED_CODES as readonly unknown[]).includes(c) ? (c as SessionEndedCode) : undefined;
+}
+/** #1660 §6: the header (or the 503 `{code: "signin_unavailable"}`) for a sign-in source that can't be reached; the session stays. */
+export const SIGNIN_UNAVAILABLE_HEADER = "orcie-signin-unavailable";

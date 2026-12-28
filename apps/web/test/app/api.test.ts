@@ -86,9 +86,10 @@ describe("api client", () => {
     await expect(new Api({ fetch: f }).session()).rejects.toBeInstanceOf(SignedOutError);
   });
   it("calls onSignedOut on a 401 so the app can freeze the outbox", async () => {
-    const { f } = fake([{ body: session }, { status: 401 }]);
+    // #1660 §6: a bare 401 on a signed-in page counts once GET /api/session answers 401 too.
+    const { f } = fake([{ body: session }, { status: 401 }, { status: 401 }]);
     const onSignedOut = vi.fn();
-    const api = new Api({ fetch: f, onSignedOut });
+    const api = new Api({ fetch: f, onSignedOut, recheckDelayMs: 0 });
     await api.session();
     await expect(api.conversations()).rejects.toBeInstanceOf(SignedOutError);
     expect(onSignedOut).toHaveBeenCalledTimes(1);

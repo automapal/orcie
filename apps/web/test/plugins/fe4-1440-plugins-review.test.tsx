@@ -118,7 +118,7 @@ describe.each(["en", "zh-CN"] as const)("#1440 Review an unapproved row (%s)", (
     expect(err.textContent).toBe(t("plugins.install.err.other"));
     await waitFor(() => expect(err).toHaveFocus());
     r.unmount();
-    const out = await makeApi(() => json({ error: "signed_out" }, 401));
+    const out = await makeApi(() => json({ error: "signed_out", code: "session_expired" }, 401));
     const signedOut = vi.fn();
     render(<PluginInstall api={out.api} onSignedOut={signedOut} review={withReview()} />);
     await waitFor(() => expect(signedOut).toHaveBeenCalled());
