@@ -214,6 +214,9 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/notices",
   "POST /api/notices/:id/dismiss",
   "GET /api/settings/google",
+  // #1632 slice 2 [automapal-orcie-be-4]: which sign-in sources let people in is owner power; no secret in either direction.
+  "GET /api/settings/signin",
+  "PUT /api/settings/signin/:id",
   "GET /api/vault",
   "GET /api/people",
   "GET /api/people/requests",

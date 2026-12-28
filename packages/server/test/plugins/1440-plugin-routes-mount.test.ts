@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { PluginGrants } from "@orcie/contract";
 import { startServer } from "../../src/adapters/http/server.js";
 import type { SignedIn } from "../../src/adapters/plugin-routes.js";
+import { openSqliteSigninSources } from "../../src/adapters/sqlite-signin-sources.js";
 import type { InstalledPlugin } from "../../src/domain/plugin-host.js";
 import type { PluginProcess, PluginProcessSpec } from "../../src/ports.js";
 
@@ -69,6 +70,10 @@ async function boot(handlers: Record<string, Handler>, signedIn?: SignedIn, read
     },
     ...handlers,
   };
+  // #1632 slice 2 [automapal-orcie-be-4]: a plugin source starts off; these tests are about the mounted routes, so the owner has it on.
+  const sources = openSqliteSigninSources(dir, "default");
+  sources.setEnabled("acme--main", true, new Date());
+  sources.close();
   const srv = await startServer({ port: 0, dataDir: dir,
     plugins: { installed: [installed], processes: (spec) => { const p = new FakePlugin(spec, all); procs.push(p); return p; }, ...(signedIn ? { signedIn } : {}) } });
   const send = (method: string, path: string, init: RequestInit = {}) => fetch(`${srv.url}${path}`, { method, redirect: "manual", ...init });

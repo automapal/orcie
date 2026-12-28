@@ -165,7 +165,15 @@ export interface PluginRoutesOptions {
   clientKey?(req: IncomingMessage): string;
   readonly now?: () => number;
   readonly timeoutMs?: number;
+  /**
+   * #1632 slice 2 [automapal-orcie-be-4]: the sign-in source registry's view of every granted plugin source (running or not), with the
+   * owner's switch. Set: an off source refuses `start` and the callback, and an on source the host can't serve now (stopped, failing,
+   * not registered) answers `start` with 503 and no call. Unset (tests of the routes alone): every mounted entry is on.
+   */
+  sources?(): ReadonlyArray<PluginSourceState>;
 }
+
+export interface PluginSourceState { readonly pluginId: string; readonly signinId: string; readonly enabled: boolean; readonly state: "ok" | "unavailable" }
 
 export interface SigninButton { readonly pluginId: string; readonly id: string; readonly label: string; readonly href: string }
 
@@ -223,6 +231,13 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     if (!list.includes(cookie)) list.push(cookie);
     res.setHeader("Set-Cookie", list);
   };
+  const sourceOf = (pluginId: string, signinId: string) => o.sources?.().find((x) => x.pluginId === pluginId && x.signinId === signinId);
+  const unavailable = (res: ServerResponse, pluginId: string) => {
+    audit("plugin.signin", `${pluginId} refused unavailable`);
+    res.writeHead(503, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ error: "unavailable", code: "unavailable" }));
+    return true;
+  };
   const sweep = () => { const t = now(); for (const [k, f] of flows) if (t - f.created > PLUGIN_ROUTE_LIMITS.stateTtlMs) flows.delete(k); };
 
   async function hook(req: IncomingMessage, res: ServerResponse, id: string, path: string): Promise<boolean> {
@@ -277,8 +292,16 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
   async function start(req: IncomingMessage, res: ServerResponse, id: string, url: URL): Promise<boolean> {
     req.resume();
     const p = find(id);
-    const entries = p?.ports.signin ?? [];
     const want = url.searchParams.get("entry");
+    if (o.sources && validId(id)) {
+      // The registry knows the plugin's granted sources whether its run is up or not: an off one is refused, one it can't serve is a 503.
+      const known = o.sources().filter((x) => x.pluginId === id);
+      const k = want === null ? (known.length === 1 ? known[0] : undefined) : known.find((x) => x.signinId === want);
+      if (!k) return notFound(req, res);
+      if (!k.enabled) { audit("plugin.signin", `${id} refused source_off`); return redirect(res, "/?signin=failed"); }
+      if (k.state !== "ok" || !p?.ports.signin?.some((e) => e.id === k.signinId)) return unavailable(res, id);
+    }
+    const entries = p?.ports.signin ?? [];
     const entry = want === null ? (entries.length === 1 ? entries[0] : undefined) : entries.find((e) => e.id === want);
     if (!p || !entry) return notFound(req, res);
     const refuse = (code: string) => { audit("plugin.signin", `${p.id} refused ${code}`); return redirect(res, "/?signin=failed"); };
@@ -316,6 +339,8 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     if (!flow || flow.pluginId !== p.id || now() - flow.created > PLUGIN_ROUTE_LIMITS.stateTtlMs || !pre || !timingSafeEqual(sha(pre), flow.preHash)) return refuse("bad_state");
     const entry = p.ports.signin?.find((e) => e.id === flow.signinId);
     if (!entry) return refuse("bad_state");
+    // Turned off after the start: the finish is refused too, with the state already spent and no call to the plugin.
+    if (o.sources && !sourceOf(p.id, entry.id)?.enabled) return refuse("source_off");
     if (!linkGranted(p)) return refuse("people_not_granted");
     const provider = pluginSigninProvider(p, entry, timeoutMs);
     let identity: SigninIdentity;
@@ -357,7 +382,7 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
       }
     },
     signinButtons() {
-      return o.plugins().filter((p) => p.enabled && validId(p.id) && linkGranted(p)).flatMap((p) => (p.ports.signin ?? []).map((e) => ({
+      return o.plugins().filter((p) => p.enabled && validId(p.id) && linkGranted(p)).flatMap((p) => (p.ports.signin ?? []).filter((e) => !o.sources || sourceOf(p.id, e.id)?.enabled === true).map((e) => ({
         pluginId: p.id, id: e.id, label: e.label, href: `/plugins/${p.id}/signin/start?entry=${encodeURIComponent(e.id)}`,
       })));
     },

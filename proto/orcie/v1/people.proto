@@ -58,6 +58,38 @@ message AuthMethods {
   optional bool automapal = 3;
   // D149 PR 2: with `automapal`: members who were given an Orcie password still have the form, behind "Member with an Orcie password?".
   optional bool member_password = 4;
+  // #1632 slice 2 (d1632 §1): the sign-in sources the owner left on, in order (Google only where `google` is true). LAN and local
+  // sign-in are no source and never listed.
+  repeated SigninSourceView sources = 5;
+}
+
+// #1632 slice 2: one sign-in source on the sign-in page. `unavailable`: a plugin source whose plugin is stopped or failing (its start answers 503).
+message SigninSourceView {
+  string id = 1 [(rules).required = true];
+  string kind = 2 [(rules) = {allowed: ["google", "password", "plugin"], required: true}];
+  string label = 3 [(rules).required = true];
+  string state = 4 [(rules) = {allowed: ["ok", "unavailable"], required: true}];
+}
+
+// GET /api/settings/signin (owner): every sign-in source, on or off. A plugin source starts off.
+message SigninSettings {
+  repeated SigninSourceSetting sources = 1;
+}
+
+// One source in the owner's settings (also the answer to PUT /api/settings/signin/{id}).
+message SigninSourceSetting {
+  string id = 1 [(rules).required = true];
+  string kind = 2 [(rules) = {allowed: ["google", "password", "plugin"], required: true}];
+  string label = 3 [(rules).required = true];
+  bool enabled = 4 [(rules).required = true];
+  string state = 5 [(rules) = {allowed: ["ok", "unavailable"], required: true}];
+  // The owner can sign in through it today; the last enabled one of these can't be turned off (409 last_owner_source).
+  bool reaches_owner = 6 [(rules).required = true];
+}
+
+// PUT /api/settings/signin/{id} (owner, two-step passed). Turning a source off ends no session.
+message SigninSourceUpdate {
+  bool enabled = 1 [(rules).required = true];
 }
 
 // GET /api/settings/google (owner, 2FA): whether sign-in with Google is configured. The secret is
