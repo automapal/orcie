@@ -51,6 +51,12 @@ export interface PluginHooks {
   setTarget?(id: string, entryId: string, t: PluginTarget | undefined): void;
   /** The plugin's targets by entry id. */
   targets?(id: string): ReadonlyMap<string, PluginTarget>;
+  /** #1601 §5 [automapal-orcie-be-4]: the agents that have at least one of this plugin's tools ticked, in id order. */
+  tickedAgents?(id: string): string[];
+  /** Remove: drops every agent's ticks for this plugin's tools; the agents that had any. */
+  dropTicks?(id: string): string[];
+  /** A room's title, for the Remove confirm (§7); undefined when it is gone. */
+  roomTitle?(conversationId: string): string | undefined;
 }
 
 export type PluginFailure = { ok: false; status: number; code: string; field?: string; range?: string; reason?: UrlSlotReason };
@@ -73,6 +79,11 @@ export interface PluginRow {
   readonly pendingId?: string;
   /** #1601 §3.1: each granted `messages` entry's target, if it has one. */
   readonly targets?: readonly { readonly entry: string; readonly conversationId: string; readonly parentSeq?: number; readonly asMember: boolean }[];
+  /**
+   * #1601 §7 [automapal-orcie-be-4]: what the Remove confirm counts: the plugin's tools, the agents that have any ticked, and the
+   * titles of the rooms its entries post in ("" when none). Only on a plugin with tools or a `messages` entry.
+   */
+  readonly removes?: { readonly tools: number; readonly agents: number; readonly room: string };
 }
 /** What an upload answers, and what `GET packages/:pendingId` answers again. */
 export interface PluginUpload {
@@ -354,7 +365,17 @@ export function createPluginHost(o: {
       ...(r.pending && r.current?.grants && isHeld(r) ? { held: { version: r.pending.version, newGrants: grantsBeyond(requestedGrants(r.pending.manifest), r.current.grants) } } : {}),
       ...(r.pending ? { pendingId: r.pending.pendingId } : {}),
       ...targetsView(r),
+      ...removesView(r),
     };
+  };
+  const removesView = (r: PluginRecord): Pick<PluginRow, "removes"> => {
+    if (!r.current) return {};
+    const tools = r.current.manifest.tools?.length ?? 0;
+    const entries = r.current.grants?.ports.messages ?? [];
+    if (tools === 0 && entries.length === 0) return {};
+    const rooms = [...new Set([...(hooks.targets?.(r.id).values() ?? [])].map((t) => t.conversationId))]
+      .flatMap((c) => { const t = hooks.roomTitle?.(c); return t ? [t] : []; });
+    return { removes: { tools, agents: hooks.tickedAgents?.(r.id).length ?? 0, room: rooms.join(", ") } };
   };
   const targetsView = (r: PluginRecord): Pick<PluginRow, "targets"> => {
     const ids = (r.current?.grants?.ports.messages ?? []).map((e) => e.id);
@@ -601,10 +622,12 @@ export function createPluginHost(o: {
       const channels = new Set([r.current, r.pending].flatMap((v) => (v ? (v.manifest.ports.notify ?? []).map((e) => pluginChannelId(id, e.id)) : [])));
       for (const ch of channels) { notifier.unregister(ch); prefs.forgetChannel(ch); }
       const targets = hooks.targets?.(id).size ?? 0;
+      // #1601 §5 [automapal-orcie-be-4]: no agent keeps a tick for its tools, so nothing lists them after Remove or a reinstall.
+      const ticks = hooks.dropTicks?.(id).length ?? 0;
       await hooks.remove?.({ id, installId: r.installId });
       store.remove(id);
       const v = (r.current ?? r.pending)!;
-      audit("plugin.removed", `${id} ${v.version} ${v.badge} targets ${targets}`);
+      audit("plugin.removed", `${id} ${v.version} ${v.badge} ticks ${ticks} targets ${targets}`);
       return { ok: true, status: 204, value: undefined };
     }),
 

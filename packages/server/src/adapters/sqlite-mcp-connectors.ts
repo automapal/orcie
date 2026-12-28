@@ -72,6 +72,10 @@ export interface McpConnectorStore {
    * `keep` (a changed or removed operation goes unticked). The agents whose ticks changed.
    */
   keepTicks(server: string, keep: readonly string[]): string[];
+  /** #1601 §5 [automapal-orcie-be-4]: the agents with at least one tick for this server, in id order (no connector row needed). */
+  tickedAgents(server: string): string[];
+  /** #1601 §5: drops every agent's ticks and the label overrides for this server (a removed plugin has no connector row). The agents that had ticks. */
+  dropServer(server: string): string[];
   /** #1364 slice 3: the workspace's `mcp.allowPrivate` switch (off by default). */
   allowPrivate(): boolean;
   setAllowPrivate(on: boolean): void;
@@ -160,6 +164,8 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
   const getQ = db.prepare(`SELECT ${COLS} FROM mcp_connectors WHERE name=?`);
   const listQ = db.prepare(`SELECT ${COLS} FROM mcp_connectors ORDER BY name`);
   const agentQ = db.prepare("SELECT server, tools FROM agent_mcp WHERE agent_id=? ORDER BY server");
+  const ticked = (n: string) => (db.prepare("SELECT agent_id, tools FROM agent_mcp WHERE server=? ORDER BY agent_id").all(n) as { agent_id: string; tools: string }[])
+    .filter((r) => { const t = json<unknown>(r.tools, []); return Array.isArray(t) && t.length > 0; }).map((r) => r.agent_id);
   return {
     get: (n) => { const r = getQ.get(n) as Raw | undefined; return r ? toRow(r) : undefined; },
     list: () => (listQ.all() as Raw[]).map(toRow),
@@ -206,8 +212,7 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
       db.exec("BEGIN");
       try {
         if (!getQ.get(n)) { db.exec("ROLLBACK"); return undefined; }
-        const had = (db.prepare("SELECT agent_id, tools FROM agent_mcp WHERE server=? ORDER BY agent_id").all(n) as { agent_id: string; tools: string }[])
-          .filter((r) => { const t = json<unknown>(r.tools, []); return Array.isArray(t) && t.length > 0; }).map((r) => r.agent_id);
+        const had = ticked(n);
         db.prepare("DELETE FROM agent_mcp WHERE server=?").run(n);
         db.prepare("DELETE FROM mcp_tool_labels WHERE server=?").run(n);
         db.prepare("DELETE FROM mcp_connectors WHERE name=?").run(n);
@@ -232,6 +237,17 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
         }
         db.exec("COMMIT");
         return changed;
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
+    tickedAgents: (n) => ticked(n),
+    dropServer: (n) => {
+      db.exec("BEGIN");
+      try {
+        const had = ticked(n);
+        db.prepare("DELETE FROM agent_mcp WHERE server=?").run(n);
+        db.prepare("DELETE FROM mcp_tool_labels WHERE server=?").run(n);
+        db.exec("COMMIT");
+        return had;
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
     allowPrivate: () => (db.prepare("SELECT value FROM mcp_settings WHERE key='allowPrivate'").get() as { value: string } | undefined)?.value === "1",

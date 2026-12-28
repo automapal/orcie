@@ -1734,7 +1734,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     hooks: { ...pluginHooks,
       targetOk: (cid, ps) => pluginTargetOk(cid) && (ps === undefined || pluginIsThread(cid, ps)),
       setTarget: (pid, e, t) => pluginRuntimeStore.setTarget(pid, e, t),
-      targets: (pid) => pluginRuntimeStore.targets(pid) } });
+      targets: (pid) => pluginRuntimeStore.targets(pid),
+      // #1601 §5 [automapal-orcie-be-4]: a plugin's tools are ticked under its id as the server; Remove drops them for every agent,
+      // with a line in each agent's audit as a forgotten connector gets.
+      tickedAgents: (pid) => mcpStore.tickedAgents(pid),
+      dropTicks: (pid) => {
+        const had = mcpStore.dropServer(pid);
+        for (const agentId of had) audit.record({ kind: "connector.removed", agentId, detail: `${pid}: plugin removed` }, clock.now());
+        return had;
+      },
+      roomTitle: (cid) => store.conversation(cid)?.title } });
   // #1538 [automapal-orcie-be]: the plugin store's index and its 6-hour refresh (domain/plugin-store-index.ts).
   const storeConf = pluginStoreConfig(opts.pluginStoreIndex, process.env, loopback);
   const storeIndex = createPluginStoreIndex({
