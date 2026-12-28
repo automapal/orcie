@@ -6,6 +6,7 @@ import { isEndedRoom, unarchived } from "./archived";
 import { parseAccount, type AccountView } from "./account";
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { usePins } from "./pins";
 import { Api, ApiError, SignedOutError, relaxedChatOf, type AppVersion, type ManagedOrgAgent, type ProviderSwitchView } from "./api";
 import type { SessionBody, ProviderAccount, AutonomyLevel } from "./contract";
 import { pageIsStale, WEB_COMMIT } from "./version";
@@ -266,6 +267,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [loadFail, setLoadFail] = useState<{ kind: "noAccess"; code?: string } | { kind: "failed" } | undefined>(undefined);
   const [loadTry, setLoadTry] = useState(0);
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
+  // #1639 [automapal-orcie-frontend]: the signed-in person's pinned rooms (GET/PUT /api/me/pins; this browser until the server has them).
+  const pins = usePins(api, ready ? api.personId : undefined, ready);
   const [state, dispatch] = useReducer(reducer, undefined, initialState);
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   // D125: a member who manages agents may add them to rooms they post in. Read once per session (and after an add); empty for anyone else.
@@ -1668,7 +1671,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           document.querySelector<HTMLTextAreaElement>("main .mbox-input:not(:disabled)")?.focus();
         }}>{tr("app.skipToComposer")}</a>
       </nav> : null}
-      <Sidebar me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={!isOwner || ownerPages || scopedOwner ? openPage : undefined} noPeople={!isOwner || (scopedOwner && !ownerPages) || !gates.people} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId && gates.manageAgents ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={gates.agents ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && (ownerPages || scopedOwner) && gates.audit ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && (ownerPages || scopedOwner) && gates.agents ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages && gates.vault ? openPasswords : undefined} passwordsOpen={passwordsOpen}
+      <Sidebar pins={{ ids: pins.ids, onChange: pins.set }} me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={!isOwner || ownerPages || scopedOwner ? openPage : undefined} noPeople={!isOwner || (scopedOwner && !ownerPages) || !gates.people} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId && gates.manageAgents ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={gates.agents ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && (ownerPages || scopedOwner) && gates.audit ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && (ownerPages || scopedOwner) && gates.agents ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages && gates.vault ? openPasswords : undefined} passwordsOpen={passwordsOpen}
         onOpenNeeds={(isOwner && ownerPages && requestsOk) || memberNeeds ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount + roomReqCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
@@ -1835,7 +1838,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                     archived={(selected as { archived?: boolean }).archived === true}
                     onArchive={async (archived) => { await api.updateRoom(selected.id, { archived }); await refreshConversations(); }} />
                 ) : (
-                <RoomControls title={selected.title} purpose={roomPurpose(selected)} note={roomNote(selected)} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
+                <RoomControls pinned={pins.ids.includes(selected.id)}
+                  onPin={(on) => pins.set(on ? [...pins.ids.filter((x) => x !== selected.id), selected.id] : pins.ids.filter((x) => x !== selected.id))}
+                  title={selected.title} purpose={roomPurpose(selected)} note={roomNote(selected)} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
                   agents={sharedPick(selected).agents}
                   hiddenNote={sharedPick(selected).hiddenNote}
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}

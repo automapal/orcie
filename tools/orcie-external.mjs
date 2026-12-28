@@ -125,7 +125,11 @@ function systemPrompt(me) {
 const stateDir = () => env.ORCIE_EXTERNAL_STATE ?? join(homedir(), ".orcie-external");
 function loadState(agentId) {
   const f = join(stateDir(), `${agentId}.json`);
-  try { const v = JSON.parse(readFileSync(f, "utf8")); return v && typeof v === "object" && v.sessions ? v : { sessions: {} }; } catch { return { sessions: {} }; }
+  let v; try { v = JSON.parse(readFileSync(f, "utf8")); } catch { /* none yet */ }
+  if (!v || typeof v !== "object" || !v.sessions) v = { sessions: {} };
+  // byo-agents §9.2: conversationId -> {claimId, text?}; text is the CLI's saved answer, waiting to be replied under the claim.
+  if (!v.pending || typeof v.pending !== "object") v.pending = {};
+  return v;
 }
 function saveState(agentId, s) {
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
@@ -252,22 +256,65 @@ export function chooseAdapter(rest, environ = env) {
   return a;
 }
 
+/** Replies under the claim, then forgets the saved answer. A repeat (killed after the reply) posts nothing; 404 means the claim is
+ * gone (another runner answered it, or it was released), so the answer is dropped either way. */
+async function deliver(me, state, c, claimId, text) {
+  try { await api("POST", "/reply", { conversationId: c, claimId, text }); }
+  catch (e) { if (!(e instanceof Refused && e.status === 404)) throw e; log(`${c}: the claim is gone; answer dropped`); }
+  delete state.pending[c]; saveState(me.agentId, state);
+  log(`${c}: ${text === "NO_REPLY" ? "read, no reply" : `replied (${text.length} characters)`}`);
+}
+
+// byo-agents §9.2: claim the batch, save the claim before the turn and the answer after it, so a runner killed at any point
+// either runs the turn again on the same batch (the claim lapses and comes back with the same id) or replays the saved answer.
 async function answer(me, state, item, socketPath) {
-  const c = item.conversationId, upto = item.messages.at(-1).seq;
-  await api("POST", "/working", { conversationId: c, on: true }).catch(() => undefined);
-  let r;
-  try { r = await runAgent(render(item), systemPrompt(me), state.sessions[c], socketPath); }
+  const c = item.conversationId;
+  let claim;
+  try { claim = await api("POST", "/claim", { conversationId: c }); }
   catch (e) {
-    // Only a resumed session that no longer exists starts fresh; any other failure keeps the session and leaves the messages
-    // unread for a later try.
-    if (state.sessions[c] && e.sessionMissing) { delete state.sessions[c]; saveState(me.agentId, state); r = await runAgent(render(item), systemPrompt(me), undefined, socketPath); }
-    else throw e;
-  } finally { await api("POST", "/working", { conversationId: c, on: false }).catch(() => undefined); }
-  if (r.session) { state.sessions[c] = r.session; saveState(me.agentId, state); }
+    if (e instanceof Refused && e.status === 409) return; // another runner holds it
+    if (e instanceof Refused && e.status === 423) { log(`${c}: stopped by the owner; not claimed`); return; } // the next inbox poll says why
+    throw e;
+  }
+  if (!claim.claimId || !claim.messages?.length) return;
+  const { claimId } = claim, saved = state.pending[c];
+  if (saved?.claimId === claimId && typeof saved.text === "string") return deliver(me, state, c, claimId, saved.text);
+  state.pending[c] = { claimId }; saveState(me.agentId, state);
+  const batch = render({ ...item, messages: claim.messages });
+  await api("POST", "/working", { conversationId: c, on: true, claimId }).catch(() => undefined);
+  const renew = setInterval(() => { api("POST", "/working", { conversationId: c, on: true, claimId }).catch(() => undefined); }, Math.max(5000, Math.floor((claim.ttlMs ?? 600_000) / 3)));
+  let r;
+  try {
+    try { r = await runAgent(batch, systemPrompt(me), state.sessions[c], socketPath); }
+    catch (e) {
+      // Only a resumed session that no longer exists starts fresh; any other failure keeps the session and leaves the messages
+      // unread for a later try.
+      if (state.sessions[c] && e.sessionMissing) { delete state.sessions[c]; saveState(me.agentId, state); r = await runAgent(batch, systemPrompt(me), undefined, socketPath); }
+      else throw e;
+    }
+  } catch (e) {
+    // The turn failed: release the claim unread, so the next try is a new claim that also takes newer messages.
+    clearInterval(renew);
+    delete state.pending[c]; saveState(me.agentId, state);
+    await api("POST", "/working", { conversationId: c, on: false, claimId }).catch(() => undefined);
+    throw e;
+  }
+  clearInterval(renew);
+  await api("POST", "/working", { conversationId: c, on: false }).catch(() => undefined);
+  if (r.session) state.sessions[c] = r.session;
   let text = r.text.trim() || "NO_REPLY";
   if (text.length > TEXT_MAX) text = `${text.slice(0, TEXT_MAX - 40)}\n\n(reply cut at ${TEXT_MAX} characters)`;
-  await api("POST", "/reply", { conversationId: c, text, upto });
-  log(`${c}: ${text === "NO_REPLY" ? "read, no reply" : `replied (${text.length} characters)`}`);
+  state.pending[c] = { claimId, text }; saveState(me.agentId, state);
+  await deliver(me, state, c, claimId, text);
+}
+
+/** On start: answers the CLI gave before the runner was stopped go out under their claims, without running the CLI again. */
+async function replayPending(me, state) {
+  for (const [c, p] of Object.entries(state.pending)) {
+    if (!p || typeof p.claimId !== "string" || typeof p.text !== "string") continue; // no answer yet: the claim lapses and comes back
+    try { await deliver(me, state, c, p.claimId, p.text); }
+    catch (e) { if (e instanceof Refused && e.status === 401) throw new Error("the token was refused"); log(`${c}: saved answer not sent yet (${e.message})`); }
+  }
 }
 
 async function run() {
@@ -276,6 +323,7 @@ async function run() {
   for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => { sock.close(); process.exit(0); });
   log(`connected as ${me.name}; waiting for messages`);
   const state = loadState(me.agentId);
+  await replayPending(me, state);
   const failures = new Map(); // conversationId -> {n, until}
   let backoff = 0;
   for (;;) {

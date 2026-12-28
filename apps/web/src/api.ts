@@ -381,6 +381,17 @@ export interface PluginStoreView {
  *  manifest that has them. */
 export interface PluginApproval extends PluginAgentPortsApproval { pendingId: string; grants: PluginGrants; secrets: Record<string, string>; acceptUnsigned?: true }
 
+/** #1639 [automapal-orcie-frontend]: at most this many pinned rooms are kept. */
+export const PINS_MAX = 200;
+/** #1639: a GET/PUT /api/me/pins answer (`{pins: string[]}`), untrusted: well-formed ids only, no repeats, in order. */
+export function pinsOf(v: unknown): string[] {
+  const raw = v && typeof v === "object" ? (v as { pins?: unknown }).pins : undefined;
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const id of raw) if (typeof id === "string" && isValidId(id) && !out.includes(id) && out.length < PINS_MAX) out.push(id);
+  return out;
+}
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
@@ -1524,6 +1535,17 @@ export class Api {
     }
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
+  }
+
+  /** #1639 [automapal-orcie-frontend]: the signed-in person's pinned rooms, in their order (GET /api/me/pins). `undefined` while the
+   * server has no such route (404 or 405): the page keeps the pins in this browser until it does. */
+  async pins(): Promise<string[] | undefined> {
+    try { return pinsOf(await this.call<unknown>("GET", "/api/me/pins")); } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return undefined; throw e; }
+  }
+  /** #1639: saves the whole ordered list (PUT /api/me/pins `{pins}`); answers what the server kept, or `undefined` with no route yet. */
+  async setPins(ids: readonly string[]): Promise<string[] | undefined> {
+    const pins = ids.filter((id) => isValidId(id)).slice(0, PINS_MAX);
+    try { return pinsOf(await this.call<unknown>("PUT", "/api/me/pins", { pins })); } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return undefined; throw e; }
   }
 
   private static id(value: string): string {
