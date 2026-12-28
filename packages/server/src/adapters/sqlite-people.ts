@@ -56,7 +56,7 @@ export interface PeopleStore {
   /** #1639 [automapal-orcie-be-4]: the person's pinned conversation ids, in their order. */
   pins(id: string): string[];
   /** #1639: replaces the person's whole pin list (only theirs). */
-  setPins(id: string, roomIds: readonly string[]): void;
+  setPins(id: string, ids: readonly string[]): void;
   /**
    * L2.4: counts one member post against the person's durable limits (rows survive a restart). Returns undefined when the post is
    * allowed and recorded, or the seconds to wait when a limit is used up; a refused post is not recorded.
@@ -216,25 +216,26 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       try {
         const n = q("UPDATE people SET role=?, can_send=? WHERE workspace_id=? AND id=? AND role<>'owner'").run(a.role, a.canSend ? 1 : 0, workspaceId, id).changes;
         if (Number(n) !== 1) { db.exec("ROLLBACK"); return false; }
+        // #1639: the room grants before this edit, so only a room grant taken away drops its pin. A pin that was never a room grant (the
+        // person's own member DM, seen through memberDmOf) stays; GET /api/me/pins still hides anything the person can't see.
+        const before = (q("SELECT target_id FROM people_grants WHERE workspace_id=? AND person_id=? AND kind='room'").all(workspaceId, id) as { target_id: string }[]).map((r) => r.target_id);
         q("DELETE FROM people_grants WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
         const ins = q("INSERT OR IGNORE INTO people_grants (workspace_id, person_id, kind, target_id) VALUES (?,?,?,?)");
         for (const r of a.rooms) ins.run(workspaceId, id, "room", r);
         for (const g of a.agents) ins.run(workspaceId, id, "agent", g);
         // #1639: a room taken away drops its pin for good (giving the grant back does not bring the pin back).
-        const keep = new Set(a.rooms);
-        for (const r of q("SELECT room_id FROM people_pins WHERE workspace_id=? AND person_id=?").all(workspaceId, id) as { room_id: string }[]) {
-          if (!keep.has(r.room_id)) q("DELETE FROM people_pins WHERE workspace_id=? AND person_id=? AND room_id=?").run(workspaceId, id, r.room_id);
-        }
+        const keep = new Set(a.rooms), drop = q("DELETE FROM people_pins WHERE workspace_id=? AND person_id=? AND room_id=?");
+        for (const r of before) if (!keep.has(r)) drop.run(workspaceId, id, r);
         db.exec("COMMIT"); return true;
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
     pins(id) { return (q("SELECT room_id FROM people_pins WHERE workspace_id=? AND person_id=? ORDER BY pos").all(workspaceId, id) as { room_id: string }[]).map((r) => r.room_id); },
-    setPins(id, roomIds) {
+    setPins(id, ids) {
       db.exec("BEGIN IMMEDIATE");
       try {
         q("DELETE FROM people_pins WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
         const ins = q("INSERT INTO people_pins (workspace_id, person_id, room_id, pos) VALUES (?,?,?,?)");
-        roomIds.forEach((r, i) => ins.run(workspaceId, id, r, i));
+        ids.forEach((r, i) => ins.run(workspaceId, id, r, i));
         db.exec("COMMIT");
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },

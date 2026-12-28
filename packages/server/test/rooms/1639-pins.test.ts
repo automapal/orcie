@@ -113,6 +113,16 @@ describe("#1639 leaving or losing access removes the pin", () => {
     expect(await pins(w.bob)).toEqual([w.r1, w.r2]);
   });
 
+  it("an access edit keeps a pinned member DM that is still visible (a DM is never a room grant)", async () => {
+    const w = await world();
+    const dm = ((await json(await call(w.ann, "GET", "/api/conversations"))).conversations as any[]).find((c) => c.kind === "member-dm").id as string;
+    expect((await pin(w.ann, [dm, w.r1, w.r2])).status).toBe(200);
+    expect((await call(w.owner, "PUT", `/api/people/${w.ann.id}/access`, { role: "member", canSend: false, rooms: [w.r1, w.r2, w.r3, w.r4], agents: ["echo"] })).status).toBe(200); // only canSend changes
+    expect(await pins(w.ann)).toEqual([dm, w.r1, w.r2]);
+    expect((await w.access(w.ann, "member", [w.r1, w.r3, w.r4])).status).toBe(200); // r2 taken away, the DM's agent still shared
+    expect(await pins(w.ann)).toEqual([dm, w.r1]);
+  });
+
   it("a room archived for members, or deleted, leaves the pins; the owner keeps an archived room pinned", async () => {
     const w = await world();
     expect((await pin(w.ann, [w.r1, w.r2, w.r3])).status).toBe(200);
