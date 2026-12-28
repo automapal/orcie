@@ -106,7 +106,7 @@ describe("#1364 connectors: who per ticked tool", () => {
   });
 
   it("picksOf and mcpTicksBody build the body shape (other servers' who kept)", () => {
-    expect(picksOf(new Map([["s", new Map([["b", "owners" as const], ["a", undefined]])]]))).toEqual([{ server: "s", tools: ["a", { name: "b", who: "owners" }] }]);
+    expect(picksOf(new Map([["s", new Map([["b", { who: "owners" as const }], ["a", undefined]])]]))).toEqual([{ server: "s", tools: ["a", { name: "b", who: "owners" }] }]);
     expect(mcpTicksBody([{ server: "a", tools: ["x", "y"], who: { y: { people: ["p1"] } } }, { server: "b", tools: ["z"] }]))
       .toEqual([{ server: "a", tools: ["x", { name: "y", who: { people: ["p1"] } }] }, { server: "b", tools: ["z"] }]);
   });

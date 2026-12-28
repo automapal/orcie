@@ -112,7 +112,7 @@ describe("#1364 connectors: label column", () => {
     await screen.findByTestId("connectors-saved");
     expect(JSON.parse(calls.find((c) => c.url === "/api/agents/a1/mcp-connectors")!.body!)).toEqual({ connectors: [{ server: "linear",
       tools: [{ name: "create_issue", who: "owners_and_members" }, { name: "get_team", who: "owners_and_members" }, "list_issues"] }] });
-    expect(picksOf(new Map([["s", new Map([["b", "owners" as const], ["a", undefined]])]]))).toEqual([{ server: "s", tools: ["a", { name: "b", who: "owners" }] }]);
+    expect(picksOf(new Map([["s", new Map([["b", { who: "owners" as const }], ["a", undefined]])]]))).toEqual([{ server: "s", tools: ["a", { name: "b", who: "owners" }] }]);
   });
 
   it("a who of chosen people is shown, kept on save, and can be chosen back after a change", async () => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { onEscape } from "./busy";
 import { ApiError, SignedOutError, type Api } from "./api";
-import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolLabel, type McpToolLabelsView, type McpToolView, type McpToolWho, type SetAgentMcpBody, type VaultEntryView } from "./contract";
+import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolLabel, type McpToolLabelsView, type McpToolView, type McpToolWho, type McpToolApproval, type SetAgentMcpBody, type VaultEntryView } from "./contract";
 import { formatDate } from "./i18n/dates";
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
@@ -26,22 +26,31 @@ export const CONNECTOR_RUNNERS: Readonly<Record<string, string>> = { claude: "Cl
 type HeaderMap = Record<string, { entry: string; bearer?: boolean }>;
 const FULL = { dateStyle: "medium", timeStyle: "short" } as const;
 
-/** The tools ticked per tool name: who may use it, or undefined for the label's default when called (§10.2), sent as a plain name. */
-type Ticks = ReadonlyMap<string, McpToolWho | undefined>;
+/**
+ * The tools ticked per tool name: who may use it, or undefined for the label's default when called (§10.2), sent as a plain name.
+ * #1605 §10.2 [automapal-orcie-fe-4]: and the approval chosen for it, or undefined for its label's default (write: always).
+ */
+export type Tick = { readonly who?: McpToolWho; readonly approval?: McpToolApproval };
+type Ticks = ReadonlyMap<string, Tick | undefined>;
 /**
  * The tools ticked per server, as sent: a server with no tool ticked is left out (the server takes it away).
  * #1364 §10.2 [automapal-orcie-fe-2]: a tick with a who is sent as `{name, who}`; one without is the plain name, as before.
+ * #1605 [automapal-orcie-fe-4]: likewise a chosen approval (`{name, approval}`).
  */
 export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string> | Ticks>): SetAgentMcpBody["connectors"] {
   return [...pick].filter(([, t]) => t.size > 0).map(([server, t]) => ({
     server,
     tools: [...(t instanceof Set ? [...t].map((n) => [n, undefined] as const) : [...(t as Ticks)])].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([name, who]) => (who === undefined ? name : { name, who })),
+      .map(([name, k]) => (k?.who === undefined && k?.approval === undefined ? name
+        : { name, ...(k.who !== undefined ? { who: k.who } : {}), ...(k.approval !== undefined ? { approval: k.approval } : {}) })),
   })).sort((a, b) => a.server.localeCompare(b.server));
 }
-/** Picks as read (#1364: `who` holds the tools whose trigger setting was chosen) to the ticks per server. */
+/** Picks as read (#1364: `who` holds the tools whose trigger setting was chosen; #1605: `approval` those whose approval was) to the ticks per server. */
 const pickMap = (p: readonly AgentMcpPick[] | undefined): Map<string, Ticks> =>
-  new Map((p ?? []).map((c) => [c.server, new Map(c.tools.map((t): [string, McpToolWho | undefined] => [t, c.who?.[t]]))] as const));
+  new Map((p ?? []).map((c) => [c.server, new Map(c.tools.map((t): [string, Tick | undefined] => {
+    const who = c.who?.[t], approval = c.approval?.[t];
+    return [t, who === undefined && approval === undefined ? undefined : { ...(who !== undefined ? { who } : {}), ...(approval !== undefined ? { approval } : {}) }];
+  }))] as const));
 /** #1364: an owner's label ends a hold, so a relabelled tool keeps `labelHeld` only if the answer says so. */
 const withoutHeld = ({ labelHeld: _, ...t }: McpToolView): McpToolView => t;
 const sameKey = (p: SetAgentMcpBody["connectors"]) => JSON.stringify(p);
@@ -197,7 +206,15 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
    */
   const setWho = (server: string, tool: string, who: McpToolWho | undefined) => {
     touched.current = true; setSaved(false); setSaveError(undefined);
-    setPick((p) => new Map(p).set(server, new Map(p.get(server) ?? []).set(tool, who)));
+    setPick((p) => { const t = new Map(p.get(server) ?? []); const { who: _, ...k } = t.get(tool) ?? {}; return new Map(p).set(server, t.set(tool, who === undefined ? k : { ...k, who })); });
+  };
+  /**
+   * #1605 §10.2 [automapal-orcie-fe-4]: whether a ticked write tool asks an owner before each call. A chosen value, even the
+   * default "always", stays chosen; a tainted turn asks anyway (the server decides that, not this choice).
+   */
+  const setApproval = (server: string, tool: string, approval: McpToolApproval) => {
+    touched.current = true; setSaved(false); setSaveError(undefined);
+    setPick((p) => { const t = new Map(p.get(server) ?? []); return new Map(p).set(server, t.set(tool, { ...(t.get(tool) ?? {}), approval })); });
   };
   /**
    * #1364 §10.2: an owner's label for one tool, for every agent, or `null` to go back to the default; focus stays on the button
@@ -361,7 +378,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                           const toolId = `${nameId}-tool-${ti}`;
                           const label = t.label;
                           const ticks = ticked.has(t.name);
-                          const who = ticked.get(t.name);
+                          const who = ticked.get(t.name)?.who;
+                          const approval = ticked.get(t.name)?.approval ?? "always";
                           const saved = view?.picked?.find((c) => c.server === row)?.who?.[t.name];
                           const people = typeof who === "object" ? who : typeof saved === "object" ? saved : undefined;
                           const relabeling = busy === `label:${row}:${t.name}`;
@@ -397,6 +415,15 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                                   <option value="owners">{tr("connectors.who.owners")}</option>
                                   {/* A list of people is kept as it was set (no way to pick people here yet), and can be chosen back. */}
                                   {people ? <option value="people">{tr("connectors.who.people", { n: people.people.length })}</option> : null}
+                                </select>
+                              </label> : null}
+                              {/* #1605 §10.2 [automapal-orcie-fe-4]: a ticked write tool asks an owner before each call unless set to "never"; read tools have no approval. */}
+                              {ticks && label === "write" ? <label className="profile-field connector-tool-approval">
+                                <span className="label-row">{tr("connectors.approvalLabel", { name, tool: t.name })}</span>
+                                <select data-testid="connector-tool-approval" value={approval} disabled={busy !== undefined}
+                                  onChange={(e) => setApproval(row, t.name, e.target.value === "never" ? "never" : "always")}>
+                                  <option value="always">{tr("connectors.approval.always")}</option>
+                                  <option value="never">{tr("connectors.approval.never")}</option>
                                 </select>
                               </label> : null}
                             </li>

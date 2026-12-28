@@ -19,7 +19,7 @@ export type { AuditEntry, AuditListBody, ReminderView, PromiseView } from "@orci
 export { REMINDER_LIMITS, PROMISE_LIMITS } from "@orcie/contract";
 export type { AutonomyLevel, PauseState, ActivityEntry, ActivityEndReason } from "@orcie/contract";
 export { isActivityEndReason } from "@orcie/contract";
-export type { RequestView, RequestKind, RequestState, RequestUrgency, RequestAnswer, RequestDownload } from "@orcie/contract";
+export type { RequestView, RequestKind, RequestState, RequestUrgency, RequestAnswer, RequestDownload, RequestMcp } from "@orcie/contract";
 export { REQUEST_LIMITS } from "@orcie/contract";
 export type { UploadedFile, SearchHit, SearchBody } from "@orcie/contract";
 export { FILE_LIMITS, INLINE_IMAGE_TYPES, FILE_NAME_HEADER, SEARCH_LIMITS } from "@orcie/contract";
@@ -71,7 +71,7 @@ export type { SkillSourceView, SkillView, SkillsDiffView, LocalSkillsView, SetAg
 export type { McpServerView, McpToolView, McpConnectorView, AgentMcpPick, LocalMcpView, SetAgentMcpBody, AgentMcpView, RefreshMcpBody, RefreshMcpView } from "@orcie/contract"; // #642 slice 2
 export type { McpConnectorAuth, AddMcpConnectorBody, PatchMcpConnectorBody } from "@orcie/contract"; // #1364 slice 6a
 export type { McpOpenApiImport, AddMcpOpenApiConnectorBody, OpenApiParseBody, OpenApiOperationView, OpenApiParseView } from "@orcie/contract"; // #1364 slice 6
-export type { McpToolLabel, McpToolWho, AgentMcpTick, SetToolLabelBody, McpToolLabelsView } from "@orcie/contract"; // #1364 slice 1 labels and who [automapal-orcie-be-2]
+export type { McpToolLabel, McpToolWho, McpToolApproval, AgentMcpTick, SetToolLabelBody, McpToolLabelsView } from "@orcie/contract"; // #1364 slice 1 labels and who [automapal-orcie-be-2]
 export { MCP_TOOL_LABELS } from "@orcie/contract";
 export type { StartMcpOAuthBody } from "@orcie/contract"; // #1364 slice 6 [automapal-orcie-fe-3]
 export { SKILL_REFUSED_CODES, MCP_SERVER_REFUSED_CODES, CONNECTOR_FAILED_CODES } from "@orcie/contract"; // #150: refusals shown in the code's own words

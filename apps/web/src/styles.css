@@ -859,6 +859,13 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .req-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
 .req-action { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .req-action code { display: block; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* #1605 [automapal-orcie-fe-4]: a connector write call's facts; the args keep their own lines and wrap, scrolling past ~16 lines. */
+.req-mcp { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; margin: 0; font-size: 13px; }
+.req-mcp dt { color: var(--muted); }
+.req-mcp dd { margin: 0; min-width: 0; }
+.req-mcp code { overflow-wrap: anywhere; }
+.req-mcp-args { margin: 0 0 4px; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20em; overflow: auto; font-size: 12px; }
+@media (max-width: 480px) { .req-mcp { grid-template-columns: minmax(0, 1fr); } .req-mcp dd + dt { margin-top: 4px; } }
 .req-taint { margin: 0; font-size: 12px; color: var(--warn-text); }
 .req-warn { font-size: 12px; color: var(--warn-text); }
 .req-options { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -1797,7 +1804,8 @@ select:disabled { opacity: .55; cursor: default; }
 .connector-tools code { overflow-wrap: anywhere; }
 /* #1364 [automapal-orcie-fe-2]: the who select sits under the tool's hints and description, at their left edge, sized to its text. */
 .connector-tools .connector-tool-who { display: grid; gap: 4px; margin: 4px 0 0 26px; justify-items: start; } /* 26px = the hints/description indent (.skills-list li > p.hint), QA-1 #6224 [automapal-orcie-fe-2] */
-.connector-tools .connector-tool-who select { width: auto; max-width: 100%; }
+.connector-tools .connector-tool-approval { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 4px 0 0 26px; justify-items: start; } /* #1605 [automapal-orcie-fe-4]: the approval choice sits under who, at the same indent; the column is capped so the long "Don't ask" option cannot widen the page at 390 */
+.connector-tools .connector-tool-who select, .connector-tools .connector-tool-approval select { width: auto; max-width: 100%; }
 .connector .row, .connectors-settings .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .connectors-settings li { overflow-wrap: anywhere; }
 .skills-folder { display: grid; gap: 6px; }

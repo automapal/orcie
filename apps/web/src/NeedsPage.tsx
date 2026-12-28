@@ -267,12 +267,43 @@ export function focusAfterAnswer(id: number, before: readonly RequestView[], row
  * approval's action ("download <url>"). Anything else, or a request without the facts, keeps its own title and body. All plain text.
  */
 export function requestText(r: RequestView, agentName: string, tr: (k: TKey, v?: TVars) => string): { title: string; body?: string } {
+  // #1605 §10.2 [automapal-orcie-fe-4]: a connector write call is said from the server's facts too; the card shows the args below.
+  const m = r.kind === "approval" ? r.mcp : undefined;
+  if (m) return { title: tr("needs.mcp.title", { agent: agentName, tool: m.tool, server: m.server }), body: tr("needs.mcp.body", { server: m.server }) };
   const d = r.kind === "approval" ? r.download : undefined;
   if (!d) return { title: r.title, ...(r.body ? { body: r.body } : {}) };
   const size = d.bytes !== undefined ? bytesText(d.bytes) : tr("needs.download.sizeUnknown");
   const url = r.action?.startsWith("download ") ? r.action.slice("download ".length).slice(0, 1500) : "";
   const body = url ? tr("needs.download.body", { agent: agentName, cap: d.capMb, url, limit: d.limitMb }) : tr("needs.download.bodyNoUrl", { agent: agentName, cap: d.capMb, limit: d.limitMb });
   return { title: tr("needs.download.title", { name: d.name, size, host: d.host }), body };
+}
+
+/** #1605 [automapal-orcie-fe-4]: how much of a call's arguments the card shows before "Show all" (whole code points). */
+export const MCP_ARGS_PREVIEW = 600;
+/**
+ * #1605 §10.2 [automapal-orcie-fe-4]: a connector write call's server and tool, its label, who was behind the turn, and its
+ * arguments as sent (the server cut them at 4 KB; the card shows the start and a Show all toggle). All plain text.
+ */
+function McpFacts({ m, about }: { m: NonNullable<RequestView["mcp"]>; about: string }) {
+  const tr = useT();
+  const [all, setAll] = useState(false);
+  const argsId = useId();
+  const chars = Array.from(m.args);
+  const long = chars.length > MCP_ARGS_PREVIEW;
+  return (
+    <dl className="req-mcp" data-testid="request-mcp">
+      <dt>{tr("needs.mcp.tool")}</dt>
+      <dd><code data-testid="request-mcp-tool">{`${m.server}.${m.tool}`}</code> <span className="req-meta" data-testid="request-mcp-label" data-label={m.label}>{tr(`connectors.label.${m.label}`)}</span></dd>
+      {m.triggeredBy?.length ? <><dt>{tr("needs.mcp.who")}</dt><dd data-testid="request-mcp-who">{m.triggeredBy.join(tr("common.listSep"))}</dd></> : null}
+      <dt>{tr("needs.mcp.args")}</dt>
+      <dd>
+        <pre className="req-mcp-args" id={argsId} data-testid="request-mcp-args" tabIndex={0} aria-label={tr("needs.mcp.args")}>{long && !all ? `${chars.slice(0, MCP_ARGS_PREVIEW).join("")}…` : m.args}</pre>
+        {long ? <button type="button" className="link" data-testid="request-mcp-args-all" aria-expanded={all} aria-controls={argsId} aria-describedby={about}
+          onClick={() => setAll(!all)}>{tr(all ? "needs.mcp.argsLess" : "needs.mcp.argsAll")}</button> : null}
+        {m.argsTruncated ? <p className="req-meta" data-testid="request-mcp-truncated">{tr("needs.mcp.truncated")}</p> : null}
+      </dd>
+    </dl>
+  );
 }
 
 function RequestCard({ r, viewer, viewOnly, agentName, onOpenConversation, onAddPassword, act, api }: {
@@ -291,7 +322,7 @@ function RequestCard({ r, viewer, viewOnly, agentName, onOpenConversation, onAdd
   // The first click arms the card as it reads now; if it is reloaded with anything different, the first click is needed
   // again. Derived, not reset by an effect: a mount effect that hadn't run yet could clear the armed state after the first
   // click (CI run 47476261080, needs.test.tsx).
-  const cardKey = JSON.stringify([r.action, r.title, r.body, r.state]);
+  const cardKey = JSON.stringify([r.action, r.title, r.body, r.state, r.mcp]);
   const [armedFor, setArmedFor] = useState<string | undefined>(undefined);
   const confirmApprove = armedFor === cardKey;
   const setConfirmApprove = (on: boolean) => setArmedFor(on ? cardKey : undefined);
@@ -360,6 +391,7 @@ function RequestCard({ r, viewer, viewOnly, agentName, onOpenConversation, onAdd
           <span className="req-meta">{tr("needs.addPassword.note")}</span>
         </div>
       ) : null}
+      {r.kind === "approval" && r.mcp ? <McpFacts m={r.mcp} about={about} /> : null}
       {r.kind === "approval" && r.action ? (
         <div className="req-action"><span>{tr("needs.wantsTo")}</span><code data-testid="request-action">{r.action}</code></div>
       ) : null}
