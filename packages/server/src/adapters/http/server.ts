@@ -2423,7 +2423,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   opts.betaDrops?.onNew((agentId, name) => {
     const who = store.agent(agentId)?.name ?? "An agent";
     if (name) agentNotice(agentId, `${who}'s Claude app asked for the feature "${name}", which Orcie doesn't allow yet. Orcie left it out and the reply went on. If replies look wrong, update Orcie.`, ["agent.beta_dropped", { agent: who, name }]);
-    else agentNotice(agentId, `${who}'s Claude app asked for more features Orcie doesn't allow. Orcie left them out; run orcie status for the list.`, ["agent.betas_dropped_more", { agent: who }]);
+    else agentNotice(agentId, `${who}'s Claude app asked for more features Orcie doesn't allow. Orcie left them out; run \`orcie status\` (on a server install: \`sudo orcie status\`) for the list.`, ["agent.betas_dropped_more", { agent: who }]);
   });
   const refreshRequests = () => {
     const { expired, woken } = requests.sweep(clock.now());

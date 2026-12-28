@@ -306,7 +306,7 @@
  "notice.reason.agent.disk_nearly_full": "{agent} 的磁盘已用 {percent}%。Orcie 已删除缓存和构建输出；请让 {agent} 删除不再需要的文件，或在它的“资源”中给它更大的磁盘。",
  "notice.reason.browser.wrong_profile": "{agent} 正在没有浏览器的情况下工作：它的浏览器安全配置没有加载（wrong_profile）。请在运行 Orcie 的电脑上运行 `orcie up`：使用 Colima 时它会加载该配置（会先询问你一次）。Docker Desktop 和 OrbStack 无法运行浏览器，需要 Colima。在 Linux 服务器上，请运行 `sudo orcie doctor` 查看具体的修复方法。然后重新开启浏览器。",
  "notice.reason.agent.beta_dropped": "{agent} 的 Claude 应用请求了功能“{name}”，Orcie 尚不允许。Orcie 已将其略去，回复照常继续。如果回复看起来不对，请更新 Orcie。",
- "notice.reason.agent.betas_dropped_more": "{agent} 的 Claude 应用请求了更多 Orcie 不允许的功能。Orcie 已将其略去；运行 orcie status 查看列表。",
+ "notice.reason.agent.betas_dropped_more": "{agent} 的 Claude 应用请求了更多 Orcie 不允许的功能。Orcie 已将其略去；运行 `orcie status`（服务器安装：`sudo orcie status`）查看列表。",
  "notice.reason.browser.start_failed": "{agent} 正在没有浏览器的情况下工作：它的浏览器启动后立即停止了（browser_start_failed）。请查看浏览器容器的日志，然后重新开启浏览器。",
  "notice.reason.request.expired": "请求 #{id} 已过期，没有得到回答。",
  "notice.reason.request.dismissed": "所有者已忽略请求 #{id}。",
