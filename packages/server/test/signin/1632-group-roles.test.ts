@@ -238,6 +238,19 @@ describe("#1632 slice 4 on the server", { timeout: 60_000 }, () => {
     expect(await w.json(w.owner, "POST", `/api/people/${ann}/approve`, {})).toMatchObject({ status: 200, body: { role: "viewer" } });
   });
 
+  it("pending, then the owner changes the map with no new sign-in: the suggestion goes at once; the same map again keeps it [automapal-orcie-be-4]", async () => {
+    const w = await boot();
+    const ann = await w.stranger("sub-ann", "ann@acme.example");
+    expect((await w.api(w.owner, "PUT", "/api/settings/signin/acme--main/groups", MAP)).status).toBe(200);
+    await w.pluginSignIn(ann, ["Staff"]);
+    const card = async () => ((await w.json(w.owner, "GET", "/api/people/requests")).body.requests as any[]).find((r) => r.id === ann);
+    expect((await w.api(w.owner, "PUT", "/api/settings/signin/acme--main/groups", MAP)).status).toBe(200);
+    expect(await card()).toMatchObject({ suggestedRole: "member" });
+    expect((await w.api(w.owner, "PUT", "/api/settings/signin/acme--main/groups", { groups: [] })).status).toBe(200);
+    expect(await card()).not.toHaveProperty("suggestedRole");
+    expect(await w.json(w.owner, "POST", `/api/people/${ann}/approve`, {})).toMatchObject({ status: 200, body: { role: "viewer" } });
+  });
+
   it("approved: groups raise and lower; no groups field leaves the role; no mapped group falls back to the approval role", async () => {
     const w = await boot();
     const ann = await w.stranger("sub-ann", "ann@acme.example");

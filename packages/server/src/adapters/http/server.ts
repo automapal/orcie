@@ -5017,8 +5017,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const map = body.ok ? parseGroupMap(body.value) : undefined;
           if (!map) return send(res, 400, { error: "bad_request", code: "bad_request" });
           if (!signinSources.list().some((r) => r.id === id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          const key = (g: readonly { group: string; role: string }[]) => JSON.stringify([...g].map((e) => [e.group, e.role]).sort());
+          const changed = key(signinSourceStore.groupRoles(id!)) !== key(map);
           signinSourceStore.setGroupRoles(id!, map, clock.now());
           audit.record({ kind: "signin.groups", detail: `${id} ${map.length}` }, clock.now());
+          // [automapal-orcie-be-4] Groups aren't kept, so a pending person's suggestion can't be worked out again under a changed map:
+          // drop it now (an approve with no role then gives viewer) and let the next sign-in suggest afresh. A suggestion doesn't
+          // record its source, so every pending one goes.
+          if (changed) {
+            const stale = people.list().filter((p) => p.state === "pending" && p.suggestedRole !== undefined);
+            for (const p of stale) people.setRoleMarks(p.id, { suggestedRole: null });
+            if (stale.length) publishAccess();
+          }
           return send(res, 200, { groups: signinSourceStore.groupRoles(id!) });
         }
         case "GET /api/settings/google": {
