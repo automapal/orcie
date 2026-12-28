@@ -341,7 +341,11 @@ export interface PluginRow {
   /** #1601 slice 4a [automapal-orcie-fe-3] (plugin-agent-ports.md §7): what Remove takes, counted by the server: its tools, the agents
    *  that have them, and the room it posts in (the title, plain text). Absent when the server doesn't say. */
   removes?: { tools: number; agents: number; room: string };
+  /** #1601 §3.1 [automapal-orcie-frontend]: each granted `messages` entry that has a target. An entry left out has none (its room
+   *  was deleted, say). `parentSeq`: every post replies in that thread; without it each post starts a new one. */
+  targets?: PluginTarget[];
 }
+export interface PluginTarget { entry: string; conversationId: string; parentSeq?: number; asMember: boolean }
 export interface PluginsView { docker: boolean; plugins: PluginRow[] }
 /** #1440 step 3 slice 3 [automapal-orcie-fe-3]: an uploaded update not approved yet (§8 upload answer), as much of it as Update
  * uses: which plugin and version it is, and for an installed plugin what it asks for beyond the grants already approved. */
@@ -1712,6 +1716,12 @@ export class Api {
     const r = await this.call<{ set?: unknown; setAt?: unknown; held?: unknown }>("PUT", `${Api.pluginPath(id)}/secrets/${Api.slotName(name)}`, { value });
     if (r?.held === true) return { set: false, held: true };
     return { set: r?.set !== false, ...(typeof r?.setAt === "string" ? { setAt: r.setAt } : {}) };
+  }
+  /** #1601 §3.1 [automapal-orcie-frontend]: set (or with null clear) where one granted `messages` entry posts
+   *  (PUT /api/plugins/:id/messages/:entry/target). Answers the plugin's row. Refusals: 400 `bad_target`, `grant_not_requested`. */
+  async setPluginTarget(id: string, entry: string, target: { conversationId: string; parentSeq?: number } | null, asMember?: boolean): Promise<PluginRow | undefined> {
+    return pluginRowOf(await this.call<unknown>("PUT", `${Api.pluginPath(id)}/messages/${encodeURIComponent(entry)}/target`,
+      { target, ...(asMember !== undefined ? { asMember } : {}) }));
   }
   /** Clear one secret slot (DELETE /api/plugins/:id/secrets/:name). */
   async clearPluginSecret(id: string, name: string): Promise<void> {
@@ -3380,10 +3390,20 @@ export function pluginRowOf(v: unknown): PluginRow | undefined {
   const rm = (typeof o.removes === "object" && o.removes !== null ? o.removes : {}) as Record<string, unknown>;
   const rmTools = count(rm.tools), rmAgents = count(rm.agents), rmRoom = str(rm.room, 128);
   const removes = rmTools !== undefined && rmAgents !== undefined && rmRoom ? { tools: rmTools, agents: rmAgents, room: rmRoom } : undefined;
+  const targets = Array.isArray(o.targets) ? o.targets.flatMap((x): PluginTarget[] => {
+    const t = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+    const entry = str(t.entry, 64), conversationId = str(t.conversationId, 128);
+    if (!entry || !conversationId) return [];
+    const seq = typeof t.parentSeq === "number" && Number.isInteger(t.parentSeq) && t.parentSeq > 0 ? t.parentSeq : undefined;
+    // A thread we can't read would post somewhere else than the row says: drop the target rather than show the room alone.
+    if (t.parentSeq !== undefined && seq === undefined) return [];
+    return [{ entry, conversationId, ...(seq !== undefined ? { parentSeq: seq } : {}), asMember: t.asMember === true }];
+  }) : undefined;
   return {
     id, name, version, author: str(o.author, 128) ?? "", badge, state, signInOnly: count(o.signInOnly) ?? 0, grants: grantsOf(o.grants), slots,
     ...(restartTry !== undefined ? { restartTry } : {}), ...(exitCode !== undefined ? { exitCode } : {}),
     ...(held ? { held } : {}), ...(pendingId ? { pendingId } : {}), ...(removes ? { removes } : {}),
+    ...(targets ? { targets } : {}),
   };
 }
 

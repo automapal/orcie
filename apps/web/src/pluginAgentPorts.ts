@@ -2,7 +2,7 @@
 // `tools` (slice 1's contract types), and what the approval card asks for them.
 import {
   PLUGIN_AGENT_LIMITS, PLUGIN_ID_MAX, PLUGIN_MESSAGE_AS, PLUGIN_PORT_ID, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME,
-  type ConversationView, type PluginMessageAs, type PluginMessagesEntry, type PluginToolDecl, type PluginToolLabel,
+  type ConversationView, type MessageView, type PluginMessageAs, type PluginMessagesEntry, type PluginToolDecl, type PluginToolLabel,
 } from "./contract";
 
 /** §3.1: where one ticked entry posts. No `parentSeq`: each post starts a new thread in the room; with it, every post replies there. */
@@ -19,6 +19,13 @@ export interface PluginAgentPortsApproval {
 /** §3.1: rooms that can be a target. Not a DM, not a room shared from a peer Orcie (a mirror), not archived. */
 export function targetRooms(cs: readonly ConversationView[]): ConversationView[] {
   return cs.filter((c) => c.kind === "room" && !c.mirror && !c.archived);
+}
+
+/** A thread's line in the picker: its number and the start of its text, plain. */
+export function threadLine(msg: MessageView): string {
+  const flat = msg.text.replace(/\s+/g, " ").trim();
+  const chars = [...flat];
+  return `#${msg.seq} ${chars.length <= 60 ? flat : chars.slice(0, 59).join("").trimEnd() + "\u2026"}`;
 }
 
 /** The well-formed `ports.messages` entries of an untrusted manifest (§2); `people` is the manifest's checked people grants. */
