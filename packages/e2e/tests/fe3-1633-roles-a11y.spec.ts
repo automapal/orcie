@@ -6,7 +6,7 @@ import { signInAsOwner } from "./helpers";
 // and the section says why. A session whose `perms` lack an area hides its menus and settings; the owner's (every key)
 // shows them all. axe runs when ORCIE_AXE points at axe.min.js.
 
-const LANGS = [["en", "Roles", "Saving roles needs your second sign-in step. Set up two-step sign-in, then try again."], ["zh-CN", "角色", "保存角色需要你的第二步登录验证。请先设置两步登录，然后重试。"]] as const;
+const LANGS = [["en", "Roles", "Saving roles needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again."], ["zh-CN", "角色", "保存角色需要先设置并通过双重验证。请在“双重验证”中设置，然后再试一次。"]] as const;
 const SIZES = [[1280, 800], [390, 844]] as const;
 const setLang = (page: Page, lang: string) => page.addInitScript((l) => { try { localStorage.setItem("orcie.locale", l); } catch { /* none */ } }, lang);
 const noSideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);

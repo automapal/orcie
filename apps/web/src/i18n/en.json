@@ -3945,7 +3945,7 @@
  "plugins.install.err.same_version": "This version is already installed.",
  "people.roles.title": "Roles",
  "people.roles.lead": "Choose what members and viewers see. You can take an area away, and give it back later, up to what the role allows today. Owners always see everything, and Settings stays owners-only.",
- "people.roles.needs2fa": "Saving roles needs your second sign-in step. Set up two-step sign-in, then try again.",
+ "people.roles.needs2fa": "Saving roles needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again.",
  "people.roles.role.member": "Member",
  "people.roles.role.member.hint": "Can read and post in the rooms you give them, and look after the agents they manage.",
  "people.roles.role.viewer": "Viewer",

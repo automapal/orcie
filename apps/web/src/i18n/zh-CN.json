@@ -3885,7 +3885,7 @@
  "plugins.install.err.same_version": "此版本已安装。",
  "people.roles.title": "角色",
  "people.roles.lead": "选择成员和查看者能看到的内容。你可以收回某个区域，之后再给回，但不能超过该角色目前的权限。所有者始终能看到全部内容，设置仅限所有者。",
- "people.roles.needs2fa": "保存角色需要你的第二步登录验证。请先设置两步登录，然后重试。",
+ "people.roles.needs2fa": "保存角色需要先设置并通过双重验证。请在“双重验证”中设置，然后再试一次。",
  "people.roles.role.member": "成员",
  "people.roles.role.member.hint": "可以在你分配的房间里阅读和发言，并管理他们负责的智能体。",
  "people.roles.role.viewer": "查看者",

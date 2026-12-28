@@ -108,7 +108,7 @@ describe("#1633 Settings → People → Roles", () => {
     fireEvent.click(screen.getByTestId("roles-save-member"));
     const alert = await screen.findByTestId("roles-error");
     expect(alert.getAttribute("role")).toBe("alert");
-    expect(alert.textContent).toBe("Saving roles needs your second sign-in step. Set up two-step sign-in, then try again.");
+    expect(alert.textContent).toBe("Saving roles needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again.");
   });
   it("a refused save is an alert", async () => {
     const api = fake({ saveRolePerms: vi.fn().mockRejectedValue(new ApiError(500, "internal")) });

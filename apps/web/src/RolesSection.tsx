@@ -27,7 +27,8 @@ export function RolesSection({ api, onSignedOut }: { api: Api; onSignedOut: () =
   useEffect(() => {
     let live = true;
     // Promise.resolve: a throw inside rolePerms becomes this section's error, never a crash of the People page around it.
-    Promise.resolve().then(() => api.rolePerms()).then((r) => { if (!live) return; setRoles(r); setPicked({ member: r.member.perms, viewer: r.viewer.perms }); }, (e: unknown) => { if (live) fail(e); });
+    // The picked lists are read before setRoles, so a malformed answer fails here and lands in .catch, never in render.
+    Promise.resolve().then(() => api.rolePerms()).then((r) => { if (!live) return; const picked = { member: [...r.member.perms], viewer: [...r.viewer.perms] }; setRoles(r); setPicked(picked); }).catch((e: unknown) => { if (live) fail(e); });
     return () => { live = false; };
   }, [api, fail]);
 
