@@ -271,7 +271,11 @@ async function answer(me, state, item, socketPath) {
   const c = item.conversationId;
   let claim;
   try { claim = await api("POST", "/claim", { conversationId: c }); }
-  catch (e) { if (e instanceof Refused && e.status === 409) return; throw e; } // another runner holds it
+  catch (e) {
+    if (e instanceof Refused && e.status === 409) return; // another runner holds it
+    if (e instanceof Refused && e.status === 423) { log(`${c}: stopped by the owner; not claimed`); return; } // the next inbox poll says why
+    throw e;
+  }
   if (!claim.claimId || !claim.messages?.length) return;
   const { claimId } = claim, saved = state.pending[c];
   if (saved?.claimId === claimId && typeof saved.text === "string") return deliver(me, state, c, claimId, saved.text);

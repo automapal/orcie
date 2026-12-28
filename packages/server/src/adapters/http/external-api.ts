@@ -154,6 +154,9 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if (!closed(["conversationId"], ["conversationId"]) || typeof body["conversationId"] !== "string") return out(400, { error: "send {conversationId}", code: "bad_body" });
       const c = body["conversationId"];
       if (!visible(agentId, c)) return out(404, { error: "not found", code: "not_found" });
+      // Stopped (Pause all, its own pause, a daily limit): no text leaves and no claim is made or renewed, as /inbox shows nothing.
+      const stop = blocked(agentId);
+      if (stop) { refuse(agentId, `claim while ${stop}`); return out(423, { error: `this agent is stopped (${stop}); nothing was claimed`, code: "blocked", blocked: stop }); }
       const ttlMs = EXTERNAL_LIMITS.claimTtlMs, t = now().getTime(), expiresAt = new Date(t + ttlMs).toISOString();
       const open = d.external.openClaim(agentId, c);
       if (live(open)) return out(409, { error: "this conversation's batch is claimed; answer it or wait for the claim to lapse", code: "claimed", retryAfterMs: Math.max(1, Date.parse(open!.expiresAt) - t) });

@@ -56,7 +56,8 @@ export interface ExternalInboxItem {
 /**
  * byo-agents §9.2: POST /x/v1/claim {conversationId} -> 200 ExternalClaim. A lease on the unseen messages (at most inboxBatch), up to
  * `upto`. `claimId` is null when nothing is unseen. A lapsed claim is offered again with the same id and `upto`; while one is open
- * the same conversation answers 409 claimed with `retryAfterMs`.
+ * the same conversation answers 409 claimed with `retryAfterMs`. While the agent is stopped (Pause all, its own pause, a daily
+ * limit) it answers 423 blocked with `blocked` and creates or renews no claim.
  */
 export interface ExternalClaim {
   readonly claimId: string | null;

@@ -194,6 +194,45 @@ describe("claim lease (byo-agents §9.2)", () => {
     expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: c.claimId, text: "late" })).status).toBe(404);
     expect(await agentTexts(s, a.agent.dmId)).toEqual([]);
   });
+
+  const claimBlocked = async (token: string, conv: string, why: string) => {
+    const r = await x(token, "POST", "/x/v1/claim", { conversationId: conv });
+    expect(r.status).toBe(423);
+    const b = await j(r);
+    expect(b).toMatchObject({ code: "blocked", blocked: why });
+    expect(b.messages).toBeUndefined();
+    expect(JSON.stringify(b)).not.toContain("secret plan");
+  };
+
+  it("10. Pause all: claim is 423 blocked, hands over no text and makes no claim", async () => {
+    const s = await login();
+    const a = await hire(s);
+    await say(s, a.agent.dmId, "secret plan");
+    expect((await send(s, "POST", "/api/pause", {})).status).toBeLessThan(300);
+    await claimBlocked(a.token, a.agent.dmId, "pause_all");
+    expect(((await get(s, "/api/audit?kind=external.claim")).entries as any[])).toHaveLength(0);
+    expect(((await get(s, "/api/audit?kind=external.refused")).entries as any[]).map((e) => e.detail)).toContain("claim while pause_all");
+    expect((await send(s, "POST", "/api/resume", {})).status).toBeLessThan(300);
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    expect(c.messages.map((m: any) => m.text)).toEqual(["secret plan"]);
+  });
+
+  it("11. the agent's own pause: claim is 423, and a lapsed claim is not renewed until resume", async () => {
+    const s = await login();
+    const a = await hire(s), b = await hire(s, "other");
+    await say(s, a.agent.dmId, "secret plan"); await say(s, b.agent.dmId, "for b");
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    await advance(EXTERNAL_LIMITS.claimTtlMs + 1000);
+    expect((await send(s, "POST", `/api/agents/${a.agent.id}/pause`, {})).status).toBeLessThan(300);
+    await claimBlocked(a.token, a.agent.dmId, "paused");
+    // Only a is stopped.
+    expect((await x(b.token, "POST", "/x/v1/claim", { conversationId: b.agent.dmId })).status).toBe(200);
+    expect((await send(s, "POST", `/api/agents/${a.agent.id}/resume`, {})).status).toBeLessThan(300);
+    // Not renewed while paused: still lapsed, so it comes back with the same id.
+    const again = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    expect(again.claimId).toBe(c.claimId);
+    expect(again.messages.map((m: any) => m.text)).toEqual(["secret plan"]);
+  });
 });
 
 // --- the runner ---
