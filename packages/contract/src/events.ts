@@ -38,6 +38,14 @@ export interface MessageView {
    * from the pairing record, never from the frame. Clients show "name · org" and never link the name.
    */
   readonly senderOrg?: string;
+  /**
+   * #1601 §3.3 (plugin-agent-ports.md): set on every post a plugin made, to the plugin's id. A post in the plugin's own name has
+   * senderId `plugin:<pluginId>:<install prefix>` and shows "name (plugin)"; a post as a linked member shows "name via plugin".
+   * Such a post is stored with `senderRole: "member"` and never carries owner authority. [automapal-orcie-fe-2]
+   */
+  readonly viaPlugin?: string;
+  /** #1601 §3.3: the plugin's manifest name, for the "via" mark; plain text, cut to 40 characters. Clients fall back to `viaPlugin`. */
+  readonly viaPluginName?: string;
   /** Raw markdown. Clients render it as text and sanitize; the server never sends HTML. */
   readonly text: string;
   readonly createdAt: string;

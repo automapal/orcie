@@ -53,7 +53,7 @@ describe("#1538 store index gaps (QA-1 of 1574)", () => {
   it("offline shape has exact nulls (§7)", async () => {
     const w = world(keys());
     const v = JSON.parse(JSON.stringify(await w.mk().view(false)));
-    expect(v).toEqual({ seq: null, generatedAt: null, fetchedAt: null, autoUpdate: true, stale: false, offline: true, lastError: "bad_status", plugins: [] });
+    expect(v).toEqual({ seq: null, generatedAt: null, fetchedAt: null, autoUpdate: true, stale: false, offline: true, lastError: "bad_status", plugins: [], held: 0 });
   });
   it("no key: neither view(true) nor tick fetches", async () => {
     const w = world(keys(), { key: false });

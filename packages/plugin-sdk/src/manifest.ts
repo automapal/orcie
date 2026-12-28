@@ -1,9 +1,10 @@
 // #1440 slice 1: the manifest validator, every rule of docs/design/plugin-host.md §2. Pure: no I/O. All problems are reported
 // at once, each with the field's path and a fixed code, so the owner sees every reason a package was refused. [automapal-orcie-be]
 import {
-  PLUGIN_API_VERSION, PLUGIN_CHANNEL_ID, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_ID_MAX, PLUGIN_ID_MIN, PLUGIN_LIMITS,
+  PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHANNEL_ID, PLUGIN_MESSAGE_AS, PLUGIN_RESERVED_IDS, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME,
+  PLUGIN_TOOL_NAME_MAX, pluginToolName, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_ID_MAX, PLUGIN_ID_MIN, PLUGIN_LIMITS,
   PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_RUNTIMES, PLUGIN_SECRET_NAME, PLUGIN_UNSAFE_TEXT, pluginChannelId,
-  type PluginHookEntry, type PluginManifest, type PluginNotifyEntry, type PluginPortEntry, type PluginSecretSlot,
+  type PluginHookEntry, type PluginManifest, type PluginMessagesEntry, type PluginToolDecl, type PluginNotifyEntry, type PluginPortEntry, type PluginSecretSlot,
 } from "@orcie/contract";
 import { apiSatisfies, isSemver, parseApiRange } from "./semver.js";
 import { safePath } from "./paths.js";
@@ -27,7 +28,7 @@ export function isNetHost(h: unknown): h is string {
   return labels.length >= 2 && labels.every((l) => LABEL.test(l)) && !/^[0-9]+$/.test(labels[labels.length - 1]!);
 }
 
-const TOP = ["id", "name", "version", "author", "orcieApi", "entry", "runtime", "ports", "net", "secrets", "people"];
+const TOP = ["id", "name", "version", "author", "orcieApi", "entry", "runtime", "ports", "net", "secrets", "people", "tools"];
 
 /** Checks a parsed `orcie-plugin.json`. `api` is the host's plugin API version (`PLUGIN_API_VERSION` unless testing). */
 export function validateManifest(raw: unknown, o: { api?: string } = {}): ManifestCheck {
@@ -56,6 +57,8 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
   const id = raw["id"];
   const idOk = typeof id === "string" && id.length >= PLUGIN_ID_MIN && id.length <= PLUGIN_ID_MAX && PLUGIN_ID.test(id);
   if (!idOk) bad("id", "id_invalid", `id must be ${PLUGIN_ID_MIN} to ${PLUGIN_ID_MAX} characters of a-z, 0-9 and single inner "-", starting with a letter`);
+  // #1601 §4.2 [automapal-orcie-be-2]: plugin ids and connector names are one namespace, and these two are Orcie's own.
+  else if ((PLUGIN_RESERVED_IDS as readonly string[]).includes(id)) bad("id", "id_reserved", `id "${id}" is Orcie's own (${PLUGIN_RESERVED_IDS.join(", ")})`);
 
   text("name", raw["name"], PLUGIN_LIMITS.nameChars);
   text("author", raw["author"], PLUGIN_LIMITS.authorChars);
@@ -81,10 +84,11 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
 
   // ports
   let portCount = 0;
+  const memberAs: string[] = [];
   const ports = raw["ports"];
   if (!isObj(ports)) bad("ports", "required", "ports must be an object");
   else {
-    fields("ports", ports, ["signin", "notify", "hooks"]);
+    fields("ports", ports, ["signin", "notify", "hooks", "messages"]);
     for (const kind of ["signin", "notify"] as const) {
       const seen = new Set<string>();
       list(`ports.${kind}`, ports[kind], PLUGIN_LIMITS.portsPerKind, false).forEach((e, i) => {
@@ -119,7 +123,47 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
       const mb = e["maxBody"];
       if (mb !== undefined && !(Number.isSafeInteger(mb) && (mb as number) >= 1 && (mb as number) <= PLUGIN_LIMITS.hookBodyMax)) bad(`${p}.maxBody`, "max_body_invalid", `${p}.maxBody must be a whole number of bytes from 1 to ${PLUGIN_LIMITS.hookBodyMax}`);
     });
-    if (portCount === 0 && problems.every((x) => !x.path.startsWith("ports"))) bad("ports", "no_ports", "the plugin must implement at least one port (signin, notify or hooks)");
+    // #1601 §2 [automapal-orcie-be-2]: a place the owner picks for the plugin to post. `member` is checked against people below.
+    const msgIds = new Set<string>();
+    list("ports.messages", ports["messages"], PLUGIN_AGENT_LIMITS.messagesEntries, false).forEach((e, i) => {
+      const p = `ports.messages[${i}]`;
+      portCount++;
+      if (!isObj(e)) { bad(p, "not_object", `${p} must be an object`); return; }
+      fields(p, e, ["id", "label", "as"]);
+      const pid = e["id"];
+      if (typeof pid !== "string" || pid.length > PLUGIN_ID_MAX || !PLUGIN_PORT_ID.test(pid)) bad(`${p}.id`, "port_id_invalid", `${p}.id must be a-z, 0-9 and single inner "-", starting with a letter`);
+      else if (msgIds.has(pid)) bad(`${p}.id`, "duplicate", `${p}.id "${pid}" is listed twice`);
+      else msgIds.add(pid);
+      text(`${p}.label`, e["label"], PLUGIN_AGENT_LIMITS.messageLabelChars);
+      const as = e["as"];
+      if (!Array.isArray(as) || as.length === 0 || new Set(as).size !== as.length || !as.every((a) => (PLUGIN_MESSAGE_AS as readonly unknown[]).includes(a))) {
+        bad(`${p}.as`, "as_invalid", `${p}.as must list one or both of: ${PLUGIN_MESSAGE_AS.join(", ")}`);
+      } else if (as.includes("member")) memberAs.push(`${p}.as`);
+    });
+  }
+
+  // tools (#1601 §2 [automapal-orcie-be-2]): offered to agents as mcp__<id>__<name>.
+  const toolNames = new Set<string>();
+  const tools = list("tools", raw["tools"], PLUGIN_AGENT_LIMITS.tools, false);
+  tools.forEach((t, i) => {
+    const p = `tools[${i}]`;
+    if (!isObj(t)) { bad(p, "not_object", `${p} must be an object`); return; }
+    fields(p, t, ["name", "label", "description", "inputSchema"]);
+    const n = t["name"];
+    if (typeof n !== "string" || !PLUGIN_TOOL_NAME.test(n)) bad(`${p}.name`, "tool_name_invalid", `${p}.name must be 1 to 64 characters of A-Z, a-z, 0-9, _ and -`);
+    else if (toolNames.has(n)) bad(`${p}.name`, "duplicate", `${p}.name "${n}" is listed twice`);
+    else {
+      toolNames.add(n);
+      if (idOk && pluginToolName(id, n).length > PLUGIN_TOOL_NAME_MAX) bad(`${p}.name`, "tool_name_too_long", `the tool name "${pluginToolName(id, n)}" must be ${PLUGIN_TOOL_NAME_MAX} characters at most`);
+    }
+    if (!(PLUGIN_TOOL_LABELS as readonly unknown[]).includes(t["label"])) bad(`${p}.label`, "label_invalid", `${p}.label must be one of: ${PLUGIN_TOOL_LABELS.join(", ")}`);
+    text(`${p}.description`, t["description"], PLUGIN_AGENT_LIMITS.toolDescriptionChars);
+    const sc = t["inputSchema"];
+    if (!isObj(sc) || sc["type"] !== "object") bad(`${p}.inputSchema`, "schema_invalid", `${p}.inputSchema must be a JSON Schema object with "type": "object"`);
+    else if (Buffer.byteLength(JSON.stringify(sc), "utf8") > PLUGIN_AGENT_LIMITS.toolSchemaBytes) bad(`${p}.inputSchema`, "schema_too_large", `${p}.inputSchema is larger than ${PLUGIN_AGENT_LIMITS.toolSchemaBytes} bytes`);
+  });
+  if (isObj(ports) && portCount === 0 && tools.length === 0 && problems.every((x) => !x.path.startsWith("ports") && !x.path.startsWith("tools"))) {
+    bad("ports", "no_ports", "the plugin must implement at least one port (signin, notify, hooks or messages) or offer a tool");
   }
 
   // secrets
@@ -159,17 +203,21 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
     else if (people.has(g)) bad(`people[${i}]`, "duplicate", `people[${i}] is listed twice`);
     people.add(g);
   });
+  // #1601 §3.2: posting as a member needs the person's linked account.
+  if (!people.has("link")) for (const p of memberAs) bad(p, "member_needs_link", `${p} lists "member", which needs people: ["link"]`);
 
   if (problems.length > 0) return { ok: false, problems };
   return { ok: true, manifest: raw as unknown as PluginManifest };
 }
 
 /** The manifest's ports, flattened, for the approval screen and `register` checks (§4: a `register` not listed here is refused). */
-export function manifestPorts(m: PluginManifest): { signin: readonly PluginPortEntry[]; notify: readonly PluginNotifyEntry[]; hooks: readonly Required<PluginHookEntry>[]; secrets: readonly PluginSecretSlot[] } {
+export function manifestPorts(m: PluginManifest): { signin: readonly PluginPortEntry[]; notify: readonly PluginNotifyEntry[]; hooks: readonly Required<PluginHookEntry>[]; messages: readonly PluginMessagesEntry[]; secrets: readonly PluginSecretSlot[]; tools: readonly PluginToolDecl[] } {
   return {
     signin: m.ports.signin ?? [],
     notify: m.ports.notify ?? [],
     hooks: (m.ports.hooks ?? []).map((h) => ({ path: h.path, maxBody: h.maxBody ?? PLUGIN_LIMITS.hookBodyDefault })),
+    messages: m.ports.messages ?? [],
     secrets: m.secrets ?? [],
+    tools: m.tools ?? [],
   };
 }

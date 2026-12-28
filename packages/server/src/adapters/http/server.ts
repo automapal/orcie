@@ -448,6 +448,8 @@ export interface ServerOptions {
    *  model-call audit sink that collapses one cooldown's 429s. Absent: the tunnel's own cooldown and the plain audit. */
   readonly hostCooldown?: import("../model-proxy.js").ProviderCooldown;
   readonly hostModelAudit?: (agentId: string, detail: string, repeatKey?: string) => void;
+  /** [automapal-orcie-be-3] D46 betas amendment: betas dropped from Claude calls this run; each new one is told to the owner, all shown in /api/status. */
+  readonly betaDrops?: import("../../domain/beta-drops.js").BetaDrops;
   /** D114: the host agents' model tunnel (at HOST_TUNNEL_PREFIX on loopback); unset, the prefix is 404. */
   readonly hostTunnel?: HostTunnelDeps;
   /** D114: the owner's home folder for the host-agent folder rule (default: this process's home). Tests set it. */
@@ -837,6 +839,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     audit: (kind, agentId, detail) => audit.record({ kind, agentId, detail: detail ?? "" }, clock.now()),
     ...(opts.hostCooldown ? { cooldown: opts.hostCooldown } : {}),
     ...(opts.hostModelAudit ? { modelAudit: opts.hostModelAudit } : {}),
+    ...(opts.betaDrops ? { betaDropped: opts.betaDrops.dropped } : {}),
   }) : undefined;
   const hostTmux = opts.hostTmux ?? hostWiring?.tmux;
   if (hostWiring) providers.register(hostWiring.provider);
@@ -2416,6 +2419,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const a = store.agent(agentId);
     if (a) store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(reason), text });
   };
+  // [automapal-orcie-be-3] D46 betas amendment: once per name per run, in the DM of the agent whose call carried it (the agent never reads notices).
+  opts.betaDrops?.onNew((agentId, name) => {
+    const who = store.agent(agentId)?.name ?? "An agent";
+    if (name) agentNotice(agentId, `${who}'s Claude app asked for the feature "${name}", which Orcie doesn't allow yet. Orcie left it out and the reply went on. If replies look wrong, update Orcie.`, ["agent.beta_dropped", { agent: who, name }]);
+    else agentNotice(agentId, `${who}'s Claude app asked for more features Orcie doesn't allow. Orcie left them out; run \`orcie status\` (on a server install: \`sudo orcie status\`) for the list.`, ["agent.betas_dropped_more", { agent: who }]);
+  });
   const refreshRequests = () => {
     const { expired, woken } = requests.sweep(clock.now());
     for (const r of expired) {
@@ -2773,6 +2782,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const gitlabRecheck = setInterval(recheckGitlab, 30 * 60_000);
   gitlabRecheck.unref();
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
+    agentTainted: (agentId) => router.agentTainted(agentId), // D66: the router is made below; asked only at a turn's git call
     containerProviders: new Set([...CODE_HOST_CONTAINER_PROVIDERS, ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true,
     gitlabCheck: (e, secret) => gitlabChecks.ensure(e.id, e.host ?? "", secret, e.allowApi === true), pathOf: (e) => gitlabPathOf(e) ?? e.repoScope });
   // A mirror room's turns are chat-only and tainted; the test hook, if set, is asked first.
@@ -4062,7 +4072,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const auth = req.headers.authorization ?? "";
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
-          return send(res, 200, { version: process.env["ORCIE_VERSION"] ?? "0.0.0", build: process.env["ORCIE_BUILD"] ?? "dev" });
+          const drops = opts.betaDrops?.list();
+          return send(res, 200, { version: process.env["ORCIE_VERSION"] ?? "0.0.0", build: process.env["ORCIE_BUILD"] ?? "dev",
+            ...(drops && drops.names.length ? { betasDropped: drops.names, ...(drops.more ? { betasDroppedMore: true } : {}) } : {}) });
         }
         case "GET /api/version": return send(res, 200, { version: process.env["ORCIE_VERSION"] ?? "0.0.0", build: process.env["ORCIE_BUILD"] ?? "dev" });
         case "GET /api/local-signin": {

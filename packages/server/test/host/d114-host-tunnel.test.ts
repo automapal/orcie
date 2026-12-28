@@ -53,15 +53,24 @@ describe("D114 host model tunnel", () => {
     expect((await call(w.d, k)).status).toBe(401);
     expect(w.sent).toHaveLength(1);
   });
-  it("D46's rules hold: another model, a server-side tool, a path off the list, an unknown beta", async () => {
+  it("D46's rules hold: another model, a server-side tool, a path off the list", async () => {
     const w = world();
     const k = w.keys.issue("h1");
     expect((await call(w.d, k, enc({ model: "claude-opus-4-1", max_tokens: 10, messages: [] }))).status).toBe(403);
     expect((await call(w.d, k, enc({ model: "claude-sonnet-4-5", max_tokens: 10, messages: [], mcp_servers: [{ url: "https://x" }] }))).status).toBe(403);
     expect((await call(w.d, k, good(), "/v1/files")).status).toBe(403);
-    expect((await call(w.d, k, good(), "/v1/messages", { "anthropic-beta": "mcp-client-2025-04-04" })).status).toBe(403);
     expect(w.sent).toHaveLength(0);
-    expect(w.audits.filter((a) => a.includes("refused 403"))).toHaveLength(4);
+    expect(w.audits.filter((a) => a.includes("refused 403"))).toHaveLength(3);
+  });
+  // [automapal-orcie-be-3] D46 betas amendment (PR 97 port): an unknown beta is dropped and reported, not refused.
+  it("an unknown beta is dropped and reported once per call, and never goes upstream; a known drop is not reported", async () => {
+    const drops: string[] = [];
+    const w = world({ betaDropped: (a, n) => drops.push(`${a}: ${n}`) });
+    const k = w.keys.issue("h1");
+    expect((await call(w.d, k, good(), "/v1/messages", { "anthropic-beta": "claude-code-20250219,mcp-client-2025-04-04,fallback-credit-2026-06-01" })).status).toBe(200);
+    expect(w.sent).toHaveLength(1);
+    expect(JSON.stringify(w.sent[0]!.headers)).not.toMatch(/mcp-client|fallback-credit/);
+    expect(drops).toEqual(["h1: mcp-client-2025-04-04"]);
   });
   it("the switch off, or an agent that is no host agent, is refused", async () => {
     const w = world();

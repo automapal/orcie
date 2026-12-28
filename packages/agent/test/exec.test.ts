@@ -2,6 +2,7 @@ import { mkdtempSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { GIT_HELPER_ENV } from "../src/claude.js";
 import { execEnv, runExec } from "../src/exec.js";
 
 const ws = mkdtempSync(join(tmpdir(), "exec-"));
@@ -22,9 +23,12 @@ describe("exec, the one-shot command tool (row P, ruling (c))", () => {
   });
   it("passes the turn's hook port and token, for git's credential helper (D66)", () => {
     const tok = "abcdefghijklmnop1234";
-    expect(execEnv({ AGENT_PORT: "4711", ORCIE_HOOK_TOKEN: tok, OPENAI_API_KEY: "k" }, "/w")).toMatchObject({ AGENT_PORT: "4711", ORCIE_HOOK_TOKEN: tok });
+    expect(execEnv({ AGENT_PORT: "4711", ORCIE_HOOK_TOKEN: tok, OPENAI_API_KEY: "k" }, "/w")).toMatchObject({ AGENT_PORT: "4711", ORCIE_HOOK_TOKEN: tok, ...GIT_HELPER_ENV });
+    // D66: a service environment can't add a helper to git's list or replace it.
+    expect(execEnv({ AGENT_PORT: "4711", ORCIE_HOOK_TOKEN: tok, GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_2: "credential.helper", GIT_CONFIG_VALUE_2: "store" }, "/w")).not.toHaveProperty("GIT_CONFIG_KEY_2");
     expect(execEnv({ AGENT_PORT: "4711", ORCIE_HOOK_TOKEN: tok }, "/w")).not.toHaveProperty("OPENAI_API_KEY");
     expect(execEnv({ AGENT_PORT: "47x", ORCIE_HOOK_TOKEN: tok }, "/w")).not.toHaveProperty("ORCIE_HOOK_TOKEN");
+    expect(execEnv({ AGENT_PORT: "47x", ORCIE_HOOK_TOKEN: tok }, "/w")).not.toHaveProperty("GIT_CONFIG_COUNT");
     expect(execEnv({ AGENT_PORT: "4711", ORCIE_HOOK_TOKEN: "short" }, "/w")).not.toHaveProperty("AGENT_PORT");
   });
   it("closes stdin, so nothing can wait for input", async () => {

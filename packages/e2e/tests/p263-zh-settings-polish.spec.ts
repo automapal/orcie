@@ -11,9 +11,12 @@ async function open(page: Page, width: number, scheme: "light" | "dark", section
 }
 
 // The lines a block of small print ends with: the characters on its last line, punctuation left out.
+// A character starts a new line only when it sits below the line so far. Latin and Chinese glyphs come from different
+// fonts on some machines (macOS), so their boxes on one line have different tops; grouping by exact top split one line
+// into several there and flagged "）。" as a last line of its own (#263 r2 [automapal-orcie-fe-2]).
 async function shortLastLines(page: Page) {
   return page.locator(".admin-sub").evaluateAll((els) => els.filter((el) => (el as HTMLElement).offsetParent).flatMap((el) => {
-    const chars: { c: string; top: number }[] = [];
+    const lines: { bottom: number; text: string }[] = [];
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       const s = n.textContent ?? "";
@@ -22,12 +25,14 @@ async function shortLastLines(page: Page) {
         if (!ch.trim()) continue;
         const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1);
         const b = r.getClientRects()[0];
-        if (b) chars.push({ c: ch, top: Math.round(b.top) });
+        if (!b) continue;
+        const line = lines[lines.length - 1];
+        if (line && b.top < line.bottom - 2) { line.text += ch; line.bottom = Math.max(line.bottom, b.bottom); }
+        else lines.push({ bottom: b.bottom, text: ch });
       }
     }
-    const tops = Array.from(new Set(chars.map((c) => c.top)));
-    if (tops.length < 2) return [];
-    const last = chars.filter((c) => c.top === tops[tops.length - 1]).map((c) => c.c).join("");
+    const last = lines.length < 2 ? undefined : lines[lines.length - 1]?.text;
+    if (last === undefined) return [];
     return last.replace(/[。，、；：！？）」.,)]/g, "").length <= 1 ? [`${last} ← ${(el.textContent ?? "").slice(0, 30)}`] : [];
   }));
 }

@@ -11,7 +11,7 @@ afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const ag = (id: string, over: Partial<OrgChartAgent> = {}): OrgChartAgent => ({
   id, name: id.toUpperCase(), status: "idle", dmId: `dm-${id}`, role: "worker", profile: { role: "Writer" }, org: {}, ...over,
 });
-const agents = [ag("hr", { role: "hr" }), ag("ada", { org: { team: "Docs", managerPerson: "p1" } }), ag("bo", { org: { team: "Docs" } })];
+const agents = [ag("hr", { role: "hr", name: "Hiring" }) /* #480 [automapal-orcie-fe-2]: "HR" as a name drops the tag */, ag("ada", { org: { team: "Docs", managerPerson: "p1" } }), ag("bo", { org: { team: "Docs" } })];
 const people = [{ id: "p1", name: "Mei" }];
 const confirmView: ManagerConfirmView = { agents: [{ id: "bo", name: "BO" }, { id: "ada", name: "ADA" }], gains: [{ personId: "p1", agents: ["bo"] }], moves: [{ id: "bo", from: "p2" }] };
 const refuseWithConfirm = () => vi.fn(async () => { throw new ApiError(409, "manager_confirm", undefined, undefined, undefined, { confirm: confirmView }); });
