@@ -719,9 +719,18 @@ export function argSecretValues(args: readonly string[], opts: HideArgSecretsOpt
  * One server and the tools ticked on it for an agent. #1364 slice 1 [automapal-orcie-be-2]: `who` holds the tools whose
  * trigger setting was chosen; a tool not in it uses the default for its label now (a write tool: owners).
  */
-export interface AgentMcpPick { readonly server: string; readonly tools: readonly string[]; readonly who?: Readonly<Record<string, McpToolWho>> }
+export interface AgentMcpPick {
+  readonly server: string; readonly tools: readonly string[]; readonly who?: Readonly<Record<string, McpToolWho>>;
+  /** #1604 [automapal-orcie-be]: the tools whose approval was chosen; a tool not in it uses its label's default (write: always). */
+  readonly approval?: Readonly<Record<string, McpToolApproval>>;
+}
+/**
+ * #1604 [automapal-orcie-be] (§10.2 slice 2): whether a write tool asks the owner before each call. Read tools never ask; a write
+ * tool asks in a tainted turn even with "never".
+ */
+export type McpToolApproval = "never" | "always";
 /** #1364 slice 1 [automapal-orcie-be-2]: one tick in the new body shape. A tick without `who` gets its label's default when saved. */
-export interface AgentMcpTick { readonly name: string; readonly who?: McpToolWho }
+export interface AgentMcpTick { readonly name: string; readonly who?: McpToolWho; readonly approval?: McpToolApproval }
 /** GET /api/local/mcp?agentId=…&folder=… (owner, second step): what was found, what is connected, and the agent's ticks (with agentId). */
 export interface LocalMcpView { readonly servers: readonly McpServerView[]; readonly connectors: readonly McpConnectorView[]; readonly picked?: readonly AgentMcpPick[] }
 /** PUT /api/agents/:id/mcp-connectors, owner, second step, CSRF. Closed body: the agent's whole pick (empty removes it). Every tool starts unticked. */

@@ -53,33 +53,25 @@ export function cleanPath(p: string): boolean {
 
 /**
  * The `find` that lists the checkouts (each `.git`, a folder or a worktree's file) and the output folders under /data, NUL
- * separated. The protected folders are pruned, so nothing in them is even listed. A folder named memory or node_modules is
- * printed before it is pruned (QA #1470 [automapal-orcie-be-2]): an output folder holding one is kept, and a checkout inside
- * node_modules is never looked for, so one under an output folder must keep that folder too.
+ * separated. The protected folders are pruned, so nothing in them is even listed.
  */
 export function findArgv(): string[] {
   const or = (xs: readonly string[][]) => xs.flatMap((x, i) => (i === 0 ? x : ["-o", ...x]));
   return ["find", AGENT_DATA, "-xdev",
-    "(", ...or(PROTECTED_DIRS.map((d) => ["-path", d])), ")", "-prune",
-    "-o", "(", ...or(PROTECTED_NAMES.map((n) => ["-name", n])), ")", "-print0", "-prune",
+    "(", ...or([...PROTECTED_DIRS.map((d) => ["-path", d]), ...PROTECTED_NAMES.map((n) => ["-name", n])]), ")", "-prune",
     "-o", "-name", ".git", "-print0", "-prune",
     // Output folders are not pruned: a checkout inside one must be seen, so the folder holding it is kept.
     "-o", "-type", "d", "(", ...or(OUTPUT_NAMES.map((n) => ["-name", n])), ")", "-print0"];
 }
 
-/**
- * Splits find's answer: every checkout root (the folder holding `.git`), output folder, and protected-name folder (`held`:
- * memory, node_modules). Unsafe paths are dropped.
- */
-export function parseFind(stdout: string): { repos: string[]; outputs: string[]; held: string[] } {
-  const repos: string[] = [], outputs: string[] = [], held: string[] = [];
+/** Splits find's answer: every checkout root (the folder holding `.git`) and output folder. Unsafe paths are dropped. */
+export function parseFind(stdout: string): { repos: string[]; outputs: string[] } {
+  const repos: string[] = [], outputs: string[] = [];
   for (const p of stdout.split("\0")) {
     if (!cleanPath(p)) continue;
-    if (base(p) === ".git") { const r = parent(p); if (cleanPath(r)) repos.push(r); }
-    else if ((PROTECTED_NAMES as readonly string[]).includes(base(p))) held.push(p);
-    else outputs.push(p);
+    if (base(p) === ".git") { const r = parent(p); if (cleanPath(r)) repos.push(r); } else outputs.push(p);
   }
-  return { repos, outputs, held };
+  return { repos, outputs };
 }
 
 /** The checkout an output folder belongs to: the deepest one holding it. */
@@ -100,10 +92,9 @@ export interface RepoFacts {
 
 /**
  * The rules, pure. An output folder goes only when: it is not protected (memory), it is in a checkout, that checkout has no
- * uncommitted work, git ignores the folder there, no other checkout lies inside it, and no folder named memory or node_modules
- * lies inside it (`held`: memory is never removed, and a checkout in node_modules is not looked for). Caches always go.
+ * uncommitted work, git ignores the folder there, and no other checkout lies inside it. Caches always go.
  */
-export function pickDeletes(found: { repos: readonly string[]; outputs: readonly string[]; held?: readonly string[] }, facts: ReadonlyMap<string, RepoFacts>): string[] {
+export function pickDeletes(found: { repos: readonly string[]; outputs: readonly string[] }, facts: ReadonlyMap<string, RepoFacts>): string[] {
   const out: string[] = [...CACHE_DIRS];
   for (const p of found.outputs) {
     if (!cleanPath(p) || isProtected(p)) continue;
@@ -114,7 +105,6 @@ export function pickDeletes(found: { repos: readonly string[]; outputs: readonly
     if (!f.ignored.has(p)) continue; // tracked (or not ignored): deleting it would be a change
     if (f.tracked?.some((t) => under(t, p))) continue; // a committed file inside an ignored folder (git add -f)
     if (found.repos.some((r) => under(r, p))) continue; // a checkout inside it
-    if (found.held?.some((h) => under(h, p))) continue; // memory, or node_modules (it may hold a checkout), inside it
     if (out.some((q) => under(p, q))) continue; // already inside one that goes
     out.push(p);
   }
@@ -127,14 +117,12 @@ export type Exec = (argv: readonly string[]) => Promise<{ code: number; stdout: 
 export async function cleanAgentDisk(exec: Exec): Promise<string[]> {
   const f = await exec(["timeout", "300", ...findArgv()]);
   // find exits 1 when a folder can't be read; what it did print still stands. Anything else (timeout 124): caches only.
-  const found = f.code === 0 || f.code === 1 ? parseFind(f.stdout) : { repos: [], outputs: [], held: [] };
+  const found = f.code === 0 || f.code === 1 ? parseFind(f.stdout) : { repos: [], outputs: [] };
   const facts = new Map<string, RepoFacts>();
   for (const repo of found.repos.slice(0, MAX_REPOS)) {
     const mine = found.outputs.filter((p) => repoOf(p, found.repos) === repo && !isProtected(p));
     if (mine.length === 0) continue;
-    // Untracked files and submodules listed whatever the repo's or user's config says (status.showUntrackedFiles=no would
-    // otherwise hide new work; QA #1470 [automapal-orcie-be-2]).
-    const st = await exec(["timeout", "60", "git", "-C", repo, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"]).catch(() => undefined);
+    const st = await exec(["timeout", "60", "git", "-C", repo, "status", "--porcelain"]).catch(() => undefined);
     const dirty = !st || st.code !== 0 || st.stdout.trim() !== "";
     let ignored = new Set<string>();
     if (!dirty) {

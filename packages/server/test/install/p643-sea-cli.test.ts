@@ -498,12 +498,6 @@ describe("the image build files the binary carries (tools/sea-image-context.cjs)
   });
   // [automapal-orcie-be-3] #1188 QA note 1: a cached copy is re-hashed against this build's before it is built from.
   it("is written again when the cached copy is no longer this build's (edited, a file added or made runnable, a link)", () => {
-    // [automapal-orcie-be-4] #7069: four tampers, each writing and re-hashing all ~124 build files, took 93s under whole-suite load
-    // (0.6s alone). The tests above cover the full list; this one checks that a changed copy is caught, which a few files show:
-    // a plain file to tamper with, a runnable one, and the bin/ folder a file is added to.
-    const files = ["packages/agent/Dockerfile", "packages/agent/bin/watch-video", "tsconfig.base.json"];
-    const exec = ["packages/agent/bin/watch-video"];
-    expect(ctx.imageContextFiles(root)).toMatchObject({ files: expect.arrayContaining(files), exec: expect.arrayContaining(exec) });
     const hash = sea.imageHash(root, files, (f) => exec.includes(f));
     const fromRoot = (rel: string) => readFileSync(join(root, rel));
     const intact = (d: string) => sea.imageIntact(d, files, hash);

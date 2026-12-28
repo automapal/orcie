@@ -71,7 +71,6 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   googleKeys: "test injection; production fetches Google's keys from its fixed JWKS address (openGoogleKeys)",
   connectorResolve: "test injection (#229); production resolves each call with dns.lookup, then pins the checked IP",
   connectorSend: "test injection (#229); production sends over https to the pinned IP (pinnedRequest)",
-  diskCheckFirstMs: "tests only (#1470) [automapal-orcie-be-2]: when the first look at the agents' disks comes after start (default 60 s)",
   containerStopDeadlineMs: "tests only (#351) [automapal-orcie-be-2]: how long stop() waits for the agent containers (default CONTAINER_STOP_DEADLINE_MS, 20 s)",
   idp: "test injection; production checks email-account tokens against the pinned or configured Identity Platform project (createIdpChecker), none when unset",
   testCloudKeep: "tests only: the in-process cloud's state across a restart; production has no in-process cloud",

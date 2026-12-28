@@ -77,14 +77,10 @@ const advance = async (ms: number) => {
 };
 const list = async (who: Who) => j(await call(who, "GET", "/api/plugins"));
 
-// [automapal-orcie-be-4] #7069: joinAsOwner signs up with a password. At the production cost (logN 17, ~128MB per hash) those
-// tests timed out under whole-suite load; a cheaper cost, as d109-password and cloud-wiring use, keeps them fast. No test here is about the hash.
-const CHEAP_LOGN = 12;
-
 async function world(hooks?: PluginHooks, enroll = true) {
   dir = mkdtempSync(join(tmpdir(), "orcie-1440s5-"));
   keyDir = mkdtempSync(join(tmpdir(), "orcie-1440s5-key-"));
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", passwordLogN: CHEAP_LOGN, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), ...(hooks ? { pluginHooks: hooks } : {}) });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), ...(hooks ? { pluginHooks: hooks } : {}) });
   const owner = await ownerSession(srv.url, dir, enroll);
   token = readFileSync(join(dir, "service-token"), "utf8").trim();
   const person = async (email: string) => {
@@ -496,8 +492,7 @@ describe("#1440 slice 5: a plugin's audit route (§8)", () => {
     const capped = (await j(await call(o, "GET", "/api/plugins/acme-chat/audit"))).lines as any[];
     expect(capped).toHaveLength(100);
     expect(capped.every((l) => l.kind === "plugin.secret.set" && l.detail === "acme-chat ACME_TOKEN")).toBe(true);
-  }, 60_000); // [automapal-orcie-be-4] #7069: the cap needs over 100 lines, so 101 PUTs, each sealing and atomically saving the secrets file
-  // and writing an audit line. That is ~0.3s alone but 8-20s under load, against the 20s default; nothing lighter shows the cap.
+  });
 });
 
 describe("#1440 slice 5: a co-owner's changes name them (§7)", () => {

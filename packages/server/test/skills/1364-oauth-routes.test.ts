@@ -140,7 +140,7 @@ describe("#1364 slice 4: signing a workspace connector in with OAuth", () => {
   it("a tool call carries the bearer token, and its output is cut of it", async () => {
     const s = await setup();
     expect((await signIn(s)).done.status).toBe(201);
-    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: [{ server: "ws", tools: ["search"] }] })).status).toBe(200);
+    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: [{ server: "ws", tools: [{ name: "search", approval: "never" }] }] })).status).toBe(200);
     s.fake.script([{ text: "done", tools: [{ name: "mcp__ws__search", args: {} }] }]);
     expect((await s.call("POST", `/api/conversations/${s.agent.dmId}/messages`, { text: "go", clientMessageId: "m-1" })).status).toBe(201);
     await srv!.idle();
@@ -259,7 +259,7 @@ describe("#1364 slice 4: signing a workspace connector in with OAuth", () => {
   it("a refused token whose refresh fails is needs_sign_in, audited, and no token reaches the turn", async () => {
     const s = await setup();
     expect((await signIn(s)).done.status).toBe(201);
-    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: [{ server: "ws", tools: ["search"] }] })).status).toBe(200);
+    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: [{ server: "ws", tools: [{ name: "search", approval: "never" }] }] })).status).toBe(200);
     s.host.st.mcpRefuses = true; s.host.st.tokenStatus = 400;
     const ref = await s.call("POST", "/api/mcp-connectors/ws/refresh", {});
     expect(ref.status).toBe(502);
