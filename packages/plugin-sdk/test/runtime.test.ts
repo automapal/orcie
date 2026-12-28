@@ -176,6 +176,30 @@ describe("tool.call through the harness", () => {
     expect(sent).toEqual([{ origin: "vendor-chat-42", text: "On its way." }]);
   });
 
+  it("a later post into an existing thread keeps the thread's first origin, even with an origin of its own (§4.5)", async () => {
+    const sent: { origin: string; text: string }[] = [];
+    const plugin = definePlugin({
+      hooks: {
+        async events(req, orcie) {
+          const ev = JSON.parse(req.body) as { chat: string; text: string; thread?: string };
+          await orcie.messages.post({ entry: "inbox", text: ev.text, origin: ev.chat, ...(ev.thread === undefined ? {} : { thread: ev.thread }) });
+          return { status: 200 };
+        },
+      },
+      messages: ["inbox"],
+      reply: async ({ origin, text }) => { sent.push({ origin, text }); },
+      tools: { send_reply: { ...sendReply, async run(input, call) { await call.reply(String(input.text)); return "sent"; } } },
+    });
+    const h = pluginHarness(plugin, { pluginId: "chat-bridge" });
+    await h.start();
+    await h.hook("events", { body: JSON.stringify({ chat: "vendor-chat-42", text: "Where is my order?" }) });
+    const thread = h.lastPost()!.thread;
+    await h.hook("events", { body: JSON.stringify({ chat: "vendor-chat-99", text: "Me too", thread }) });
+    expect(h.lastPost()!.thread).toBe(thread);
+    expect(await h.callTool("send_reply", { text: "On its way." }, { agent: "ag_1", thread })).toEqual({ text: "sent" });
+    expect(sent).toEqual([{ origin: "vendor-chat-42", text: "On its way." }]);
+  });
+
   it("reply() refuses with not_origin without a thread, or for a thread this plugin didn't start", async () => {
     const sent: { origin: string; text: string }[] = [];
     const h = pluginHarness(chatBridge(sent), { pluginId: "chat-bridge" });
