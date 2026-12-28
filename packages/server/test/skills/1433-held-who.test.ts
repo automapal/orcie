@@ -118,14 +118,15 @@ describe("follow-up to #1433: a tick without who follows the tool's current labe
   });
 
   it("a who the owner sent is kept as sent through a hold: {people} and owners_and_members", async () => {
+    // #1604 [automapal-orcie-be]: the hold makes search a write tool, which asks the owner unless ticked approval never.
     const s = await setup();
-    expect((await s.tick({ name: "search", who: { people: [s.miaId, s.ownerId] } })).status).toBe(200);
+    expect((await s.tick({ name: "search", who: { people: [s.miaId, s.ownerId] }, approval: "never" })).status).toBe(200);
     s.changeTool();
     await s.refresh();
-    expect(s.stored()).toEqual([{ server: "notes", tools: ["search"], who: { search: { people: [s.miaId, s.ownerId].sort() } } }]);
+    expect(s.stored()).toEqual([{ server: "notes", tools: ["search"], who: { search: { people: [s.miaId, s.ownerId].sort() } }, approval: { search: "never" } }]);
     expect((await s.callAsMember()).ok).toBe(true);
-    expect((await s.tick({ name: "search", who: "owners_and_members" })).status).toBe(200);
-    expect(s.stored()).toEqual([{ server: "notes", tools: ["search"], who: { search: "owners_and_members" } }]);
+    expect((await s.tick({ name: "search", who: "owners_and_members", approval: "never" })).status).toBe(200);
+    expect(s.stored()).toEqual([{ server: "notes", tools: ["search"], who: { search: "owners_and_members" }, approval: { search: "never" } }]);
     expect((await s.callAsMember()).ok).toBe(true);
   });
 });
