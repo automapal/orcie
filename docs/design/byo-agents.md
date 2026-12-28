@@ -284,15 +284,18 @@ message in the agent's DM ("answer to request #N"). It is allowed in a tainted t
   by a person with the right to answer for this agent (the owner, a co-owner, or a D125 manager of it), the card goes to that
   person; otherwise to the owner. This needs `createdBy` on tasks (open question 7). The card is marked tainted (the asker's text
   is member-grade, like any BYO post).
+- **The answer carries the answerer's authority, not the owner's:** a co-owner's or manager's answer is recorded with their
+  person id (`answeredBy`), and it grants only what that person may grant for this agent. It is never treated as the owner's word.
 - **The answer goes back where it was asked:** `RequestView` keeps the `conversationId`; the answer is posted there as a system
-  message ("answer to request #N: <option>") that **wakes the agent** (an owner-grade answer, §3 rule 5) and so appears in its
-  inbox for the next claim. In a room only the asker is woken. If the conversation is gone, it falls back to the agent's DM.
+  message ("answer to request #N: <option>", naming who answered) that **wakes the agent** (an answer from a person with rights
+  over the agent, §3 rule 5) and so appears in its inbox for the next claim. In a room only the asker is woken. If the conversation is gone, it falls back to the agent's DM.
 - `orcie_ask_owner` in `orcie-external mcp` calls the route; the runner's socket forwards `ask` too (it already forwards
   `read` and `send`), so a headless CLI can ask.
 
 **Tests first:**
 1. `ask` with `kind:"approval"` is `400`; decision, input and fyi create a request with `tainted: true`.
 2. Routing: a task created by a manager of the agent sends the card to that manager; by a member with no rights, to the owner.
+   The manager's answer records `answeredBy` = the manager and the posted line names the manager, not the owner.
 3. Picking an option posts the answer in the original room and wakes only the asker; the next `claim` holds it.
 4. Limits and dedupe match `ask_owner` (11th open is refused; same title returns the same id).
 5. MCP: the tool list grows to exactly the listed tools; `orcie_ask_owner` refuses `approval` before calling the server.
