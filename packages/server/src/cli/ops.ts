@@ -448,6 +448,9 @@ export interface Status {
   readonly version?: string;
   readonly build?: string;
   readonly providers: string[];
+  /** [automapal-orcie-be-3] D46 betas amendment: betas the server dropped from Claude calls since it started (names cut down by the server). */
+  readonly betasDropped?: string[];
+  readonly betasDroppedMore?: boolean;
 }
 
 export async function status(d: Deps): Promise<Status> {
@@ -457,14 +460,18 @@ export async function status(d: Deps): Promise<Status> {
   const pid = readPid(d);
   const health = await d.get(`${url(s.port)}/api/health`);
   const running = health?.status === 200 && pid !== undefined && d.alive(pid);
-  let version: string | undefined, build: string | undefined;
+  let version: string | undefined, build: string | undefined, betasDropped: string[] = [], betasDroppedMore = false;
   if (running) {
     const token = (() => { try { return readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return ""; } })();
     const st = await d.get(`${url(s.port)}/api/status`, token ? { authorization: `Bearer ${token}` } : {});
-    const b = st?.status === 200 ? (st.body as { version?: string; build?: string }) : undefined;
+    const b = st?.status === 200 ? (st.body as { version?: string; build?: string; betasDropped?: unknown; betasDroppedMore?: unknown }) : undefined;
     version = b?.version; build = b?.build;
+    // Shown as they came, after the same shape check the server applied (the names came from a container).
+    if (Array.isArray(b?.betasDropped)) betasDropped = b.betasDropped.filter((x): x is string => typeof x === "string" && /^[a-z0-9()-][a-z0-9 ()-]{0,59}$/.test(x)).slice(0, 16);
+    betasDroppedMore = b?.betasDroppedMore === true;
   }
-  return { setUp: true, running, ...(running && pid !== undefined ? { pid } : {}), port: s.port, ...(running ? { url: url(s.port) } : {}), mode: s.mode, ...(version ? { version } : {}), ...(build ? { build } : {}), providers };
+  return { setUp: true, running, ...(running && pid !== undefined ? { pid } : {}), port: s.port, ...(running ? { url: url(s.port) } : {}), mode: s.mode, ...(version ? { version } : {}), ...(build ? { build } : {}), providers,
+    ...(betasDropped.length ? { betasDropped, betasDroppedMore } : {}) };
 }
 
 /** D97 (b): the same sentence as the web's (CloudSection), the D97 row and the docs. It comes out when TLS passthrough ships. */
@@ -479,6 +486,8 @@ export async function printStatus(d: Deps): Promise<number> {
   d.log(`Mode:      ${st.mode === "fake" ? "fake provider (no Docker, no AI account)" : "real agents in containers"}`);
   if (st.version) d.log(`Release:   ${st.version}${st.build ? ` (${st.build})` : ""}`);
   d.log(`Providers: ${st.providers.length ? st.providers.join(", ") : "none signed in"}`);
+  // [automapal-orcie-be-3] D46 betas amendment: features the Claude app asked for that Orcie left out since the server started.
+  if (st.betasDropped?.length) d.log(`Left out:  Claude features not on Orcie's list, since start: ${st.betasDropped.join(", ")}${st.betasDroppedMore ? ", and more" : ""}. Turns went on without them; update Orcie if replies look wrong.`);
   // D97 (b): only a cloud name means the public address runs through our relay. The cloudflared stopgap (`publicHost`) doesn't.
   let cloud: string | undefined;
   try { cloud = d.cloudName?.(); } catch { cloud = undefined; } // status must print even when the cloud read fails (QA on 9ff24770)

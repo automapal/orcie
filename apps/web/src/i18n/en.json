@@ -314,6 +314,8 @@
  "notice.reason.browser.no_capacity": "{agent} is working without its browser for now: there's no room for another browser on this computer while the others are in use (no_capacity). It gets its browser again as soon as one is free.",
  "notice.reason.agent.disk_nearly_full": "{agent}'s disk is {percent}% full. Orcie already removed caches and build output; ask {agent} to delete files it no longer needs, or give it a bigger disk in its Resources.",
  "notice.reason.browser.wrong_profile": "{agent} is working without its browser: its browser's security profile isn't loaded (wrong_profile). On the computer Orcie runs on, run `orcie up`: with Colima it loads the profile (it asks you once first). Docker Desktop and OrbStack can't run the browser; it needs Colima. On a Linux server, run `sudo orcie doctor` for the exact fix. Then turn the browser on again.",
+ "notice.reason.agent.beta_dropped": "{agent}'s Claude app asked for the feature \"{name}\", which Orcie doesn't allow yet. Orcie left it out and the reply went on. If replies look wrong, update Orcie.",
+ "notice.reason.agent.betas_dropped_more": "{agent}'s Claude app asked for more features Orcie doesn't allow. Orcie left them out; run orcie status for the list.",
  "notice.reason.browser.start_failed": "{agent} is working without its browser: its browser stopped right after starting (browser_start_failed). Check the browser container's log, then turn the browser on again.",
  "notice.reason.request.expired": "Request #{id} expired without an answer.",
  "notice.reason.request.dismissed": "The owner dismissed request #{id}.",
