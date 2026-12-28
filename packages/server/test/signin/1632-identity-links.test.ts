@@ -66,6 +66,9 @@ describe("#1632 identity_links migration", () => {
     // A cloud or idp sub is not a Google sub, and the other way round.
     expect(s.byLink({ source: "google", tenant: GOOGLE_TENANT, sub: "c-77" })).toBeUndefined();
     expect(s.byLink({ source: "cloud", tenant: "", sub: "1001" })).toBeUndefined();
+    // The tenant is part of the key: the same source and sub under another tenant is nobody.
+    expect(s.byLink({ source: "google", tenant: "other.example", sub: "1001" })).toBeUndefined();
+    expect(s.byLink({ source: "cloud", tenant: "acme", sub: "c-77" })).toBeUndefined();
     // Users see no change: the column is still there and still says the same.
     expect(s.get("p_cloud")?.googleSub).toBe("cloud:c-77");
   });
