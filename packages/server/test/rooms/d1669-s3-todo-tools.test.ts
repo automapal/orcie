@@ -10,6 +10,8 @@ import { TOOLS } from "@orcie/agent/tools";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { HOST_TOOLS } from "../../src/adapters/host-hook.js";
 import { HOST_MCP_TOOLS } from "../../src/adapters/host-mcp-tools.js";
+import { createToolHandlers, type TodoTools } from "../../src/domain/agent-tools.js";
+import type { ToolContext } from "../../src/ports.js";
 import { base32Decode, codeAt } from "../../src/domain/totp.js";
 
 const NAMES = ["list_todo_recipients", "assign_todo", "check_todo", "withdraw_todo"] as const;
@@ -176,6 +178,36 @@ describe("#1669 slice 3: the built-in tools call the to-do service", () => {
     expect(q[0].source).not.toHaveProperty("onBehalfOf");
     const [chk] = await turn(w.mia, w.room, [{ name: "check_todo", args: { todoId: q[0].id } }]);
     expect(JSON.parse(chk!.out).todo.source).not.toHaveProperty("onBehalfOf");
+  });
+
+  // [automapal-orcie-be-4] #7720: d1669 §2, the tools are refused in a member DM. The router's restricted-turn list refuses them
+  // first; the handler's own ctx.memberDm check is the second layer, pinned by the next test.
+  it("a member DM with the agent: all four tools are refused and nothing is stored", async () => {
+    const w = await world();
+    const dms = (await json(await call(w.mia, "GET", "/api/conversations"))).conversations as Array<{ id: string; kind: string }>;
+    const dm = dms.find((c) => c.kind === "member-dm")?.id;
+    expect(dm).toBeDefined();
+    const r = await turn(w.mia, dm!, [
+      { name: "list_todo_recipients", args: { conversationId: w.room } },
+      { name: "assign_todo", args: { recipientId: w.mia.id, title: "From the DM", conversationId: w.room } },
+      { name: "check_todo", args: { todoId: "td_nope" } },
+      { name: "withdraw_todo", args: { todoId: "td_nope" } },
+    ]);
+    expect(r).toHaveLength(4);
+    r.forEach((x) => refusedWith(x, "not available in this conversation"));
+    expect(await queue(w.mia)).toEqual([]);
+  });
+
+  it("the handler itself refuses the four in a member DM, before the to-do service is called", async () => {
+    const calls: string[] = [];
+    const todos: TodoTools = { call: (_ctx, name) => { calls.push(name); return "{}"; } };
+    const u = undefined;
+    const tools = createToolHandlers({} as never, { now: () => new Date() } as never, u, u, u, u, u, u, u, u, u, u, u, u, u, u, todos);
+    const ctx = (memberDm: boolean) => ({ agentId: "echo", conversationId: "c1", tainted: false, ...(memberDm ? { memberDm } : {}) }) as ToolContext;
+    for (const name of NAMES) await expect(tools(ctx(true))(name, {})).rejects.toThrow("not available in this conversation");
+    expect(calls).toEqual([]);
+    for (const name of NAMES) await tools(ctx(false))(name, {});
+    expect(calls).toEqual([...NAMES]);
   });
 
   it("check_todo and withdraw_todo are the assigner's only: another agent's to-do reads as not_found", async () => {
