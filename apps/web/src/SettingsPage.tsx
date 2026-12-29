@@ -33,6 +33,7 @@ import { serverForm } from "./commands";
 import type { PermissionKey } from "./contract";
 import { permitted } from "./permGates";
 import { DevicesSection } from "./DevicesSection";
+import { ExternalDevicesSection } from "./ExternalDevicesSection";
 
 /** D122: the sub-nav, in order. `hint` is the line under each on the phone list. */
 // D140: each entry reads the catalog in the current language when read (getters).
@@ -209,6 +210,8 @@ export function SettingsPage({ perms, scoped = false, member = false, account = 
       {lan ? <LanSection api={api} onSignedOut={onSignedOut} /> : null}
       {tailscale ? <TailscaleSection api={api} onSignedOut={onSignedOut} /> : null}
     </>,
+    // #1661 slice 3 [automapal-orcie-fe-2]: the devices running the owner's external agents.
+    external: () => <ExternalDevicesSection api={api} onSignedOut={onSignedOut} />,
     usage: () => <UsageSection api={api} onSignedOut={onSignedOut} setModels={setModels} />,
     export: () => <ExportImportSection api={api} onSignedOut={onSignedOut} twoFactor={twoFactor} onSetUpTwoFactor={onSetUpTwoFactor} />,
     system: () => <>

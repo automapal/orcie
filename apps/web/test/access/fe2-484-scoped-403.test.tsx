@@ -64,7 +64,7 @@ function scopedServer(scoped: boolean) {
   return { api: new Api({ fetch: fetchImpl as unknown as typeof fetch }), calls };
 }
 
-const PAGES = ["/", "/settings", "/settings/account", "/settings/providers", "/settings/agents", "/settings/skills", "/settings/connectors", "/settings/browser", "/settings/safety", "/settings/connections", "/settings/usage", "/settings/export", "/settings/system", "/settings/passwords", "/settings/two-factor", "/audit", "/people", "/needs", "/agents", "/tasks", "/reminders", "/reminders/w1", "/org", "/c/dm-w1"];
+const PAGES = ["/", "/settings", "/settings/account", "/settings/providers", "/settings/agents", "/settings/skills", "/settings/connectors", "/settings/browser", "/settings/safety", "/settings/connections", "/settings/external", "/settings/usage", "/settings/export", "/settings/system", "/settings/passwords", "/settings/two-factor", "/audit", "/people", "/needs", "/agents", "/tasks", "/reminders", "/reminders/w1", "/org", "/c/dm-w1"];
 
 describe("#484: a scoped owner's pages make no refused calls", () => {
   it.each(PAGES)("%s", async (path) => {
