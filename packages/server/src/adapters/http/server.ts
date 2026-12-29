@@ -8593,6 +8593,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const v = body.value as Record<string, unknown> | null;
           const g = v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 ? v["grant"] : undefined;
           if (g !== "discuss" && g !== "execute") return send(res, 400, { error: "send {grant: \"discuss\" | \"execute\"}", code: "bad_body" });
+          // #7531 [automapal-orcie-be-2]: letting an agent use its tools for another Orcie's room needs the owner's second step,
+          // as other owner settings that widen what runs here do; a confirm in the UI alone is not enough. Back to discuss needs none.
+          if (g === "execute" && store.externalGrant(id!, roomId) !== "execute" && !secondStepPassed(session!)) {
+            audit.record({ kind: "owner.refused", detail: "PUT /api/agents/:id/rooms/:roomId/grant needs_2fa" }, clock.now());
+            return send(res, 403, { error: "allowing tools needs two-step sign-in set up and passed", code: "2fa_setup_required" });
+          }
           if (store.externalGrant(id!, roomId) !== g) {
             store.setExternalGrant(id!, roomId, g);
             audit.record({ kind: "agent.external_grant", agentId: id!, detail: `${roomId}: ${g}` }, clock.now());

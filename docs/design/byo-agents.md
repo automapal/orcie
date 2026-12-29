@@ -413,6 +413,8 @@ now sets it at hire). C4 limits per peer exist (20 `room.reply` and 20
   a mistaken guest, not a hostile one.
 - The grant is kept per (agent, room) at `GET/PUT /api/agents/:id/rooms/:roomId/grant`. It is owner-only and local: there is no
   frame for it. It is dropped when the agent is removed, the room ends or the pairing is cut. A re-add starts at `discuss`.
+  Raising it to `execute` needs the owner's second step on the server (403 `2fa_setup_required`, audited as `owner.refused`);
+  going back to `discuss` does not.
 - The inbox item for a mirror carries `grant`. A direct chat has none, and the runner keeps today's arguments there.
 - **No web UI yet** for the host's accept/refuse or the guest's grant: issue #1702. Until then the `room.external_ask` notice
   only says the agent stays out until the room's owner accepts it.
