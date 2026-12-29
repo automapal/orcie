@@ -99,7 +99,7 @@ import { checkLocalAddress } from "../local-address.js";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { Readable } from "node:stream";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
-import { openSqliteExternal } from "../sqlite-external.js";
+import { openSqliteExternal, type ExternalStore } from "../sqlite-external.js";
 import { openSqliteConnectors } from "../sqlite-connectors.js";
 import { CONNECTED_PROVIDER, CONNECTOR_RATE, createConnectedProvider, createRateWindow } from "../connected-provider.js";
 import { connectorMemoryBlock } from "../../domain/connector-memory.js";
@@ -499,7 +499,8 @@ export interface ServerOptions {
   /** How long an add-account sign-in may stay pending before its account is dropped (default 20 minutes; tests shorten it). */
   readonly accountFlowTtlMs?: number;
   /** External agents' listener (spec 07.5): loopback or a private-network address only; absent means none runs. */
-  readonly external?: { readonly host: string; readonly port: number };
+  /** `client` (tests only, #1661): the client versions hello checks instead of EXTERNAL_CLIENT. */
+  readonly external?: { readonly host: string; readonly port: number; readonly client?: { readonly minVersion: string; readonly recommendedVersion: string } };
   /** Whether agents may have a browser (B2). Defaults to BROWSER_AVAILABLE in browser-flag.ts (on); tests pass it to turn it off or on. */
   readonly browserAvailable?: boolean;
   /** Tests only: vault_fill on or off, whatever VAULT_FILL_ENABLED says (it stays off in the build until QA's four rules are in). */
@@ -524,6 +525,8 @@ export interface RunningServer {
   /** Test login only: drive the peer link directly. */
   /** Tests only: share a room with a pairing as the owner's route will, read what a pairing has in a room, reach the room link and set the guest side. */
   readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; restricted(conversationId: string, agentId: string): ReturnType<NonNullable<Parameters<typeof createRouter>[0]["restricted"]>>; tainting(conversationId: string, agentId: string): { tainted: boolean; orgs: string[] }; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void>; orgs(r: any): void | Promise<void>; roster(r: any): void | Promise<void> } };
+  /** Tests only (#1661): the device registry as slice 3's owner API will read it. */
+  readonly externalDevicesForTest?: { registry(agentId: string): ReturnType<ExternalStore["registry"]>; seenWrites(): number; prune(): number };
   readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void>; markCutInStore(id: string): void };
   readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; registered(instanceId: string): boolean; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined; approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean; idp?: true; authAgeS?: number }): boolean };
   readonly store: Store;
@@ -1698,7 +1701,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf });
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, ...(opts.external.client ? { client: opts.external.client } : {}) });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -7875,7 +7878,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             audit.record({ kind: "external.token_issued", agentId: a.id, detail: "new token; the old one stopped" }, clock.now());
             return send(res, 200, { token });
           }
-          if (external.revoke(a.id)) audit.record({ kind: "external.token_revoked", agentId: a.id, detail: "token revoked" }, clock.now());
+          if (external.revoke(a.id, clock.now())) audit.record({ kind: "external.token_revoked", agentId: a.id, detail: "token revoked" }, clock.now());
           return send(res, 204);
         }
         case "POST /api/agents/:id/link-code":
@@ -8606,7 +8609,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (notices.dismissDownloads(a.id) > 0) store.publishEvent({ type: "notices", open: notices.open().length }); // #636: nor an "Allow agent to read" notice
             control.clearReport(a.id); // D124: a retired agent's status would be stale (not audited, like setting one)
             if (a.providerId === CONNECTED_PROVIDER) { for (const x of connectors.sessions(a.id)) void connectorFor(a.id)?.end(x.ref).catch(() => undefined); connectors.remove(a.id); }
-            if (a.providerId === EXTERNAL_PROVIDER) { external.revoke(a.id); await syncExternal().catch(() => undefined); } // its token stops at once
+            if (a.providerId === EXTERNAL_PROVIDER) { external.revoke(a.id, clock.now()); external.deleteDevices(a.id); await syncExternal().catch(() => undefined); } // its token stops at once; #1661: its devices go
             else if (opts.containers) { try { await opts.containers.retire(a.id); } catch { /* the container is gone or will not start: it has no token now */ } }
             // Its vault grants go with it (vault.proto): an agent hired later under the same name has a new id and starts with none.
             const grantsRemoved = vault?.removeAgentGrants(a.id) ?? 0;
@@ -10024,6 +10027,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     get externalUrl() { return externalUrlOf(); },
     get publicListenUrl() { return publicPortBound !== undefined ? `http://${publicServer === undefined || staticPublic ? urlHost : "127.0.0.1"}:${publicPortBound}` : undefined; },
     ...(testCloud ? { testCloudNames: testCloud.names } : {}),
+    ...(opts.testLogin ? { externalDevicesForTest: {
+      registry: (agentId: string) => external.registry(agentId, clock.now(), opts.external?.client?.recommendedVersion),
+      seenWrites: () => external.seenWrites(),
+      prune: () => external.pruneDevices(clock.now()),
+    } } : {}),
     ...(opts.testLogin ? { roomsForTest: {
       share: (roomId: string, peerId: string, ttlMs = 365 * 86_400_000) => netRooms.addInvite({ roomId, peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + ttlMs).toISOString() }),
       shareExpiry: (roomId: string, peerId: string) => netRooms.invite(roomId, peerId, ORG_REF, clock.now())?.expiresAt,
