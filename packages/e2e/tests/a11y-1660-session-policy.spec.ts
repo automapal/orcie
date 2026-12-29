@@ -66,6 +66,7 @@ for (const w of [390, 1280]) for (const lang of ["en", "zh-CN"]) {
     await page.keyboard.press("Enter");
     const over = page.getByTestId("session-policy-override-password-idle");
     await expect(over).toBeVisible();
+    await expect(over, `${w} ${lang} added: focus`).toBeFocused(); // [automapal-orcie-fe-2] Add moves focus there before anything else.
     await over.fill("2");
     await expect(page.getByTestId("session-policy-shorter")).toBeVisible();
     await check(page, `${w} ${lang} edited`);

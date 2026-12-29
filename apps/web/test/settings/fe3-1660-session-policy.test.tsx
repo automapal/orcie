@@ -109,6 +109,18 @@ describe("Settings → Sign-in → Sessions", () => {
     expect(screen.getByTestId("session-policy-override-acme--main-effective")).toHaveTextContent("In effect: 1 hour after sign-in, 8 hours in total.");
     expect(screen.getByTestId("session-policy-save")).toHaveAttribute("aria-disabled", "true");
   });
+  // [automapal-orcie-fe-2] #1726 on the release Mac: a focus timer that Chromium held back on a covered page fired after Save
+  // and took focus from it. Focus now moves with the render that shows its target, and nothing moves it later.
+  it("moves focus to a new override at once, and later leaves it where the owner put it", async () => {
+    await shown();
+    fireEvent.change(screen.getByTestId("session-policy-add-source"), { target: { value: "google" } });
+    fireEvent.click(screen.getByTestId("session-policy-add"));
+    expect(screen.getByTestId("session-policy-override-google-idle")).toHaveFocus();
+    fireEvent.change(screen.getByTestId("session-policy-override-google-idle"), { target: { value: "1" } });
+    screen.getByTestId("session-policy-save").focus();
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.getByTestId("session-policy-save")).toHaveFocus();
+  });
   it("checks a field before saving and says what is wrong on it", async () => {
     const { puts } = await shown();
     fireEvent.change(screen.getByTestId("session-policy-idle"), { target: { value: "2" } });

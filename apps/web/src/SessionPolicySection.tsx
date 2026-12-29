@@ -155,7 +155,11 @@ export function SessionPolicySection({ api, onSignedOut }: { api: Api; onSignedO
   const edit = (f: (d: Draft) => Draft) => { setDraft((d) => (d ? f(d) : d)); setNote(undefined); };
   const editOverride = (i: number, f: (o: DraftOverride) => DraftOverride) =>
     edit((d) => ({ ...d, overrides: d.overrides.map((o, j) => (j === i ? f(o) : o)) }));
-  const focusLater = (id: string) => setTimeout(() => document.getElementById(id)?.focus(), 0);
+  // [automapal-orcie-fe-2] Focus moves right after the render that shows its target, not on a timer: Chromium throttles timers
+  // on a hidden or covered page (the release Mac), and a late timer took focus back from Save after the owner had moved on.
+  const [focusTo, setFocusTo] = useState<{ id: string } | undefined>(undefined);
+  useEffect(() => { if (focusTo) document.getElementById(focusTo.id)?.focus(); }, [focusTo]);
+  const focusLater = (id: string) => setFocusTo({ id });
   /** The input a policy field names, as its element id (overrides[i] → that row's source). */
   const inputOf = (field: string): string | undefined => {
     const m = /^(workspace|overrides\[(\d+)\])\.(idleMs|maxMs)$/.exec(field);
