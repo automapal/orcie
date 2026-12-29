@@ -15,6 +15,7 @@ import { SkillsSettingsSection } from "./SkillsSettingsSection";
 import { VmSection } from "./VmSection";
 import { SafetySection } from "./SafetySection";
 import { SigninSourcesSection } from "./SigninSourcesSection";
+import { SessionPolicySection } from "./SessionPolicySection";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { SharedNameSection } from "./SharedNameSection";
@@ -201,7 +202,7 @@ export function SettingsPage({ perms, scoped = false, member = false, account = 
     connectors: () => <ConnectorsSettingsSection api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} twoFactor={twoFactor} oauthReturn={oauthReturn} onOAuthTaken={() => setOAuthReturn(undefined)} />,
     browser: () => <BrowserSettingsSection api={api} onSignedOut={onSignedOut} />,
     safety: () => <SafetySection api={api} onSignedOut={onSignedOut} />,
-    signin: () => <SigninSourcesSection api={api} onSignedOut={onSignedOut} />,
+    signin: () => <><SigninSourcesSection api={api} onSignedOut={onSignedOut} /><SessionPolicySection api={api} onSignedOut={onSignedOut} /></>,
     connections: () => <>
       <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} lan={onLanListener(api.listener)} />
       <PairingSection api={api} invites={invites} invitesChanges={invitesChanges} onSignedOut={onSignedOut} sharedAgents={sharedAgents} {...(remoteDms ? { remoteDms } : {})} />

@@ -7,7 +7,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EXTERNAL_LIMITS } from "@orcie/contract";
+import { randomUUID } from "node:crypto";
+import { EXTERNAL_CLIENT, EXTERNAL_DEVICE_LIMITS, EXTERNAL_LIMITS, compareExternalVersions } from "@orcie/contract";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -454,5 +455,241 @@ describe("runner with claims (byo-agents §9.2)", () => {
     expect(later).toEqual(Array.from({ length: 10 }, (_, i) => `m${i + 1}`));
     expect((await agentTexts(s, a.agent.dmId))[0]).toBe("echo: slow");
     expect(await inboxIds(a.token)).toEqual([]);
+  });
+});
+
+// [automapal-orcie-be-2] #1661 slice 1 (d1661-external-registry.md §7): hello, bye, the X-Orcie-Device header and the state rule,
+// on the test clock. Each agent stays under the 120 calls a minute of real time; hello is 10 a minute on the test clock.
+describe("device registry (d1661)", () => {
+  const xd = (token: string, device: string, method: string, path: string, body?: unknown) =>
+    fetch(`${srv.externalUrl!.replace(/\/x\/v1$/, "")}${path}`, { method, headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-orcie-device": device }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const hb = (deviceId: string, extra: Record<string, unknown> = {}) => ({ deviceId, deviceName: "studio", clientVersion: "1.4.0", adapters: [{ name: "codex", output: "codex-jsonl" }], capabilities: ["claim", "progress", "ask", "session", "teleport"], ...extra });
+  const hello = (token: string, body: unknown) => x(token, "POST", "/x/v1/hello", body);
+  const reg = (agentId: string) => srv.externalDevicesForTest!.registry(agentId);
+  const dev = (agentId: string, id: string) => reg(agentId).devices.find((d) => d.deviceId === id);
+  const restartWith = async (client: { minVersion: string; recommendedVersion: string }) => {
+    await srv.stop();
+    srv = await startServer({ port: 0, dataDir: join(dir, "data"), testLogin: true, external: { host: "127.0.0.1", port: 0, client } });
+  };
+
+  it("1. a full hello is 200 with accepted = the intersection; unknown capabilities are ignored; an extra key or an adapter cmd is 400", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const id = randomUUID();
+    const r = await hello(a.token, hb(id));
+    expect(r.status).toBe(200);
+    expect(await j(r)).toEqual({ accepted: ["claim", "progress", "session"], minVersion: EXTERNAL_CLIENT.minVersion, recommendedVersion: EXTERNAL_CLIENT.recommendedVersion, heartbeatMs: EXTERNAL_DEVICE_LIMITS.heartbeatMs });
+    const d = dev(a.agent.id, id)!;
+    expect(d).toMatchObject({ name: "studio", clientVersion: "1.4.0", state: "online", adapters: [{ name: "codex", output: "codex-jsonl" }], sessions: [{ conversationId: null, adapter: "codex", lastClaimAt: null }] });
+    expect(d.offlineReason).toBeUndefined();
+    expect((await hello(a.token, { ...hb(randomUUID()), extra: 1 })).status).toBe(400);
+    expect((await hello(a.token, hb(randomUUID(), { adapters: [{ name: "codex", output: "codex-jsonl", cmd: "codex" }] }))).status).toBe(400);
+    expect((await hello(a.token, hb("not-a-uuid"))).status).toBe(400);
+    expect(reg(a.agent.id).devices).toHaveLength(1);
+    // A restart with the same id updates the same row.
+    expect((await hello(a.token, hb(id, { clientVersion: "1.5.0", deviceName: "studio\u0007two" }))).status).toBe(200);
+    expect(reg(a.agent.id).devices.map((x) => [x.name, x.clientVersion])).toEqual([["studiotwo", "1.5.0"]]);
+  });
+
+  it("1b. accepted is what the runner asked for, within what this server supports: [claim] gets [claim]", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const r = await hello(a.token, hb(randomUUID(), { capabilities: ["claim"] }));
+    expect(r.status).toBe(200);
+    expect((await j(r)).accepted).toEqual(["claim"]);
+    expect((await j(await hello(a.token, hb(randomUUID(), { capabilities: [] })))).accepted).toEqual([]);
+  });
+
+  it("2. versions: below min is 426 and the row says upgrade_required; below recommended is 200 with notice; 1.10.0 > 1.9.0; the 21st online device is 429 until one says bye", async () => {
+    await restartWith({ minVersion: "1.2.0", recommendedVersion: "1.4.0" });
+    const s = await login();
+    const a = await hire(s);
+    const old = randomUUID();
+    const r = await hello(a.token, hb(old, { clientVersion: "1.1.9" }));
+    expect(r.status).toBe(426);
+    expect(await j(r)).toMatchObject({ code: "upgrade_required", minVersion: "1.2.0", docs: expect.any(String) });
+    expect(dev(a.agent.id, old)).toMatchObject({ state: "offline", offlineReason: "upgrade_required" });
+    const mid = await hello(a.token, hb(randomUUID(), { clientVersion: "1.3.0" }));
+    expect(mid.status).toBe(200);
+    expect((await j(mid)).notice).toContain("1.4.0");
+    const newer = await hello(a.token, hb(randomUUID(), { clientVersion: "1.10.0" }));
+    expect((await j(newer)).notice).toBeUndefined();
+    expect(compareExternalVersions("1.10.0", "1.9.0")).toBe(1);
+    expect(compareExternalVersions("1.9.0", "1.10.0")).toBe(-1);
+    expect(compareExternalVersions("1.9", "1.10.0")).toBeUndefined();
+    // The upgraded runner clears the refusal.
+    expect((await hello(a.token, hb(old))).status).toBe(200);
+    expect(dev(a.agent.id, old)!.state).toBe("online");
+    const ids = [old, ...reg(a.agent.id).devices.map((d) => d.deviceId).filter((d) => d !== old)];
+    while (ids.length < 20) ids.push(randomUUID());
+    // 10 hello a minute: the rest after the window.
+    await advance(60_000);
+    for (const id of ids.slice(3, 13)) expect((await hello(a.token, hb(id))).status).toBe(200);
+    await advance(60_000);
+    for (const id of ids.slice(13)) expect((await hello(a.token, hb(id))).status).toBe(200);
+    await advance(30_000);
+    for (const id of ids) expect((await xd(a.token, id, "GET", "/x/v1/me")).status).toBe(200);
+    await advance(31_000);
+    expect(reg(a.agent.id).devices.filter((d) => d.state === "online")).toHaveLength(20);
+    const extra = randomUUID();
+    const full = await hello(a.token, hb(extra));
+    expect(full.status).toBe(429);
+    expect((await j(full)).code).toBe("too_many_devices");
+    expect(dev(a.agent.id, extra)).toBeUndefined();
+    // Unregistered, it still works without the header.
+    expect((await x(a.token, "GET", "/x/v1/me")).status).toBe(200);
+    expect((await x(a.token, "POST", "/x/v1/bye", { deviceId: ids[5], reason: "exit" })).status).toBe(204);
+    expect((await hello(a.token, hb(extra))).status).toBe(200);
+    const after = reg(a.agent.id).devices;
+    expect(after).toHaveLength(20);
+    expect(after.map((d) => d.deviceId)).toContain(extra);
+    expect(after.map((d) => d.deviceId)).not.toContain(ids[5]);
+  });
+
+  it("2b. hello is rate limited at 10 a minute per agent", async () => {
+    const s = await login();
+    const a = await hire(s);
+    for (let i = 0; i < EXTERNAL_DEVICE_LIMITS.helloPerMinute; i++) expect((await hello(a.token, hb(randomUUID()))).status).toBe(200);
+    const r = await hello(a.token, hb(randomUUID()));
+    expect(r.status).toBe(429);
+    expect((await j(r)).code).toBe("rate_limited");
+    await advance(60_001);
+    expect((await hello(a.token, hb(randomUUID()))).status).toBe(200);
+  });
+
+  it("3. the heartbeat is the lease: inbox polls, then working renewals, keep the device online for 2 h with no other route", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const id = randomUUID();
+    expect((await hello(a.token, hb(id))).status).toBe(200);
+    for (let t = 0; t < 3_600_000; t += 72_000) {
+      await advance(72_000);
+      expect((await xd(a.token, id, "GET", "/x/v1/inbox?wait=0")).status).toBe(200);
+      expect(dev(a.agent.id, id)!.state).toBe("online");
+    }
+    await say(s, a.agent.dmId, "work");
+    const c = await j(await xd(a.token, id, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    expect(c.claimId).toBeTruthy();
+    for (let t = 0; t < 3_600_000; t += 72_000) {
+      await advance(72_000);
+      expect((await xd(a.token, id, "POST", "/x/v1/working", { conversationId: a.agent.dmId, on: true, claimId: c.claimId })).status).toBe(200);
+      expect(dev(a.agent.id, id)!.state).toBe("online");
+    }
+  });
+
+  it("4. offline reasons: timeout at 75 s and not at 50 s; bye exit; bye upgrade then hello; revoking the token", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const id = randomUUID();
+    await hello(a.token, hb(id));
+    await advance(50_000);
+    expect(dev(a.agent.id, id)!.state).toBe("online");
+    await advance(25_000);
+    expect(dev(a.agent.id, id)).toMatchObject({ state: "offline", offlineReason: "timeout" });
+    await hello(a.token, hb(id));
+    expect(dev(a.agent.id, id)!.state).toBe("online");
+    expect((await x(a.token, "POST", "/x/v1/bye", { deviceId: id, reason: "exit" })).status).toBe(204);
+    expect(dev(a.agent.id, id)).toMatchObject({ state: "offline", offlineReason: "client_exit" });
+    await hello(a.token, hb(id));
+    expect((await x(a.token, "POST", "/x/v1/bye", { deviceId: id, reason: "upgrade" })).status).toBe(204);
+    expect(dev(a.agent.id, id)).toMatchObject({ state: "offline", offlineReason: "upgrading" });
+    await hello(a.token, hb(id));
+    expect(dev(a.agent.id, id)!.state).toBe("online");
+    expect((await x(a.token, "POST", "/x/v1/bye", { deviceId: id, reason: "crash" })).status).toBe(400);
+    expect((await send(s, "DELETE", `/api/agents/${a.agent.id}/token`)).status).toBe(204);
+    expect(dev(a.agent.id, id)).toMatchObject({ state: "offline", offlineReason: "token_revoked" });
+  });
+
+  it("4b. issuing a new token takes the old token's devices offline with token_revoked until they say hello with the new one", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const id = randomUUID();
+    expect((await hello(a.token, hb(id))).status).toBe(200);
+    expect(dev(a.agent.id, id)!.state).toBe("online");
+    const r = await send(s, "POST", `/api/agents/${a.agent.id}/token`, {});
+    expect(r.status).toBe(200);
+    const { token } = await j(r);
+    expect(dev(a.agent.id, id)).toMatchObject({ state: "offline", offlineReason: "token_revoked" });
+    expect((await hello(a.token, hb(id))).status).toBe(401);
+    expect((await hello(token, hb(id))).status).toBe(200);
+    expect(dev(a.agent.id, id)!.state).toBe("online");
+  });
+
+  it("5. one runner with three sessions is one device with three sessions; claim with the header marks its session", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const r1 = await j(await send(s, "POST", "/api/rooms", { title: "One", agentIds: [a.agent.id] }));
+    const r2 = await j(await send(s, "POST", "/api/rooms", { title: "Two", agentIds: [a.agent.id] }));
+    const id = randomUUID();
+    const sessions = [a.agent.dmId, r1.id, r2.id].map((conversationId) => ({ conversationId, adapter: "codex" }));
+    expect((await hello(a.token, hb(id, { sessions }))).status).toBe(200);
+    expect(reg(a.agent.id).devices).toHaveLength(1);
+    expect(dev(a.agent.id, id)!.sessions.map((x) => x.conversationId).sort()).toEqual([a.agent.dmId, r1.id, r2.id].sort());
+    expect((await hello(a.token, hb(randomUUID(), { sessions: [{ conversationId: r1.id, adapter: "claude" }] }))).status).toBe(400);
+    await say(s, r1.id, "hi");
+    expect((await j(await xd(a.token, id, "POST", "/x/v1/claim", { conversationId: r1.id }))).claimId).toBeTruthy();
+    const marked = dev(a.agent.id, id)!.sessions.filter((x) => x.lastClaimAt !== null).map((x) => x.conversationId);
+    expect(marked).toEqual([r1.id]);
+  });
+
+  it("6. another agent's deviceId in the header or in bye changes nothing, and the call answers as without it", async () => {
+    const s = await login();
+    const a = await hire(s, "remote");
+    const b = await hire(s, "other");
+    const id = randomUUID();
+    await hello(b.token, hb(id));
+    const before = dev(b.agent.id, id)!;
+    await advance(20_000);
+    const plain = await j(await x(a.token, "GET", "/x/v1/me"));
+    const r = await xd(a.token, id, "GET", "/x/v1/me");
+    expect(r.status).toBe(200);
+    expect(await j(r)).toEqual(plain);
+    expect((await x(a.token, "POST", "/x/v1/bye", { deviceId: id, reason: "exit" })).status).toBe(204);
+    expect(dev(b.agent.id, id)).toMatchObject({ state: "online", lastSeenAt: before.lastSeenAt });
+    expect(reg(a.agent.id).devices).toEqual([]);
+    // An unknown id is the same.
+    expect((await xd(a.token, randomUUID(), "GET", "/x/v1/me")).status).toBe(200);
+    expect(reg(a.agent.id).devices).toEqual([]);
+  });
+
+  it("8. lastSeenAt is written at most once per 10 s under 100 calls a second", async () => {
+    const s = await login();
+    const a = await hire(s, "busy");
+    const id = randomUUID();
+    await hello(a.token, hb(id));
+    const w0 = srv.externalDevicesForTest!.seenWrites();
+    for (let i = 0; i < 100; i++) { expect((await xd(a.token, id, "GET", "/x/v1/me")).status).toBe(200); await advance(10); }
+    expect(srv.externalDevicesForTest!.seenWrites() - w0).toBe(0);
+    // Kept in memory between writes, so the state is still current.
+    const seen = Date.parse(dev(a.agent.id, id)!.lastSeenAt);
+    await advance(10_000);
+    await xd(a.token, id, "GET", "/x/v1/me");
+    expect(srv.externalDevicesForTest!.seenWrites() - w0).toBe(1);
+    expect(Date.parse(dev(a.agent.id, id)!.lastSeenAt) - seen).toBeGreaterThanOrEqual(10_000);
+  });
+
+  it("9. a runner with no hello still works and shows as an unregistered client with its last call", async () => {
+    const s = await login();
+    const a = await hire(s);
+    expect(reg(a.agent.id)).toEqual({ devices: [] });
+    expect((await x(a.token, "GET", "/x/v1/me")).status).toBe(200);
+    const r = reg(a.agent.id);
+    expect(r.devices).toEqual([]);
+    expect(Date.parse(r.unregistered!.lastSeenAt)).not.toBeNaN();
+  });
+
+  it("10. prune: offline 31 days is deleted, 29 days is kept; laying off the agent deletes its devices", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const gone = randomUUID(), kept = randomUUID();
+    await hello(a.token, hb(gone));
+    await advance(2 * 86_400_000);
+    await hello(a.token, hb(kept));
+    await advance(29 * 86_400_000);
+    expect(srv.externalDevicesForTest!.prune()).toBe(1);
+    expect(reg(a.agent.id).devices.map((d) => d.deviceId)).toEqual([kept]);
+    // The owner session from 31 days ago has expired.
+    expect((await send(await login(), "POST", `/api/agents/${a.agent.id}/layoff`, { confirm: "remote" })).status).toBe(200);
+    expect(reg(a.agent.id).devices).toEqual([]);
   });
 });

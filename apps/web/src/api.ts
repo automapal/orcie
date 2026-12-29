@@ -19,6 +19,7 @@ import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKIL
 import type { AgentMcpPick, AgentPluginToolsView, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
 import { OWNER_ONLY_PERMISSIONS, type EditableRole, type PermissionKey, type RolePerms } from "./contract";
+import { SESSION_POLICY_DEFAULTS, validateSessionPolicy, type SessionPolicy, type SessionPolicySettings } from "./contract";
 import { parsePerms } from "./permGates";
 
 /** #1633: an editable role's keys and the keys it can be given (its ceiling, never an owner-only key). */
@@ -33,7 +34,7 @@ import { normalizeExportList, normalizeExportView, normalizePreview, normalizeRe
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, type RequestDownload, type RequestMcp, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type SigninSettings, type SigninSourceSetting, type SigninSourceUpdate, type SigninSourceView, type SigninGroupRole, type SigninGroupRoles, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type SigninSourceSetting, type SigninSourceUpdate, type SigninSourceView, type SigninGroupRole, type SigninGroupRoles, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
@@ -459,11 +460,27 @@ export function signinSourcesOf(v: unknown): readonly SigninSourceView[] | undef
   if (!Array.isArray(v)) return undefined;
   return v.map(signinSourceOf).filter((x): x is SigninSourceView => x !== undefined);
 }
-function signinSettingOf(v: unknown): SigninSourceSetting | undefined {
+/** #1632 slice 3 [automapal-orcie-fe-2] (d1632 §3): who a source lets in. `invite`: only through an invite; `pending`: they ask
+ *  to join and wait for the owner; `auto`: let in at once with `joinRole`, member or viewer, never owner. Until the contract
+ *  carries these, the web reads them from §3's shape. */
+export type SigninJoinPolicy = "invite" | "pending" | "auto";
+export type SigninJoinRole = "member" | "viewer";
+export interface SigninJoin { readonly joinPolicy?: SigninJoinPolicy; readonly joinRole?: SigninJoinRole }
+export type SigninSourceRow = SigninSourceSetting & SigninJoin;
+export interface SigninSettingsView { readonly sources: readonly SigninSourceRow[] }
+const isJoinPolicy = (v: unknown): v is SigninJoinPolicy => v === "invite" || v === "pending" || v === "auto";
+const isJoinRole = (v: unknown): v is SigninJoinRole => v === "member" || v === "viewer";
+/** An untrusted join policy: kept only when it is one §3 names, and `auto` only with a member or viewer role. */
+function signinJoinOf(o: Record<string, unknown>): SigninJoin {
+  if (!isJoinPolicy(o.joinPolicy)) return {};
+  if (o.joinPolicy !== "auto") return { joinPolicy: o.joinPolicy };
+  return isJoinRole(o.joinRole) ? { joinPolicy: "auto", joinRole: o.joinRole } : {};
+}
+function signinSettingOf(v: unknown): SigninSourceRow | undefined {
   const s = signinSourceOf(v);
   const o = v as Record<string, unknown> | undefined;
-  if (!s || typeof o?.enabled !== "boolean") return undefined;
-  return { ...s, enabled: o.enabled, reachesOwner: o.reachesOwner === true };
+  if (!s || !o || typeof o.enabled !== "boolean") return undefined;
+  return { ...s, enabled: o.enabled, reachesOwner: o.reachesOwner === true, ...signinJoinOf(o) };
 }
 /** #1632 slice 4 [automapal-orcie-frontend] (d1632 §3): a source's group-to-role map holds at most this many rows, and a group
  *  name is 1-128 characters with no control characters (as the server checks them). */
@@ -483,7 +500,7 @@ export function signinGroupsOf(v: unknown): SigninGroupRole[] {
   return out.slice(0, SIGNIN_GROUPS_MAX);
 }
 export function signinSettingsOf(v: unknown): readonly SigninSourceSetting[] {
-  return Array.isArray(v) ? v.map(signinSettingOf).filter((x): x is SigninSourceSetting => x !== undefined) : [];
+  return Array.isArray(v) ? v.map(signinSettingOf).filter((x): x is SigninSourceRow => x !== undefined) : [];
 }
 /** Where a plugin source's button goes: split at the first "--" (a plugin id never holds one). */
 export function signinStartHref(id: string): string | undefined {
@@ -542,7 +559,9 @@ export class ApiError extends Error {
       /** #1017: with 400 `token_scope`, why the token can't go to an agent with sudo: the entry's GitLab check, or "not_allowed". */
       readonly tokenScope?: TokenScopeReason;
       /** #1440 slice 3b: with 400 `url_refused`, the owner-set URL slot whose URL failed and why (plugin-url-slot.ts reasons). */
-      readonly urlSlot?: { readonly name: string; readonly reason: UrlSlotReason } }) { super(`request failed (${status})`); }
+      readonly urlSlot?: { readonly name: string; readonly reason: UrlSlotReason };
+      /** #1660 slice 2: with 400 `policy_invalid`, the first refused session-policy field, e.g. `overrides[0].maxMs`. */
+      readonly policyField?: string }) { super(`request failed (${status})`); }
 }
 /** A refused upload (§3 step 2). `manifestField` and `range` are the server's short words, shown inside the sentence, never its free text. */
 export class PluginRefusedError extends ApiError {
@@ -744,7 +763,7 @@ export const OPENAPI_SPEC_MAX_BYTES = 2 * 1024 * 1024;
 export const TOKEN_SCOPE_REASONS = [...GITLAB_SUDO_CHECKS.filter((c) => c !== "ok"), "not_allowed"] as const;
 export type TokenScopeReason = Exclude<GitlabSudoCheck, "ok"> | "not_allowed";
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason; urlSlot?: { name: string; reason: UrlSlotReason } } }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason; urlSlot?: { name: string; reason: UrlSlotReason }; policyField?: string } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -770,9 +789,23 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
       : code === "bad_ops" ? reasonOf("opsReason", OPENAPI_OPS_REASONS, (body as { reason?: unknown }).reason)
       : code === "token_scope" ? reasonOf("tokenScope", TOKEN_SCOPE_REASONS, (body as { reason?: unknown }).reason)
       : code === "url_refused" ? urlRefusalOf(body as Record<string, unknown>)
+      : code === "policy_invalid" && typeof body?.field === "string" && SESSION_POLICY_FIELD.test(body.field) ? { policyField: body.field }
       : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
   } catch { return {}; }
+}
+
+/** #1660 slice 2 [automapal-orcie-fe-3]: a session-policy field name as validateSessionPolicy writes it. */
+const SESSION_POLICY_FIELD = /^(body|workspace|overrides)(\[\d{1,3}\])?(\.[A-Za-z]{1,20})?$/;
+/** #1660 slice 2 [automapal-orcie-fe-3]: GET/PUT /api/settings/sessions answer the saved policy plus the built-in defaults. */
+export interface SessionPolicyView extends SessionPolicySettings { readonly defaults: SessionPolicy }
+/** A served policy, checked with the contract's own rules; anything that doesn't pass is a bad answer, not shown half-read. */
+export function sessionPolicyOf(v: unknown): SessionPolicyView {
+  const r = (typeof v === "object" && v !== null ? v : {}) as { workspace?: unknown; overrides?: unknown; defaults?: unknown };
+  const d = validateSessionPolicy({ workspace: r.defaults });
+  const check = validateSessionPolicy({ workspace: r.workspace, overrides: r.overrides ?? [] });
+  if (!check.ok) throw new Error("bad session policy");
+  return { ...check.value, defaults: d.ok ? d.value.workspace : SESSION_POLICY_DEFAULTS };
 }
 
 /** #1440 slice 3b [automapal-orcie-frontend]: `{urlSlot}` for a refused owner-set URL: a slot name and a known reason, else nothing. */
@@ -1874,7 +1907,7 @@ export class Api {
     return sources ? { ...base, sources } : base;
   }
   /** #1632 slice 2: Settings → Sign-in (owner only). Every source with its switch; undefined when the server doesn't serve it. */
-  async signinSettings(): Promise<SigninSettings | undefined> {
+  async signinSettings(): Promise<SigninSettingsView | undefined> {
     try {
       const r = await this.call<{ sources?: unknown }>("GET", "/api/settings/signin");
       return { sources: signinSettingsOf(r?.sources) };
@@ -1882,9 +1915,20 @@ export class Api {
   }
   /** #1632 slice 2: body exactly {enabled}. Needs two-step (403 2fa_setup_required); 409 last_owner_source keeps the owner's
    *  last way in on. Answers the updated row. */
-  async setSigninSource(id: string, enabled: boolean): Promise<SigninSourceSetting> {
+  async setSigninSource(id: string, enabled: boolean): Promise<SigninSourceRow> {
     if (!SIGNIN_SOURCE_ID.test(id)) throw new Error("invalid source id");
     const row = signinSettingOf(await this.call<unknown>("PUT", `/api/settings/signin/${encodeURIComponent(id)}`, { enabled } satisfies SigninSourceUpdate));
+    if (!row) throw new Error("bad sign-in source");
+    return row;
+  }
+  /** #1632 slice 3 [automapal-orcie-fe-2]: a source's join policy, body {joinPolicy} or {joinPolicy: "auto", joinRole}. A role
+   *  goes only with auto, and owner never goes. Needs two-step like the switch. Answers the updated row. */
+  async setSigninJoin(id: string, joinPolicy: SigninJoinPolicy, joinRole?: SigninJoinRole): Promise<SigninSourceRow> {
+    if (!SIGNIN_SOURCE_ID.test(id)) throw new Error("invalid source id");
+    if (!isJoinPolicy(joinPolicy)) throw new Error("invalid join policy");
+    if (joinPolicy === "auto" && !isJoinRole(joinRole)) throw new Error("auto needs member or viewer");
+    const body = joinPolicy === "auto" ? { joinPolicy, joinRole } : { joinPolicy };
+    const row = signinSettingOf(await this.call<unknown>("PUT", `/api/settings/signin/${encodeURIComponent(id)}`, body));
     if (!row) throw new Error("bad sign-in source");
     return row;
   }
@@ -1902,6 +1946,16 @@ export class Api {
   /** #1632 slice 4 (d1632 §3): hands a person's role back to their groups; the map applies from their next sign-in. */
   async clearRoleByHand(personId: string): Promise<void> {
     await this.call<unknown>("DELETE", `/api/people/${Api.id(personId)}/role-by-hand`);
+  }
+  /** #1660 slice 2 [automapal-orcie-fe-3]: the session policy (d1660 §2); undefined from a server without the route. */
+  async sessionPolicy(): Promise<SessionPolicyView | undefined> {
+    try { return sessionPolicyOf(await this.call<unknown>("GET", "/api/settings/sessions")); }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** Replaces the workspace row and every override. Needs two-step (403 2fa_setup_required); a bad field is 400
+   *  `policy_invalid` with `extra.policyField`. Answers the saved policy. */
+  async setSessionPolicy(body: SessionPolicySettings): Promise<SessionPolicyView> {
+    return sessionPolicyOf(await this.call<unknown>("PUT", "/api/settings/sessions", body));
   }
   async people(): Promise<readonly PersonView[]> {
     return (await this.call<{ people: PersonView[] }>("GET", "/api/people")).people.filter((p) => isValidId(p.id));
@@ -2224,7 +2278,9 @@ export class Api {
     const ok = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 320;
     const requests = (Array.isArray(r?.requests) ? r.requests : []).filter((q): q is AccessRequest =>
       typeof q === "object" && q !== null && isValidId((q as AccessRequest).id) && ok((q as AccessRequest).displayName) && typeof (q as AccessRequest).email === "string"
-      && ok((q as AccessRequest).requestedAt) && ok((q as AccessRequest).expiresAt));
+      && ok((q as AccessRequest).requestedAt) && ok((q as AccessRequest).expiresAt))
+      // #1632 slice 3 [automapal-orcie-fe-2]: a suggested role other than member or viewer is dropped, never shown or used.
+      .map((q) => (q.suggestedRole === undefined || isJoinRole(q.suggestedRole) ? q : (({ suggestedRole: _drop, ...rest }) => rest)(q)));
     return { requests, full: r?.full === true };
   }
   /** Approve with grants. Empty by default: the owner ticks each room and agent. */

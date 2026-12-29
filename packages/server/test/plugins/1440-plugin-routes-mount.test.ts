@@ -148,7 +148,8 @@ describe("#1440 plugin routes mounted on the server's live runs", () => {
     } finally { await srv.stop(); }
   });
 
-  it("refuses the sign-in as not_available when the server has no signedIn of its own", async () => {
+  // #1632 slice 3 [automapal-orcie-be-4]: core's own step now answers; a plugin source needs an invite by default.
+  it("core refuses a stranger as not_invited when the source keeps its default join policy", async () => {
     const { srv, send, live, calls } = await boot({
       "signin.begin": () => ({ url: "https://login.acme.example/auth" }),
       "signin.complete": () => ({ sub: "u-42" }),
@@ -159,7 +160,7 @@ describe("#1440 plugin routes mounted on the server's live runs", () => {
       const cookie = (start.headers.get("set-cookie") ?? "").split(";")[0]!;
       const state = String(calls("signin.begin").at(-1)!.params.state);
       const r = await send("GET", `/plugins/acme/signin/callback?state=${state}`, { headers: { cookie } });
-      expect(r.headers.get("location")).toBe("/?signin=failed");
+      expect(r.headers.get("location")).toBe("/?signin=not_invited");
       expect(calls("signin.linked")).toEqual([]);
     } finally { await srv.stop(); }
   });

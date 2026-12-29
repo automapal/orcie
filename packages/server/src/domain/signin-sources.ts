@@ -4,7 +4,7 @@
 // a plugin opens no door by itself). An off source can't start or finish a sign-in; the sessions it already made stay. LAN/local sign-in
 // is not a source and is never listed. The last enabled source that reaches the owner can't be turned off.
 import type { PluginSigninSource } from "./plugin-host.js";
-import type { GroupRole } from "./group-roles.js";
+import type { GroupRole, MappedRole } from "./group-roles.js";
 
 export interface SigninSourceStore {
   /** The stored switch, or undefined when the owner never set it (the default applies). */
@@ -14,6 +14,33 @@ export interface SigninSourceStore {
   groupRoles(id: string): GroupRole[];
   /** #1632 slice 4: replaces the source's whole map. */
   setGroupRoles(id: string, entries: readonly GroupRole[], now: Date): void;
+  /** #1632 slice 3 [automapal-orcie-be-4]: the stored join policy, or undefined when the owner never set it (the default applies). */
+  join(id: string): JoinSetting | undefined;
+  /** Sets the policy; a source with no row yet gets `enabledIfNew` as its switch, so setting a policy never flips it. */
+  setJoin(id: string, join: JoinSetting, enabledIfNew: boolean, now: Date): void;
+  /** Counts one auto-join for the source unless `max` already happened within `windowMs` (d1632 §7.5); false past the cap. */
+  takeAutoJoin(id: string, at: Date, max: number, windowMs: number): boolean;
+}
+
+/**
+ * #1632 slice 3 (d1632 §3) [automapal-orcie-be-4]: what a first sign-in through a source does with someone Orcie doesn't know.
+ * `invite`: refused as not_invited unless it came through an invite link. `pending`: an "asks to join" card for the owner. `auto`:
+ * an approved person with `role` (member or viewer, never owner) and no other grants.
+ */
+export type JoinPolicy = "invite" | "pending" | "auto";
+export type JoinSetting = { readonly policy: "invite" | "pending" } | { readonly policy: "auto"; readonly role: MappedRole };
+export const JOIN_POLICIES: readonly JoinPolicy[] = ["invite", "pending", "auto"];
+/** Auto-joins one source may make in a day; past it the source acts as `pending` (d1632 §7.5). */
+export const AUTO_JOINS_PER_DAY = 20;
+
+/** A PUT body: exactly {joinPolicy} or {joinPolicy: "auto", joinRole: "member"|"viewer"}; undefined when it is not one (an owner role included). */
+export function parseJoinSetting(b: unknown): JoinSetting | undefined {
+  if (typeof b !== "object" || b === null || Array.isArray(b)) return undefined;
+  const o = b as Record<string, unknown>;
+  if (Object.keys(o).some((k) => k !== "joinPolicy" && k !== "joinRole")) return undefined;
+  if (o.joinPolicy === "invite" || o.joinPolicy === "pending") return o.joinRole === undefined || o.joinRole === null ? { policy: o.joinPolicy } : undefined;
+  if (o.joinPolicy === "auto" && (o.joinRole === "member" || o.joinRole === "viewer")) return { policy: "auto", role: o.joinRole };
+  return undefined;
 }
 
 export type SigninSourceKind = "google" | "password" | "plugin";
@@ -29,6 +56,10 @@ export interface SigninSourceRow {
   readonly reachesOwner: boolean;
   readonly pluginId?: string;
   readonly signinId?: string;
+  /** #1632 slice 3: what a first sign-in through it does (the stored policy, or the source's default). */
+  readonly joinPolicy: JoinPolicy;
+  /** The role `auto` gives; null for the other policies. */
+  readonly joinRole: MappedRole | null;
 }
 
 export type SetSourceResult = { ok: true; row: SigninSourceRow } | { ok: false; code: "not_found" | "last_owner_source" };
@@ -49,6 +80,9 @@ export interface SigninSources {
   /** The switch for an id, listed or not: a built-in defaults on, anything else off. */
   enabled(id: string): boolean;
   set(id: string, enabled: boolean, now: Date): SetSourceResult;
+  /** #1632 slice 3: the join policy for an id, listed or not (Google defaults to pending, everything else to invite). */
+  join(id: string): JoinSetting;
+  setJoin(id: string, join: JoinSetting, now: Date): SetSourceResult;
 }
 
 export const GOOGLE_SOURCE = "google";
@@ -58,8 +92,12 @@ const BUILTIN = new Set([GOOGLE_SOURCE, PASSWORD_SOURCE]);
 
 export function createSigninSources(d: SigninSourcesDeps): SigninSources {
   const enabled = (id: string) => d.store.enabled(id) ?? BUILTIN.has(id);
-  const row = (id: string, kind: SigninSourceKind, label: string, state: "ok" | "unavailable", extra: Partial<SigninSourceRow> = {}): SigninSourceRow =>
-    ({ id, kind, label, enabled: enabled(id), state, reachesOwner: d.ownerReaches(id, kind), ...extra });
+  // d1632 §3 defaults: Google lets people ask to join (today's behaviour), password and every plugin need an invite.
+  const join = (id: string): JoinSetting => d.store.join(id) ?? { policy: id === GOOGLE_SOURCE ? "pending" : "invite" };
+  const row = (id: string, kind: SigninSourceKind, label: string, state: "ok" | "unavailable", extra: Partial<SigninSourceRow> = {}): SigninSourceRow => {
+    const j = join(id);
+    return { id, kind, label, enabled: enabled(id), state, reachesOwner: d.ownerReaches(id, kind), ...extra, joinPolicy: j.policy, joinRole: j.policy === "auto" ? j.role : null };
+  };
   const list = (): SigninSourceRow[] => {
     const out: SigninSourceRow[] = [];
     if (d.googleConfigured()) out.push(row(GOOGLE_SOURCE, "google", "Google", "ok"));
@@ -87,6 +125,13 @@ export function createSigninSources(d: SigninSourcesDeps): SigninSources {
         return { ok: false, code: "last_owner_source" };
       d.store.setEnabled(id, on, now);
       return { ok: true, row: { ...target, enabled: on } };
+    },
+    join,
+    setJoin(id, j, now) {
+      const target = list().find((r) => r.id === id);
+      if (!target) return { ok: false, code: "not_found" };
+      d.store.setJoin(id, j, target.enabled, now);
+      return { ok: true, row: { ...target, joinPolicy: j.policy, joinRole: j.policy === "auto" ? j.role : null } };
     },
   };
 }

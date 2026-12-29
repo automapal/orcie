@@ -8,6 +8,10 @@ export {
   // #1601 [automapal-orcie-be-2]: the agent ports (plugin-agent-ports.md §2, §3, §4).
   PLUGIN_AGENT_LIMITS, PLUGIN_MESSAGE_AS, PLUGIN_POST_ERRORS, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME, PLUGIN_TOOL_NAME_MAX, pluginToolName,
   PLUGIN_TOOL_ERROR_CODE, PLUGIN_RESERVED_IDS, pluginIdTaken,
+  // #1662 slice 4 [automapal-orcie-frontend]: the chat-channel port (d1662-chat-channels.md §2, §3, §4).
+  PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_CHANNEL_DELIVER_ERRORS, PLUGIN_CHANNEL_PAIR_ERRORS, PLUGIN_HOOK_VERIFY_CODES, PLUGIN_HOOK_VERIFY_SCHEMES,
+  PLUGIN_CHANNEL_VENDOR_ID, isChannelVendorId, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY,
+  type PluginChatChannelEntry, type PluginHookVerifyScheme, type PluginChannelDeliverError, type PluginChannelPairError, type PluginHookVerifyCode,
   type PluginMessageAs, type PluginPostError, type PluginToolLabel, type PluginMessagesEntry, type PluginToolDecl,
   type PluginRuntime, type PluginPeopleGrant, type PluginPortEntry, type PluginNotifyEntry, type PluginHookEntry, type PluginPorts,
   type PluginSecretSlot, type PluginHostSecretSlot, type PluginUrlSecretSlot, type PluginManifest, type PluginSignatureFile, type PluginBadge, type PluginGrants, type PluginNotice,
@@ -27,7 +31,8 @@ export { packPlugin, packTar, pluginFiles, PLUGIN_DEV_ONLY } from "./pack.js";
 export {
   definePlugin, PluginError, originKey, type Plugin, type PluginDefinition, type PluginLink, type PluginEndpoint, type Orcie,
   type ToolDefinition, type ToolCall, type ToolInput, type ToolResult, type HookRequest, type HookResponse,
+  bindingKey, findPairingCode, type ChannelReply, type ChannelBinding, type ChannelDefinition,
 } from "./runtime.js";
 export { checkInput } from "./schema.js";
-export { pluginHarness, type PluginHarness, type HarnessOptions } from "./harness.js";
+export { pluginHarness, type PluginHarness, type HarnessOptions, type HarnessBinding, type HarnessDelivery } from "./harness.js";
 export { runPluginCli, versionRule, publishedState, AUTHOR_KEY_FILE, PLUGIN_CLI_USAGE, type PluginCliIo, type PublishedState } from "./cli.js";
