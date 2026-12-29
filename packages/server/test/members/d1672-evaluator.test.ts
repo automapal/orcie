@@ -238,3 +238,39 @@ describe("#1672 §12 over HTTP", () => {
     expect((await json(r)).code).toBe("cannot_send");
   });
 });
+
+// #1672 slice 2 [automapal-orcie-be-3] (lead #7792): canSee over many conversations reads the agents (and walks the D125 chart)
+// once per pass, so the lists stay O(conversations + agents): the reads per request do not grow with the conversations.
+describe("#1672 canSee cost", () => {
+  it("a manager's lists read the agents a fixed number of times, however many rooms they see", async () => {
+    const w = await world({ manages: ["B", "C"] });
+    const rooms = [w.room];
+    const grow = async (n: number) => {
+      for (let i = 0; i < n; i++) rooms.push((await json(await call(w.owner, "POST", "/api/rooms", { title: `R${rooms.length}`, agentIds: ["echo"] }))).id);
+      expect((await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms })).status).toBe(200);
+    };
+    const store = srv!.store as { agents: () => unknown };
+    const real = store.agents.bind(store);
+    let reads = 0;
+    store.agents = () => { reads++; return real(); };
+    const cost = async () => {
+      const out: number[] = [];
+      for (const path of ["/api/reminders", "/api/activity", "/api/conversations"]) {
+        reads = 0;
+        const r = await call(w.mia, "GET", path);
+        expect(r.status).toBe(200);
+        await r.arrayBuffer();
+        out.push(reads);
+      }
+      return out;
+    };
+    await grow(3);
+    await cost(); // the member DMs are made on the first list
+    const few = await cost();
+    await grow(40);
+    const many = await cost();
+    expect((await json(await call(w.mia, "GET", "/api/conversations"))).conversations.length).toBeGreaterThanOrEqual(44);
+    expect(many).toEqual(few);
+    expect(many).toEqual([2, 2, 2]); // one read for the request's own check (the manager set, the member DMs), one for the whole pass
+  });
+});
