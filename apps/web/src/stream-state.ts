@@ -272,6 +272,10 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       // #1633: the owner saved this person's role (d1632 §5a). The web side that applies the new perms is #1658; until it lands
       // the event is known and dropped, so the page keeps the perms it loaded. [automapal-orcie-be-4]
       return base;
+    case "todos.changed":
+      // #1669: this person's to-do queue changed (d1669 §6). The to-do list that refetches on it is fe-2's #1676; until it lands
+      // the event is known and dropped. [automapal-orcie-be]
+      return base;
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);
