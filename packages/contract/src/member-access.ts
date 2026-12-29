@@ -30,6 +30,8 @@ export interface AccessRequest {
   readonly email: string;
   readonly requestedAt: string;
   readonly expiresAt: string; // pending rows are deleted after 14 days
+  /** #1632 slice 4: the role the sign-in source's group map suggests; approving without a role uses it. Absent when none is mapped. */
+  readonly suggestedRole?: "member" | "viewer";
 }
 export interface AccessRequestsBody { readonly requests: readonly AccessRequest[]; readonly full: boolean }
 

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { copyText } from "./copyText";
-import { isJoinToken, type Api, type JoinInfo } from "./api";
-import type { MemberSessionState, SigninOutcome } from "./contract";
+import { isJoinToken, signinStartHref, type Api, type JoinInfo } from "./api";
+import type { MemberSessionState, SigninOutcome, SigninSourceView } from "./contract";
 import { Logo } from "./Icons";
 import { PasswordJoinForm, PasswordSignIn } from "./Password";
 import { t, type TKey, useT } from "./i18n";
@@ -60,12 +60,14 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
   const [google, setGoogle] = useState(false);
   const [lan, setLan] = useState(false);
   const [automapal, setAutomapal] = useState(false);
+  // #1632 slice 2: the server's list of enabled sign-in sources, in its order; undefined from an older server (the booleans).
+  const [sources, setSources] = useState<readonly SigninSourceView[] | undefined>(undefined);
   const [copied, setCopied] = useState<"" | CopyWhich>("");
   const [copyFailed, setCopyFailed] = useState(false);
   const kind = signedOutKind();
   const tr = useT();
   const outcomeId = useId();
-  useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => { setGoogle(m.google); setLan(m.lan === true); setAutomapal(m.automapal === true); }).catch(() => undefined); }, [api]);
+  useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => { setGoogle(m.google); setLan(m.lan === true); setAutomapal(m.automapal === true); setSources(m.sources); }).catch(() => undefined); }, [api]);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(copyTimer.current), []);
   // [automapal-orcie-fe-3] Empty the status first and fill it on the next tick, so a second copy (or a second failure)
@@ -107,9 +109,11 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
         : <p className="so-lead">{tr(kind === "first" ? "signin.lead.first" : kind === "by-hand" ? "signin.lead.byHand" : "signin.lead.ended")}</p>}
       {/* D149 PR 2: on the https home-network address through the cloud, one Automapal button (the cloud's page has Google and
           email), and the password form only for members, behind a toggle. */}
+      {sources ? <div className="signin-sources" data-testid="signin-sources">{sources.map((s) => <SourceButton key={s.id} source={s} automapal={automapal} describedBy={outcome ? outcomeId : undefined} api={api} onSignedIn={onSignedIn} />)}</div> : <>
       {automapal ? <p><a className="google-signin" data-testid="automapal-signin" aria-describedby={outcome ? outcomeId : undefined} href="/api/auth/google/start">{tr("signin.automapal")}</a></p>
         : google ? <p><a className="google-signin" data-testid="google-signin" aria-describedby={outcome ? outcomeId : undefined} href="/api/auth/google/start">{tr("signin.google")}</a></p> : null}
       {onSignedIn ? <PasswordSignIn api={api} onSignedIn={onSignedIn} member={automapal} /> : null}
+      </>}
       {/* #184 + the server-commands rule: over the https home address the owner signs in with the cloud account above, as setup
           linked it, so neither `lan link` nor `orcie signin` (whose link opens on that computer only) is offered here. */}
       {lan ? null : <div className="so-card">
@@ -125,6 +129,29 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
       {copyStatus}
     </main>
   );
+}
+
+/**
+ * #1632 slice 2 [automapal-orcie-frontend]: one enabled sign-in source on the login page (design d1632 §1). Google and the
+ * password form look as they always have. A plugin's label is plain text on one neutral button, never its own icon, colour or
+ * HTML. A source the server says is `unavailable` (its plugin stopped or failing) shows, disabled, with why.
+ */
+function SourceButton({ source, automapal, describedBy, api, onSignedIn }: { source: SigninSourceView; automapal: boolean; describedBy: string | undefined; api: Api; onSignedIn: (() => void) | undefined }) {
+  const tr = useT();
+  const whyId = useId();
+  if (source.kind === "password") return onSignedIn ? <PasswordSignIn api={api} onSignedIn={onSignedIn} member={automapal} /> : null;
+  const google = source.kind === "google";
+  const text = google ? tr(automapal ? "signin.automapal" : "signin.google") : source.label;
+  const testId = google ? (automapal ? "automapal-signin" : "google-signin") : `signin-source-${source.id}`;
+  const className = google ? "google-signin" : "google-signin signin-source";
+  const href = google ? "/api/auth/google/start" : signinStartHref(source.id);
+  if (source.state === "unavailable" || href === undefined) return (
+    <p className="signin-source-off">
+      <button type="button" className={className} data-testid={testId} data-state="unavailable" disabled aria-describedby={whyId}>{text}</button>
+      {" "}<span className="admin-sub" id={whyId} data-testid={`${testId}-unavailable`}>{tr("signin.source.unavailable")}</span>
+    </p>
+  );
+  return <p><a className={className} data-testid={testId} data-state="ok" aria-describedby={describedBy} href={href}>{text}</a></p>;
 }
 
 /** [automapal-orcie-fe-3] A command and its Copy button. Every button reads "Copy", so each is described by its own command

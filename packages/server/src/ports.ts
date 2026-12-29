@@ -1,5 +1,5 @@
 import type { Ask } from "./domain/requests.js";
-import type { AgentReport, NoticeCode, NoticeParams, NoticeReason, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ProviderAccount, ProviderAccountKind, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState } from "@orcie/contract";
+import type { AgentReport, NoticeCode, NoticeParams, NoticeReason, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ProviderAccount, ProviderAccountKind, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState, MessageStep } from "@orcie/contract";
 
 export interface LocalEndpointRow { baseUrl: string; hasKey: boolean; models: string[]; toolsOk: Record<string, boolean>; lastCheck: string }
 export interface NewMessage {
@@ -39,6 +39,11 @@ export interface NewMessage {
    */
   readonly viaPlugin?: string;
   readonly viaPluginName?: string;
+  /**
+   * byo-agents §9.3 [automapal-orcie-be-2]: the steps an external agent recorded on the claim this reply closes; set by the external
+   * API only. Plain text, shown to everyone who sees the message.
+   */
+  readonly steps?: readonly MessageStep[];
   /**
    * D91 narrow `taint_orgs`: the peer ids whose unreviewed text tainted the turn that wrote this message. Set by the router only,
    * on tainted agent posts. A line with any is a peer line for the clear rule (only the owner's @mention of an agent clears it).

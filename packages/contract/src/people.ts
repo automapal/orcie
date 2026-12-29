@@ -2,9 +2,11 @@
 // there are the contract.
 import type {
   AuthMethodsJson, GoogleSettingsJson, GoogleSettingsUpdateJson, PersonPatchJson, PersonViewJson, SessionViewJson,
+  SigninGroupRoleJson, SigninSourceSettingJson, SigninSourceUpdateJson, SigninSourceViewJson,
 } from "../gen/orcie/v1/people_pb.js";
 import type {
-  PeopleRefusalError, PersonPatchState, PersonViewRole, PersonViewState, SigninOutcomeSignin,
+  PeopleRefusalError, PersonPatchState, PersonViewRole, PersonViewState, SigninGroupRoleRole, SigninOutcomeSignin,
+  SigninSourceSettingKind, SigninSourceSettingState, SigninSourceViewKind, SigninSourceViewState,
 } from "../gen/rules.js";
 import type { Wire } from "./wire.js";
 import type { PersonManages } from "./org-managers.js";
@@ -27,7 +29,17 @@ export interface PeopleListBody { readonly people: readonly PersonView[] }
 export type PersonPatch = Omit<Wire<PersonPatchJson>, "state"> & { readonly state: PersonPatchState };
 export type SessionView = Wire<SessionViewJson>;
 export interface SessionListBody { readonly sessions: readonly SessionView[] }
-export type AuthMethods = Wire<AuthMethodsJson>;
+/** #1632 slice 2 (d1632 §1): one enabled sign-in source on the sign-in page. */
+export type SigninSourceView = Omit<Wire<SigninSourceViewJson>, "kind" | "state"> & { readonly kind: SigninSourceViewKind; readonly state: SigninSourceViewState };
+export type AuthMethods = Omit<Wire<AuthMethodsJson>, "sources"> & { readonly sources?: readonly SigninSourceView[] };
+/** #1632 slice 2: GET /api/settings/signin, and the answer to PUT /api/settings/signin/:id. */
+export type SigninSourceSetting = Omit<Wire<SigninSourceSettingJson>, "kind" | "state"> & { readonly kind: SigninSourceSettingKind; readonly state: SigninSourceSettingState };
+export interface SigninSettings { readonly sources: readonly SigninSourceSetting[] }
+export type SigninSourceUpdate = Wire<SigninSourceUpdateJson>;
+/** #1632 slice 4 (d1632 §3): one entry of a source's group-to-role map; member or viewer only. */
+export type SigninGroupRole = Omit<Wire<SigninGroupRoleJson>, "role"> & { readonly role: SigninGroupRoleRole };
+/** GET /api/settings/signin/:id/groups, and the body and answer of PUT (which replaces the map whole, at most 200 entries). */
+export interface SigninGroupRoles { readonly groups: readonly SigninGroupRole[] }
 export type GoogleSettings = Omit<Wire<GoogleSettingsJson>, "clientId"> & { readonly clientId?: string };
 export type GoogleSettingsUpdate = Wire<GoogleSettingsUpdateJson>;
 /** The `?signin=` code a failed Google callback adds to its redirect to "/". */

@@ -76,6 +76,10 @@ describe("byo-agents §9.6: a bring-your-own agent in a room another Orcie hosts
     expect(ask.name).toBe("Cody (external, bring-your-own)");
     expect(ask.org).toBe("Beta");
     expect((await a.audit("room.external_ask")).length).toBe(1);
+    // #7498: there is no accept/refuse UI yet (#1702), so the notice must not send the owner to one.
+    await until(async () => ((await a.get(`/api/conversations/${rid}/messages`)).messages as any[]).some((m) => m.reason?.[0] === "room.external_ask" || /asks to join/.test(m.text ?? "")));
+    const askLine = ((await a.get(`/api/conversations/${rid}/messages`)).messages as any[]).find((m) => /asks to join/.test(m.text ?? ""));
+    expect(askLine.text).toBe("Cody (external, bring-your-own) (Beta) asks to join. It stays out of the room until the room's owner accepts it.");
     expect(await a.audit("room.agent_joined")).toEqual([]);
     // Before the accept, a host post reaches the room but never wakes the agent.
     await post(a, rid, "before the accept");

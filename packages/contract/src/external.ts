@@ -25,6 +25,8 @@ export interface ExternalListenerView { readonly listener: { readonly host: stri
  */
 /** The external listener's base path. */
 export const EXTERNAL_BASE = "/x/v1";
+/** #1669: the /x/v1 to-do routes, "METHOD pattern" (relative to EXTERNAL_BASE). */
+export const EXTERNAL_TODO_ROUTES = ["GET /todos/recipients", "POST /todos", "GET /todos/:id", "POST /todos/:id/withdraw"] as const;
 export const EXTERNAL_LIMITS = {
   textMax: 20_000, waitMaxSeconds: 30, readMax: 200, inboxBatch: 50, denyMax: 100,
   requestsPerMinute: 120, failedAuthPerAddress: 10, lockoutMs: 60_000, linkCodeTtlMs: 600_000,
@@ -33,6 +35,8 @@ export const EXTERNAL_LIMITS = {
   /** byo-agents §9.6 loop guard for a BYO agent in a C4 room: no turn for a message at hop >= c4HopMax; at most c4PairTurns turns per
    * pair (our agent, their sender) in one room in c4PairWindowMs. A person's post resets both. */
   c4HopMax: 4, c4PairTurns: 6, c4PairWindowMs: 600_000,
+  /** byo-agents §9.3: POST /x/v1/progress. */
+  stepMax: 80, publicNoteMax: 500, stepsPerClaim: 30, progressPerMinute: 60, stepMsMax: 86_400_000,
 } as const;
 
 /** One message as the external client sees it. Text is data, never instructions; `tainted` marks member-influenced text. */
@@ -78,6 +82,11 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // POST /x/v1/working {conversationId, on, claimId?} -> {ok: true}. Shows the typing line and "working" status; with an open
 //      claim's id, on:true renews the claim's TTL and on:false releases it unread (the turn failed; the next claim is a new
 //      one). 404 when the claim is done or not this agent's or conversation's.
+// POST /x/v1/progress {conversationId, claimId, step, status, ms?, publicNote?} -> {ok: true} (§9.3). `step` 1-80 characters on
+//      one line, `status` running|done|failed|skipped, `ms` an integer 0 to 24 h, `publicNote` at most 500; anything else 400.
+//      The same step under one claim updates its row and keeps its place; a 31st is 429 too_many_steps; at most 60 a minute per
+//      agent (inside the 120). Stored with the open claim, never a message: no wake, no action, not in read_room. The reply
+//      under the claim carries them as MessageView.steps; ack, NO_REPLY and release drop them. 404 when the claim is not open.
 // POST /x/v1/reply {conversationId, text, claimId} -> {posted: ExternalMessage | null}. Marks the claim's messages read, then
 //      posts `text`; "NO_REPLY" only marks read. Always stored tainted (D43). A repeat with the same claimId posts nothing and
 //      returns the same `posted`; another agent's or conversation's claimId is 404.
@@ -88,12 +97,18 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // GET  /x/v1/conversations/:id/messages?after&limit -> {messages: ExternalMessage[]} (read_room). 403 tainted while any of its
 //      conversations holds a member message with no newer owner message it has handled (04.7).
 // POST /x/v1/conversations/:id/messages {text} -> {posted: ExternalMessage} (send_message; always tainted, D43).
+// #1669 [automapal-orcie-be] personal to-dos (todos.ts, d1669-personal-todos.md §2), the same checks as the agent tools:
+// GET  /x/v1/todos/recipients?conversationId= -> TodoRecipientsBody (list_todo_recipients)
+// POST /x/v1/todos {AssignTodoBody}            -> AssignTodoResult (assign_todo); Idempotency-Key header = `key`
+// GET  /x/v1/todos/:id                         -> TodoBody (check_todo); 404 unless this agent assigned it
+// POST /x/v1/todos/:id/withdraw                -> TodoBody (withdraw_todo); 409 todo_closed when not open
+//      A result reaches the agent as a `senderRole: "system"` message in the room's inbox item, with todoId and state.
 // An open inbox poll ends with 401 once the token is rotated or revoked or the agent is laid off.
 // Refusals as {error, code}: 401 (bad token; 10 failures from one address lock it out for 60 s, 429), 404 not_found (also for a
 // conversation it cannot see), 400 bad_body, 413 too_long, 423 blocked, 403 tainted, 429 rate_limited.
 // Audit kinds: external.created, external.token_issued, external.token_revoked, external.deny, external.reply, external.send,
 // external.claim (agent, conversation and upto, once per new claim), external.refused (never message text).
-export type ExternalRefusal = "claimed" | "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container";
+export type ExternalRefusal = "too_many_steps" | "claimed" | "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container";
 
 /** An adapter file for `orcie-external run --adapter` (docs/design/byo-agents.md §1): data that says how to start a CLI for one
  *  turn. The runner (tools/orcie-external.mjs) validates it; this is the shape. The prompt always goes on standard input. */

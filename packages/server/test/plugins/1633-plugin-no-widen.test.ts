@@ -11,6 +11,7 @@ import { startServer, type RunningServer } from "../../src/adapters/http/server.
 import { PLUGIN_ROUTES, type SignedIn } from "../../src/adapters/plugin-routes.js";
 import type { InstalledPlugin } from "../../src/domain/plugin-host.js";
 import type { PluginProcess, PluginProcessSpec } from "../../src/ports.js";
+import { openSqliteSigninSources } from "../../src/adapters/sqlite-signin-sources.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -88,6 +89,9 @@ async function boot(handlers: Record<string, Handler>, signedIn: SignedIn) {
     "signin.begin": () => ({ url: "https://login.acme.example/auth" }),
     ...handlers,
   };
+  // #1632 slice 2: a plugin source starts off, so turn acme--main on as the owner's switch would. [automapal-orcie-be-4]
+  const sources = openSqliteSigninSources(dir, "default");
+  try { sources.setEnabled("acme--main", true, new Date()); } finally { sources.close(); }
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true,
     plugins: { installed: [installed], processes: (spec) => { const p = new FakePlugin(spec, all); procs.push(p); return p; }, signedIn } });
   const send = (method: string, path: string, init: RequestInit = {}) => fetch(`${srv!.url}${path}`, { method, redirect: "manual", ...init });

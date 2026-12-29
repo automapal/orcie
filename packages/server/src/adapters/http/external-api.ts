@@ -6,7 +6,7 @@ import type { UsageCounter } from "../../domain/usage.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { keepAlive } from "./keep-alive.js";
 import { isIP } from "node:net";
-import { EXTERNAL_BASE, EXTERNAL_LIMITS, isValidId, type ExternalInboxItem, type ExternalMessage } from "@orcie/contract";
+import { EXTERNAL_BASE, EXTERNAL_LIMITS, isValidId, type ExternalInboxItem, type ExternalMessage, type MessageStep } from "@orcie/contract";
 import type { AuditLog, Clock, ControlStore, DeliveredMessage, DeliveryStore, Store } from "../../ports.js";
 import type { Router } from "../../domain/conversation-router.js";
 import { EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
@@ -35,6 +35,7 @@ export interface ExternalApiDeps {
 export interface ExternalApi { readonly host: string; readonly port: number; stop(): Promise<void> }
 
 const CLAIM_ID = /^[0-9a-f]{32}$/;
+const STEP_STATUS = ["running", "done", "failed", "skipped"] as const;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi> {
@@ -42,6 +43,8 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
   if (d.port !== 0 && d.port === d.uiPort) throw new Error("external agents' listener: its port must differ from the UI's");
   const failures = new Map<string, { n: number; until: number }>();
   const calls = new Map<string, number[]>();
+  /** byo-agents §9.3: progress calls per agent in the last minute, a tighter limit inside `calls`. */
+  const progressCalls = new Map<string, number[]>();
   const now = () => d.clock.now();
   const refuse = (agentId: string | undefined, detail: string) => d.audit.record({ kind: "external.refused", ...(agentId ? { agentId } : {}), detail }, now());
 
@@ -165,8 +168,9 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if (live(open)) return out(409, { error: "this conversation's batch is claimed; answer it or wait for the claim to lapse", code: "claimed", retryAfterMs: Math.max(1, Date.parse(open!.expiresAt) - t) });
       if (open) {
         // Lapsed: offered again with the same id and upto, so a restarted runner resumes the same unit of work. Not a new claim: no audit.
+        // The dead turn's steps (§9.3) are dropped, so the next reply shows only the steps of the turn that wrote it.
         const ms = d.delivery.unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch).filter((x) => x.seq <= open.upto);
-        if (ms.length) { d.external.renewClaim(open.claimId, expiresAt); return out(200, { claimId: open.claimId, upto: open.upto, ttlMs, messages: ms.map(msgView) }); }
+        if (ms.length) { d.external.reofferClaim(open.claimId, expiresAt); return out(200, { claimId: open.claimId, upto: open.upto, ttlMs, messages: ms.map(msgView) }); }
         d.external.finishClaim(open.claimId, null, now()); // already read past it (an old-style ack): nothing left to resume
       }
       const ms = d.delivery.unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch);
@@ -190,6 +194,31 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
         else d.external.releaseClaim(cl.claimId);
       }
       d.router.externalWorking(agentId, c, body["on"] && !blocked(agentId));
+      return out(200, { ok: true });
+    }
+    if (req.method === "POST" && route === "/progress") {
+      const st = body["step"], status = body["status"], ms = body["ms"], note = body["publicNote"];
+      if (!closed(["conversationId", "claimId", "step", "status", "ms", "publicNote"], ["conversationId", "claimId", "step", "status"])
+        || typeof body["conversationId"] !== "string" || typeof body["claimId"] !== "string" || !CLAIM_ID.test(body["claimId"])
+        || typeof st !== "string" || st.trim().length === 0 || st.length > EXTERNAL_LIMITS.stepMax || /[\r\n\u2028\u2029]/.test(st)
+        || !(STEP_STATUS as readonly unknown[]).includes(status)
+        || (ms !== undefined && (typeof ms !== "number" || !Number.isInteger(ms) || ms < 0 || ms > EXTERNAL_LIMITS.stepMsMax))
+        || (note !== undefined && (typeof note !== "string" || note.length > EXTERNAL_LIMITS.publicNoteMax))) {
+        return out(400, { error: "send {conversationId, claimId, step (1-80 characters, one line), status (running|done|failed|skipped), ms?, publicNote? (at most 500)}", code: "bad_body" });
+      }
+      const c = body["conversationId"];
+      if (!visible(agentId, c)) return out(404, { error: "not found", code: "not_found" });
+      const cl = d.external.getClaim(body["claimId"] as string);
+      if (!cl || cl.agentId !== agentId || cl.conversationId !== c || cl.state !== "open") return out(404, { error: "no open claim with that id here", code: "not_found" });
+      const pr = (progressCalls.get(agentId) ?? []).filter((x) => x > t - 60_000);
+      if (pr.length >= EXTERNAL_LIMITS.progressPerMinute) { refuse(agentId, "progress rate limited"); return out(429, { error: `at most ${EXTERNAL_LIMITS.progressPerMinute} progress calls a minute`, code: "rate_limited" }); }
+      pr.push(t); progressCalls.set(agentId, pr);
+      if (d.external.containsLiveToken(st) || (typeof note === "string" && d.external.containsLiveToken(note))) { refuse(agentId, "a progress step holding a live agent token; nothing was stored"); return out(400, { error: "the step holds a live agent token; nothing was stored", code: "contains_token" }); }
+      const row: MessageStep = { step: st, status: status as MessageStep["status"], ...(ms !== undefined ? { ms: ms as number } : {}), ...(typeof note === "string" && note.length > 0 ? { publicNote: note } : {}) };
+      const r = d.external.addStep(cl.claimId, row);
+      if (r === "closed") return out(404, { error: "no open claim with that id here", code: "not_found" });
+      if (r === "full") return out(429, { error: `at most ${EXTERNAL_LIMITS.stepsPerClaim} steps under one claim`, code: "too_many_steps" });
+      if (!blocked(agentId)) d.router.externalStep(agentId, c, st);
       return out(200, { ok: true });
     }
     if (req.method === "POST" && (route === "/reply" || route === "/ack")) {
@@ -224,7 +253,8 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if (handled.length) d.delivery.advance(agentId, c, handled[handled.length - 1]!.seq);
       d.router.externalWorking(agentId, c, false);
       if (!isReply || tx === "NO_REPLY") { if (claim) d.external.finishClaim(claim.claimId, null, now()); return out(200, isReply ? { posted: null } : { ok: true }); }
-      const ok = d.router.post(agentId, c, tx!, true); // D43: the platform cannot see what a remote client read; its posts are always tainted
+      const steps = claim ? d.external.steps(claim.claimId) : [];
+      const ok = d.router.post(agentId, c, tx!, true, undefined, steps); // D43: the platform cannot see what a remote client read; its posts are always tainted
       const estimatedTokens = estimateTokens(tx!.length + handled.reduce((n, x) => n + x.text.length, 0));
       d.control.addUsage(agentId, day, estimatedTokens, 1);
       // D120: an external agent's reply is one turn, counted to whoever the batch it answered counts to; its tokens are estimates.

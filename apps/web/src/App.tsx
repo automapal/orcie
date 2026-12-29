@@ -51,6 +51,8 @@ import { ActivityFeed } from "./ActivityFeed";
 import { groupByReply } from "./ToolCalls";
 import type { ActivityEntry } from "./contract";
 import { PROVIDERS } from "./contract";
+import type { PermissionKey } from "./contract";
+import { parsePerms, samePerms, shellGates } from "./permGates";
 import { SettingsPage } from "./SettingsPage";
 import { connectorOf } from "./ConnectedAgents";
 import { PasswordsPage, type PasswordAsk } from "./PasswordsPage";
@@ -541,7 +543,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // D84 step 3 [automapal-orcie-be]: dismissed here, so a session poll that lands before the server has it can't bring it back.
   const [linkNoticeSeen, setLinkNoticeSeen] = useState(false);
   const dismissLinkNotice = (): void => { setLinkNoticeSeen(true); void api.cloudLinkNoticeSeen().catch(() => setLinkNoticeSeen(false)); };
-  const followAccount = useCallback((s: unknown) => { const a = parseAccount(s); setAccount((cur) => (JSON.stringify(cur) === JSON.stringify(a) ? cur : a)); }, []);
+  // #1633 [automapal-orcie-fe-3]: the session's permission keys (undefined from an older server: today's view).
+  const [perms, setPerms] = useState<readonly PermissionKey[] | undefined>(undefined);
+  const gates = shellGates(perms);
+  const followAccount = useCallback((s: unknown) => {
+    const a = parseAccount(s); setAccount((cur) => (JSON.stringify(cur) === JSON.stringify(a) ? cur : a));
+    const p = parsePerms((s as { perms?: unknown } | null)?.perms); setPerms((cur) => (samePerms(cur, p) ? cur : p));
+  }, []);
 
   // Load the session and the conversation list once.
   useEffect(() => {
@@ -635,6 +643,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     }, onEvent: (ev) => {
       setLive(true);
       if (ev.type === "session-revoked") { goSignedOut(); return; }
+      // #1633 [automapal-orcie-fe-3]: the owner saved this person's role; its keys replace the session's, with no reload. The server
+      // sends it only to streams of people who hold that role now, and an event with no valid list leaves the menus as they are.
+      if (ev.type === "perms.changed") { const p = parsePerms(ev.perms); if (p) setPerms((cur) => (samePerms(cur, p) ? cur : p)); return; }
       // A new agent or room (HR's tool, another tab) shows up without a reload: an event for an id we don't have refetches the lists.
       const k = knownIds.current;
       const unknownAgent = ev.type === "agent" && k.agents.size > 0 && !k.agents.has(ev.agentId);
@@ -1660,7 +1671,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           document.querySelector<HTMLTextAreaElement>("main .mbox-input:not(:disabled)")?.focus();
         }}>{tr("app.skipToComposer")}</a>
       </nav> : null}
-      <Sidebar pins={{ ids: pins.ids, onChange: pins.set }} me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={!isOwner || ownerPages || scopedOwner ? openPage : undefined} noPeople={!isOwner || (scopedOwner && !ownerPages)} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && (ownerPages || scopedOwner) ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && (ownerPages || scopedOwner) ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
+      <Sidebar pins={{ ids: pins.ids, onChange: pins.set }} me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={!isOwner || ownerPages || scopedOwner ? openPage : undefined} noPeople={!isOwner || (scopedOwner && !ownerPages) || !gates.people} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId && gates.manageAgents ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={gates.agents ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && (ownerPages || scopedOwner) && gates.audit ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && (ownerPages || scopedOwner) && gates.agents ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages && gates.vault ? openPasswords : undefined} passwordsOpen={passwordsOpen}
         onOpenNeeds={(isOwner && ownerPages && requestsOk) || memberNeeds ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount + roomReqCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
@@ -1757,7 +1768,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
-        {panel === "none" && orgOpen && isOwner ? <OrgChart agents={agentsLive} people={isOwner ? orgPeople : undefined} ownerNames={ownerNames} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
+        {panel === "none" && orgOpen && isOwner && gates.agents ? <OrgChart agents={agentsLive} people={isOwner ? orgPeople : undefined} ownerNames={ownerNames} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" | "host" }).kind, providerId: (a as { providerId?: string }).providerId, providerAccountId: (a as { providerAccountId?: string }).providerAccountId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: (a as { browser?: boolean }).browser, noSharedRooms: (a as { sharedRooms?: boolean }).sharedRooms === false }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {/* #484 [automapal-orcie-fe-4]: wait for the owner check, so a scoped owner never sees People's red "not allowed" flash. */}
         {panel === "none" && page === "people" && isOwner && !ownerKnown ? <section className="admin people-page" data-testid="people-owner-wait" aria-busy="true" aria-label={tr("side.people")}><p className="admin-note">{tr("common.loading")}</p></section> : null}
@@ -1765,14 +1776,14 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           agents={grantableAgents(allAgents)} /> : null}
         {/* #484 [automapal-orcie-fe-4]: wait for the owner check, or a scoped owner's first render loads full-owner routes and shows their 403. */}
         {panel === "none" && page === "settings" && isOwner && !ownerKnown ? <section className="admin settings-page" data-testid="settings-owner-wait" aria-busy="true" aria-label={tr("side.settings")}><p className="admin-note">{tr("common.loading")}</p></section> : null}
-        {panel === "none" && page === "settings" && isOwner && ownerKnown ? <SettingsPage account={account} api={api} scoped={scopedOwner && !ownerPages} coOwner={!api.firstOwner} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
+        {panel === "none" && page === "settings" && isOwner && ownerKnown ? <SettingsPage account={account} api={api} perms={perms} scoped={scopedOwner && !ownerPages} coOwner={!api.firstOwner} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
           onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords}
           section={location.kind === "settings" ? location.section : undefined} onSection={(sec) => openPage("settings", sec)}
           exports={exportsOk} lan={lanOk} tailscale={tailscaleOk} sharedAgents={sharedAgentsOk} remoteDms={state.remoteDms} providerSetup={state.providerSetup} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} setModels={new Map(allAgents.flatMap((a) => (a.model ? [[a.id, a.model] as const] : [])))} /> : null}
         {/* #1456 [automapal-orcie-fe-3]: a member's Settings lists Notifications only, so they can turn notices off. */}
         {panel === "none" && page === "settings" && !isOwner ? <SettingsPage member api={api} onSignedOut={goSignedOut} onBack={goHome} linkPending={false}
           section={location.kind === "settings" ? location.section : undefined} onSection={(sec) => openPage("settings", sec)} /> : null}
-        {panel === "none" && orgOpen && !isOwner ? <OrgChart agents={memberOrgAgents(managed, conversations)} onOpen={openDm} onBack={goHome} member /> : null}
+        {panel === "none" && orgOpen && !isOwner && gates.agents ? <OrgChart agents={memberOrgAgents(managed, conversations)} onOpen={openDm} onBack={goHome} member /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome} ask={passwordAsk} onAskDone={() => setPasswordAsk(undefined)}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) }))} /> : null}
         {panel === "none" && memberOwnerPage ? (
@@ -1805,7 +1816,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {(panel === "none" || panel === "hire") && selected ? (
           <>
             <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0} isOwner={isOwner} roster={memberRoster}
-              managerAdd={managerAddOffered(!!memberRoster, managed, canSend) ? { agents: managed, onAdd: async (agentId) => {
+              managerAdd={managerAddOffered(!!memberRoster, managed, canSend) && gates.manageAgents ? { agents: managed, onAdd: async (agentId) => {
                 try { await api.managerAddAgent(selected.id, agentId); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
                 setConversations(await api.conversations());
               } } : undefined}
@@ -1862,7 +1873,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               : memberDmOwnersLine((selected as { owners?: unknown }).owners, (selected as { coOwners?: unknown }).coOwners)}</p> : null}
             {!isOwner && selected.kind === "member-dm" ? (() => {
               const a = managedInDm(managed, selected);
-              return a ? <ManagedControls key={a.id} agent={a} readOnly={canSend === false || managedRefused} onReadOnly={() => setManagedRefused(true)} onSignedOut={goSignedOut}
+              return a && gates.manageAgents ? <ManagedControls key={a.id} agent={a} readOnly={canSend === false || managedRefused} onReadOnly={() => setManagedRefused(true)} onSignedOut={goSignedOut}
                 onStop={(id) => api.stopAgent(id)} onPause={async (id, on) => (await api.pauseAgent(id, on)).paused} /> : null;
             })() : null}
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} historyLoaded={state.messages[selected.id] !== undefined} isOwner={isOwner}

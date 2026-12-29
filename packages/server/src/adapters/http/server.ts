@@ -34,6 +34,7 @@ import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
 import { openSqliteTurns } from "../sqlite-turns.js";
+import { openSqliteTodos } from "../sqlite-todos.js";
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
@@ -57,7 +58,10 @@ import { hashToken, LINK_DAYS_DEFAULT, LINK_DAYS_MAX, LINK_USES_MAX, openSqliteI
 import { DEFAULT_ACCOUNT_ID, accountCredentialName, accountCredentials } from "../../domain/provider-accounts.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, type IdentityProvider } from "../google-idp.js";
-import { googleSigninSource } from "../signin-source.js";
+import { googleSigninSource, LEGACY_SOURCES } from "../signin-source.js";
+import { openSqliteSigninSources } from "../sqlite-signin-sources.js";
+import { createSigninSources, GOOGLE_SOURCE, PASSWORD_SOURCE } from "../../domain/signin-sources.js";
+import { groupRoleDecision, parseGroupMap } from "../../domain/group-roles.js";
 import { lanRefusal } from "../../domain/lan-routes.js";
 import { loadLanTls, type TlsCreds } from "../../domain/lan-tls-creds.js";
 import { createLanManager, type LanManager } from "./lan-manager.js";
@@ -1632,6 +1636,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const turns = openSqliteTurns(opts.dataDir, workspaceId);
   dropMemberTwoFactor(opts.dataDir, workspaceId); // D83: an earlier version kept a two-step row per member; none is used now
   const twofaStore = openSqliteTwoFactor(opts.dataDir, workspaceId);
+  const todos = openSqliteTodos(opts.dataDir, workspaceId); // #1669 slice 1 [automapal-orcie-be]: the table; the routes come in slice 2
   // One server key for 2FA and the vault; each derives its own key from it (D36).
   const serverKey = openServerKey({ dataDir: opts.dataDir, ...(opts.serverKeyPath ? { path: opts.serverKeyPath } : {}), ...(opts.serverKey ? { envKey: opts.serverKey } : {}), ...(opts.repoDir ? { repoDir: opts.repoDir } : {}) });
   // The vault (V). A missing vault id or a replaced server key leaves it closed with its reason; the rest of the server runs,
@@ -1942,6 +1947,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   cloudRefresh.unref();
   if (cloud?.instanceId()) void cloud.refreshKeys().catch(() => undefined);
   const googleConfigured = () => viaCloud() || !!(credentials.get("signin", "google-client-id") && credentials.get("signin", "google-client-secret"));
+  // #1632 slice 2 (d1632 §1) [automapal-orcie-be-4]: the sign-in sources and the owner's switch for each. Google here is every flow the
+  // Google button starts (directly or through the cloud); the owner reaches it with a bound Google, cloud or Automapal account.
+  const signinSourceStore = openSqliteSigninSources(opts.dataDir, workspaceId);
+  const legacySources: readonly string[] = LEGACY_SOURCES;
+  const signinSources = createSigninSources({
+    store: signinSourceStore, googleConfigured, plugins: () => pluginHost.signinSources(),
+    ownerReaches: (id, kind) => {
+      if (kind === "google") return !!people.get(OWNER_ID)?.googleSub || people.links(OWNER_ID).some((l) => legacySources.includes(l.source));
+      if (kind === "password") return passwords.has(OWNER_ID) && passwords.ownerLogin() !== undefined;
+      return people.links(OWNER_ID).some((l) => l.source === id);
+    },
+  });
   type Flow = { kind: "signin" | "link"; via?: "cloud"; preHash?: string; sessionKey?: string; nonce: string; verifier: string; redirectUri: string; created: number; used: boolean; result?: { sub: string; email: string }; done?: boolean; returnTo?: string; /** D113: the hash of the invite-link token this sign-in carries (the token itself is never kept). */ joinHash?: string };
   const FLOW_MS = 10 * 60_000;
   const flows = new Map<string, Flow>(); // keyed by the state value
@@ -2039,7 +2056,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Applies an invite's grants to a new person: a member or viewer's rooms and agents, or the owner role (D115). */
   const applyGrants = (personId: string, g: InviteGrants) => {
     if (g.role === "owner") { people.makeOwner(personId, g.ownerScope); audit.record({ kind: "owner.created", detail: `${personId}${g.ownerScope ? " (scoped)" : ""}` }, clock.now()); }
-    else setAccessAudited(personId, { ...g, role: g.role });
+    else { setAccessAudited(personId, { ...g, role: g.role }); people.setRoleMarks(personId, { byHand: true }); } // #1632 slice 4: an invite's role is set by hand
   };
   /**
    * D153: an `ownerScope` from a request body, checked: three lists of known ids (agents and org nodes are agents, vault ids are
@@ -3220,6 +3237,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     secureCookies: (req) => isPub(req) || isTs(req) || isLanTls(req),
     signedIn: opts.plugins?.signedIn ?? (async () => ({ ok: false, code: "not_available" })),
     now: () => clock.now().getTime(),
+    sources: () => signinSources.list().flatMap((r) => (r.kind === "plugin" ? [{ pluginId: r.pluginId!, signinId: r.signinId!, enabled: r.enabled, state: r.state }] : [])),
+    // #1632 slice 4 (d1632 §3) [automapal-orcie-be-4]: the source's group map sets an approved person's role (never an owner's, never
+    // one set by hand), and only suggests one for a pending person. The groups themselves are not kept or audited.
+    groupRoles: ({ sourceId, personId, groups }) => {
+      const person = people.get(personId);
+      if (!person) return;
+      const d = groupRoleDecision(person, groups, signinSourceStore.groupRoles(sourceId));
+      if (d.kind === "suggest") { if ((person.suggestedRole ?? null) !== d.role) { people.setRoleMarks(personId, { suggestedRole: d.role }); publishAccess(); } }
+      else if (d.kind === "set" && people.setRole(personId, d.to)) audit.record({ kind: "people.role", detail: `${personId} ${d.from}→${d.to} group-map ${sourceId}` }, clock.now());
+    },
   });
   // 2FA refusals are the contract's TwoFactorRefusal / TooManyAttempts shapes: the code alone, no text (spec 04 section 2).
   const TWOFA_STATUS: Record<TwoFactorRefusalCode, number> = { bad_code: 400, too_many_attempts: 429, not_enrolled: 409, already_enrolled: 409, "2fa_key_unavailable": 503 };
@@ -4494,6 +4521,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           const addr = clientAddress(req);
           if (limited(`joinpw:${addr}`, 10, 3_600_000, true)) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
+          // #1632 slice 2: joining with a password signs in with one, so an off password source refuses it too.
+          if (!signinSources.enabled(PASSWORD_SOURCE)) return send(res, 403, { error: "source_off", code: "source_off" });
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "email,password" || typeof b["email"] !== "string" || typeof b["password"] !== "string") return send(res, 400, { error: "bad_request", code: "bad_request" });
           const email = b["email"].trim();
           if (email.length > 254 || !/^[^\s@<>"',;:()\[\]\\]+@[^\s@<>"',;:()\[\]\\]+\.[^\s@<>"',;:()\[\]\\]+$/.test(email)) return send(res, 400, { error: "bad_request", code: "bad_email" });
@@ -4547,6 +4576,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           const addr = clientAddress(req);
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "email,password" || typeof b["email"] !== "string" || typeof b["password"] !== "string" || b["email"].length > 254 || b["password"].length > 1024) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          // #1632 slice 2: with the password source off no password signs in (a session it made earlier stays).
+          if (!signinSources.enabled(PASSWORD_SOURCE)) { audit.record({ kind: "password.signin_failed", detail: "source_off" }, clock.now()); return send(res, 403, { error: "source_off", code: "source_off" }); }
           const email = normalizeLogin(b["email"]);
           if (passwords.lockedUntil(email, clock.now()) !== undefined || passwords.locked(email, addr, clock.now())) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
           // D137: the owner's own login name (set with PUT /api/owner/password). Any other email goes the member way; a member can't take the owner's name.
@@ -4756,8 +4787,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/auth/methods": {
           // D149 PR 2 (lead #37): on the https home-network address with the cloud, one "Sign in with your Automapal account" button (the
           // same start as Google: the cloud's hosted page has Google and email/password) and the member form behind a toggle.
-          const automapal = lan && isLanTls(req) && viaCloud();
-          return send(res, 200, { google: !ts && (lan ? automapal : googleConfigured()), ...(lan ? { lan: true } : {}), ...(automapal ? { automapal: true, memberPassword: true } : {}) });
+          // #1632 slice 2: an off source is not offered. `sources` lists the enabled ones (Google only where its button shows); the
+          // home-network and local sign-ins are no source and are never listed.
+          const googleOn = signinSources.enabled(GOOGLE_SOURCE);
+          const automapal = lan && isLanTls(req) && viaCloud() && googleOn;
+          const google = !ts && (lan ? automapal : googleConfigured()) && googleOn;
+          const sources = signinSources.list().filter((r) => r.enabled && (r.kind !== "google" || google)).map((r) => ({ id: r.id, kind: r.kind, label: r.label, state: r.state }));
+          return send(res, 200, { google, ...(lan ? { lan: true } : {}), ...(automapal ? { automapal: true, memberPassword: true } : {}), sources });
         }
         case "GET /api/auth/google/start":
         case "GET /api/auth/google/link": {
@@ -4768,6 +4804,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const linking = key === "GET /api/auth/google/link";
           const client0 = clientAddress(req);
           if (!linking && limited(`start:${client0}`, 10, 5 * 60_000, true)) return redirect("/?signin=rate_limited");
+          // #1632 slice 2: an off Google source starts no sign-in (linking the owner's own account stays possible).
+          if (!linking && !signinSources.enabled(GOOGLE_SOURCE)) { audit.record({ kind: "google.signin_refused", detail: "source_off" }, clock.now()); return redirect("/?signin=failed"); }
           const cloudFlow = viaCloud();
           if (!client && !cloudFlow) return redirect(linking ? "/settings?link=failed" : "/?signin=failed");
           // Google sends the browser back to the address it started from: the public name over https, or this machine. The cloud
@@ -4829,6 +4867,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           flow.used = true;
           // Each flow comes back only on its own callback: a cloud code on the Google route, or the reverse, is refused.
           if ((flow.via === "cloud") !== (key === "GET /api/auth/cloud/callback")) return fail("the callback does not match the flow");
+          // #1632 slice 2: turned off after the start, the sign-in is not finished either (the state is spent, nothing is traded).
+          if (flow.kind === "signin" && !signinSources.enabled(GOOGLE_SOURCE)) return fail("source_off");
           if (flow.kind === "signin") {
             const pre = readCookie(req.headers.cookie, preSigninCookieName(isPub(req)));
             if (!pre || !flow.preHash || !sameToken(hash(pre), flow.preHash)) return fail("the sign-in was started in another browser");
@@ -4958,6 +4998,48 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "google.unlinked", detail: "owner" }, clock.now());
           return send(res, 204);
         }
+        // #1632 slice 2 (d1632 §1) [automapal-orcie-be-4]: every sign-in source and the owner's switch for each. Turning one off ends
+        // no session; the last enabled one that reaches the owner stays on (409 last_owner_source).
+        case "GET /api/settings/signin": {
+          req.resume();
+          return send(res, 200, { sources: signinSources.list().map((r) => ({ id: r.id, kind: r.kind, label: r.label, enabled: r.enabled, state: r.state, reachesOwner: r.reachesOwner })) });
+        }
+        case "PUT /api/settings/signin/:id": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!secondStepPassed(session!)) return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "enabled" || typeof b["enabled"] !== "boolean") return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const r = signinSources.set(id ?? "", b["enabled"], clock.now());
+          if (!r.ok) return send(res, r.code === "not_found" ? 404 : 409, { error: r.code, code: r.code });
+          audit.record({ kind: "signin.source", detail: `${r.row.id} ${r.row.enabled ? "on" : "off"}` }, clock.now());
+          return send(res, 200, { id: r.row.id, kind: r.row.kind, label: r.row.label, enabled: r.row.enabled, state: r.row.state, reachesOwner: r.row.reachesOwner });
+        }
+        // #1632 slice 4 (d1632 §3) [automapal-orcie-be-4]: a source's group-to-role map (member or viewer only); PUT replaces it whole.
+        case "GET /api/settings/signin/:id/groups": {
+          req.resume();
+          if (!signinSources.list().some((r) => r.id === id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          return send(res, 200, { groups: signinSourceStore.groupRoles(id!) });
+        }
+        case "PUT /api/settings/signin/:id/groups": {
+          const body = await readJson(req);
+          if (!secondStepPassed(session!)) return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
+          const map = body.ok ? parseGroupMap(body.value) : undefined;
+          if (!map) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          if (!signinSources.list().some((r) => r.id === id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          const key = (g: readonly { group: string; role: string }[]) => JSON.stringify([...g].map((e) => [e.group, e.role]).sort());
+          const changed = key(signinSourceStore.groupRoles(id!)) !== key(map);
+          signinSourceStore.setGroupRoles(id!, map, clock.now());
+          audit.record({ kind: "signin.groups", detail: `${id} ${map.length}` }, clock.now());
+          // [automapal-orcie-be-4] Groups aren't kept, so a pending person's suggestion can't be worked out again under a changed map:
+          // drop it now (an approve with no role then gives viewer) and let the next sign-in suggest afresh. A suggestion doesn't
+          // record its source, so every pending one goes.
+          if (changed) {
+            const stale = people.list().filter((p) => p.state === "pending" && p.suggestedRole !== undefined);
+            for (const p of stale) people.setRoleMarks(p.id, { suggestedRole: null });
+            if (stale.length) publishAccess();
+          }
+          return send(res, 200, { groups: signinSourceStore.groupRoles(id!) });
+        }
         case "GET /api/settings/google": {
           const id = credentials.get("signin", "google-client-id");
           return send(res, 200, { configured: googleConfigured(), ...(id ? { clientId: id } : {}), redirectUri: `http://${linkHost()}/api/auth/google/callback` });
@@ -4982,6 +5064,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null,
             ...(p.state === "pending" && people.denial(p.id, clock.now()) ? { deniedUntil: new Date(people.denial(p.id, clock.now())!).toISOString() } : {}),
             ...(p.role === "owner" ? {} : { canSend: p.canSend, grants: people.grants(p.id), dmCap: people.dmCap(p.id) }),
+            ...(p.role !== "owner" && p.roleByHand ? { roleByHand: true } : {}),
             // D153 [automapal-orcie-fe-2]: a scoped co-owner's scope, so People can say what they own (a full owner has none).
             ...(p.role === "owner" && p.ownerScope ? { ownerScope: p.ownerScope } : {}),
             ...(managed.get(p.id)?.length || via.get(p.id)?.length ? { manages: { agents: managed.get(p.id) ?? [], via: via.get(p.id) ?? [] } } : {}),
@@ -5068,14 +5151,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/people/requests": {
           sweepAccessRequests();
           const open = people.pendingOpen(clock.now());
-          return send(res, 200, { requests: open.map((p) => ({ id: p.id, displayName: p.displayName, email: p.email, requestedAt: p.createdAt, expiresAt: new Date(new Date(p.createdAt).getTime() + REQUEST_TTL_MS).toISOString() })), full: open.length >= REQUEST_CAP });
+          return send(res, 200, { requests: open.map((p) => ({ id: p.id, displayName: p.displayName, email: p.email, requestedAt: p.createdAt, expiresAt: new Date(new Date(p.createdAt).getTime() + REQUEST_TTL_MS).toISOString(), ...(p.suggestedRole ? { suggestedRole: p.suggestedRole } : {}) })), full: open.length >= REQUEST_CAP });
         }
         case "POST /api/people/:id/approve": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["role", "canSend", "rooms", "agents"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const strs = (v: unknown): string[] | undefined => v === undefined ? [] : (Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100) ? [...new Set(v as string[])] : undefined);
-          const role = b["role"] ?? "viewer", rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
+          // #1632 slice 4: with no role given, the group map's suggestion (else viewer). A role other than the suggestion is set by hand.
+          const suggested = people.get(id!)?.suggestedRole;
+          const role = b["role"] ?? suggested ?? "viewer", rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
           if ((role !== "member" && role !== "viewer") || (b["canSend"] !== undefined && typeof b["canSend"] !== "boolean") || !rooms || !agentIds) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const person = people.get(id!);
           if (!person || person.role === "owner") return send(res, 404, { error: "not_found", code: "not_found" });
@@ -5084,6 +5169,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           people.clearDenial(person.id);
           people.setState(person.id, "approved", clock.now());
           setAccessAudited(person.id, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds });
+          people.setRoleMarks(person.id, { byHand: suggested !== undefined && role !== suggested, admitRole: role as "member" | "viewer", suggestedRole: null });
           reportWidening(session!, person, { state: person.state, canSend: false, rooms: [] }, { state: "approved", canSend: b["canSend"] === true && role === "member", rooms });
           audit.record({ kind: "access.approved", detail: `${person.id}: role ${role}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           publishAccess();
@@ -5268,10 +5354,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const role = b!["role"] as "member" | "viewer", can = b!["canSend"] === true && role === "member"; // a viewer never sends
           const before = { state: person.state, canSend: person.canSend, rooms: people.grants(person.id).rooms };
           setAccessAudited(person.id, { role, canSend: can, rooms, agents: agentIds });
+          if (role !== person.role) people.setRoleMarks(person.id, { byHand: true }); // #1632 slice 4: a co-owner's demotion too (person.role was owner)
           reportWidening(session!, person, before, { state: person.state, canSend: can, rooms });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, role: p.role, canSend: p.canSend, grants: people.grants(p.id) });
+        }
+        // #1632 slice 4 [automapal-orcie-be-4]: the owner hands a person's role back to the sign-in groups (from their next sign-in).
+        case "DELETE /api/people/:id/role-by-hand": {
+          req.resume();
+          const person = people.get(id!);
+          if (!person || person.role === "owner") return send(res, 404, { error: "not_found", code: "not_found" });
+          people.setRoleMarks(person.id, { byHand: false });
+          audit.record({ kind: "people.role", detail: `${person.id} by-hand cleared` }, clock.now());
+          return send(res, 200, { id: person.id, role: person.role, roleByHand: false });
         }
         case "PATCH /api/people/:id": {
           const body = await readJson(req);
@@ -9511,7 +9607,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // byo-agents §9.6: another Orcie's bring-your-own agent waits for this owner's accept (GET/POST /api/rooms/:id/external-agents) [automapal-orcie-be-2].
       audit.record({ kind: "room.external_ask", detail: `pairing ${x.peerId}: a bring-your-own agent asks to join a shared room` }, clock.now());
       const name = cleanPeerName(externalLabel(x.name)).slice(0, 90), org = cleanPeerName(x.org).slice(0, 60);
-      roomLine(x.roomId, `${name} (${org}) asks to join. Accept or refuse it in the room's members.`, ["room.external_ask", { name, org }], true);
+      roomLine(x.roomId, `${name} (${org}) asks to join. It stays out of the room until the room's owner accepts it.`, ["room.external_ask", { name, org }], true);
     }, acked: (a) => roomOutbox?.acked(a), slow: (s) => {
       audit.record({ kind: "room.slow", detail: `pairing ${s.peerId}: asked the host to slow down` }, clock.now());
       roomLine(s.roomId, `${cleanPeerName(s.org).slice(0, 60)} asks to slow down.`, ["room.guest_slow", { org: cleanPeerName(s.org).slice(0, 60) }], true);
@@ -9767,6 +9863,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         sessionStore.close();
         sessions.close();
         twofaStore.close();
+        todos.close();
         for (const m of memberStores.values()) m.store.close();
         vault?.close();
         external.close();
@@ -9774,6 +9871,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         invites.close();
         inviteLinks.close();
         passwords.close();
+        signinSourceStore.close();
         memory.close();
         delivery.close();
         audit.close();

@@ -17,6 +17,11 @@ import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceV
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, AgentPluginToolsView, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
+import { OWNER_ONLY_PERMISSIONS, type EditableRole, type PermissionKey, type RolePerms } from "./contract";
+import { parsePerms } from "./permGates";
+
+/** #1633: an editable role's keys and the keys it can be given (its ceiling, never an owner-only key). */
+export interface RoleGrant { readonly perms: readonly PermissionKey[]; readonly ceiling: readonly PermissionKey[] }
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
@@ -27,7 +32,7 @@ import { normalizeExportList, normalizeExportView, normalizePreview, normalizeRe
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, type RequestDownload, type RequestMcp, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type SigninSettings, type SigninSourceSetting, type SigninSourceUpdate, type SigninSourceView, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
@@ -341,7 +346,11 @@ export interface PluginRow {
   /** #1601 slice 4a [automapal-orcie-fe-3] (plugin-agent-ports.md §7): what Remove takes, counted by the server: its tools, the agents
    *  that have them, and the room it posts in (the title, plain text). Absent when the server doesn't say. */
   removes?: { tools: number; agents: number; room: string };
+  /** #1601 §3.1 [automapal-orcie-frontend]: each granted `messages` entry that has a target. An entry left out has none (its room
+   *  was deleted, say). `parentSeq`: every post replies in that thread; without it each post starts a new one. */
+  targets?: PluginTarget[];
 }
+export interface PluginTarget { entry: string; conversationId: string; parentSeq?: number; asMember: boolean }
 export interface PluginsView { docker: boolean; plugins: PluginRow[] }
 /** #1440 step 3 slice 3 [automapal-orcie-fe-3]: an uploaded update not approved yet (§8 upload answer), as much of it as Update
  * uses: which plugin and version it is, and for an installed plugin what it asks for beyond the grants already approved. */
@@ -376,6 +385,39 @@ export interface PluginStoreView {
  *  manifest that has them. */
 export interface PluginApproval extends PluginAgentPortsApproval { pendingId: string; grants: PluginGrants; secrets: Record<string, string>; acceptUnsigned?: true }
 
+/** #1632 slice 2 [automapal-orcie-frontend]: a sign-in source id, `google`, `password` or `<pluginId>--<signinId>`. */
+const SIGNIN_SOURCE_ID = /^[a-z][a-z0-9-]{0,127}$/;
+const SIGNIN_KINDS: ReadonlySet<string> = new Set(["google", "password", "plugin"]);
+const SIGNIN_LABEL_MAX = 200;
+function signinSourceOf(v: unknown): SigninSourceView | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.id !== "string" || !SIGNIN_SOURCE_ID.test(o.id) || typeof o.kind !== "string" || !SIGNIN_KINDS.has(o.kind)) return undefined;
+  if (typeof o.label !== "string" || o.label.trim() === "" || o.label.length > SIGNIN_LABEL_MAX) return undefined;
+  if (o.kind === "plugin" && !o.id.includes("--")) return undefined;
+  if (o.state !== "ok" && o.state !== "unavailable") return undefined;
+  return { id: o.id, kind: o.kind as SigninSourceView["kind"], label: o.label, state: o.state };
+}
+/** The login page's list; undefined when the body has none (the booleans are used then). A bad entry is dropped. */
+export function signinSourcesOf(v: unknown): readonly SigninSourceView[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return v.map(signinSourceOf).filter((x): x is SigninSourceView => x !== undefined);
+}
+function signinSettingOf(v: unknown): SigninSourceSetting | undefined {
+  const s = signinSourceOf(v);
+  const o = v as Record<string, unknown> | undefined;
+  if (!s || typeof o?.enabled !== "boolean") return undefined;
+  return { ...s, enabled: o.enabled, reachesOwner: o.reachesOwner === true };
+}
+export function signinSettingsOf(v: unknown): readonly SigninSourceSetting[] {
+  return Array.isArray(v) ? v.map(signinSettingOf).filter((x): x is SigninSourceSetting => x !== undefined) : [];
+}
+/** Where a plugin source's button goes: split at the first "--" (a plugin id never holds one). */
+export function signinStartHref(id: string): string | undefined {
+  const at = id.indexOf("--");
+  if (at <= 0) return undefined;
+  return `/plugins/${id.slice(0, at)}/signin/start?entry=${encodeURIComponent(id.slice(at + 2))}`;
+}
 /** #1639 [automapal-orcie-frontend]: at most this many pinned rooms are kept. */
 export const PINS_MAX = 200;
 /** #1639: a GET/PUT /api/me/pins answer (`{pins: string[]}`), untrusted: well-formed ids only, no repeats, in order. */
@@ -1581,6 +1623,8 @@ export class Api {
   scopedOwner = false;
   /** #1317 [automapal-orcie-fe-3]: the signed-in person's id from the last GET /api/session, so a manager's own answer reads as theirs. */
   personId: string | undefined = undefined;
+  /** #1633 [automapal-orcie-fe-3]: the keys the last GET /api/session held (known keys only); undefined from a server that sends none. */
+  perms: readonly PermissionKey[] | undefined = undefined;
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
   publicAddress = false;
   /** D136: the listener the last GET /api/session came in on (`via`); undefined when the server doesn't say (older servers). */
@@ -1605,7 +1649,30 @@ export class Api {
     this.firstOwner = s.role === "owner" && (s as { firstOwner?: unknown }).firstOwner === true;
     this.scopedOwner = s.role === "owner" && (s as { scopedOwner?: unknown }).scopedOwner === true;
     this.personId = typeof s.personId === "string" && isValidId(s.personId) ? s.personId : undefined;
+    this.perms = parsePerms((s as { perms?: unknown }).perms);
     return s;
+  }
+  /**
+   * #1633 (D1632 §5) [automapal-orcie-fe-3]: each editable role's keys and ceiling (GET /api/roles, full owner). A ceiling is
+   * the server's known keys minus the owner-only ones, and a role's keys are clamped to its ceiling.
+   */
+  async rolePerms(): Promise<Record<EditableRole, RoleGrant>> {
+    const body = await this.call<unknown>("GET", "/api/roles");
+    const list = (body as { roles?: unknown } | null)?.roles;
+    const rows = Array.isArray(list) ? list as Partial<Record<keyof RolePerms, unknown>>[] : [];
+    const grant = (role: EditableRole): RoleGrant => {
+      const row = rows.find((r) => r?.role === role);
+      const ceiling = (parsePerms(row?.ceiling) ?? []).filter((k) => !OWNER_ONLY_PERMISSIONS.includes(k));
+      return { ceiling, perms: (parsePerms(row?.perms) ?? []).filter((k) => ceiling.includes(k)) };
+    };
+    return { member: grant("member"), viewer: grant("viewer") };
+  }
+  /** #1633: sets a role's keys (PUT /api/roles/:role). Never sends a key past the role's ceiling; answers the saved list. */
+  async saveRolePerms(role: EditableRole, keys: readonly PermissionKey[], ceiling: readonly PermissionKey[]): Promise<readonly PermissionKey[]> {
+    const perms = keys.filter((k) => ceiling.includes(k));
+    const body = await this.call<unknown>("PUT", `/api/roles/${role}`, { perms });
+    const saved = parsePerms((body as { perms?: unknown } | null)?.perms);
+    return saved ? saved.filter((k) => ceiling.includes(k)) : perms;
   }
   async twoFactorStatus(): Promise<TwoFactorStatus> {
     return this.call<TwoFactorStatus>("GET", "/api/2fa");
@@ -1635,7 +1702,26 @@ export class Api {
   async authMethods(): Promise<AuthMethods> {
     const r = await this.call<AuthMethods>("GET", "/api/auth/methods");
     // The home-network listener (lan: true): the server says google only on its https listener through the cloud (#184).
-    return { google: r?.google === true, lan: r?.lan === true, automapal: r?.automapal === true, memberPassword: r?.automapal === true && r.memberPassword === true }; // D149 PR 2
+    const base = { google: r?.google === true, lan: r?.lan === true, automapal: r?.automapal === true, memberPassword: r?.automapal === true && r.memberPassword === true }; // D149 PR 2
+    // #1632 slice 2 [automapal-orcie-frontend]: the enabled sources in the server's order. Without the list (an older server)
+    // the page goes by the booleans above.
+    const sources = signinSourcesOf((r as { sources?: unknown } | undefined)?.sources);
+    return sources ? { ...base, sources } : base;
+  }
+  /** #1632 slice 2: Settings → Sign-in (owner only). Every source with its switch; undefined when the server doesn't serve it. */
+  async signinSettings(): Promise<SigninSettings | undefined> {
+    try {
+      const r = await this.call<{ sources?: unknown }>("GET", "/api/settings/signin");
+      return { sources: signinSettingsOf(r?.sources) };
+    } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** #1632 slice 2: body exactly {enabled}. Needs two-step (403 2fa_setup_required); 409 last_owner_source keeps the owner's
+   *  last way in on. Answers the updated row. */
+  async setSigninSource(id: string, enabled: boolean): Promise<SigninSourceSetting> {
+    if (!SIGNIN_SOURCE_ID.test(id)) throw new Error("invalid source id");
+    const row = signinSettingOf(await this.call<unknown>("PUT", `/api/settings/signin/${encodeURIComponent(id)}`, { enabled } satisfies SigninSourceUpdate));
+    if (!row) throw new Error("bad sign-in source");
+    return row;
   }
   async people(): Promise<readonly PersonView[]> {
     return (await this.call<{ people: PersonView[] }>("GET", "/api/people")).people.filter((p) => isValidId(p.id));
@@ -1788,6 +1874,12 @@ export class Api {
     const r = await this.call<{ set?: unknown; setAt?: unknown; held?: unknown }>("PUT", `${Api.pluginPath(id)}/secrets/${Api.slotName(name)}`, { value });
     if (r?.held === true) return { set: false, held: true };
     return { set: r?.set !== false, ...(typeof r?.setAt === "string" ? { setAt: r.setAt } : {}) };
+  }
+  /** #1601 §3.1 [automapal-orcie-frontend]: set (or with null clear) where one granted `messages` entry posts
+   *  (PUT /api/plugins/:id/messages/:entry/target). Answers the plugin's row. Refusals: 400 `bad_target`, `grant_not_requested`. */
+  async setPluginTarget(id: string, entry: string, target: { conversationId: string; parentSeq?: number } | null, asMember?: boolean): Promise<PluginRow | undefined> {
+    return pluginRowOf(await this.call<unknown>("PUT", `${Api.pluginPath(id)}/messages/${encodeURIComponent(entry)}/target`,
+      { target, ...(asMember !== undefined ? { asMember } : {}) }));
   }
   /** Clear one secret slot (DELETE /api/plugins/:id/secrets/:name). */
   async clearPluginSecret(id: string, name: string): Promise<void> {
@@ -3456,10 +3548,20 @@ export function pluginRowOf(v: unknown): PluginRow | undefined {
   const rm = (typeof o.removes === "object" && o.removes !== null ? o.removes : {}) as Record<string, unknown>;
   const rmTools = count(rm.tools), rmAgents = count(rm.agents), rmRoom = str(rm.room, 128);
   const removes = rmTools !== undefined && rmAgents !== undefined && rmRoom ? { tools: rmTools, agents: rmAgents, room: rmRoom } : undefined;
+  const targets = Array.isArray(o.targets) ? o.targets.flatMap((x): PluginTarget[] => {
+    const t = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+    const entry = str(t.entry, 64), conversationId = str(t.conversationId, 128);
+    if (!entry || !conversationId) return [];
+    const seq = typeof t.parentSeq === "number" && Number.isInteger(t.parentSeq) && t.parentSeq > 0 ? t.parentSeq : undefined;
+    // A thread we can't read would post somewhere else than the row says: drop the target rather than show the room alone.
+    if (t.parentSeq !== undefined && seq === undefined) return [];
+    return [{ entry, conversationId, ...(seq !== undefined ? { parentSeq: seq } : {}), asMember: t.asMember === true }];
+  }) : undefined;
   return {
     id, name, version, author: str(o.author, 128) ?? "", badge, state, signInOnly: count(o.signInOnly) ?? 0, grants: grantsOf(o.grants), slots,
     ...(restartTry !== undefined ? { restartTry } : {}), ...(exitCode !== undefined ? { exitCode } : {}),
     ...(held ? { held } : {}), ...(pendingId ? { pendingId } : {}), ...(removes ? { removes } : {}),
+    ...(targets ? { targets } : {}),
   };
 }
 

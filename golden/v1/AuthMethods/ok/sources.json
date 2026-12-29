@@ -1,0 +1,7 @@
+{
+  "google": true,
+  "sources": [
+    { "id": "google", "kind": "google", "label": "Google", "state": "ok" },
+    { "id": "acme--main", "kind": "plugin", "label": "Acme", "state": "unavailable" }
+  ]
+}
