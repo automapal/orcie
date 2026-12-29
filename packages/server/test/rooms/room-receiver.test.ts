@@ -422,3 +422,74 @@ describe("#122: refusal audits are throttled", () => {
     expect(refusals()).toHaveLength(4);
   });
 });
+
+// byo-agents §9.6 test 2 [automapal-orcie-be-2]: consent on both sides. A guest's bring-your-own agent (external: true) waits for
+// this room's owner; nothing about it is in the room until the owner accepts, and a refuse, a leave or a cut forgets the ask.
+describe("§9.6: a bring-your-own agent waits for the host owner", () => {
+  const ext = (id: string, name = `Agent ${id}`) => ({ agentId: id, displayName: name, external: true });
+  const hooks = () => { const asked: any[] = [], joined: any[] = []; return { asked, joined, h: { externalAsk: (x: any) => { asked.push(x); }, joined: (x: any) => { joined.push(x); } } }; };
+
+  it("the ask is held, not a member; accept adds it with the plain name and tells joined the labelled one", async () => {
+    const k = hooks(); const r = boot({ hooks: k.h as any }); share("r1", "pA");
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [ext("ag1", "Scout")] }));
+    expect(store!.members("r1")).toEqual([]);
+    expect(k.asked).toEqual([{ peerId: "pA", org: "Alpha Org", roomId: "r1", agentRef: "ag1", name: "Scout" }]);
+    expect(k.joined).toEqual([]);
+    expect(r.externalPending("r1").map((a) => a.agentRef)).toEqual(["ag1"]);
+    expect(r.externalPending("r2")).toEqual([]);
+    // A reply from it before the accept is not in the room.
+    await r.handlers["room.reply"](reply("pA", "r1", "ag1"));
+    expect(replies).toEqual([]);
+    expect(r.externalAnswer("r1", "pB", "ag1", true)).toEqual({ ok: false, reason: "not_found" });
+    expect(r.externalAnswer("r1", "pA", "ag1", true)).toEqual({ ok: true });
+    expect(store!.members("r1").map((m) => [m.agentRef, m.name])).toEqual([["ag1", "Scout"]]);
+    expect(k.joined).toEqual([{ peerId: "pA", org: "Alpha Org", roomId: "r1", agentRef: "ag1", name: "Scout (external, bring-your-own)" }]);
+    expect(r.externalPending("r1")).toEqual([]);
+    expect(r.externalAnswer("r1", "pA", "ag1", true)).toEqual({ ok: false, reason: "not_found" });
+  });
+
+  it("refuse adds nothing and is audited; an ask for a room not shared with the pairing is refused before it is held", async () => {
+    const k = hooks(); const r = boot({ hooks: k.h as any }); share("r1", "pA");
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [ext("ag1")] }));
+    expect(r.externalAnswer("r1", "pA", "ag1", false)).toEqual({ ok: true });
+    expect(store!.members("r1")).toEqual([]);
+    expect(audits.some((a) => a.kind === "room.external_refused")).toBe(true);
+    await r.handlers["room.agents"](agents("pB", "r1", { add: [ext("ag2")] }));
+    expect(r.externalPending("r1")).toEqual([]);
+    expect(refusals()).toContain("pairing pB: room.agents refused: not_shared");
+  });
+
+  it("the guest taking it back, leaving, or the pairing being cut forgets the ask; an accept after the pairing is cut adds nothing", async () => {
+    const k = hooks(); const r = boot({ hooks: k.h as any }); share("r1", "pA");
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [ext("ag1")] }));
+    await r.handlers["room.agents"](agents("pA", "r1", { remove: ["ag1"] }));
+    expect(r.externalPending("r1")).toEqual([]);
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [ext("ag1")] }));
+    await r.handlers["room.leave"]({ peerId: "pA", frame: frame("room.leave", { roomId: "r1" }) });
+    expect(r.externalPending("r1")).toEqual([]);
+    const s2 = boot({ hooks: k.h as any }); share("r3", "pA");
+    await s2.handlers["room.agents"](agents("pA", "r3", { add: [ext("ag1")] }));
+    s2.peerCut("pA");
+    expect(s2.externalPending("r3")).toEqual([]);
+    await s2.handlers["room.agents"](agents("pB", "r3", { add: [] }));
+    share("r4", "pB"); await s2.handlers["room.agents"](agents("pB", "r4", { add: [ext("ag9")] }));
+    peers["pB"] = { state: "cut", name: "Beta Org" };
+    expect(s2.externalAnswer("r4", "pB", "ag9", true)).toEqual({ ok: false, reason: "pairing_not_active" });
+    expect(store!.members("r4")).toEqual([]);
+  });
+
+  it("the guest hears the owner's answer either way (room.answer with the agentId); an accept for a room no longer shared is told as a refusal", async () => {
+    const told: any[] = []; const k = hooks();
+    const r = boot({ hooks: k.h as any, agentAnswer: (peerId, a) => { told.push({ peerId, ...a }); } }); share("r1", "pA");
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [ext("ag1"), ext("ag2"), ext("ag3")] }));
+    expect(r.externalAnswer("r1", "pA", "ag1", true)).toEqual({ ok: true });
+    expect(r.externalAnswer("r1", "pA", "ag2", false)).toEqual({ ok: true });
+    expect(told).toEqual([{ peerId: "pA", roomId: "r1", agentId: "ag1", accept: true }, { peerId: "pA", roomId: "r1", agentId: "ag2", accept: false }]);
+    store!.dropInvite("r1", "pA", ORG_REF);
+    expect(r.externalAnswer("r1", "pA", "ag3", true)).toEqual({ ok: false, reason: "not_shared" });
+    expect(told.at(-1)).toEqual({ peerId: "pA", roomId: "r1", agentId: "ag3", accept: false });
+    expect(store!.members("r1").map((m) => m.agentRef)).toEqual(["ag1"]);
+    expect(r.externalAnswer("r1", "pA", "ag1", false)).toEqual({ ok: false, reason: "not_found" }); // answered once
+    expect(told).toHaveLength(3);
+  });
+});

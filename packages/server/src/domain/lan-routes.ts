@@ -109,6 +109,8 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "POST /api/cloud/name",
   "POST /api/cloud/register",
   "POST /api/conversations/:id/mirror/agents",
+  "POST /api/rooms/:id/external-agents/answer", // byo-agents §9.6: lets a bring-your-own agent of another Orcie in
+  "PUT /api/agents/:id/rooms/:roomId/grant", // byo-agents §9.6: lets a bring-your-own agent run tools in a network room
   "POST /api/conversations/:id/mirror/leave",
   "POST /api/conversations/:id/orcies",
   "POST /api/conversations/:id/peers",
@@ -172,6 +174,8 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
 ]);
 
 export const LAN_OK: ReadonlySet<string> = new Set([
+  "GET /api/rooms/:id/external-agents",
+  "GET /api/agents/:id/rooms/:roomId/grant",
   "GET /api/plugins", // #1440: no secret values in these three
   "GET /api/plugins/packages/:pendingId",
   "GET /api/plugins/:id/audit",
@@ -198,6 +202,9 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "DELETE /api/me/notifications/:id/link",
   "GET /api/me/pins",
   "PUT /api/me/pins",
+  // #1660 slice 3 [automapal-orcie-be-4]: a person's own devices; the address shown is their own, and signing one out is no owner power.
+  "GET /api/me/sessions",
+  "DELETE /api/me/sessions/:id",
   "POST /api/session/logout",
   "GET /api/2fa",
   "POST /api/2fa/verify",

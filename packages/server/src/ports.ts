@@ -126,6 +126,11 @@ export interface Store {
   setSudo(agentId: string, on: boolean): AgentRow | undefined;
   /** D119: false turns "Don't add to shared rooms" on; undefined for an unknown or laid-off agent. */
   setSharedRooms(agentId: string, on: boolean): AgentRow | undefined;
+  /** byo-agents §9.6: what a bring-your-own agent may do on a turn from this network room (its own owner's local grant; "discuss" when unset). */
+  externalGrant(agentId: string, conversationId: string): "discuss" | "execute";
+  setExternalGrant(agentId: string, conversationId: string, grant: "discuss" | "execute"): void;
+  /** §9.6: leaving a room (or every room, without `conversationId`) drops the grant. */
+  dropExternalGrants(agentId: string, conversationId?: string): void;
   /** D62: the active agents the one-time migration switched on whose owner hasn't been told yet (none once d62Told). */
   d62Switched(): AgentRow[];
   /** D62: the owner has been told about these; they are never listed again. */

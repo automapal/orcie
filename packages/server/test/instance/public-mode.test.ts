@@ -297,15 +297,27 @@ describe("the relay's client address", () => {
   });
   it("is read on the public listener only; a forged header on the local listener is ignored", async () => {
     await start();
-    // Seen through the audit row the public sign-in writes.
+    // #1660 [automapal-orcie-be-4]: seen through the session the public sign-in makes, read back in GET /api/me/sessions on this
+    // computer (the public listener hides the address). The audit row carries no address (#1660 rule).
     const link = new URL(await publicLink(srv!));
-    await pub("GET", link.pathname + link.search, [["CF-Connecting-IP", "203.0.113.7"]]);
+    expect((await pub("GET", link.pathname + link.search, [["CF-Connecting-IP", "203.0.113.7"]])).status).toBe(303);
+    // Local: the header is never used (the sign-in rate limit's client is the socket's own address), and a one-time link that
+    // comes with one is not a local request, so it signs nobody in.
+    expect((await raw(srv!.url, "GET", "/api/health", [["Host", "127.0.0.1"], ["CF-Connecting-IP", "198.51.100.9"]])).status).toBe(200);
+    const mint = async () => new URL((await (await fetch(`${srv!.url}/api/local-signin/new`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { link: string }).link);
+    const forged = await mint();
+    expect((await raw(srv!.url, "GET", forged.pathname + forged.search, [["Host", forged.host], ["CF-Connecting-IP", "198.51.100.9"]])).status).not.toBe(303);
+    const l = await mint();
+    const signed = await raw(srv!.url, "GET", l.pathname + l.search, [["Host", l.host]]);
+    expect(signed.status).toBe(303);
+    const mine = await raw(srv!.url, "GET", "/api/me/sessions", [["Host", l.host], ["Cookie", cookieOf(signed)]]);
+    expect(mine.status).toBe(200);
+    const ips = (JSON.parse(mine.body) as { sessions: Array<{ ip: string | null; current: boolean }> }).sessions.map((s) => [s.ip, s.current]);
+    expect(ips).toContainEqual(["203.0.113.7", false]);
+    expect(ips).toContainEqual(["127.0.0.1", true]);
+    expect(JSON.stringify(ips)).not.toContain("198.51.100.9");
     const files = ["orcie.db", "orcie.db-wal"].map((f) => { try { return readFileSync(join(dir, f)); } catch { return Buffer.alloc(0); } });
-    const audit = files.some((f) => f.includes(Buffer.from("from 203.0.113.7")));
-    expect(audit).toBe(true);
-    // Local: the header is never used (the sign-in rate limit's client is the socket's own address).
-    const r = await raw(srv!.url, "GET", "/api/health", [["Host", "127.0.0.1"], ["CF-Connecting-IP", "198.51.100.9"]]);
-    expect(r.status).toBe(200);
+    expect(files.some((f) => f.includes(Buffer.from("from 203.0.113.7")))).toBe(false);
   });
 });
 

@@ -201,6 +201,11 @@ export interface PluginRoutesOptions {
    * in a URL, and reaches `signedIn` as `joinHash`. Unset: a `join` token is ignored.
    */
   joinHash?(token: string): string | undefined;
+  /**
+   * #1660 slice 3 [automapal-orcie-be-4]: more headers that carry the client's address (the server passes the one its tunnel sets),
+   * dropped from a hook's request on top of the usual ones. A plugin never learns who is asking from where.
+   */
+  readonly ipHeaders?: readonly string[];
 }
 
 export interface PluginSourceState { readonly pluginId: string; readonly signinId: string; readonly enabled: boolean; readonly state: "ok" | "unavailable" }
@@ -216,13 +221,16 @@ export interface PluginRoutes {
 
 const OURS = new Set(PLUGIN_ROUTES.map((r) => `${r.method} ${r.pattern}`));
 /** Never forwarded to a hook: Orcie's own credentials, and headers that belong to the connection or a proxy. */
-const STRIPPED = new Set(["cookie", "authorization", "proxy-authorization", "connection", "keep-alive", "transfer-encoding", "upgrade", "te", "trailer", "proxy-connection", "host"]);
+const STRIPPED = new Set(["cookie", "authorization", "proxy-authorization", "connection", "keep-alive", "transfer-encoding", "upgrade", "te", "trailer", "proxy-connection", "host",
+  // #1660 slice 3 [automapal-orcie-be-4]: the client's address, as a relay, tunnel or proxy hands it on.
+  "orcie-client-ip", "cf-connecting-ip", "x-real-ip", "true-client-ip", "x-client-ip", "x-cluster-client-ip"]);
 const COOKIE = "orcie_plugin_signin";
 const sha = (v: string) => createHash("sha256").update(v).digest();
 
 interface Flow { readonly pluginId: string; readonly signinId: string; readonly preHash: Buffer; readonly created: number; readonly client: string; readonly joinHash?: string }
 
 export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
+  const ipHeaders = new Set((o.ipHeaders ?? []).map((h) => h.toLowerCase()));
   for (const p of PLUGIN_ROUTES) o.registry.register(p);
   const now = o.now ?? Date.now;
   const timeoutMs = o.timeoutMs ?? PLUGIN_ROUTE_LIMITS.timeoutMs;
@@ -301,7 +309,7 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.headers)) {
       const name = k.toLowerCase();
-      if (v === undefined || STRIPPED.has(name) || name.startsWith("proxy-") || name.startsWith("x-forwarded-") || name === "forwarded") continue;
+      if (v === undefined || STRIPPED.has(name) || ipHeaders.has(name) || name.startsWith("proxy-") || name.startsWith("x-forwarded-") || name === "forwarded") continue;
       headers[name] = Array.isArray(v) ? v.join(", ") : v;
     }
     let reply: unknown;

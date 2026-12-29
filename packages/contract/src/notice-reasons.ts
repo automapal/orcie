@@ -29,6 +29,8 @@ export const NOTICE_REASONS = [
   "room.agent_joined", "room.agent_left", "room.name_clash", "room.shared_from", "room.shared_with_org", "room.removed_by_host",
   "room.agent_removed_by_host", "room.pairing_cut", "room.ended_by_host", "room.guest_joined", "room.guest_left", "room.guest_slow", "room.not_delivered", "room.org_joined",
   "guest.cannot_answer", "guest.owner_cannot_answer",
+  // byo-agents §9.6: a bring-your-own agent asks to join a room hosted here [automapal-orcie-be-2]
+  "room.external_ask", "room.external_refused_by_host",
 ] as const;
 export type NoticeReason = (typeof NOTICE_REASONS)[number];
 export type NoticeParams = Readonly<Record<string, string | number>>;

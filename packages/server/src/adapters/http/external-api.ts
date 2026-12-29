@@ -29,6 +29,8 @@ export interface ExternalApiDeps {
   store: Store; delivery: DeliveryStore; router: Router; control: ControlStore; external: ExternalStore; audit: AuditLog; clock: Clock;
   /** D120: who used which agent. */
   usage?: UsageCounter;
+  /** byo-agents §9.6 [automapal-orcie-be-2]: the owner's grant for a room shared by another Orcie; undefined for every other conversation. */
+  grant?(agentId: string, conversationId: string): "discuss" | "execute" | undefined;
 }
 export interface ExternalApi { readonly host: string; readonly port: number; stop(): Promise<void> }
 
@@ -62,8 +64,9 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
   const inbox = (agentId: string): ExternalInboxItem[] => mine(agentId).flatMap((c) => {
     if (live(d.external.openClaim(agentId, c.id))) return [];
     const ms = d.delivery.unseen(agentId, c.id, EXTERNAL_LIMITS.inboxBatch);
-    return ms.length ? [{ conversationId: c.id, kind: d.delivery.kind(c.id)!, title: d.delivery.title(c.id) ?? c.id, messages: ms.map(msgView) }] : [];
+    return ms.length ? [{ conversationId: c.id, kind: d.delivery.kind(c.id)!, title: d.delivery.title(c.id) ?? c.id, messages: ms.map(msgView), ...grantOf(agentId, c.id) }] : [];
   });
+  const grantOf = (agentId: string, cid: string) => { const g = d.grant?.(agentId, cid); return g ? { grant: g } : {}; };
   const lastOwn = (agentId: string, conversationId: string, after: number) => {
     const ms = d.delivery.messagesAfter(conversationId, after, 500).filter((m) => m.senderId === agentId);
     return ms.length ? msgView(ms[ms.length - 1]!) : null;
