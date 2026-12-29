@@ -11,6 +11,8 @@ export const PERMISSION_KEYS = [
   "agents.manage",
   "people.view",
   "people.manage",
+  // D1660 §5 [automapal-orcie-be-4]: force sign-out (POST /api/people/:id/signout). Owner-only in v1 (open choice 3).
+  "people.signout",
   "vault.use",
   "settings.signin",
   "settings.plugins",
@@ -24,6 +26,7 @@ export type PermissionKey = (typeof PERMISSION_KEYS)[number];
 export const OWNER_ONLY_PERMISSIONS: readonly PermissionKey[] = [
   "people.view",
   "people.manage",
+  "people.signout",
   "vault.use",
   "settings.signin",
   "settings.plugins",
