@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { beginSetup } from "./sqlite-setup.js";
-import type { SigninSourceStore } from "../domain/signin-sources.js";
+import type { JoinSetting, SigninSourceStore } from "../domain/signin-sources.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -20,6 +20,8 @@ export function openSqliteSigninSources(dataDir: string, workspaceId: string): S
       updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, id));
     CREATE TABLE IF NOT EXISTS signin_group_roles (workspace_id TEXT NOT NULL, source_id TEXT NOT NULL, grp TEXT NOT NULL,
       role TEXT NOT NULL CHECK (role IN ('member','viewer')), updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, source_id, grp));
+    CREATE TABLE IF NOT EXISTS signin_auto_joins (workspace_id TEXT NOT NULL, source_id TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS signin_auto_joins_at ON signin_auto_joins (workspace_id, source_id, at);
   `);
   const q = (sql: string) => db.prepare(sql);
   setupDone();
@@ -44,6 +46,32 @@ export function openSqliteSigninSources(dataDir: string, workspaceId: string): S
         const ins = q("INSERT OR REPLACE INTO signin_group_roles (workspace_id, source_id, grp, role, updated_at) VALUES (?,?,?,?,?)");
         for (const e of entries) ins.run(workspaceId, id, e.group, e.role, now.toISOString());
         db.exec("COMMIT");
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
+    // #1632 slice 3 [automapal-orcie-be-4]: an unknown stored policy, or an auto without member/viewer, reads as unset (the default).
+    join(id) {
+      const r = q("SELECT join_policy, join_role FROM signin_sources WHERE workspace_id=? AND id=?").get(workspaceId, id) as
+        { join_policy: string | null; join_role: string | null } | undefined;
+      if (r?.join_policy === "invite" || r?.join_policy === "pending") return { policy: r.join_policy };
+      if (r?.join_policy === "auto" && (r.join_role === "member" || r.join_role === "viewer")) return { policy: "auto", role: r.join_role };
+      return undefined;
+    },
+    setJoin(id, j: JoinSetting, enabledIfNew, now) {
+      const role = j.policy === "auto" ? j.role : null;
+      q(`INSERT INTO signin_sources (workspace_id, id, enabled, join_policy, join_role, updated_at) VALUES (?,?,?,?,?,?)
+         ON CONFLICT (workspace_id, id) DO UPDATE SET join_policy=excluded.join_policy, join_role=excluded.join_role, updated_at=excluded.updated_at`)
+        .run(workspaceId, id, enabledIfNew ? 1 : 0, j.policy, role, now.toISOString());
+    },
+    takeAutoJoin(id, at, max, windowMs) {
+      const t = at.getTime();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        q("DELETE FROM signin_auto_joins WHERE workspace_id=? AND source_id=? AND at<=?").run(workspaceId, id, t - windowMs);
+        const n = (q("SELECT COUNT(*) AS n FROM signin_auto_joins WHERE workspace_id=? AND source_id=?").get(workspaceId, id) as { n: number }).n;
+        const ok = n < max;
+        if (ok) q("INSERT INTO signin_auto_joins (workspace_id, source_id, at) VALUES (?,?,?)").run(workspaceId, id, t);
+        db.exec("COMMIT");
+        return ok;
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
     close() { db.close(); },

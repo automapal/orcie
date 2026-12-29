@@ -166,7 +166,7 @@ export function pluginSigninProvider(p: MountedPlugin, entry: { id: string; labe
 }
 
 /** Core's half of a plugin sign-in: find or link the person, the second factor, the session and its cookie. */
-export type SignedIn = (a: { pluginId: string; signinId: string; identity: SigninIdentity; req: IncomingMessage; res: ServerResponse }) =>
+export type SignedIn = (a: { pluginId: string; signinId: string; identity: SigninIdentity; req: IncomingMessage; res: ServerResponse; joinHash?: string }) =>
   Promise<{ ok: true; personRef?: string; personId?: string } | { ok: false; code: string }>;
 
 export interface PluginRoutesOptions {
@@ -195,6 +195,12 @@ export interface PluginRoutesOptions {
    * here for the owner's group-to-role map. A throw is swallowed: the map never fails a sign-in. Groups are never audited.
    */
   groupRoles?(a: { sourceId: string; personId: string; groups: readonly string[] }): void;
+  /**
+   * #1632 slice 3 (d1632 §3) [automapal-orcie-be-4]: an invite link's `join` token on `start`, checked: its hash while the link still
+   * works, else undefined (the start lands on `/?join=link_unknown` and the plugin is never called). The hash rides in the flow, never
+   * in a URL, and reaches `signedIn` as `joinHash`. Unset: a `join` token is ignored.
+   */
+  joinHash?(token: string): string | undefined;
 }
 
 export interface PluginSourceState { readonly pluginId: string; readonly signinId: string; readonly enabled: boolean; readonly state: "ok" | "unavailable" }
@@ -214,7 +220,7 @@ const STRIPPED = new Set(["cookie", "authorization", "proxy-authorization", "con
 const COOKIE = "orcie_plugin_signin";
 const sha = (v: string) => createHash("sha256").update(v).digest();
 
-interface Flow { readonly pluginId: string; readonly signinId: string; readonly preHash: Buffer; readonly created: number; readonly client: string }
+interface Flow { readonly pluginId: string; readonly signinId: string; readonly preHash: Buffer; readonly created: number; readonly client: string; readonly joinHash?: string }
 
 export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
   for (const p of PLUGIN_ROUTES) o.registry.register(p);
@@ -330,6 +336,12 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     if (!p || !entry) return notFound(req, res);
     const refuse = (code: string) => { audit("plugin.signin", `${p.id} refused ${code}`); return redirect(res, "/?signin=failed"); };
     if (!linkGranted(p)) return refuse("people_not_granted");
+    const joinToken = url.searchParams.get("join");
+    let joinHash: string | undefined;
+    if (joinToken !== null && o.joinHash) {
+      joinHash = o.joinHash(joinToken);
+      if (joinHash === undefined) { audit("invite.link_refused", "link_unknown"); return redirect(res, "/?join=link_unknown"); }
+    }
     sweep();
     const state = randomBytes(32).toString("base64url"), pre = randomBytes(24).toString("base64url");
     const provider = pluginSigninProvider(p, entry, timeoutMs);
@@ -345,7 +357,7 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     const mine = [...flows].filter(([, f]) => f.client === client);
     for (let i = 0; i <= mine.length - PLUGIN_ROUTE_LIMITS.statePerClient; i++) flows.delete(mine[i]![0]);
     while (flows.size >= PLUGIN_ROUTE_LIMITS.stateMax) flows.delete(flows.keys().next().value as string);
-    flows.set(state, { pluginId: p.id, signinId: entry.id, preHash: sha(pre), created: now(), client });
+    flows.set(state, { pluginId: p.id, signinId: entry.id, preHash: sha(pre), created: now(), client, ...(joinHash ? { joinHash } : {}) });
     return redirect(res, target, cookieFor(req, p.id, pre, PLUGIN_ROUTE_LIMITS.stateTtlMs / 1000));
   }
 
@@ -377,7 +389,7 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     appendCookie(res, clear);
     let done: Awaited<ReturnType<SignedIn>>;
     try {
-      done = await o.signedIn({ pluginId: p.id, signinId: entry.id, identity, req, res });
+      done = await o.signedIn({ pluginId: p.id, signinId: entry.id, identity, req, res, ...(flow.joinHash ? { joinHash: flow.joinHash } : {}) });
     } catch { done = { ok: false, code: "core_error" }; }
     if (!done.ok) {
       const code = /^[a-z_]{1,40}$/.test(done.code) ? done.code : "refused";
