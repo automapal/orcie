@@ -1,12 +1,13 @@
 // HTTP client for the platform API. Everything goes through one place so that the rules hold
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
-// (from the session body, never a URL), and a 401 anywhere means signed out.
+// (from the session body, never a URL), and a 401 that ends the session signs out (#1660 §6: `classify` says which do).
 import { purposeProblem } from "./roomPurpose";
 import { cleanNote, noteProblem } from "./roomNote";
 import { parseHeld, parseNext, type HeldSession, type Slot } from "./sessions";
 import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract";
+import { SIGNIN_UNAVAILABLE_HEADER, sessionEndedCode, type SessionEndedCode } from "./contract";
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
@@ -191,7 +192,49 @@ function normalizePendingCode(c: unknown): PendingCodeView | undefined {
 const CODE_STATES = new Set(["waiting", "accepted", "expired", "cancelled", "spoiled"]);
 
 export class SignedOutError extends Error {
-  constructor() { super("signed out"); }
+  /** #1660 §6: why the session ended. A bare 401 that the re-check confirmed reads as `session_expired`. */
+  constructor(readonly code: SessionEndedCode = "session_expired") { super("signed out"); }
+}
+
+/**
+ * #1660 §6 [automapal-orcie-fe-2]: what a failed request means for the session. `signed_out`: show the sign-in page (the draft
+ * outbox is kept). `forbidden`: stay signed in, say so in place. `retry`: stay signed in, show the connection banner and try
+ * again. `recheck`: a 401 without a session-ended code (an older or restarting server); it counts only after GET /api/session
+ * answers 401 too. Anything else (a 2xx, a route's own refusal, a 500) is undefined: not a session problem.
+ */
+export type SessionProblem =
+  | { readonly kind: "signed_out"; readonly code: SessionEndedCode }
+  | { readonly kind: "forbidden"; readonly perm?: string }
+  | { readonly kind: "retry"; readonly reason: "network" | "signin_unavailable" }
+  | { readonly kind: "recheck" };
+/** #1660 §6: the one classifier. `x` is a Response (with its parsed `body`, if read) or anything a request threw. */
+export function classify(x: unknown, body?: unknown): SessionProblem | undefined {
+  if (x instanceof SignedOutError) return { kind: "signed_out", code: x.code };
+  const isRes = typeof Response !== "undefined" && x instanceof Response;
+  if (!isRes && !(x instanceof ApiError)) {
+    // A fetch that never got an answer: TypeError (network), AbortError or TimeoutError.
+    return x instanceof Error ? { kind: "retry", reason: "network" } : undefined;
+  }
+  const status = isRes ? (x as Response).status : (x as ApiError).status;
+  const code = isRes ? wordOf(body) : (x as ApiError).code;
+  const ended = isRes ? sessionEndedCode(body) : sessionEndedCode({ code });
+  if (status === 401 && ended) return { kind: "signed_out", code: ended };
+  if ((isRes && (x as Response).headers.has(SIGNIN_UNAVAILABLE_HEADER)) || code === "signin_unavailable") return { kind: "retry", reason: "signin_unavailable" };
+  if (status === 401) return code === "bad_credentials" ? undefined : { kind: "recheck" };
+  if (status === 403 && code === "forbidden_perm") {
+    const perm = isRes ? (body as { perm?: unknown } | undefined)?.perm : undefined;
+    return typeof perm === "string" && /^[a-z0-9_.]{1,60}$/.test(perm) ? { kind: "forbidden", perm } : { kind: "forbidden" };
+  }
+  if (status === 0) return code === "aborted" ? undefined : { kind: "retry", reason: "network" };
+  if (status === 502 || status === 503 || status === 504) return { kind: "retry", reason: "network" };
+  return undefined;
+}
+function wordOf(body: unknown): string | undefined {
+  const c = body && typeof body === "object" ? (body as { code?: unknown }).code : undefined;
+  return typeof c === "string" && /^[a-z0-9_]{1,40}$/.test(c) ? c : undefined;
+}
+async function bodyOf(res: Response): Promise<unknown> {
+  try { return await res.clone().json(); } catch { return undefined; }
 }
 /** C1 (GET /api/cloud): the instance's name, its address and the tunnel. `nameState` "pending" waits for the cloud's approve. */
 export type CloudNameState = "none" | "pending" | "active" | "refused";
@@ -1419,8 +1462,10 @@ function closedProfile(p: Partial<AgentProfile>): Partial<AgentProfile> {
 
 export interface ApiOptions {
   fetch?: typeof fetch;
-  /** Called once per 401 so the app can freeze the outbox and show the signed-out screen. */
+  /** Called once per session-ending 401 so the app can freeze the outbox and show the signed-out screen. */
   onSignedOut?: () => void;
+  /** #1660 §6: how long a bare 401 waits before GET /api/session checks it again (2 s). Tests set 0. */
+  recheckDelayMs?: number;
 }
 
 const TOTP_CODE = /^[0-9]{6}$/;
@@ -1538,6 +1583,35 @@ export class Api {
   constructor(opts: ApiOptions = {}) {
     this.doFetch = opts.fetch ?? ((...a) => fetch(...a));
     this.onSignedOut = opts.onSignedOut ?? (() => undefined);
+    this.recheckDelayMs = opts.recheckDelayMs ?? 2000;
+  }
+  private readonly recheckDelayMs: number;
+  private recheck: Promise<SessionEndedCode | "retry"> | undefined;
+
+  /**
+   * #1660 §6 [automapal-orcie-fe-2]: the error a 401 turns into. A coded 401 signs out at once; so does a bare one before this
+   * page ever held a session (a first visit). A bare 401 on a signed-in page waits 2 s and asks GET /api/session once (shared by
+   * every request that failed meanwhile): another 401 means the server is up and has no session for this cookie, so it signs out
+   * as `session_expired`; a 200, a 5xx, a fetch error or the sign-in-unavailable header is a retry, never a sign-out.
+   */
+  private async unauthorized(res: Response | undefined, body: unknown): Promise<Error> {
+    const p = res ? classify(res, body) : sessionEndedCode(body) ? { kind: "signed_out" as const, code: sessionEndedCode(body)! } : { kind: "recheck" as const };
+    if (p?.kind === "retry") return new ApiError(503, p.reason);
+    const verdict = p?.kind === "signed_out" ? p.code : this.csrf === undefined ? "session_expired" : await this.recheckSession();
+    if (verdict === "retry") return new ApiError(0, "retry");
+    this.onSignedOut();
+    return new SignedOutError(verdict);
+  }
+  private recheckSession(): Promise<SessionEndedCode | "retry"> {
+    this.recheck ??= (async (): Promise<SessionEndedCode | "retry"> => {
+      if (this.recheckDelayMs > 0) await new Promise((r) => setTimeout(r, this.recheckDelayMs));
+      try {
+        const r = await this.doFetch("/api/session", { method: "GET", headers: { Accept: "application/json" }, credentials: "same-origin" });
+        if (r.status !== 401 || r.headers.has(SIGNIN_UNAVAILABLE_HEADER)) return "retry";
+        return sessionEndedCode(await bodyOf(r)) ?? "session_expired";
+      } catch { return "retry"; }
+    })().finally(() => { this.recheck = undefined; });
+    return this.recheck;
   }
 
   csrfToken(): string | undefined { return this.csrf; }
@@ -1562,8 +1636,10 @@ export class Api {
     const res = await this.doFetch(path, init);
     // D109: on PUT /api/me/password a 401 with bad_credentials is a wrong current password, not an ended session.
     if (res.status === 401 && opts.refusal401) { const r = await refusal(res.clone()); if (r.code === "bad_credentials") throw new ApiError(401, r.code); }
-    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (res.status === 401) throw await this.unauthorized(res, await bodyOf(res));
     if (!res.ok) {
+      // #1660 §6: a sign-in source that can't be reached says so in a header; keep that, whatever the status.
+      if (res.headers.has(SIGNIN_UNAVAILABLE_HEADER)) throw new ApiError(res.status, "signin_unavailable");
       const r = await refusal(res);
       // Only the global gate means the session itself needs 2FA (or approval): re-read it. A route's own 2fa_required
       // (browser, vault and provider writes for an owner without 2FA) is shown inline where it happened.
@@ -1894,7 +1970,7 @@ export class Api {
   async uploadPluginUpdate(file: Blob, sig?: Blob): Promise<PluginPackage> {
     if (file.size > PLUGIN_LIMITS.packageBytes) throw new ApiError(413, "too_big");
     const res = await this.postPluginPackage(file, sig);
-    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (res.status === 401) throw await this.unauthorized(res, await bodyOf(res));
     if (!res.ok) throw await pluginRefusalOf(res, PluginUpdateRefusedError);
     const p = pluginPackageOf(await res.json());
     if (!p) throw new ApiError(500, "bad_answer");
@@ -1937,7 +2013,7 @@ export class Api {
   async uploadPlugin(file: Blob, sig?: Blob): Promise<PluginPending> {
     if (file.size > PLUGIN_LIMITS.packageBytes) throw new PluginRefusedError(413, "too_big_file");
     const res = await this.postPluginPackage(file, sig);
-    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (res.status === 401) throw await this.unauthorized(res, await bodyOf(res));
     if (!res.ok) throw await pluginRefusalOf(res, PluginRefusedError);
     const p = pluginPendingOf(await res.json());
     if (!p) throw new Error("bad upload answer");
@@ -2085,7 +2161,7 @@ export class Api {
       method: "POST", credentials: "same-origin", body: file,
       headers: { Accept: "application/json", "X-CSRF-Token": this.csrf, "Content-Type": "application/octet-stream", [FILE_NAME_HEADER]: encodeURIComponent(name.slice(0, 500)) },
     });
-    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (res.status === 401) throw await this.unauthorized(res, await bodyOf(res));
     if (!res.ok) { const r = await refusal(res); throw new ApiError(res.status, r.code); }
     const f = (await res.json()) as UploadedFile;
     if (!isValidId(f.id) || typeof f.url !== "string" || !f.url.startsWith("/api/files/")) throw new Error("bad upload answer");
@@ -3167,8 +3243,8 @@ export class Api {
       x.onerror = () => reject(new ApiError(0, "network"));
       x.onabort = () => reject(new ApiError(0, "aborted"));
       x.onload = () => {
-        if (x.status === 401) { this.onSignedOut(); reject(new SignedOutError()); return; }
         let body: unknown; try { body = JSON.parse(x.responseText); } catch { body = undefined; }
+        if (x.status === 401) { void this.unauthorized(undefined, body).then(reject); return; }
         const code = (body as { code?: unknown; error?: unknown } | undefined);
         const c = typeof code?.code === "string" ? code.code : typeof code?.error === "string" ? code.error : undefined;
         if (x.status < 200 || x.status >= 300) { reject(new ApiError(x.status, c && /^[a-z0-9_]{1,40}$/.test(c) ? c : undefined)); return; }

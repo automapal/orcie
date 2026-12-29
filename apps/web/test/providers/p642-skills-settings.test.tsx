@@ -126,7 +126,7 @@ describe("#642 Settings → Skills", () => {
 
   it("signs out on 401", async () => {
     const onSignedOut = vi.fn();
-    const { api } = fakeApi((u) => u === "/api/agents" ? json(agents) : json({ error: "who" }, 401));
+    const { api } = fakeApi((u) => u === "/api/agents" ? json(agents) : json({ error: "who", code: "session_expired" }, 401));
     await api.session();
     render(<SkillsSettingsSection api={api} onSignedOut={onSignedOut} />);
     await waitFor(() => expect(onSignedOut).toHaveBeenCalled());

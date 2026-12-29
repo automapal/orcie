@@ -7,7 +7,7 @@ import { parseAccount, type AccountView } from "./account";
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { usePins } from "./pins";
-import { Api, ApiError, SignedOutError, relaxedChatOf, type AppVersion, type ManagedOrgAgent, type ProviderSwitchView } from "./api";
+import { Api, ApiError, SignedOutError, classify, relaxedChatOf, type AppVersion, type ManagedOrgAgent, type ProviderSwitchView } from "./api";
 import type { SessionBody, ProviderAccount, AutonomyLevel } from "./contract";
 import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
@@ -465,6 +465,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const drainKnown = useRef(false);
   // U4: a short note on the home screen after a lay-off.
   const [flash, setFlash] = useState<string | undefined>(undefined);
+  // #1660 §6 [automapal-orcie-fe-2]: the sign-in service or the network is down. The member stays signed in and the poll keeps retrying.
+  const [connProblem, setConnProblem] = useState<"network" | "signin_unavailable" | undefined>(undefined);
   const outbox = useRef(new Outbox());
   const onSessionRef = useRef(onSession);
   onSessionRef.current = onSession;
@@ -688,7 +690,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   useEffect(() => {
     if (!ready || pollMs <= 0) return;
     const t = setInterval(() => {
-      api.session().then((s) => { followAccount(s); onSessionRef.current?.(s); followScopeRef.current(s); }).catch((e) => { if (e instanceof SignedOutError) goSignedOut(); });
+      api.session().then((s) => { setConnProblem(undefined); followAccount(s); onSessionRef.current?.(s); followScopeRef.current(s); }).catch((e) => {
+        if (e instanceof SignedOutError) { goSignedOut(); return; }
+        const p = classify(e);
+        if (p?.kind === "retry") setConnProblem(p.reason);
+      });
       // A member is told nothing when a room is taken away (its events just stop), so look at the list again.
       if (!isOwner) {
         api.conversations().then((list) => { setConversations((cur) => (JSON.stringify(cur) === JSON.stringify(list) ? cur : list)); })
@@ -1684,6 +1690,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       {/* #344 [automapal-orcie-fe-2]: at 900px and below the thread is drawn over the chat, so the chat is inert while it is
           open: Tab can't reach controls hidden under the panel (WCAG 2.4.11) and a screen reader doesn't read them. */}
       <main className="chat" inert={threadCovers}>
+        {connProblem ? <p className="notice warn" role="status" data-testid="conn-problem">{tr(connProblem === "signin_unavailable" ? "session.signinUnavailable" : "session.retry")}</p> : null}
         {isOwner && twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
           <p className="notice warn" role="status" data-testid="recovery-low">
             {twoFactor.recoveryCodesLeft === 0 ? tr("app.recovery.none") : tr(twoFactor.recoveryCodesLeft === 1 ? "app.recovery.one" : "app.recovery.few", { count: twoFactor.recoveryCodesLeft })} {tr("app.recovery.lostBefore")}{bothNodes(tr, RESET_2FA_CMD)}{tr("app.recovery.lostAfter")}

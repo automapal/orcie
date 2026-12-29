@@ -152,7 +152,7 @@ describe("#642 connectors: agent section", () => {
     fireEvent.click(await screen.findByTestId("connectors-setup-2fa"));
     expect(setUp).toHaveBeenCalled();
     const out = vi.fn();
-    const b = fakeApi(() => json({ error: "x" }, 401));
+    const b = fakeApi(() => json({ error: "x", code: "session_expired" }, 401));
     await b.api.session();
     render(<ConnectorsSection api={b.api} agentId="a1" name="Ada" onSignedOut={out} />);
     await waitFor(() => expect(out).toHaveBeenCalled());
@@ -348,7 +348,7 @@ describe("#642 connectors: Settings page", () => {
   });
 
   it("forget signs out on a 401, and a bad name never leaves", async () => {
-    const { api, calls } = forgetting(() => json({ error: "signed out" }, 401));
+    const { api, calls } = forgetting(() => json({ error: "signed out", code: "session_expired" }, 401));
     await api.session();
     const out = vi.fn();
     render(<ConnectorsSettingsSection api={api} onSignedOut={out} />);
