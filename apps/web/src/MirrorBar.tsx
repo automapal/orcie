@@ -3,7 +3,8 @@ import { useFocusAfter } from "./focusAfter";
 import { AgentPicker, type PickableAgent } from "./AgentPicker";
 import { StatusDot } from "./Avatar";
 import type { MirrorEnd, MirrorInfo } from "./contract";
-import { ApiError } from "./api";
+import { ApiError, type ExternalGrant } from "./api";
+import { MirrorGrant } from "./MirrorGrant";
 import { notShareableText } from "./NoSharedRooms";
 import type { HostAgentActivity, MirrorHostActivityView } from "./roomActivity";
 import { usePopover } from "./RoomControls";
@@ -51,7 +52,7 @@ export function MirrorBar({ mirror, composer }: { mirror: MirrorView; composer?:
  * Owner #617: once the mirror has ended (we left, or the host ended it) the ⋯ menu gives way to one header button, Archive (or Unarchive),
  * so the read-only copy can leave the sidebar like any room. [automapal-orcie-lead]
  */
-export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, onLeave, hiddenNote, archived = false, onArchive }: {
+export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, onLeave, hiddenNote, archived = false, onArchive, grant }: {
   mirror: MirrorView; myAgents: readonly PickableAgent[];
   /** C4 #359: the host's own agents in this room with their live state and tool label; absent or idle shows no words. */
   hostAgents?: readonly HostAgentActivity[] | undefined;
@@ -60,6 +61,8 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
   onAdd: (agentId: string) => Promise<void>; onRemove: (agentId: string) => Promise<void>; onLeave: () => Promise<void>;
   /** Owner #617: whether the (ended) mirror is archived, and how to archive or unarchive it. */
   archived?: boolean; onArchive?: ((archived: boolean) => Promise<void>) | undefined;
+  /** byo-agents §9.6 [automapal-orcie-frontend]: my bring-your-own agents' discuss/execute grant in this room (others have none). */
+  grant?: { isExternal: (agentId: string) => boolean; load: (agentId: string) => Promise<ExternalGrant>; save: (agentId: string, grant: ExternalGrant) => Promise<ExternalGrant> } | undefined;
 }) {
   const tr = useT();
   const pop = usePopover();
@@ -74,6 +77,16 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
   const hostTitleId = useId();
   const pickerId = useId();
   const ended = mirror.state === "ended";
+  // Stable per agent, so a re-render doesn't load the grant again.
+  const grantFns = useRef(new Map<string, { load: () => Promise<ExternalGrant>; save: (g: ExternalGrant) => Promise<ExternalGrant> }>());
+  const grantRef = useRef(grant); grantRef.current = grant;
+  const grantFor = (id: string) => {
+    let f = grantFns.current.get(id);
+    if (!f) { f = { load: () => grantRef.current!.load(id), save: (g) => grantRef.current!.save(id, g) }; grantFns.current.set(id, f); }
+    return f;
+  };
+  const grantLoad = (id: string) => grantFor(id).load;
+  const grantSave = (id: string) => grantFor(id).save;
   const added = new Set((mirror.agents).map((a) => a.agentId));
   useEffect(() => {
     if (!pop.open) { setView("menu"); setOpen(false); setErr(undefined); }
@@ -145,8 +158,9 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
                 {mirror.agents.length > 0 ? (
                   <ul className="mirror-added" data-testid="mirror-added" aria-label={tr("mirror.yoursLabel")}>
                     {mirror.agents.map((a) => (
-                      <li key={a.agentId}><span className="grow">{a.name}</span>
-                        <button type="button" data-testid="mirror-remove" aria-label={tr("mirror.removeLabel", { name: a.name })} aria-disabled={busy} onClick={() => void run(() => onRemove(a.agentId), tr("mirror.err.remove"))}>{tr("mirror.remove")}</button></li>
+                      <li key={a.agentId} data-agent={a.agentId}><span className="grow">{a.name}</span>
+                        <button type="button" data-testid="mirror-remove" aria-label={tr("mirror.removeLabel", { name: a.name })} aria-disabled={busy} onClick={() => void run(() => onRemove(a.agentId), tr("mirror.err.remove"))}>{tr("mirror.remove")}</button>
+                        {grant?.isExternal(a.agentId) ? <MirrorGrant agentName={a.name} load={grantLoad(a.agentId)} save={grantSave(a.agentId)} /> : null}</li>
                     ))}
                   </ul>
                 ) : null}

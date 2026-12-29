@@ -4,6 +4,7 @@ import { PROFILE_LIMITS, type AgentOrg, type AgentProfile, type ProfileBy } from
 import type { Parsed } from "./messages.js";
 import { VAULT_FILL_ENABLED } from "../vault-flag.js";
 import { OWNERS_NOTE, ROOM_WAKE_RULE, THREAD_RULE, WAKE_RULE } from "./turns.js";
+import { CAPABILITIES_SECTION } from "./capabilities.generated.js";
 
 export const EMPTY_PROFILE: AgentProfile = { role: "", description: "", instructions: "", skills: "", startingMemory: "" };
 const FIELDS = ["role", "description", "instructions", "skills", "startingMemory"] as const;
@@ -129,6 +130,15 @@ export const signRules = (agentName: string): string => {
 
 /** The platform rules every agent's normal turn carries, with or without a profile. #373: the standing wake, owners, thread and room rules live here once, not in every turn's note. */
 export const platformRules = (agentName: string): string => [ROOM_RULES, signRules(agentName), OWNERS_NOTE, WAKE_RULE, THREAD_RULE, ROOM_WAKE_RULE].join("\n\n");
+
+/** #1717: what a role adds after the platform rules. HR, which hires and advises the owner, gets the "What Orcie can do now" list
+ *  generated from docs/guide at build time; a worker gets nothing. */
+export const roleFrame = (role: "hr" | "worker"): string => role === "hr" ? CAPABILITIES_SECTION : "";
+
+/** The system frame of an agent's normal (unrestricted) turn: profile, platform rules, the role's part, then the turn's notes. */
+export function normalFrame(agentName: string, role: "hr" | "worker", p: AgentProfile, org: Pick<AgentOrg, "team" | "responsibilities"> | undefined, notes: readonly string[]): string {
+  return [profileFrame(agentName, p, org), platformRules(agentName), roleFrame(role), ...notes].filter(Boolean).join("\n\n");
+}
 
 /** D122: what to do when the login isn't there. vault_request is refused once a turn is untrusted, so: before browsing. */
 export const VAULT_REQUEST_LINE = "If the login you need isn't in vault_list, ask the owner for it with vault_request (the sign-in page's https address and why), before any browser step; never ask anyone to type or paste a password into a message.";

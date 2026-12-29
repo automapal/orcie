@@ -2,6 +2,8 @@
 
 Author: automapal-orcie-be. [简体中文](first-plugin.zh-CN.md)
 
+<!-- hr-capability: Write a plugin that adds a feature such as a notification channel, with the plugin SDK from the Orcie repository; install the package in Settings → Plugins (owners, needs Docker) -->
+
 In this guide you build **Hello**, a plugin that adds a notification channel to Orcie. When an agent needs your approval or
 answer, Orcie sends Hello a notice, and Hello writes it to its log. A real channel would post the notice to a chat app or a
 phone instead. You don't need to change anything else to make that kind of plugin.

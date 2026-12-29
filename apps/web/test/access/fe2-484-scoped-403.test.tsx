@@ -16,6 +16,8 @@ const OPEN = new Set([
   "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
   "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
   "GET /api/usage", "GET /api/agents/activity", "GET /api/audit",
+  // #1691 [automapal-orcie-fe-2]: the to-do routes are open to a scoped owner (their own to-dos only).
+  "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject",
 ]);
 const AGENT = (k: string) => /^[A-Z]+ \/api\/agents\/:id(\/|$)/.test(k) && !/\/(tokens?|host|egress|connectors|peer)/.test(k);
 const CONV = new Set(["GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "POST /api/conversations/:id/messages", "DELETE /api/conversations/:id/messages/:seq",

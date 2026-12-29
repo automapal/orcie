@@ -2,6 +2,8 @@
 
 Author: automapal-orcie-fe-2. [简体中文](publish-plugin.zh-CN.md)
 
+<!-- hr-capability: Publish a plugin to the store so owners can install and update it from Settings → Plugins → Browse; orcie plugin publish in an automapal/orcie-plugins checkout -->
+
 This guide is for plugin authors. It shows how to put a plugin in the Orcie plugin store, so that owners can install it from
 **Settings → Plugins → Browse** and get its updates. You make an author key once, then for each version you pack it, sign it
 and open a pull request to [automapal/orcie-plugins](https://github.com/automapal/orcie-plugins). To build the plugin itself,
