@@ -45,6 +45,7 @@ import { BROWSER_LIMITS, type BrowserView } from "./contract";
 import { normalizeBrowserView } from "./browser/state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
 import { normalizeHirePlan } from "./hire-plan";
+import { TODO_ACTIONS, TODO_LIMITS, TODO_STATES, type TodoAction, type TodoActionBody, type TodoBody, type TodoCard, type TodoLink, type TodoListBody } from "./contract";
 import type { HirePlanView } from "./contract";
 import { t } from "./i18n";
 
@@ -131,6 +132,18 @@ export function normalizeTailscale(v: unknown): TailscaleStatus {
 // D98/D101: invites by cloud name. One row per invite, from this Orcie's point of view. The 6-digit code comes from this Orcie's
 // own server (it computes it; the cloud never sends it) and is kept only while the row is in a state that shows it.
 // The route and field names follow orcie-backend-dev's D98 owner API (on main since 2e20bead).
+/** byo-agents §9.6 [automapal-orcie-frontend]: one bring-your-own agent from another Orcie waiting to join a room (host owner). */
+export interface ExternalAsk { readonly peerId: string; readonly org: string; readonly agentRef: string; readonly name: string; readonly at: number }
+/** byo-agents §9.6: what my bring-your-own agent may do in a room another Orcie shares: talk only (tools off) or use its own tools. */
+export type ExternalGrant = "discuss" | "execute";
+export function parseExternalAsk(x: unknown): ExternalAsk[] {
+  if (!x || typeof x !== "object") return [];
+  const o = x as Record<string, unknown>;
+  if (typeof o["peerId"] !== "string" || typeof o["agentRef"] !== "string" || !isValidId(o["peerId"]) || !isValidId(o["agentRef"])) return [];
+  const name = typeof o["name"] === "string" ? o["name"].slice(0, 200) : "";
+  const org = typeof o["org"] === "string" ? o["org"].slice(0, 200) : "";
+  return [{ peerId: o["peerId"], agentRef: o["agentRef"], name, org, at: typeof o["at"] === "number" && Number.isFinite(o["at"]) ? o["at"] : 0 }];
+}
 export type InviteOutState = "waiting" | "code" | "paired" | "not_accepted" | "failed" | "cancelled";
 export type InviteInState = "code" | "confirming" | "paired" | "failed" | "declined";
 export type InviteView =
@@ -1329,6 +1342,47 @@ export function normalizeRequests(v: unknown): RequestView[] {
 }
 export function normalizeOpenCount(v: unknown): number { return typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0; }
 
+/** #1669 slice 4 [automapal-orcie-fe-2]: GET /api/todos as the page may trust it (d1669 §2). The contract's `{todos}` (TodoListBody), or a bare array; a row
+ *  without a `td_` id, a known state, a title, a valid source or an ISO createdAt is dropped. Links are https only, at most
+ *  TODO_LIMITS.links; a due that is not an ISO day is left out; text is cut to the limits. The server's order is kept. */
+export function normalizeTodos(v: unknown): TodoCard[] {
+  const rows = Array.isArray(v) ? v : Array.isArray((v as { todos?: unknown } | null)?.todos) ? (v as { todos: unknown[] }).todos : [];
+  const str = (x: unknown, max: number): string | undefined => typeof x === "string" && x.trim() !== "" ? x.slice(0, max) : undefined;
+  const out: TodoCard[] = [];
+  for (const e of rows) {
+    if (!e || typeof e !== "object") continue;
+    const r = e as Record<string, unknown>;
+    const id = r["id"], state = r["state"], src = r["source"] as Record<string, unknown> | null | undefined;
+    if (typeof id !== "string" || !id.startsWith("td_") || !isValidId(id)) continue;
+    if (typeof state !== "string" || !(TODO_STATES as readonly string[]).includes(state)) continue;
+    const title = str(r["title"], TODO_LIMITS.titleMax);
+    if (!title || !ISO(r["createdAt"]) || !src || typeof src !== "object") continue;
+    const conversationId = src["conversationId"], agentId = src["agentId"];
+    if (typeof conversationId !== "string" || !isValidId(conversationId) || typeof agentId !== "string" || !isValidId(agentId)) continue;
+    const ob = src["onBehalfOf"] as Record<string, unknown> | null | undefined;
+    const onBehalfOf = ob && typeof ob === "object" && typeof ob["id"] === "string" && isValidId(ob["id"]) ? { id: ob["id"], name: str(ob["name"], 200) ?? ob["id"] } : undefined;
+    const source: TodoCard["source"] = { conversationId, roomTitle: str(src["roomTitle"], 200) ?? conversationId, agentId, agentName: str(src["agentName"], 200) ?? agentId, ...(onBehalfOf ? { onBehalfOf } : {}) };
+    const links: TodoLink[] = [];
+    if (Array.isArray(r["links"])) for (const l of r["links"] as unknown[]) {
+      if (links.length >= TODO_LIMITS.links) break;
+      const url = (l as { url?: unknown } | null)?.url;
+      if (typeof url !== "string" || url.length > TODO_LIMITS.linkUrlMax) continue;
+      try { if (new URL(url).protocol !== "https:") continue; } catch { continue; }
+      links.push({ label: str((l as { label?: unknown }).label, TODO_LIMITS.linkLabelMax) ?? url, url });
+    }
+    const due = typeof r["due"] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r["due"]) && ISO(r["due"]) ? r["due"] : undefined;
+    const body = str(r["body"], TODO_LIMITS.bodyMax), action = str(r["action"], TODO_LIMITS.actionMax), note = str(r["note"], TODO_LIMITS.noteMax);
+    const handledBy = typeof r["handledBy"] === "string" ? r["handledBy"].slice(0, 200) : undefined;
+    const handledAt = ISO(r["handledAt"]) ? r["handledAt"] : undefined;
+    out.push({
+      id, state: state as TodoCard["state"], source, recipientId: typeof r["recipientId"] === "string" ? r["recipientId"] : "", title, createdAt: r["createdAt"] as string,
+      ...(body ? { body } : {}), ...(action ? { action } : {}), ...(links.length ? { links } : {}), ...(due ? { due } : {}),
+      ...(handledBy ? { handledBy } : {}), ...(handledAt ? { handledAt } : {}), ...(note ? { note } : {}), ...(r["tainted"] === true ? { tainted: true as const } : {}),
+    });
+  }
+  return out;
+}
+
 /** Tool calls as the page may trust them (U11): valid ids, real times, label and summary as short text. */
 export function normalizeActivity(v: unknown): ActivityEntry[] {
   if (!Array.isArray(v)) return [];
@@ -2277,6 +2331,24 @@ export class Api {
   async addMirrorAgent(conversationId: string, agentId: string): Promise<void> { await this.call("POST", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/agents`, { agentId }); }
   /** C4 guest: take one of my own agents out of a mirrored shared room again. */
   async removeMirrorAgent(conversationId: string, agentId: string): Promise<void> { await this.call("DELETE", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/agents/${encodeURIComponent(agentId)}`); }
+  /** byo-agents §9.6 (host owner): other Orcies' bring-your-own agents waiting to join this room. [automapal-orcie-frontend] */
+  async externalAgents(roomId: string): Promise<readonly ExternalAsk[]> {
+    const r = await this.call<{ pending?: unknown }>("GET", `/api/rooms/${encodeURIComponent(roomId)}/external-agents`);
+    return Array.isArray(r?.pending) ? r.pending.flatMap(parseExternalAsk) : [];
+  }
+  /** byo-agents §9.6 (host owner): accept or refuse one waiting bring-your-own agent. */
+  async answerExternalAgent(roomId: string, ask: { peerId: string; agentRef: string }, accept: boolean): Promise<void> {
+    await this.call("POST", `/api/rooms/${encodeURIComponent(roomId)}/external-agents/answer`, { peerId: ask.peerId, agentRef: ask.agentRef, accept });
+  }
+  /** byo-agents §9.6 (guest owner): my bring-your-own agent's local grant in a room another Orcie shares; discuss when unclear. */
+  async agentRoomGrant(agentId: string, roomId: string): Promise<ExternalGrant> {
+    const r = await this.call<{ grant?: unknown }>("GET", `/api/agents/${encodeURIComponent(agentId)}/rooms/${encodeURIComponent(roomId)}/grant`);
+    return r?.grant === "execute" ? "execute" : "discuss";
+  }
+  async setAgentRoomGrant(agentId: string, roomId: string, grant: ExternalGrant): Promise<ExternalGrant> {
+    const r = await this.call<{ grant?: unknown }>("PUT", `/api/agents/${encodeURIComponent(agentId)}/rooms/${encodeURIComponent(roomId)}/grant`, { grant });
+    return r?.grant === "execute" ? "execute" : "discuss";
+  }
   /** C4 guest: leave a mirrored shared room. */
   async leaveMirror(conversationId: string): Promise<void> { await this.call("POST", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/leave`, {}); }
   /** Ends only the current session. D94: the answer may name a held session this browser falls back to (reload then). */
@@ -2688,6 +2760,22 @@ export class Api {
   }
   async dismissRequest(id: number): Promise<RequestView | undefined> {
     return normalizeRequests([await this.call("POST", `/api/requests/${Api.reqId(id)}/dismiss`, {})])[0];
+  }
+  /** #1669 slice 4 [automapal-orcie-fe-2]: the signed-in person's open to-dos (d1669 §2), or `undefined` from a server that
+   *  has no to-dos yet (404, 405 or 501), so the page shows nothing rather than an error. */
+  async todos(): Promise<TodoCard[] | undefined> {
+    try { return normalizeTodos(await this.call<TodoListBody>("GET", "/api/todos")); } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 501)) return undefined; throw e; }
+  }
+  /** POST /api/todos/:id/complete|rework|reject `{note?}` → `{todo}`. The note is trimmed and cut to TODO_LIMITS.noteMax; an
+   *  empty one sends `{}`. A bad id or action throws before any call. */
+  async actOnTodo(id: string, action: TodoAction, note?: string): Promise<TodoCard> {
+    if (!id.startsWith("td_") || !isValidId(id)) throw new Error("invalid to-do id");
+    if (!Object.hasOwn(TODO_ACTIONS, action)) throw new Error("invalid to-do action");
+    const n = (note ?? "").trim().slice(0, TODO_LIMITS.noteMax);
+    const r = await this.call<TodoBody | null>("POST", `/api/todos/${encodeURIComponent(id)}/${action}`, (n ? { note: n } : {}) satisfies TodoActionBody);
+    const todo = normalizeTodos([r?.todo ?? r])[0];
+    if (!todo) throw new Error("bad to-do answer");
+    return todo;
   }
   /** Owner only (U11): tool calls, newest first. #1317: a manager gets only the agents they manage (404 when they manage none or name another). */
   async activity(q: { limit?: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number } = {}): Promise<ActivityEntry[]> {
