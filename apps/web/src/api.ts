@@ -39,6 +39,7 @@ import {
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
+import { externalDevicesPageOf, type ExternalDevicesPage } from "./externalDevices";
 import { normalizeServerDrain, type ServerDrain } from "./drain";
 import { RUNBOOK_LIMITS, isRunbookName, isSelfEditField, runbookBytes, type HeldProposal, type HeldProposalReason, type HeldProposalState, type ProfileVersion, type Runbook, type RunbookSummary, type SelfEditField } from "./contract";
 import { BROWSER_LIMITS, type BrowserView } from "./contract";
@@ -2314,6 +2315,12 @@ export class Api {
   async signOutDevice(sessionId: string): Promise<void> {
     if (!SESSION_ID.test(sessionId)) throw new Error("invalid session id");
     await this.call("DELETE", `/api/me/sessions/${sessionId}`);
+  }
+  /** #1661 slice 3: one page of the owner's external devices (GET /api/external/devices), newest seen first. `cursor` is the
+   *  previous page's opaque nextCursor. Malformed items are left out (externalDevicesPageOf). */
+  async externalDevices(cursor?: string): Promise<ExternalDevicesPage> {
+    const q = cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`;
+    return externalDevicesPageOf(await this.call<unknown>("GET", `/api/external/devices${q}`));
   }
   /** D121: is a newer Orcie out (the server's daily registry check)? Owner only; anyone else gets 404. */
   async updateStatus(): Promise<UpdateStatus> { return updateStatusOf(await this.call<unknown>("GET", "/api/update")); }
