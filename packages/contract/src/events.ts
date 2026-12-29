@@ -3,6 +3,7 @@ import type { MessageDelivery, DeliveryFailure } from "./delivery.js";
 import type { ThreadSummary } from "./conversations.js";
 import type { RequestView } from "./requests.js";
 import type { BrowserState } from "./browser.js";
+import type { TodoResultMeta } from "./todos.js";
 import type { AgentBrowserStatus, HirePlanView } from "./agents.js";
 import type { UploadResponse } from "./index.js";
 import type { REMOTE_DM_EVENT, RemoteDmUpdated } from "./shared-agents.js";
@@ -71,6 +72,8 @@ export interface MessageView {
   /** #183: on system messages, which sentence `text` is (notice-reasons.ts), with its words in `noticeParams`, for translation. */
   readonly noticeReason?: NoticeReason;
   readonly noticeParams?: NoticeParams;
+  /** #1669 [automapal-orcie-be]: on the system message that carries a to-do's result (d1669 §6). */
+  readonly meta?: TodoResultMeta;
   /**
    * The agent a notice is about (commander item 3b/4), so the owner's client can offer the one thing to do (Restart it, open its
    * DM). Owner views only: the server omits it for members and viewers, and it never leaves this Orcie.
@@ -237,6 +240,8 @@ export type StreamEvent =
    * card) still arrives on its own event; this one only says "look here".
    */
   | (Base & { readonly type: "notify"; readonly personId: string; readonly title: string; readonly text: string; readonly link?: string })
+  /** #1669 [automapal-orcie-be]: `personId`'s to-do queue changed; that person's client refetches GET /api/todos. Only their streams. */
+  | (Base & { readonly type: "todos.changed"; readonly personId: string })
   /**
    * #1633 [automapal-orcie-be-4] (d1632-signin-plugins.md §5a): the owner saved this role's keys. Goes only to the streams of
    * approved people who hold `role` now (never an owner's), live only. `perms` is the role's new set, as GET /api/session lists
