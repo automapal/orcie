@@ -228,3 +228,35 @@ describe.each(["en", "zh-CN"] as const)("#1669 the app for a scoped owner with t
     expect(api.people).not.toHaveBeenCalled();
   });
 });
+
+// #535 [automapal-orcie-fe-2]: the to-dos-only Needs you is for a scoped owner (D153). A full owner whose GET /api/people
+// fails (a 500 or a network error) is not known to be scoped, so they must not get the to-dos-only page.
+function fullOwnerPeopleFailsApi(rows: Record<string, unknown>[], fail: () => Error) {
+  const api = memberApi(rows);
+  return Object.assign(api, {
+    session: vi.fn(async () => ({ personId: "ann", displayName: "Ann", role: "owner", secondFactorPassed: true, csrfToken: "t", features: { requests: true } })),
+    people: vi.fn(async () => { throw fail(); }),
+    personId: "ann",
+  });
+}
+
+describe.each(["en", "zh-CN"] as const)("#1669 the app for a full owner whose People read fails (%s)", (lang) => {
+  it.each([
+    ["500", () => new ApiError(500, "internal")],
+    ["network error", () => new TypeError("Failed to fetch")],
+  ] as const)("fe2-1669-app-full-owner-people-%s: a full owner with to-dos keeps the full Needs you, not the to-dos-only one", async (_name, fail) => {
+    act(() => setLocale(lang));
+    window.history.replaceState({}, "", "/needs");
+    const api = fullOwnerPeopleFailsApi([{}, { id: "td_2", title: "Second" }], fail);
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner />);
+    await waitFor(() => expect(api.people).toHaveBeenCalled());
+    await waitFor(() => expect(api.todos).toHaveBeenCalled());
+    await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    // They keep the full owner's Needs you (with its tabs), not a second to-dos-only page, and the sidebar row stays
+    // gated on the People read, as it was before the to-dos.
+    await waitFor(() => expect(screen.getAllByTestId("needs-tab").length).toBeGreaterThan(0));
+    expect(screen.getAllByTestId("todos-section")).toHaveLength(1);
+    expect(screen.queryByTestId("needs-full-owner-only")).toBeNull();
+    expect(screen.queryByTestId("open-needs")).toBeNull();
+  });
+});
