@@ -553,5 +553,130 @@ export const HOST_MCP_TOOLS: readonly HostMcpTool[] = [
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "list_todo_recipients",
+    "description": "Use assign_todo to ask a person in this room to do something you cannot do yourself. It is not an approval and gives nobody access. Call list_todo_recipients first; pass a key so a retry does not create a second to-do. You are woken with the result; do not poll. list_todo_recipients: the people in this room who may receive a to-do now, as {id, name, role}. Agents are never listed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "conversationId": {
+          "type": "string",
+          "description": "The room; defaults to this conversation.",
+          "maxLength": 64
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "assign_todo",
+    "description": "Use assign_todo to ask a person in this room to do something you cannot do yourself. It is not an approval and gives nobody access. Call list_todo_recipients first; pass a key so a retry does not create a second to-do. You are woken with the result; do not poll. assign_todo: give one person (a recipientId from list_todo_recipients) a to-do in this room. Answers {todoId, state}; the same key again returns the first to-do.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "recipientId": {
+          "type": "string",
+          "description": "The person's id, from list_todo_recipients.",
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "description": "What to do, one line, at most 120 characters.",
+          "maxLength": 120
+        },
+        "body": {
+          "type": "string",
+          "description": "Details, at most 4000 characters.",
+          "maxLength": 4000
+        },
+        "action": {
+          "type": "string",
+          "description": "One suggested step, like: Review and merge the MR. At most 200 characters.",
+          "maxLength": 200
+        },
+        "links": {
+          "type": "array",
+          "maxItems": 5,
+          "description": "Up to 5 https links.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "description": "What the link is.",
+                "maxLength": 120
+              },
+              "url": {
+                "type": "string",
+                "description": "An https URL.",
+                "maxLength": 2000
+              }
+            },
+            "required": [
+              "label",
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "due": {
+          "type": "string",
+          "description": "Optional due day, YYYY-MM-DD, from today to 30 days ahead.",
+          "maxLength": 10
+        },
+        "key": {
+          "type": "string",
+          "description": "Your own id for this to-do (at most 64 characters), so a retry does not create a second one.",
+          "maxLength": 64
+        },
+        "conversationId": {
+          "type": "string",
+          "description": "Only this conversation; another room is refused.",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "recipientId",
+        "title"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "check_todo",
+    "description": "Use assign_todo to ask a person in this room to do something you cannot do yourself. It is not an approval and gives nobody access. Call list_todo_recipients first; pass a key so a retry does not create a second to-do. You are woken with the result; do not poll. check_todo: read one of your own to-dos: its state, who handled it and when, and their note.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "todoId": {
+          "type": "string",
+          "description": "The to-do id, like td_ followed by 16 characters.",
+          "maxLength": 70
+        }
+      },
+      "required": [
+        "todoId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "withdraw_todo",
+    "description": "Use assign_todo to ask a person in this room to do something you cannot do yourself. It is not an approval and gives nobody access. Call list_todo_recipients first; pass a key so a retry does not create a second to-do. You are woken with the result; do not poll. withdraw_todo: take back one of your own open to-dos; it leaves the person's queue.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "todoId": {
+          "type": "string",
+          "description": "The to-do id, like td_ followed by 16 characters.",
+          "maxLength": 70
+        }
+      },
+      "required": [
+        "todoId"
+      ],
+      "additionalProperties": false
+    }
   }
 ];

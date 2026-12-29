@@ -450,6 +450,12 @@ export interface ToolContext {
   pulledIn?: (lines: readonly { readonly conversationId: string; readonly seq: number }[]) => void;
   /** D91: the peer ids behind this turn's taint and the agent's other tainted turns (set by the router); empty when none. */
   taintOrgs?: () => readonly string[];
+  /**
+   * #1669 [automapal-orcie-be-4]: the person this turn serves (d1669 §1 "on behalf of"), set by the router: the sender of the
+   * latest member or owner line delivered into the turn (`guest:<org>` for a guest). Unset for a turn with no human line (a
+   * scheduled turn); assign_todo then skips check 2 and stores no on-behalf-of (d1669 §3), with no fallback to the hirer.
+   */
+  readonly onBehalfOf?: string;
 }
 
 /** The server's decision on one tool call (contract ToolDecision; D37 rule 1). */

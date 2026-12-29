@@ -151,11 +151,15 @@ function guessedId(memory: MemoryStore, ctx: ToolContext, raw: unknown): unknown
   return rooms.length === 1 ? rooms[0]!.id : raw;
 }
 
+/** #1669 [automapal-orcie-be-4]: the personal to-do tools (d1669 §2), run by the server against the to-do service. */
+export type TodoToolName = "list_todo_recipients" | "assign_todo" | "check_todo" | "withdraw_todo";
+export interface TodoTools { call(ctx: ToolContext, name: TodoToolName, args: unknown): string }
+
 /**
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number, conversationId?: string) => void, taskTools?: TaskTools, report?: (ctx: ToolContext, text: string) => string, audit?: AuditLog, selfEdit?: SelfEdit, roomNotes?: RoomNotes): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number, conversationId?: string) => void, taskTools?: TaskTools, report?: (ctx: ToolContext, text: string) => string, audit?: AuditLog, selfEdit?: SelfEdit, roomNotes?: RoomNotes, todos?: TodoTools): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args, io) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
     if (guarded(ctx) && GATED.has(name) && !(ctx.memberDm === true && MEMBER_DM_TOOLS.has(name))) throw new Error("not available while handling untrusted input");
@@ -350,6 +354,14 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
       case "share_file":
         if (!files) throw new Error("unknown tool");
         return files.call(ctx, name, args, io);
+      case "list_todo_recipients":
+      case "assign_todo":
+      case "check_todo":
+      case "withdraw_todo":
+        // #1669 [automapal-orcie-be-4]: not taint-gated (a to-do is never an approval and grants nothing, like ask_owner).
+        if (!todos) throw new Error("unknown tool");
+        if (ctx.memberDm === true) throw new Error("not available in this conversation");
+        return todos.call(ctx, name, args);
       default:
         throw new Error("unknown tool");
     }

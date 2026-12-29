@@ -718,7 +718,11 @@ export function createRouter(d: RouterDeps): Router {
       let refusedGuestTool = false; // a restricted (guest) turn was refused a tool: the owner is told to ask at home
       const ownerOnly = kind === "owner-dm" && !tainted && leftOwnerOnly && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
       const taintOrgs = () => [...new Set([...orgs, ...agentOrgs(agentId)])];
-      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs, ...(memberTurn ? { memberDm: true } : {}),
+      // #1669 [automapal-orcie-be-4]: the person this turn serves (d1669 §1), for assign_todo's check 2: the latest member or
+      // owner line delivered into it, as /x/v1 reads its open claim. None for a turn with no human line (a scheduled turn).
+      const human = unseen.filter((m) => m.senderRole === "member" || m.senderRole === "owner").at(-1);
+      const onBehalfOf = human?.senderId;
+      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs, ...(memberTurn ? { memberDm: true } : {}), ...(onBehalfOf !== undefined ? { onBehalfOf } : {}),
         // D102: read at each check, so turning the switch off guards at once. A restricted turn stays guarded. A turn a linked
         // Orcie stands behind (this turn's or another in-flight turn's peer orgs, D101) is relaxed only by the owner's #103 answer.
         get relaxed() { return d.relaxed?.(conversationId, agentId) === true && rt === undefined && (RELAXED_LINKED_ORCIES || taintOrgs().length === 0); } };

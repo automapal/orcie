@@ -40,6 +40,8 @@ export const HOST_TOOLS: readonly string[] = [
   "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
   "mcp__orcie__promise_add", "mcp__orcie__promise_list", "mcp__orcie__promise_done", "mcp__orcie__promise_cancel",
   "mcp__orcie__ask_owner", "mcp__orcie__check_request", "mcp__orcie__use_approval", "mcp__orcie__report_status",
+  // #1669: personal to-dos for a person in the room (never an approval, grants nothing).
+  "mcp__orcie__list_todo_recipients", "mcp__orcie__assign_todo", "mcp__orcie__check_todo", "mcp__orcie__withdraw_todo",
 ];
 
 /** The running turn of each host agent: its decision, from the router (taint, guests, the vault lockdown). */
