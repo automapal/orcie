@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { SigninSourceSetting } from "./contract";
 import { tryAgainText } from "./notEncrypted";
+import { SigninGroupsEditor } from "./SigninGroupsEditor";
 import { t, useT } from "./i18n";
 
 export const SIGNIN_TEXT = {
@@ -72,12 +73,13 @@ export function SigninSourcesSection({ api, onSignedOut }: { api: Api; onSignedO
         : <ul className="provider-list" aria-labelledby={headingId} data-testid="signin-sources-settings">
           {sources.map((s) => {
             const whyId = `${uid}-why-${s.id}`;
+            const name = s.kind === "google" ? tr("settings.signin.google") : s.kind === "password" ? tr("settings.signin.password") : s.label;
             const why = [s.state === "unavailable" ? tr("settings.signin.unavailable") : "", s.reachesOwner ? tr("settings.signin.reachesOwner") : ""].filter(Boolean);
             return (
               <li key={s.id} className="provider-row" data-testid={`signin-source-row-${s.id}`} data-kind={s.kind}>
                 <label className="sudo-label">
                   <span className="sudo-text">
-                    <strong>{s.kind === "google" ? tr("settings.signin.google") : s.kind === "password" ? tr("settings.signin.password") : s.label}</strong>
+                    <strong>{name}</strong>
                     <span className={s.enabled ? "provider-state on" : "provider-state todo"} data-testid={`signin-source-state-${s.id}`}>{tr(s.enabled ? "settings.signin.state.on" : "settings.signin.state.off")}</span>
                   </span>
                   <input type="checkbox" role="switch" className="switch" data-testid={`signin-source-toggle-${s.id}`} checked={s.enabled}
@@ -86,6 +88,8 @@ export function SigninSourcesSection({ api, onSignedOut }: { api: Api; onSignedO
                     onChange={(ev) => void set(s, ev.currentTarget.checked)} />
                 </label>
                 {why.length > 0 ? <p className="admin-sub" id={whyId} data-testid={`signin-source-why-${s.id}`}>{why.join(" ")}</p> : null}
+                {/* #1632 slice 4 [automapal-orcie-frontend]: this source's group-to-role map. */}
+                <SigninGroupsEditor api={api} sourceId={s.id} label={name} onSignedOut={onSignedOut} />
               </li>
             );
           })}
