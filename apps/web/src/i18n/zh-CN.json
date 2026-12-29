@@ -739,6 +739,7 @@
  "external.session.noTurn": "还没有运行过",
  "external.unnamed": "未命名设备",
  "external.untitled": "未命名对话",
+ "external.allConversations": "所有对话",
  "devices.unknown": "未知浏览器",
  "devices.current": "本设备",
  "devices.signedInWith": "通过{how}登录，{when}",

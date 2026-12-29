@@ -20,12 +20,14 @@ const when = (v: unknown): string | undefined => (typeof v === "string" && !Numb
 const id = (v: unknown): string | undefined => (typeof v === "string" && ID.test(v) ? v : undefined);
 const rec = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined);
 
+// #1745 [automapal-orcie-fe-2]: conversationId "" (that value only) is the "All conversations" session the server sends for a
+// device not tied to one conversation; any other id must match ID.
 function sessionOf(v: unknown): ExternalDeviceItem["sessions"][number] | undefined {
   const o = rec(v);
   if (!o) return undefined;
-  const conversationId = id(o.conversationId), conversationTitle = text(o.conversationTitle, 200), adapter = text(o.adapter, EXTERNAL_DEVICE_LIMITS.nameMax);
+  const conversationId = o.conversationId === "" ? "" : id(o.conversationId), conversationTitle = text(o.conversationTitle, 200), adapter = text(o.adapter, EXTERNAL_DEVICE_LIMITS.nameMax);
   const lastClaimAt = o.lastClaimAt === null ? null : when(o.lastClaimAt);
-  if (!conversationId || conversationTitle === undefined || adapter === undefined || lastClaimAt === undefined) return undefined;
+  if (conversationId === undefined || conversationTitle === undefined || adapter === undefined || lastClaimAt === undefined) return undefined;
   return { conversationId, conversationTitle, adapter, lastClaimAt };
 }
 

@@ -94,6 +94,12 @@ describe("externalDevicesPageOf: the closed item shape", () => {
     expect(externalDevicesPageOf({ items: [], nextCursor: "" })).not.toHaveProperty("nextCursor");
     expect(externalDevicesPageOf({ items: [], nextCursor: "has space" }).nextCursor).toBe("has space");
   });
+  // #1745: the server's "All conversations" session has conversationId "" (ALL_CONVERSATIONS); only that empty value is let through.
+  it("keeps the All conversations session (conversationId \"\") and still drops other bad ids", () => {
+    const all = { conversationId: "", conversationTitle: "All conversations", adapter: "codex", lastClaimAt: null };
+    const got = externalDevicesPageOf({ items: [{ ...B, sessions: [all, { ...all, conversationId: " " }, { ...all, conversationId: null }, A.sessions[0]] }] });
+    expect(got.items[0]!.sessions).toEqual([all, A.sessions[0]]);
+  });
 });
 
 describe("Settings → External connections", () => {
@@ -152,6 +158,19 @@ describe("Settings → External connections", () => {
     expect(within(row("dev_a")).queryByTestId("external-device-sessions")).toBeNull();
     fireEvent.click(within(row("dev_b")).getByTestId("external-device-toggle"));
     expect(within(row("dev_b")).getByTestId("external-device-sessions-none")).toBeTruthy();
+  });
+
+  it("shows the All conversations session by its label, not the title the server sent (#1745)", async () => {
+    const all = { conversationId: "", conversationTitle: "Ignored", adapter: "codex", lastClaimAt: null };
+    render(<ExternalDevicesSection api={fakeApi({ "": { items: [dev({ deviceId: "dev_all", sessions: [all, A.sessions[0]!] })] } })} onSignedOut={() => undefined} />);
+    await screen.findByTestId("external-devices-list");
+    const t = within(row("dev_all")).getByTestId("external-device-toggle");
+    expect(t.textContent).toBe("2 sessions");
+    fireEvent.click(t);
+    const titles = within(row("dev_all")).getAllByTestId("external-session-title").map((e) => e.textContent);
+    expect(titles).toEqual(["All conversations", "Release notes"]);
+    act(() => setLocale("zh-CN"));
+    expect(within(row("dev_all")).getAllByTestId("external-session-title")[0]!.textContent).toBe("所有对话");
   });
 
   it("Show more asks with the cursor, appends without duplicates and focuses the first new row", async () => {

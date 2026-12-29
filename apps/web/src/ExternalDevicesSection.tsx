@@ -116,7 +116,7 @@ export function ExternalDevicesSection({ api, onSignedOut }: { api: Api; onSigne
                       : <ul className="external-sessions" aria-label={tr("external.sessions.label", { device: name })} data-testid="external-device-sessions">
                         {d.sessions.map((s) => (
                           <li key={s.conversationId} data-testid="external-session" data-id={s.conversationId}>
-                            <span data-testid="external-session-title">{s.conversationTitle || tr("external.untitled")}</span>
+                            <span data-testid="external-session-title">{s.conversationId === "" ? tr("external.allConversations") : s.conversationTitle || tr("external.untitled")}</span>
                             <span className="admin-sub">{" · "}{tr("external.session.adapter", { adapter: s.adapter })}{" · "}{s.lastClaimAt ? tr("external.session.lastTurn", { when: ago(s.lastClaimAt) }) : tr("external.session.noTurn")}</span>
                           </li>
                         ))}
