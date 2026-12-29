@@ -127,7 +127,9 @@ plugin-host.md §4 leaves the vendor's signature to the plugin, and §6 keeps ra
 secret needs both, so for a channel entry with a `hook` (§2) core finds the binding first and checks the signature itself.
 
 - **A hook address per binding.** The hook is mounted as `POST /plugins/<id>/hook/<path>/<hookKey>`. `hookKey` is 22 characters of
-  base64url (128 random bits), made when the binding turns `on`. The binding page shows the full address for the owner to paste
+  base64url (128 random bits), made with the `pairing` row (§3.2), so the pairing message itself can arrive on it; a hand-made
+  binding gets it when it is created. A `pairing` binding's hook verifies and calls `channel.pair` like an `on` one, but
+  `channel.deliver` on it answers `unbound_group` until it turns `on` [automapal-orcie-lead]. The binding page shows the full address for the owner to paste
   into the vendor's console, and "New hook address" replaces the key (the old one answers 404 at once). Core looks the key up before
   it wakes the plugin: an unknown key, or one for a `revoked` or `broken` binding, answers 404 and the plugin never sees the request.
   The host sends `hook.request {path, bindingRef, requestId, headers, body}`, so the plugin knows the binding before `deliver`.
