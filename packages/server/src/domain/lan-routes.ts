@@ -223,6 +223,9 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/settings/signin",
   "PUT /api/settings/signin/:id",
   "GET /api/settings/signin/:id/groups",
+  // #1660 slice 2 [automapal-orcie-be-4]: how long sign-ins last is owner power; durations only, no secret in either direction.
+  "GET /api/settings/sessions",
+  "PUT /api/settings/sessions",
   "GET /api/vault",
   "GET /api/people",
   "GET /api/people/requests",

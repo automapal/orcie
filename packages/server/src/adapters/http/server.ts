@@ -60,6 +60,8 @@ import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, type IdentityProvider } from "../google-idp.js";
 import { googleSigninSource, LEGACY_SOURCES } from "../signin-source.js";
 import { openSqliteSigninSources } from "../sqlite-signin-sources.js";
+import { openSqliteSessionPolicy } from "../sqlite-session-policy.js";
+import { SESSION_LEGACY_SOURCE, SESSION_POLICY_DEFAULTS, validateSessionPolicy, type SessionPolicy, type SessionPolicyOverride, type SessionPolicySettings } from "@orcie/contract";
 import { createSigninSources, GOOGLE_SOURCE, PASSWORD_SOURCE } from "../../domain/signin-sources.js";
 import { groupRoleDecision, parseGroupMap } from "../../domain/group-roles.js";
 import { lanRefusal } from "../../domain/lan-routes.js";
@@ -762,6 +764,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const viaOf = (req: IncomingMessage): "local" | "public" | "lan" | "tailscale" => (isTs(req) ? "tailscale" : isLanTls(req) ? "public" : isLan(req) ? "lan" : isPub(req) ? "public" : "local"); // D144: the page treats the encrypted home address like the public one
   const sessionIdleMs = opts.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
   const sessionMaxMs = opts.sessionMaxMs ?? DEFAULT_SESSION_MAX_MS;
+  // D1660 §2 [automapal-orcie-be-4]: the built-in policy when the workspace has saved none; the server options still set idle and max.
+  const policyDefaults: SessionPolicy = { ...SESSION_POLICY_DEFAULTS, idleMs: sessionIdleMs, maxMs: sessionMaxMs };
   // The cookie lasts as long as the absolute limit, so closing the browser does not sign out either; the server still ends it when idle.
   // Cookies follow the listener: __Host- and Secure on the public one (HTTPS at the tunnel), plain host-only on the local one.
   const localCookieAttrs = sessionCookieAttrs({ publicMode: false, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
@@ -3061,8 +3065,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
 
   // Browser sign-ins, kept in the database by the sha256 of the cookie token, so a restart does not sign the owner out.
   const sessions = openSqliteWebSessions(opts.dataDir, workspaceId);
-  sessions.purge(clock.now().getTime(), sessionIdleMs, sessionMaxMs);
-  const touchEvery = Math.min(60_000, Math.floor(sessionIdleMs / 100)); // "last used" is written at most this often
+  // D1660 §2 [automapal-orcie-be-4]: idle, max and renew come from each session's source policy (override, workspace row, defaults).
+  const sessionPolicy = openSqliteSessionPolicy(opts.dataDir, workspaceId);
+  const policyOf = (source: string | undefined): SessionPolicy => sessionPolicy.effective(source ?? SESSION_LEGACY_SOURCE, policyDefaults);
+  sessions.purge(clock.now().getTime(), policyOf);
   const hash = (t: string) => createHash("sha256").update(t).digest("hex");
   // The operator's CLI token (spec 04 section 4): a file in the data folder, mode 600, new at every start.
   mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
@@ -3286,14 +3292,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const now = clock.now().getTime();
     // Ends after the idle limit without use, or the absolute limit after sign-in, whichever comes first.
     const lanTls = isLanTls(req), lan = !lanTls && isLan(req);
+    // D1660 §2: the limits are the source's policy; with renew off, idle counts from sign-in. Plain-http LAN keeps its clamps as a ceiling.
+    const p = policyOf(s.source);
+    const idleMs = lan ? Math.min(p.idleMs, LAN_SESSION_IDLE_MS) : p.idleMs, maxMs = lan ? Math.min(p.maxMs, LAN_SESSION_MAX_MS) : p.maxMs;
     const expired = lanTls ? now - s.last > LAN_TLS_REMEMBER_MS
-      : now - s.last > (lan ? Math.min(sessionIdleMs, LAN_SESSION_IDLE_MS) : sessionIdleMs) || now - s.created > (lan ? Math.min(sessionMaxMs, LAN_SESSION_MAX_MS) : sessionMaxMs);
+      : now - (p.renew ? s.last : s.created) > idleMs || now - s.created > maxMs;
     if (expired) { sessions.delete(key); return undefined; }
     // A disabled or removed person has no session (spec 04 section 1).
     const person = people.get(s.personId);
     if (!person || person.state === "disabled") { sessions.delete(key); return undefined; }
-    const touched = now - s.last >= touchEvery;
-    if (touched) { sessions.touch(key, now); people.seen(person.id, clock.now()); }
+    const touched = now - s.last >= Math.min(60_000, Math.floor(p.idleMs / 100)); // "last used" is written at most this often
+    if (touched) { sessions.touch(key, now, clientAddress(req)); people.seen(person.id, clock.now()); }
     return { ...s, key, person, touched };
   };
   /** The client address for the 2FA lockout: the socket's, or the trusted tunnel's header when one is configured. */
@@ -3350,7 +3359,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const old = sessions.get(oldKey);
     sessions.delete(oldKey);
     const sid = randomBytes(32).toString("base64url");
-    addSession(req, sid, randomBytes(24).toString("base64url"), passed, personId, old ? { created: old.created, ...(old.device !== undefined ? { device: old.device } : {}), ...(old.deviceNew !== undefined ? { deviceNew: old.deviceNew } : {}) } : undefined);
+    addSession(req, sid, randomBytes(24).toString("base64url"), passed, personId, old ? { created: old.created, ...(old.device !== undefined ? { device: old.device } : {}), ...(old.deviceNew !== undefined ? { deviceNew: old.deviceNew } : {}), ...(old.source !== undefined ? { source: old.source } : {}), ...(old.sub !== undefined ? { sub: old.sub } : {}) } : undefined);
     res.setHeader("Set-Cookie", `${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`);
     const newKey = hash(sid);
     for (const f of flows.values()) if (f.sessionKey === oldKey) f.sessionKey = newKey; // an open Google link goes with the browser
@@ -3905,7 +3914,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * whether that device had signed in before. Returns the device cookie to set when a new one was made. `carry`: a session that
    * replaces another one in the same browser (the owner's code step) keeps the first one's device and time.
    */
-  const addSession = (req: IncomingMessage, sid: string, csrf: string, passed = false, personId: string = OWNER_ID, carry?: { created: number; device?: string; deviceNew?: boolean }): string | undefined => {
+  const addSession = (req: IncomingMessage, sid: string, csrf: string, passed = false, personId: string = OWNER_ID, carry?: { created: number; device?: string; deviceNew?: boolean; source?: string; sub?: string }, who?: { source: string; sub?: string }): string | undefined => {
     const now = clock.now().getTime();
     let devCookie: string | undefined;
     let device = carry?.device, deviceNew = carry?.deviceNew;
@@ -3915,7 +3924,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       deviceNew = !sessions.knownDevice(personId, hash(dev), now, !secureReq(req));
       device = deviceLabel(req.headers["user-agent"]);
     }
-    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? lanTlsSessionHost(lanPort) : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
+    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? lanTlsSessionHost(lanPort) : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true,
+      // D1660 §1, §4 [automapal-orcie-be-4]: how it signed in (a carried session keeps the first one's) and from where.
+      source: carry?.source ?? who?.source ?? SESSION_LEGACY_SOURCE, ...((carry ? carry.sub : who?.sub) !== undefined ? { sub: (carry ? carry.sub : who?.sub)! } : {}),
+      firstIp: clientAddress(req), lastIp: clientAddress(req) }, MAX_SESSIONS);
     return devCookie;
   };
   /** The owner's open live browser views (B3), by session key and agent id. */
@@ -4289,7 +4301,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (token === "" || expiry === undefined || expiry < clock.now().getTime()) return send(res, 401);
           signInTokens.delete(key);
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"));
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, OWNER_ID, undefined, { source: "automapal" });
           res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
           return res.end();
         }
@@ -4403,7 +4415,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (token === "" || expiry === undefined || expiry < clock.now().getTime()) { tsCap.fail(clock.now().getTime()); return send(res, 401); }
           tsSignInTokens.delete(k);
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"));
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, OWNER_ID, undefined, { source: "automapal" });
           audit.record({ kind: "tailscale.signin", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
           res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
           return res.end();
@@ -4424,7 +4436,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (minted.tls !== isLanTls(req)) return send(res, 401);
           lanSignInTokens.delete(k);
           const sid = randomBytes(32).toString("base64url");
-          addSession(req, sid, randomBytes(24).toString("base64url"));
+          addSession(req, sid, randomBytes(24).toString("base64url"), false, OWNER_ID, undefined, { source: "lan" });
           audit.record({ kind: "lan.signin", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
           res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`], "Content-Length": 0 });
           return res.end();
@@ -4438,7 +4450,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (token === "" || expiry === undefined || expiry < clock.now().getTime()) return send(res, 401);
           publicSignInTokens.delete(key);
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"));
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, OWNER_ID, undefined, { source: "automapal" });
           audit.record({ kind: "signin.public", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
           res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
           return res.end();
@@ -4590,7 +4602,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             personId = found.id;
           }
           const token = randomBytes(32).toString("base64url");
-          const dev = addSession(req, token, randomBytes(24).toString("base64url"), false, personId);
+          const dev = addSession(req, token, randomBytes(24).toString("base64url"), false, personId, undefined, { source: "automapal" });
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${token}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           return send(res, 200, { ok: true });
         }
@@ -4647,7 +4659,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // On the public address no session is passed: a password member's second factor comes in slice 2, and until then
           // the gate below keeps every password session from the member routes.
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !passwordNeedsSecondFactor(req, people.get(person.id)!), person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !passwordNeedsSecondFactor(req, people.get(person.id)!), person.id, undefined, { source: "password" });
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with a password` }, clock.now());
           return send(res, admitted ? 201 : 202, { state: admitted ? "approved" : "pending", signedIn: true, ...(passwordNeedsSecondFactor(req, people.get(person.id)!) ? { secondFactor: "enrol" } : {}) });
@@ -4688,7 +4700,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           passwords.clearFailures(email); passwords.clearBackoff(email);
           const needs = person.id === OWNER_ID || passwordNeedsSecondFactor(req, person);
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !needs, person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !needs, person.id, undefined, { source: "password" });
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with a password` }, clock.now());
           return send(res, 200, { state: person.state, ...(needs ? { secondFactor: person.id === OWNER_ID ? "verify" : memberTwofa(person.id, person.email ?? person.id).enrolled() ? "verify" : "enrol" } : {}) });
@@ -5058,7 +5070,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return land("/?signin=disabled"); }
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, person.id, undefined, { source: "google", sub: claims.sub });
           audit.record({ kind: "person.signed_in", detail: `${person.id} with Google` }, clock.now());
           return land(flow.returnTo ?? "/", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
         }
@@ -5120,6 +5132,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (stale.length) publishAccess();
           }
           return send(res, 200, { groups: signinSourceStore.groupRoles(id!) });
+        }
+        // D1660 §2 [automapal-orcie-be-4]: the session policy. GET shows the saved rows (the built-in ones until the first save);
+        // PUT replaces the workspace row and every override. Each row that changed is audited with the fields it carries.
+        case "GET /api/settings/sessions": {
+          req.resume();
+          const stored = sessionPolicy.get();
+          return send(res, 200, { workspace: stored.workspace ?? policyDefaults, overrides: stored.overrides, defaults: policyDefaults });
+        }
+        case "PUT /api/settings/sessions": {
+          const body = await readJson(req);
+          if (!secondStepPassed(session!)) return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
+          const check = body.ok ? validateSessionPolicy(body.value) : { ok: false as const, field: "body" };
+          if (!check.ok) return send(res, 400, { error: "policy_invalid", code: "policy_invalid", field: check.field });
+          const before = sessionPolicy.get();
+          sessionPolicy.replace(check.value, clock.now());
+          for (const line of sessionPolicyChanges(before, check.value)) audit.record({ kind: "session.policy", detail: line }, clock.now());
+          const after = sessionPolicy.get();
+          return send(res, 200, { workspace: after.workspace ?? policyDefaults, overrides: after.overrides, defaults: policyDefaults });
         }
         case "GET /api/settings/google": {
           const id = credentials.get("signin", "google-client-id");
@@ -9915,6 +9945,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         inviteLinks.close();
         passwords.close();
         signinSourceStore.close();
+        sessionPolicy.close();
         memory.close();
         delivery.close();
         audit.close();
@@ -9966,4 +9997,27 @@ export function pluginStoreConfig(o: ServerOptions["pluginStoreIndex"], env: Nod
   // #1538 e2e: with the loopback hook (test login only) the test's mirror on localhost serves the packages too.
   const hosts = [...new Set([...STORE_HOSTS, ...(o?.hosts ?? []), host, ...(loopback ? ["localhost"] : [])])];
   return { url, key, hosts };
+}
+
+/** D1660 §2 [automapal-orcie-be-4]: a policy duration for the audit line ("7d", "15m", "90s"). */
+const policySpan = (ms: number): string => {
+  for (const [unit, n] of [["d", 86_400_000], ["h", 3_600_000], ["m", 60_000], ["s", 1000]] as const) if (ms >= n && ms % n === 0) return `${ms / n}${unit}`;
+  return `${ms}ms`;
+};
+const policyFields = (r: Partial<SessionPolicy>): string => [
+  r.idleMs !== undefined ? `idle=${policySpan(r.idleMs)}` : "", r.maxMs !== undefined ? `max=${policySpan(r.maxMs)}` : "",
+  r.renew !== undefined ? `renew=${r.renew ? "on" : "off"}` : "", r.recheckMs !== undefined ? `recheck=${policySpan(r.recheckMs)}` : "",
+  r.graceMs !== undefined ? `grace=${policySpan(r.graceMs)}` : "", r.geo !== undefined ? `geo=${r.geo}` : "",
+].filter(Boolean).join(" ");
+/** The audit lines for a PUT: `<source> <fields>` for each row that is new or changed, `<source> removed` for a dropped override. */
+export function sessionPolicyChanges(before: { workspace?: SessionPolicy; overrides: readonly SessionPolicyOverride[] }, after: SessionPolicySettings): string[] {
+  const lines: string[] = [];
+  const w = policyFields(after.workspace);
+  if (!before.workspace || policyFields(before.workspace) !== w) lines.push(`* ${w}`);
+  for (const o of after.overrides) {
+    const was = before.overrides.find((b) => b.source === o.source), now = policyFields(o);
+    if (!was || policyFields(was) !== now) lines.push(`${o.source}${now ? ` ${now}` : ""}`);
+  }
+  for (const b of before.overrides) if (!after.overrides.some((o) => o.source === b.source)) lines.push(`${b.source} removed`);
+  return lines;
 }

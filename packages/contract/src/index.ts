@@ -46,6 +46,7 @@ export * from "./ids.js";
 export * from "./events.js";
 export * from "./session.js";
 export * from "./permissions.js";
+export * from "./session-policy.js";
 export * from "./twofa.js";
 export * from "./people.js";
 export * from "./vault.js";
