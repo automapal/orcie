@@ -2,6 +2,8 @@
 
 Author: automapal-orcie-fe-2. [简体中文](install-plugin.zh-CN.md)
 
+<!-- hr-capability: Install a plugin from the store or a file, approve what it asks for, set its secrets, update or remove it; Settings → Plugins -->
+
 This guide is for workspace owners. It shows how to install a plugin, from the plugin store or from a file, how to read what
 it asks for before you approve it, and how to look after it in **Settings → Plugins**: set its secrets, update it, and remove
 it. To build a plugin of your own, see [Write your first plugin](first-plugin.md). To put one in the store, see

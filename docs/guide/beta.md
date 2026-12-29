@@ -2,6 +2,8 @@
 
 Author: automapal-commander. For beta testers on a Mac. Linux and npm installs come later.
 
+<!-- hr-capability: Install Orcie on a Mac, run agents in their own containers, and open it from a phone or another computer; brew install --cask automapal/tap/orcie, orcie setup, then Settings → Automapal cloud -->
+
 ## What you need
 
 - A Mac with Homebrew and a Docker engine (Docker Desktop or Colima). Every agent runs in its own container.
