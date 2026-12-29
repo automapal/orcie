@@ -165,6 +165,16 @@ for (const lang of ["en", "zh-CN"]) for (const width of [1280, 390]) test(`chann
   expect(await count.evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e);
     return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; }), `${tag}: member count on one line`).toBe(1);
   await expect(badge).toHaveAttribute("title", /G2 support/);
+  // QA-1 #7796 [automapal-orcie-fe-3]: the badge's whole text shows, never cut to an ellipsis: on one line beside the title at 1280,
+  // a line of its own under it at 390 (words may wrap there), and on screen either way.
+  const bx = await badge.evaluate((e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e), g = document.createRange(); g.selectNodeContents(e);
+    const t = document.querySelector('[data-testid="chat-title-name"]')!.getBoundingClientRect();
+    return { cutX: e.scrollWidth > e.clientWidth + 1, cutY: e.scrollHeight > e.clientHeight + 1, ellipsis: s.textOverflow === "ellipsis" && s.overflow !== "visible",
+      left: r.left, right: r.right, lines: new Set([...g.getClientRects()].map((x) => Math.round(x.top))).size, below: r.top >= t.bottom - 1 }; });
+  expect(bx.cutX || bx.cutY || bx.ellipsis, `${tag}: badge text cut ${JSON.stringify(bx)}`).toBe(false);
+  expect(bx.left >= 0 && bx.right <= width, `${tag}: badge on screen ${bx.left} ${bx.right}`).toBe(true);
+  if (width === 1280) expect([bx.lines, bx.below], `${tag}: badge one line beside the title`).toEqual([1, false]);
+  else expect(bx.below, `${tag}: badge on its own line under the title`).toBe(true);
   await badge.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("room-channels-panel")).toBeVisible();
