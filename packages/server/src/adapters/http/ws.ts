@@ -62,9 +62,14 @@ export class WsConn {
     this.sock.write(Buffer.concat([head, payload]));
   }
   send(data: Buffer) { this.frame(0x2, data); }
-  close(code = 1000) {
+  /** Sends a close frame (code plus an optional UTF-8 reason, cut to the 123 bytes a control frame allows) and ends the socket. */
+  close(code = 1000, reason = "") {
     if (this.closed) return;
-    try { const p = Buffer.alloc(2); p.writeUInt16BE(code); this.frame(0x8, p); this.sock.end(); } catch { /* gone */ }
+    try {
+      const why = Buffer.from(reason, "utf8").subarray(0, 123);
+      const p = Buffer.alloc(2 + why.length); p.writeUInt16BE(code); why.copy(p, 2);
+      this.frame(0x8, p); this.sock.end();
+    } catch { /* gone */ }
     this.closed = true; this.onClose();
   }
 }

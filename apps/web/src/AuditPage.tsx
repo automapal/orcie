@@ -66,6 +66,7 @@ const WORDS: Readonly<Record<string, TKey>> = {
   "person.signed_up": "audit.kind.person.signed_up",
   "person.state": "audit.kind.person.state",
   "session.revoked": "audit.kind.session.revoked",
+  "person.signed_out": "audit.kind.person.signed_out",
   "2fa.enroll_started": "audit.kind.2fa.enroll_started",
   "2fa.enrolled": "audit.kind.2fa.enrolled",
   "2fa.failed": "audit.kind.2fa.failed",
