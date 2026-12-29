@@ -126,6 +126,8 @@ describe("byo-agents §9.6: a bring-your-own agent in a room another Orcie hosts
     const ask = ((await a.get(`/api/rooms/${rid}/external-agents`)).pending as any[])[0];
     expect((await a.call("POST", `/api/rooms/${rid}/external-agents/answer`, { peerId: ask.peerId, agentRef: ask.agentRef, accept: true })).status).toBe(200);
     await until(async () => (await a.audit("room.agent_joined")).length === 1);
+    // The host audits the join, then tells this side in a frame: wait until the guest has it too (#595 [automapal-orcie-be]).
+    await until(async () => (await b.call("GET", grant)).status === 200);
     const put = await b.call("PUT", grant, { grant: "execute" });
     expect(put.status).toBe(403);
     expect((await j(put)).code).toBe("2fa_setup_required");
@@ -147,6 +149,8 @@ describe("byo-agents §9.6: a bring-your-own agent in a room another Orcie hosts
     const ask = ((await a.get(`/api/rooms/${rid}/external-agents`)).pending as any[])[0];
     expect((await a.call("POST", `/api/rooms/${rid}/external-agents/answer`, { peerId: ask.peerId, agentRef: ask.agentRef, accept: true })).status).toBe(200);
     await until(async () => (await a.audit("room.agent_joined")).length === 1);
+    // The host audits the join, then tells this side in a frame: wait until the guest has it too (#595 [automapal-orcie-be]).
+    await until(async () => (await b.call("GET", grant)).status === 200);
 
     expect(await b.get(grant)).toEqual({ grant: "discuss" });
     for (const bad of [{}, { grant: "all" }, { grant: "execute", extra: 1 }, []]) expect((await b.call("PUT", grant, bad)).status, JSON.stringify(bad)).toBe(400);
@@ -172,6 +176,8 @@ describe("byo-agents §9.6: a bring-your-own agent in a room another Orcie hosts
     const again = ((await a.get(`/api/rooms/${rid}/external-agents`)).pending as any[])[0];
     expect((await a.call("POST", `/api/rooms/${rid}/external-agents/answer`, { peerId: again.peerId, agentRef: again.agentRef, accept: true })).status).toBe(200);
     await until(async () => (await a.audit("room.agent_joined")).length === 2);
+    // The host audits the join, then tells this side in a frame: wait until the guest has it too (#595 [automapal-orcie-be]).
+    await until(async () => (await b.call("GET", grant)).status === 200);
     expect(await b.get(grant)).toEqual({ grant: "discuss" });
     // Turning "Don't add to shared rooms" back on takes it out (the D119 confirm) and the grant goes with it.
     expect((await b.call("PUT", grant, { grant: "execute" })).status).toBe(200);
