@@ -415,6 +415,32 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     Promise.resolve().then(() => api.requests({ state: "open" })).then((r) => { if (live) setNeedsCount(r.requests.filter((q) => MEMBER_KINDS.has(q.kind)).length); }).catch(() => undefined);
     return () => { live = false; };
   }, [api, memberNeeds, memberNeedsTick, state.needsResync]);
+  // #1669 slice 4 [automapal-orcie-fe-2] (d1669 §7): to-dos an agent handed this person count on the same bell, owner or member.
+  // There is no `todos.changed` stream event yet, so the count is read at load, every minute and after a resync; the Needs you
+  // page reports what it reads. A member with to-dos (even one who manages no agent) gets Needs you; `todosSeen` keeps the page
+  // theirs after they clear the last one. A server (or a fake) without `todos` reads as none.
+  // An owner's read waits until the scope check has answered. #1691 opened the to-do routes to a scoped owner, so they read theirs
+  // too; with no full owner's pages, a scoped owner with to-dos gets a Needs you that shows only the to-dos [automapal-orcie-fe-2].
+  const hasTodos = typeof (api as Partial<Api>).todos === "function" && (!isOwner || ownerKnown);
+  const [todosCount, setTodosCount] = useState(0);
+  const [todosRead, setTodosRead] = useState(!hasTodos);
+  const [todosSeen, setTodosSeen] = useState(false);
+  const [todosTick, setTodosTick] = useState(0);
+  useEffect(() => { if (todosCount > 0) setTodosSeen(true); }, [todosCount]);
+  useEffect(() => {
+    if (!hasTodos) return;
+    const t = window.setInterval(() => setTodosTick((n) => n + 1), 60_000);
+    return () => window.clearInterval(t);
+  }, [hasTodos]);
+  useEffect(() => {
+    if (!hasTodos) { setTodosRead(true); return; }
+    let live = true;
+    Promise.resolve().then(() => api.todos()).then((r) => { if (live) setTodosCount(r?.length ?? 0); }, () => undefined).finally(() => { if (live) setTodosRead(true); });
+    return () => { live = false; };
+  }, [api, hasTodos, todosTick]);
+  useEffect(() => { if (state.needsResync) setTodosTick((n) => n + 1); }, [state.needsResync]);
+  const memberTodos = !isOwner && todosSeen;
+  const ownerTodosOnly = isOwner && ownerKnown && scopedOwner && !ownerPages && todosSeen;
   // D78: people waiting to be let in. They count on the same bell. The Needs you page reads and reports the list.
   const [accessCount, setAccessCount] = useState(0);
   useEffect(() => { if (state.access) setAccessCount(state.access.waiting); }, [state.access]);
@@ -1436,7 +1462,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // #1317 [automapal-orcie-fe-3]: and Needs you, for a manager (or while it isn't known yet whether they manage any agent).
   // #1456 [automapal-orcie-fe-3]: and Settings, which lists a member's Notifications only.
   const memberOwnerPage = !isOwner && OWNER_PAGES.has(location.kind) && location.kind !== "org" && location.kind !== "settings"
-    && !(location.kind === "needs" && requestsOk && (memberNeeds || !managedRead));
+    && !(location.kind === "needs" && ((requestsOk && (memberNeeds || !managedRead)) || memberTodos || !todosRead));
   const linkParam = page === "settings" ? new URLSearchParams(window.location.search).get("link") : null;
   const linkPending = linkParam === "pending";
   const linkFailed = linkParam === "failed";
@@ -1687,7 +1713,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         }}>{tr("app.skipToComposer")}</a>
       </nav> : null}
       <Sidebar pins={{ ids: pins.ids, onChange: pins.set }} me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={!isOwner || ownerPages || scopedOwner ? openPage : undefined} noPeople={!isOwner || (scopedOwner && !ownerPages) || !gates.people} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId && gates.manageAgents ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={gates.agents ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && (ownerPages || scopedOwner) && gates.audit ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && (ownerPages || scopedOwner) && gates.agents ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages && gates.vault ? openPasswords : undefined} passwordsOpen={passwordsOpen}
-        onOpenNeeds={(isOwner && ownerPages && requestsOk) || memberNeeds ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount + roomReqCount}
+        onOpenNeeds={(isOwner && ownerPages && requestsOk) || memberNeeds || memberTodos || ownerTodosOnly ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount + roomReqCount + todosCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined}
@@ -1754,7 +1780,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             <h1>{tr(conversations.length > 0 ? "app.member.pick" : "app.member.none")}</h1>
           </section>
         ) : null}
-        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={scopedOwner ? undefined : <DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? closeGsPhone : undefined} tips={{ needs: (isOwner && ownerPages && requestsOk) || memberNeeds, pause: ownerPages }} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? openFromGs(() => openDm(firstChat.dm!.id)) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFromGs(openFirstRoom), onOpenOrg: openOrg }} /> : null}
+        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={scopedOwner ? undefined : <DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? closeGsPhone : undefined} tips={{ needs: (isOwner && ownerPages && requestsOk) || memberNeeds || memberTodos || ownerTodosOnly, pause: ownerPages }} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? openFromGs(() => openDm(firstChat.dm!.id)) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFromGs(openFirstRoom), onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner && !scopedOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && agentsOpen && isOwner ? <AgentsOverview api={api} agents={allAgents} onSet={setResources} onSignedOut={goSignedOut} onBack={goHome} /> : null}
@@ -1766,15 +1792,21 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {/* #484 [automapal-orcie-fe-4]: a scoped owner has no Needs you in the sidebar, and the full page lists People requests
             they can't read (403). Wait for the owner check; then a scoped owner reads that Needs you is a full owner's page. */}
         {panel === "none" && needsOpen && isOwner && requestsOk && !ownerKnown ? <section className="admin needs-page" data-testid="needs-owner-wait" aria-busy="true" aria-label={tr("needs.title")}><p className="admin-note">{tr("common.loading")}</p></section> : null}
-        {panel === "none" && needsOpen && isOwner && requestsOk && ownerKnown && scopedOwner && !ownerPages ? (
+        {panel === "none" && needsOpen && isOwner && requestsOk && ownerKnown && scopedOwner && !ownerPages && !ownerTodosOnly ? (
           <FullOwnerCard label={tr("needs.title")} title={tr("app.needsFullOwner.title")} why={tr("app.needsFullOwner.why")} home={tr("app.needsFullOwner.home")} onHome={goHome} testid="needs-full-owner-only" homeTestid="needs-full-owner-home" />
         ) : null}
         {panel === "none" && needsOpen && isOwner && requestsOk && ownerKnown && !(scopedOwner && !ownerPages) ? <NeedsPage api={api} onAddPassword={(r) => { openPasswords(); setPasswordAsk(r); }} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} changes={state.needs?.changes ?? 0} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount} noticesChanges={state.notices?.changes ?? 0} onNoticesCount={setNoticesCount} invitesChanges={state.invites?.changes ?? 0} roomPendingChanges={state.roomPending?.changes ?? 0} onInvitesCount={invitesOk ? setInvitesCount : undefined} onRoomRequestsCount={invitesOk ? setRoomReqCount : undefined}
+          onTodosCount={setTodosCount} todosChanges={todosTick}
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} viewer={{ personName: (id) => ownerNames.get(id) }} /> : null}
         {panel === "none" && needsOpen && memberNeeds ? <NeedsPage api={api} agents={[...managed, ...allAgents.filter((a) => !managed.some((m) => m.id === a.id))].map((a) => ({ id: a.id, name: a.name }))}
-          changes={memberNeedsTick} onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount}
+          changes={memberNeedsTick} onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} onTodosCount={setTodosCount} todosChanges={todosTick}
           viewer={{ member: true, meId: api.personId, canOpen: (id) => conversations.some((c) => c.id === id), readOnly: canSend === false }} /> : null}
-        {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label={tr("needs.title")}>
+        {panel === "none" && needsOpen && ownerTodosOnly ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} requests={false}
+          changes={0} onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={() => undefined} onTodosCount={setTodosCount} todosChanges={todosTick} /> : null}
+        {panel === "none" && needsOpen && !memberNeeds && memberTodos ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} requests={false}
+          changes={0} onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={() => undefined} onTodosCount={setTodosCount} todosChanges={todosTick}
+          viewer={{ member: true, meId: api.personId, canOpen: (id) => conversations.some((c) => c.id === id), readOnly: canSend === false }} /> : null}
+        {panel === "none" && needsOpen && isOwner && ready && !requestsOk && !ownerTodosOnly ? <section className="admin needs-page" aria-label={tr("needs.title")}>
           {/* #470 [automapal-orcie-fe-4]: Back beside the heading, not in it. */}
           <div className="page-head"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label={tr("gs.back")}>‹</button><h1>{tr("needs.title")}</h1></div>
           <p className="admin-sub" data-testid="needs-off">{tr("app.needsOff")}</p></section> : null}
