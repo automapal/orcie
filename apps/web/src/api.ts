@@ -43,7 +43,6 @@ import { BROWSER_LIMITS, type BrowserView } from "./contract";
 import { normalizeBrowserView } from "./browser/state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
 import { normalizeHirePlan } from "./hire-plan";
-import { TODO_ACTIONS, TODO_LIMITS, TODO_STATES, type TodoAction, type TodoActionBody, type TodoBody, type TodoCard, type TodoLink, type TodoListBody } from "./contract";
 import type { HirePlanView } from "./contract";
 import { t } from "./i18n";
 
@@ -1234,47 +1233,6 @@ export function normalizeRequests(v: unknown): RequestView[] {
   return out;
 }
 export function normalizeOpenCount(v: unknown): number { return typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0; }
-
-/** #1669 slice 4 [automapal-orcie-fe-2]: GET /api/todos as the page may trust it (d1669 §2). The contract's `{todos}` (TodoListBody), or a bare array; a row
- *  without a `td_` id, a known state, a title, a valid source or an ISO createdAt is dropped. Links are https only, at most
- *  TODO_LIMITS.links; a due that is not an ISO day is left out; text is cut to the limits. The server's order is kept. */
-export function normalizeTodos(v: unknown): TodoCard[] {
-  const rows = Array.isArray(v) ? v : Array.isArray((v as { todos?: unknown } | null)?.todos) ? (v as { todos: unknown[] }).todos : [];
-  const str = (x: unknown, max: number): string | undefined => typeof x === "string" && x.trim() !== "" ? x.slice(0, max) : undefined;
-  const out: TodoCard[] = [];
-  for (const e of rows) {
-    if (!e || typeof e !== "object") continue;
-    const r = e as Record<string, unknown>;
-    const id = r["id"], state = r["state"], src = r["source"] as Record<string, unknown> | null | undefined;
-    if (typeof id !== "string" || !id.startsWith("td_") || !isValidId(id)) continue;
-    if (typeof state !== "string" || !(TODO_STATES as readonly string[]).includes(state)) continue;
-    const title = str(r["title"], TODO_LIMITS.titleMax);
-    if (!title || !ISO(r["createdAt"]) || !src || typeof src !== "object") continue;
-    const conversationId = src["conversationId"], agentId = src["agentId"];
-    if (typeof conversationId !== "string" || !isValidId(conversationId) || typeof agentId !== "string" || !isValidId(agentId)) continue;
-    const ob = src["onBehalfOf"] as Record<string, unknown> | null | undefined;
-    const onBehalfOf = ob && typeof ob === "object" && typeof ob["id"] === "string" && isValidId(ob["id"]) ? { id: ob["id"], name: str(ob["name"], 200) ?? ob["id"] } : undefined;
-    const source: TodoCard["source"] = { conversationId, roomTitle: str(src["roomTitle"], 200) ?? conversationId, agentId, agentName: str(src["agentName"], 200) ?? agentId, ...(onBehalfOf ? { onBehalfOf } : {}) };
-    const links: TodoLink[] = [];
-    if (Array.isArray(r["links"])) for (const l of r["links"] as unknown[]) {
-      if (links.length >= TODO_LIMITS.links) break;
-      const url = (l as { url?: unknown } | null)?.url;
-      if (typeof url !== "string" || url.length > TODO_LIMITS.linkUrlMax) continue;
-      try { if (new URL(url).protocol !== "https:") continue; } catch { continue; }
-      links.push({ label: str((l as { label?: unknown }).label, TODO_LIMITS.linkLabelMax) ?? url, url });
-    }
-    const due = typeof r["due"] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r["due"]) && ISO(r["due"]) ? r["due"] : undefined;
-    const body = str(r["body"], TODO_LIMITS.bodyMax), action = str(r["action"], TODO_LIMITS.actionMax), note = str(r["note"], TODO_LIMITS.noteMax);
-    const handledBy = typeof r["handledBy"] === "string" ? r["handledBy"].slice(0, 200) : undefined;
-    const handledAt = ISO(r["handledAt"]) ? r["handledAt"] : undefined;
-    out.push({
-      id, state: state as TodoCard["state"], source, recipientId: typeof r["recipientId"] === "string" ? r["recipientId"] : "", title, createdAt: r["createdAt"] as string,
-      ...(body ? { body } : {}), ...(action ? { action } : {}), ...(links.length ? { links } : {}), ...(due ? { due } : {}),
-      ...(handledBy ? { handledBy } : {}), ...(handledAt ? { handledAt } : {}), ...(note ? { note } : {}), ...(r["tainted"] === true ? { tainted: true as const } : {}),
-    });
-  }
-  return out;
-}
 
 /** Tool calls as the page may trust them (U11): valid ids, real times, label and summary as short text. */
 export function normalizeActivity(v: unknown): ActivityEntry[] {
@@ -2559,22 +2517,6 @@ export class Api {
   }
   async dismissRequest(id: number): Promise<RequestView | undefined> {
     return normalizeRequests([await this.call("POST", `/api/requests/${Api.reqId(id)}/dismiss`, {})])[0];
-  }
-  /** #1669 slice 4 [automapal-orcie-fe-2]: the signed-in person's open to-dos (d1669 §2), or `undefined` from a server that
-   *  has no to-dos yet (404, 405 or 501), so the page shows nothing rather than an error. */
-  async todos(): Promise<TodoCard[] | undefined> {
-    try { return normalizeTodos(await this.call<TodoListBody>("GET", "/api/todos")); } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 501)) return undefined; throw e; }
-  }
-  /** POST /api/todos/:id/complete|rework|reject `{note?}` → `{todo}`. The note is trimmed and cut to TODO_LIMITS.noteMax; an
-   *  empty one sends `{}`. A bad id or action throws before any call. */
-  async actOnTodo(id: string, action: TodoAction, note?: string): Promise<TodoCard> {
-    if (!id.startsWith("td_") || !isValidId(id)) throw new Error("invalid to-do id");
-    if (!Object.hasOwn(TODO_ACTIONS, action)) throw new Error("invalid to-do action");
-    const n = (note ?? "").trim().slice(0, TODO_LIMITS.noteMax);
-    const r = await this.call<TodoBody | null>("POST", `/api/todos/${encodeURIComponent(id)}/${action}`, (n ? { note: n } : {}) satisfies TodoActionBody);
-    const todo = normalizeTodos([r?.todo ?? r])[0];
-    if (!todo) throw new Error("bad to-do answer");
-    return todo;
   }
   /** Owner only (U11): tool calls, newest first. #1317: a manager gets only the agents they manage (404 when they manage none or name another). */
   async activity(q: { limit?: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number } = {}): Promise<ActivityEntry[]> {
