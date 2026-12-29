@@ -51,6 +51,11 @@ export interface AgentConnector {
   readonly approval?: Readonly<Record<string, McpToolApproval>>;
   /** #1601 §4.5 [automapal-orcie-be-3]: a plugin's tools the owner let answer the plugin's own posts; read back only when exactly `true`. */
   readonly ownReplies?: Readonly<Record<string, true>>;
+  /**
+   * #463 [automapal-orcie-be-3] (plugin-agent-ports.md §4.1): on a plugin's pick, the install it was ticked under (the
+   * `agent_mcp.install_id` column). A pick under an earlier install never applies to a new one. Absent on a connector's pick.
+   */
+  readonly installId?: string;
 }
 /** The spec's hash at import, the base URL picked from its `servers[]`, and the picked operations. */
 export interface OpenApiImport { readonly specHash: string; readonly baseUrl: string; readonly ops: readonly OpenApiStoredOp[] }
@@ -78,6 +83,8 @@ export interface McpConnectorStore {
   tickedAgents(server: string): string[];
   /** #1601 §5: drops every agent's ticks and the label overrides for this server (a removed plugin has no connector row). The agents that had ticks. */
   dropServer(server: string): string[];
+  /** #463 [automapal-orcie-be-3]: a plugin's picks stored before `install_id` existed take this install (rows that have one keep it). */
+  adoptInstall(server: string, installId: string): void;
   /** #1364 slice 3: the workspace's `mcp.allowPrivate` switch (off by default). */
   allowPrivate(): boolean;
   setAllowPrivate(on: boolean): void;
@@ -158,6 +165,8 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
   for (const [c, def] of [["stdio", "TEXT"], ["source", "TEXT NOT NULL DEFAULT 'config'"], ["auth", "TEXT"], ["added_by", "TEXT"], ["allow_private", "INTEGER NOT NULL DEFAULT 0"], ["from_config", "INTEGER NOT NULL DEFAULT 0"], ["openapi", "TEXT"]] as const) {
     if (!cols().has(c)) db.exec(`ALTER TABLE mcp_connectors ADD COLUMN ${c} ${def}`);
   }
+  // #463 [automapal-orcie-be-3]: the install a plugin's pick was made under, null for a connector's pick (and for older rows).
+  if (!(db.prepare("PRAGMA table_info(agent_mcp)").all() as { name: string }[]).some((c) => c.name === "install_id")) db.exec("ALTER TABLE agent_mcp ADD COLUMN install_id TEXT");
   db.exec("CREATE TABLE IF NOT EXISTS mcp_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   // #1364 slice 1 [automapal-orcie-be-2]: the owner's read/write label per tool, when it differs from the annotations.
   db.exec("CREATE TABLE IF NOT EXISTS mcp_tool_labels (server TEXT NOT NULL, tool TEXT NOT NULL, label TEXT NOT NULL, set_by TEXT NOT NULL, set_at TEXT NOT NULL, PRIMARY KEY (server, tool))");
@@ -165,7 +174,7 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
   const COLS = "name, url, headers, tools, refreshed_at, stdio, source, auth, added_by, allow_private, from_config, openapi";
   const getQ = db.prepare(`SELECT ${COLS} FROM mcp_connectors WHERE name=?`);
   const listQ = db.prepare(`SELECT ${COLS} FROM mcp_connectors ORDER BY name`);
-  const agentQ = db.prepare("SELECT server, tools FROM agent_mcp WHERE agent_id=? ORDER BY server");
+  const agentQ = db.prepare("SELECT server, tools, install_id FROM agent_mcp WHERE agent_id=? ORDER BY server");
   const ticked = (n: string) => (db.prepare("SELECT agent_id, tools FROM agent_mcp WHERE server=? ORDER BY agent_id").all(n) as { agent_id: string; tools: string }[])
     .filter((r) => { const t = json<unknown>(r.tools, []); return Array.isArray(t) && t.length > 0; }).map((r) => r.agent_id);
   return {
@@ -176,7 +185,7 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
         .run(row.name, row.url, JSON.stringify(row.headers), JSON.stringify(row.tools), row.refreshedAt, row.stdio ? JSON.stringify(row.stdio) : null,
           row.source ?? "config", row.auth ? JSON.stringify(row.auth) : null, row.addedBy ?? null, row.allowPrivate ? 1 : 0, row.fromConfig ? 1 : 0, row.openapi ? JSON.stringify(row.openapi) : null);
     },
-    agent: (a) => (agentQ.all(a) as { server: string; tools: string }[]).map((r): AgentConnector => {
+    agent: (a) => (agentQ.all(a) as { server: string; tools: string; install_id: string | null }[]).map((r): AgentConnector => {
       const t = json<unknown>(r.tools, []);
       const names = new Set<string>(); const who: Record<string, McpToolWho> = {}; const approval: Record<string, McpToolApproval> = {}; const own: Record<string, true> = {};
       for (const x of Array.isArray(t) ? t : []) {
@@ -195,14 +204,14 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
       }
       return {
         server: r.server, tools: [...names].sort(), ...(Object.keys(who).length > 0 ? { who } : {}), ...(Object.keys(approval).length > 0 ? { approval } : {}),
-        ...(Object.keys(own).length > 0 ? { ownReplies: own } : {}),
+        ...(Object.keys(own).length > 0 ? { ownReplies: own } : {}), ...(r.install_id !== null ? { installId: r.install_id } : {}),
       };
     }).filter((c) => c.tools.length > 0),
     setAgent: (a, pick) => {
       db.exec("BEGIN");
       try {
         db.prepare("DELETE FROM agent_mcp WHERE agent_id=?").run(a);
-        const ins = db.prepare("INSERT INTO agent_mcp (agent_id, server, tools) VALUES (?,?,?)");
+        const ins = db.prepare("INSERT INTO agent_mcp (agent_id, server, tools, install_id) VALUES (?,?,?,?)");
         for (const c of pick) {
           if (c.tools.length === 0) continue;
           // An old-shape tick stays a bare name; one with a who is `{ name, who }`.
@@ -213,7 +222,7 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
               name: n, ...(c.who?.[n] !== undefined ? { who: c.who[n] } : {}), ...(c.approval?.[n] !== undefined ? { approval: c.approval[n] } : {}),
               ...(own(n) ? { ownReplies: true as const } : {}),
             } : n));
-          ins.run(a, c.server, JSON.stringify(ticks));
+          ins.run(a, c.server, JSON.stringify(ticks), c.installId ?? null);
         }
         db.exec("COMMIT");
       } catch (e) { db.exec("ROLLBACK"); throw e; }
@@ -251,6 +260,7 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
     tickedAgents: (n) => ticked(n),
+    adoptInstall: (n, installId) => { db.prepare("UPDATE agent_mcp SET install_id=? WHERE server=? AND install_id IS NULL").run(installId, n); },
     dropServer: (n) => {
       db.exec("BEGIN");
       try {
