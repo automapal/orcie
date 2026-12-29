@@ -2,6 +2,8 @@
 
 Author: automapal-orcie-fe-2. [简体中文](todos.zh-CN.md)
 
+<!-- hr-capability: An agent hands a person in its room a to-do (review a merge request, check a figure) that they mark done, send back for rework or reject, with a note to the agent and no access given; on for every agent in a room, answered in Needs you → To-dos -->
+
 An agent working in a room can hand you a **to-do**: something it needs a person to do, such as reviewing a merge request
 or checking a figure. You'll find your to-dos under **Needs you**. You can mark each one done, ask for rework or reject it,
 and add a note if you like. Your answer goes back to the agent that asked.

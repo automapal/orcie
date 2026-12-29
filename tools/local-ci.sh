@@ -48,6 +48,10 @@ if [ "$base" != "$sha" ]; then
 fi
 
 npm ci --ignore-scripts --silent
+# #1717: the HR agent's "What Orcie can do now" list comes from docs/guide; a guide doc without its line, or a committed list
+# the docs no longer give, fails here (the build below regenerates the file, so this check runs first).
+node tools/gen-capabilities.mjs --check || fail "the HR capabilities list is stale or a guide doc has no hr-capability line"
+node --test tools/gen-capabilities.test.mjs > /dev/null || fail "the capabilities generator's own tests failed"
 # Build from nothing: a stale dist/ left in this checkout (contract's, say) hides a missing build order or import that a clean
 # checkout and a release build would hit. dist/ is untracked, so nothing of the commit is lost.
 rm -rf packages/*/dist apps/*/dist

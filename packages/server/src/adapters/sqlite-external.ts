@@ -4,14 +4,15 @@ import { beginSetup } from "./sqlite-setup.js";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { EXTERNAL_LIMITS, type MessageStep } from "@orcie/contract";
+import { EXTERNAL_CLIENT, EXTERNAL_DEVICE_LIMITS, EXTERNAL_LIMITS, compareExternalVersions, type ExternalOfflineReason, type MessageStep } from "@orcie/contract";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
 export interface ExternalStore {
   /** A new token for the agent (replacing any older one, which stops at once). Returns the token, to be shown once. */
   issue(agentId: string, now: Date): string;
-  revoke(agentId: string): boolean;
+  /** Also marks the agent's devices offline with reason token_revoked (#1661), as `issue` does when it replaces a token. */
+  revoke(agentId: string, now?: Date): boolean;
   hasToken(agentId: string): boolean;
   /** The agent a token belongs to, or undefined. */
   agentFor(token: string): string | undefined;
@@ -50,7 +51,50 @@ export interface ExternalStore {
   addStep(claimId: string, step: MessageStep): "ok" | "full" | "closed";
   /** The open or done claim's steps, oldest first (empty once finished with no reply). */
   steps(claimId: string): MessageStep[];
+  /**
+   * #1661 [automapal-orcie-be-2] (d1661-external-registry.md §3, §4): records a hello, idempotent by (agent, deviceId). A new device
+   * past EXTERNAL_DEVICE_LIMITS.maxDevices replaces the agent's oldest offline one, or is "full" when all are online. `refused`
+   * (426) keeps the row offline with reason upgrade_required; otherwise any offline reason is cleared. Sessions are replaced.
+   */
+  hello(agentId: string, dev: DeviceHello, now: Date, refused: boolean): "ok" | "full";
+  /** Marks the agent's device offline (client_exit or upgrading). False when the agent has no such device. */
+  bye(agentId: string, deviceId: string, reason: "exit" | "upgrade", now: Date): boolean;
+  /** A call carried X-Orcie-Device: last seen now, written at most once per seenWriteMs (kept in memory between writes). False when unknown. */
+  seen(agentId: string, deviceId: string, now: Date): boolean;
+  /** A claim with the header: the device's session for that conversation (or its all-conversations one) gets lastClaimAt. */
+  markClaim(agentId: string, deviceId: string, conversationId: string, now: Date): void;
+  /** The agent's devices, newest seen first, with the state worked out at `now`; `unregistered` when it calls with no device. */
+  registry(agentId: string, now: Date, recommendedVersion?: string): { devices: DeviceRecord[]; unregistered?: { lastSeenAt: string } };
+  /** Lay-off: the agent's devices and their sessions go. */
+  deleteDevices(agentId: string): void;
+  /** Deletes devices not seen for pruneOfflineMs, with their sessions. Also run lazily once per UTC day by hello and registry. */
+  pruneDevices(now: Date): number;
+  /** Test only: how many last-seen writes `seen` made. */
+  seenWrites(): number;
 }
+
+export interface DeviceHello {
+  readonly id: string; readonly name: string; readonly clientVersion: string;
+  readonly adapters: readonly { readonly name: string; readonly output: string }[];
+  readonly capabilities: readonly string[];
+  /** Empty: one session, all conversations (stored with conversationId null). */
+  readonly sessions: readonly { readonly conversationId: string; readonly adapter: string }[];
+}
+export interface DeviceRecord {
+  readonly deviceId: string; readonly agentId: string; readonly name: string; readonly clientVersion: string; readonly updateAvailable: boolean;
+  readonly adapters: { name: string; output: string }[]; readonly capabilities: string[];
+  readonly firstSeenAt: string; readonly lastSeenAt: string; readonly lastHelloAt: string | null;
+  readonly state: "online" | "offline"; readonly offlineReason?: ExternalOfflineReason;
+  readonly sessions: { conversationId: string | null; adapter: string; lastClaimAt: string | null }[];
+}
+type DeviceRow = { id: string; agent_id: string; name: string; client_version: string; adapters_json: string; capabilities_json: string; first_seen_at: string; last_seen_at: string; last_hello_at: string | null; offline_reason: string | null };
+
+/** #1661 §3.4: online when seen within onlineMs and no offline event since the last hello; worked out when read, with no timer. */
+export function deviceState(lastSeenMs: number, offlineReason: string | null, now: Date): { state: "online" | "offline"; offlineReason?: ExternalOfflineReason } {
+  if (offlineReason) return { state: "offline", offlineReason: offlineReason as ExternalOfflineReason };
+  return now.getTime() - lastSeenMs < EXTERNAL_DEVICE_LIMITS.onlineMs ? { state: "online" } : { state: "offline", offlineReason: "timeout" };
+}
+const jsonArray = <T>(s: string): T[] => { try { const v = JSON.parse(s) as unknown; return Array.isArray(v) ? v as T[] : []; } catch { return []; } };
 
 export interface Claim {
   readonly claimId: string; readonly agentId: string; readonly conversationId: string; readonly upto: number;
@@ -77,6 +121,9 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     CREATE UNIQUE INDEX IF NOT EXISTS external_token ON external_agents (token_hash) WHERE token_hash IS NOT NULL;
     CREATE TABLE IF NOT EXISTS external_claims (workspace_id TEXT NOT NULL, claim_id TEXT NOT NULL PRIMARY KEY, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, upto INTEGER NOT NULL, expires_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open', posted TEXT, done_at TEXT);
     CREATE UNIQUE INDEX IF NOT EXISTS external_claim_open ON external_claims (workspace_id, agent_id, conversation_id) WHERE state = 'open';
+    CREATE TABLE IF NOT EXISTS external_devices (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', client_version TEXT NOT NULL, adapters_json TEXT NOT NULL DEFAULT '[]', capabilities_json TEXT NOT NULL DEFAULT '[]', first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, last_hello_at TEXT, offline_reason TEXT, offline_at TEXT, PRIMARY KEY (workspace_id, agent_id, id));
+    CREATE INDEX IF NOT EXISTS external_devices_seen ON external_devices (workspace_id, last_seen_at);
+    CREATE TABLE IF NOT EXISTS external_device_sessions (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, device_id TEXT NOT NULL, conversation_id TEXT NOT NULL, adapter TEXT NOT NULL, last_claim_at TEXT, PRIMARY KEY (workspace_id, agent_id, device_id, conversation_id));
   `);
   try { db.exec("ALTER TABLE external_agents ADD COLUMN linked_at TEXT"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE external_claims ADD COLUMN steps TEXT"); } catch { /* already there */ }
@@ -85,6 +132,26 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     const r = q("SELECT steps FROM external_claims WHERE workspace_id=? AND claim_id=?").get(workspaceId, id) as { steps: string | null } | undefined;
     try { const v = JSON.parse(r?.steps ?? "[]") as unknown; return Array.isArray(v) ? v as MessageStep[] : []; } catch { return []; }
   };
+  // #1661: the latest call per device, so a device is written at most once per seenWriteMs. Key: agent, newline, device.
+  const seenMem = new Map<string, { written: number; latest: number }>();
+  let writes = 0, prunedOn = "";
+  const ALL = ""; // the session row of a device with no sessions[]: all conversations
+  const markRevoked = (a: string, now: Date) => q("UPDATE external_devices SET offline_reason='token_revoked', offline_at=? WHERE workspace_id=? AND agent_id=?").run(now.toISOString(), workspaceId, a);
+  const dropDevice = (a: string, id: string) => {
+    q("DELETE FROM external_device_sessions WHERE workspace_id=? AND agent_id=? AND device_id=?").run(workspaceId, a, id);
+    q("DELETE FROM external_devices WHERE workspace_id=? AND agent_id=? AND id=?").run(workspaceId, a, id);
+    seenMem.delete(`${a}\n${id}`);
+  };
+  const lastSeenMs = (r: DeviceRow) => Math.max(Date.parse(r.last_seen_at), seenMem.get(`${r.agent_id}\n${r.id}`)?.latest ?? 0);
+  const prune = (now: Date) => {
+    const cutoff = new Date(now.getTime() - EXTERNAL_DEVICE_LIMITS.pruneOfflineMs).toISOString();
+    const old = q("SELECT agent_id, id FROM external_devices WHERE workspace_id=? AND last_seen_at < ?").all(workspaceId, cutoff) as { agent_id: string; id: string }[];
+    // A device seen since its last write (in memory only) is not old.
+    const gone = old.filter((r) => (seenMem.get(`${r.agent_id}\n${r.id}`)?.latest ?? 0) < Date.parse(cutoff));
+    for (const r of gone) dropDevice(r.agent_id, r.id);
+    return gone.length;
+  };
+  const lazyPrune = (now: Date) => { const day = now.toISOString().slice(0, 10); if (prunedOn !== day) { prunedOn = day; prune(now); } };
   const ensure = (a: string) => q("INSERT OR IGNORE INTO external_agents (workspace_id, agent_id) VALUES (?,?)").run(workspaceId, a);
   setupDone();
   return {
@@ -92,9 +159,14 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
       ensure(a);
       const t = `orx_${randomBytes(32).toString("base64url")}`;
       q("UPDATE external_agents SET token_hash=?, issued_at=? WHERE workspace_id=? AND agent_id=?").run(hash(t), now.toISOString(), workspaceId, a);
+      markRevoked(a, now); // the old token stopped: its runners are offline until they say hello with the new one
       return t;
     },
-    revoke(a) { return Number(q("UPDATE external_agents SET token_hash=NULL WHERE workspace_id=? AND agent_id=? AND token_hash IS NOT NULL").run(workspaceId, a).changes) > 0; },
+    revoke(a, now = new Date()) {
+      const done = Number(q("UPDATE external_agents SET token_hash=NULL WHERE workspace_id=? AND agent_id=? AND token_hash IS NOT NULL").run(workspaceId, a).changes) > 0;
+      if (done) markRevoked(a, now);
+      return done;
+    },
     hasToken(a) { return !!(q("SELECT token_hash FROM external_agents WHERE workspace_id=? AND agent_id=?").get(workspaceId, a) as { token_hash: string | null } | undefined)?.token_hash; },
     agentFor(t) {
       if (typeof t !== "string" || t.length < 20 || t.length > 200) return undefined;
@@ -160,6 +232,80 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
       return "ok";
     },
     steps: readSteps,
+    hello(a, dev, now, refused) {
+      lazyPrune(now);
+      const at = now.toISOString(), t = now.getTime();
+      const row = q("SELECT * FROM external_devices WHERE workspace_id=? AND agent_id=? AND id=?").get(workspaceId, a, dev.id) as DeviceRow | undefined;
+      db.exec("BEGIN");
+      try {
+        if (!row) {
+          const all = q("SELECT * FROM external_devices WHERE workspace_id=? AND agent_id=? ORDER BY last_seen_at, id").all(workspaceId, a) as DeviceRow[];
+          if (all.length >= EXTERNAL_DEVICE_LIMITS.maxDevices) {
+            const off = all.filter((r) => deviceState(lastSeenMs(r), r.offline_reason, now).state === "offline").sort((x, y) => lastSeenMs(x) - lastSeenMs(y));
+            if (!off.length) { db.exec("ROLLBACK"); return "full"; }
+            dropDevice(a, off[0]!.id);
+          }
+          q("INSERT INTO external_devices (workspace_id, agent_id, id, client_version, first_seen_at, last_seen_at) VALUES (?,?,?,?,?,?)").run(workspaceId, a, dev.id, dev.clientVersion, at, at);
+        }
+        q("UPDATE external_devices SET name=?, client_version=?, adapters_json=?, capabilities_json=?, last_seen_at=?, last_hello_at=?, offline_reason=?, offline_at=? WHERE workspace_id=? AND agent_id=? AND id=?")
+          .run(dev.name, dev.clientVersion, JSON.stringify(dev.adapters), JSON.stringify(dev.capabilities), at, at, refused ? "upgrade_required" : null, refused ? at : null, workspaceId, a, dev.id);
+        const kept = new Map((q("SELECT conversation_id, last_claim_at FROM external_device_sessions WHERE workspace_id=? AND agent_id=? AND device_id=?").all(workspaceId, a, dev.id) as { conversation_id: string; last_claim_at: string | null }[]).map((r) => [r.conversation_id, r.last_claim_at]));
+        q("DELETE FROM external_device_sessions WHERE workspace_id=? AND agent_id=? AND device_id=?").run(workspaceId, a, dev.id);
+        const sessions = dev.sessions.length ? dev.sessions : [{ conversationId: ALL, adapter: dev.adapters[0]?.name ?? "" }];
+        for (const s of sessions) q("INSERT OR REPLACE INTO external_device_sessions (workspace_id, agent_id, device_id, conversation_id, adapter, last_claim_at) VALUES (?,?,?,?,?,?)").run(workspaceId, a, dev.id, s.conversationId, s.adapter, kept.get(s.conversationId) ?? null);
+        db.exec("COMMIT");
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+      seenMem.set(`${a}\n${dev.id}`, { written: t, latest: t });
+      return "ok";
+    },
+    bye(a, id, reason, now) {
+      const at = now.toISOString();
+      const done = Number(q("UPDATE external_devices SET offline_reason=?, offline_at=?, last_seen_at=? WHERE workspace_id=? AND agent_id=? AND id=?").run(reason === "exit" ? "client_exit" : "upgrading", at, at, workspaceId, a, id).changes) > 0;
+      if (done) seenMem.set(`${a}\n${id}`, { written: now.getTime(), latest: now.getTime() });
+      return done;
+    },
+    seen(a, id, now) {
+      const k = `${a}\n${id}`, t = now.getTime();
+      let m = seenMem.get(k);
+      if (!m) {
+        const r = q("SELECT last_seen_at FROM external_devices WHERE workspace_id=? AND agent_id=? AND id=?").get(workspaceId, a, id) as { last_seen_at: string } | undefined;
+        if (!r) return false;
+        const w = Date.parse(r.last_seen_at);
+        m = { written: w, latest: w }; seenMem.set(k, m);
+      }
+      m.latest = Math.max(m.latest, t);
+      if (t - m.written >= EXTERNAL_DEVICE_LIMITS.seenWriteMs) {
+        q("UPDATE external_devices SET last_seen_at=? WHERE workspace_id=? AND agent_id=? AND id=?").run(now.toISOString(), workspaceId, a, id);
+        m.written = t; writes++;
+      }
+      return true;
+    },
+    markClaim(a, id, c, now) {
+      q("UPDATE external_device_sessions SET last_claim_at=? WHERE workspace_id=? AND agent_id=? AND device_id=? AND (conversation_id=? OR conversation_id=?)").run(now.toISOString(), workspaceId, a, id, c, ALL);
+    },
+    registry(a, now, recommended = EXTERNAL_CLIENT.recommendedVersion) {
+      lazyPrune(now);
+      const rows = q("SELECT * FROM external_devices WHERE workspace_id=? AND agent_id=?").all(workspaceId, a) as DeviceRow[];
+      const sessions = q("SELECT device_id, conversation_id, adapter, last_claim_at FROM external_device_sessions WHERE workspace_id=? AND agent_id=? ORDER BY conversation_id").all(workspaceId, a) as { device_id: string; conversation_id: string; adapter: string; last_claim_at: string | null }[];
+      const devices = rows.map((r): DeviceRecord => {
+        const seenMs = lastSeenMs(r);
+        return {
+          deviceId: r.id, agentId: r.agent_id, name: r.name, clientVersion: r.client_version,
+          updateAvailable: (compareExternalVersions(r.client_version, recommended) ?? -1) < 0,
+          adapters: jsonArray(r.adapters_json), capabilities: jsonArray(r.capabilities_json),
+          firstSeenAt: r.first_seen_at, lastSeenAt: new Date(seenMs).toISOString(), lastHelloAt: r.last_hello_at,
+          ...deviceState(seenMs, r.offline_reason, now),
+          sessions: sessions.filter((s) => s.device_id === r.id).map((s) => ({ conversationId: s.conversation_id === ALL ? null : s.conversation_id, adapter: s.adapter, lastClaimAt: s.last_claim_at })),
+        };
+      }).sort((x, y) => y.lastSeenAt.localeCompare(x.lastSeenAt) || x.deviceId.localeCompare(y.deviceId));
+      const last = (q("SELECT last_seen FROM external_agents WHERE workspace_id=? AND agent_id=?").get(workspaceId, a) as { last_seen: string | null } | undefined)?.last_seen ?? undefined;
+      return devices.length || !last ? { devices } : { devices, unregistered: { lastSeenAt: last } };
+    },
+    deleteDevices(a) {
+      for (const r of q("SELECT id FROM external_devices WHERE workspace_id=? AND agent_id=?").all(workspaceId, a) as { id: string }[]) dropDevice(a, r.id);
+    },
+    pruneDevices: prune,
+    seenWrites: () => writes,
     close: () => db.close(),
   };
 }
