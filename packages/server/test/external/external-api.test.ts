@@ -491,6 +491,15 @@ describe("device registry (d1661)", () => {
     expect(reg(a.agent.id).devices.map((x) => [x.name, x.clientVersion])).toEqual([["studiotwo", "1.5.0"]]);
   });
 
+  it("1b. accepted is what the runner asked for, within what this server supports: [claim] gets [claim]", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const r = await hello(a.token, hb(randomUUID(), { capabilities: ["claim"] }));
+    expect(r.status).toBe(200);
+    expect((await j(r)).accepted).toEqual(["claim"]);
+    expect((await j(await hello(a.token, hb(randomUUID(), { capabilities: [] })))).accepted).toEqual([]);
+  });
+
   it("2. versions: below min is 426 and the row says upgrade_required; below recommended is 200 with notice; 1.10.0 > 1.9.0; the 21st online device is 429 until one says bye", async () => {
     await restartWith({ minVersion: "1.2.0", recommendedVersion: "1.4.0" });
     const s = await login();
@@ -589,6 +598,21 @@ describe("device registry (d1661)", () => {
     expect((await x(a.token, "POST", "/x/v1/bye", { deviceId: id, reason: "crash" })).status).toBe(400);
     expect((await send(s, "DELETE", `/api/agents/${a.agent.id}/token`)).status).toBe(204);
     expect(dev(a.agent.id, id)).toMatchObject({ state: "offline", offlineReason: "token_revoked" });
+  });
+
+  it("4b. issuing a new token takes the old token's devices offline with token_revoked until they say hello with the new one", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const id = randomUUID();
+    expect((await hello(a.token, hb(id))).status).toBe(200);
+    expect(dev(a.agent.id, id)!.state).toBe("online");
+    const r = await send(s, "POST", `/api/agents/${a.agent.id}/token`, {});
+    expect(r.status).toBe(200);
+    const { token } = await j(r);
+    expect(dev(a.agent.id, id)).toMatchObject({ state: "offline", offlineReason: "token_revoked" });
+    expect((await hello(a.token, hb(id))).status).toBe(401);
+    expect((await hello(token, hb(id))).status).toBe(200);
+    expect(dev(a.agent.id, id)!.state).toBe("online");
   });
 
   it("5. one runner with three sessions is one device with three sessions; claim with the header marks its session", async () => {
