@@ -2,6 +2,7 @@
 // with a letter, or a literal aria-label, title, placeholder, alt or label. Add a component here once it is converted.
 export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/SettingsPage.tsx": ["SettingsPage"],
+  "src/SessionPolicySection.tsx": ["SessionPolicySection"],
   "src/SecretInput.tsx": ["SecretInput"],
   "src/SignedOut.tsx": ["SignedOut", "SetupTwoStepFirstScreen", "WaitingScreen", "NoAccessScreen", "LoadFailedScreen", "JoinPage"],
   "src/i18n/LanguagePicker.tsx": ["LanguagePicker"],
