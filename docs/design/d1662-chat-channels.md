@@ -109,10 +109,11 @@ the tenant and group by hand as a fallback (the plugin's docs say where to find 
 | Call | Direction | Shape |
 |---|---|---|
 | `channel.pair` | plugin → core | `{channel, code, tenant, group, groupLabel?}` → `{bindingRef}` |
-| `channel.deliver` | plugin → core | `{channel, tenant, group, event, message, thread?, sender: {id, name}, text, mention}` → `{seq, thread, duplicate?}` |
+| `channel.deliver` | plugin → core | `{channel, tenant, group, event, message, thread?, sender: {id, name}, text, mention, requestId?}` → `{seq, thread, duplicate?}` |
 | `channel.reply` | core → plugin | `{bindingRef, group, replyTo, threadRef, text, key}` → `{ok}` or `{error: {code}}` |
 | `channel.unbound` | core → plugin | `{bindingRef}` → `{ok}` |
 | `hook.verify` | plugin → core | `{requestId, scheme, slot}` → `{ok: true}` or `{ok: false, code}` (§3.4) |
+| `hook.request` | core → plugin | `{path, bindingRef, requestId, headers, body}` → `{status, body?}` (§3.4) |
 
 `channel.deliver` also takes `requestId` for a hook-backed binding (§3.4).
 

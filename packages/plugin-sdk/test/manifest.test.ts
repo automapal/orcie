@@ -127,6 +127,57 @@ describe("validateManifest", () => {
     });
   });
 
+  // #1662 slice 1 [automapal-orcie-be-3]: d1662-chat-channels.md §2.
+  describe("ports.channels", () => {
+    const slot = (name: string, over: Record<string, unknown> = {}) => ({ name, label: name, hosts: ["api.acme.example"], ...over });
+    const ch = (channels: unknown, hooks: unknown = [{ path: "events" }, { path: "other" }]) => goodManifest({ ports: { hooks, channels } });
+    const design = { id: "groups", label: "Chat groups", hook: "events", secrets: [{ name: "BOT_SECRET", label: "Bot secret", hosts: ["api.acme.example"] }] };
+    it("accepts the design's entry and returns it from manifestPorts", () => {
+      const m = ch([design]);
+      expect(codes(m)).toEqual([]);
+      const r = validateManifest(m);
+      if (r.ok) expect(manifestPorts(r.manifest).channels).toEqual([design]);
+      expect(codes(ch([{ id: "groups", label: "Chat groups" }]))).toEqual([]);
+    });
+    it("counts as a port on its own, and no_ports names channels", () => {
+      expect(codes(goodManifest({ ports: { channels: [{ id: "groups", label: "Chat groups" }] } }))).toEqual([]);
+      const r = validateManifest(goodManifest({ ports: {} }));
+      expect(r.ok ? "" : r.problems.find((p) => p.code === "no_ports")?.message).toContain("channels");
+    });
+    it("refuses more than 2, bad or duplicate ids, labels over 40 or unsafe, and unknown fields", () => {
+      const e = (id: string) => ({ id, label: id });
+      expect(codes(ch([e("a"), e("b")]))).toEqual([]);
+      expect(codes(ch([e("a"), e("b"), e("c")]))).toContain("ports.channels:too_many");
+      for (const id of ["a--b", "-a", "A", "a".repeat(33), 5]) expect(codes(ch([e(id as string)])), String(id)).toContain("ports.channels[0].id:port_id_invalid");
+      expect(codes(ch([e("a"), e("a")]))).toContain("ports.channels[1].id:duplicate");
+      expect(codes(ch([{ id: "a", label: "l".repeat(40) }]))).toEqual([]);
+      expect(codes(ch([{ id: "a", label: "l".repeat(41) }]))).toContain("ports.channels[0].label:too_long");
+      expect(codes(ch([{ id: "a", label: "a‮b" }]))).toContain("ports.channels[0].label:unsafe_text");
+      expect(codes(ch([{ id: "a", label: "" }]))).toContain("ports.channels[0].label:required");
+      expect(codes(ch([{ id: "a", label: "a", as: ["self"] }]))).toContain("ports.channels[0].as:unknown_field");
+      expect(codes(ch(["x"]))).toContain("ports.channels[0]:not_object");
+      expect(codes(ch({}))).toContain("ports.channels:not_list");
+    });
+    it("needs hook to name a ports.hooks path that no other channel entry uses", () => {
+      expect(codes(ch([{ id: "a", label: "a", hook: "events" }, { id: "b", label: "b", hook: "other" }]))).toEqual([]);
+      expect(codes(ch([{ id: "a", label: "a", hook: "nope" }]))).toContain("ports.channels[0].hook:hook_unknown");
+      expect(codes(ch([{ id: "a", label: "a", hook: 5 }]))).toContain("ports.channels[0].hook:hook_unknown");
+      expect(codes(goodManifest({ ports: { channels: [{ id: "a", label: "a", hook: "events" }] } }))).toContain("ports.channels[0].hook:hook_unknown");
+      expect(codes(ch([{ id: "a", label: "a", hook: "events" }, { id: "b", label: "b", hook: "events" }]))).toContain("ports.channels[1].hook:duplicate");
+    });
+    it("checks secrets like top-level host slots: at most 4, hosts in net, no URL slots", () => {
+      const s = (secrets: unknown) => ch([{ id: "a", label: "a", secrets }]);
+      expect(codes(s(["A", "B", "C", "D"].map((n) => slot(n))))).toEqual([]);
+      expect(codes(s(["A", "B", "C", "D", "E"].map((n) => slot(n))))).toContain("ports.channels[0].secrets:too_many");
+      expect(codes(s([slot("A", { hosts: ["other.example"] })]))).toContain("ports.channels[0].secrets[0].hosts[0]:host_not_in_net");
+      expect(codes(s([slot("A", { hosts: [] })]))).toContain("ports.channels[0].secrets[0].hosts:required");
+      expect(codes(s([slot("token")]))).toContain("ports.channels[0].secrets[0].name:secret_name_invalid");
+      expect(codes(s([slot("A"), slot("A")]))).toContain("ports.channels[0].secrets[1].name:duplicate");
+      expect(codes(s([{ name: "W", label: "w", url: true }]))).toContain("ports.channels[0].secrets[0].url:url_not_allowed");
+      expect(codes(s([slot("A", { value: "x" })]))).toContain("ports.channels[0].secrets[0].value:unknown_field");
+    });
+  });
+
   describe("tools", () => {
     const tool = (over: Record<string, unknown> = {}) => ({ name: "find_chat", label: "read", description: "Look up a chat by name.", inputSchema: { type: "object", properties: { q: { type: "string" } }, required: ["q"] }, ...over });
     it("accepts the design's tools", () => {

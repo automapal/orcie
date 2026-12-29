@@ -1,7 +1,7 @@
 // #1440 slice 1: the manifest validator, every rule of docs/design/plugin-host.md §2. Pure: no I/O. All problems are reported
 // at once, each with the field's path and a fixed code, so the owner sees every reason a package was refused. [automapal-orcie-be]
 import {
-  PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHANNEL_ID, PLUGIN_MESSAGE_AS, PLUGIN_RESERVED_IDS, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME,
+  PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHANNEL_ID, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginChatChannelEntry, PLUGIN_MESSAGE_AS, PLUGIN_RESERVED_IDS, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME,
   PLUGIN_TOOL_NAME_MAX, pluginToolName, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_ID_MAX, PLUGIN_ID_MIN, PLUGIN_LIMITS,
   PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_RUNTIMES, PLUGIN_SECRET_NAME, PLUGIN_UNSAFE_TEXT, pluginChannelId,
   type PluginHookEntry, type PluginManifest, type PluginMessagesEntry, type PluginToolDecl, type PluginNotifyEntry, type PluginPortEntry, type PluginSecretSlot,
@@ -88,7 +88,7 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
   const ports = raw["ports"];
   if (!isObj(ports)) bad("ports", "required", "ports must be an object");
   else {
-    fields("ports", ports, ["signin", "notify", "hooks", "messages"]);
+    fields("ports", ports, ["signin", "notify", "hooks", "messages", "channels"]);
     for (const kind of ["signin", "notify"] as const) {
       const seen = new Set<string>();
       list(`ports.${kind}`, ports[kind], PLUGIN_LIMITS.portsPerKind, false).forEach((e, i) => {
@@ -140,6 +140,48 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
         bad(`${p}.as`, "as_invalid", `${p}.as must list one or both of: ${PLUGIN_MESSAGE_AS.join(", ")}`);
       } else if (as.includes("member")) memberAs.push(`${p}.as`);
     });
+    // #1662 §2 [automapal-orcie-be-3]: a chat channel the owner binds to groups. `hook` names one of ports.hooks, used by one entry
+    // only; `secrets` are the binding's own host slots (the owner sets them per binding), so never a URL slot.
+    const chIds = new Set<string>();
+    const chHooks = new Set<string>();
+    list("ports.channels", ports["channels"], PLUGIN_CHAT_CHANNEL_LIMITS.channelsEntries, false).forEach((e, i) => {
+      const p = `ports.channels[${i}]`;
+      portCount++;
+      if (!isObj(e)) { bad(p, "not_object", `${p} must be an object`); return; }
+      fields(p, e, ["id", "label", "hook", "secrets"]);
+      const pid = e["id"];
+      if (typeof pid !== "string" || pid.length > PLUGIN_ID_MAX || !PLUGIN_PORT_ID.test(pid)) bad(`${p}.id`, "port_id_invalid", `${p}.id must be a-z, 0-9 and single inner "-", starting with a letter`);
+      else if (chIds.has(pid)) bad(`${p}.id`, "duplicate", `${p}.id "${pid}" is listed twice`);
+      else chIds.add(pid);
+      text(`${p}.label`, e["label"], PLUGIN_CHAT_CHANNEL_LIMITS.channelLabelChars);
+      if ("hook" in e) {
+        const hk = e["hook"];
+        if (typeof hk !== "string" || !paths.has(hk)) bad(`${p}.hook`, "hook_unknown", `${p}.hook must be one of the ports.hooks paths`);
+        else if (chHooks.has(hk)) bad(`${p}.hook`, "duplicate", `${p}.hook "${hk}" is used by another channel`);
+        else chHooks.add(hk);
+      }
+      const slotNames = new Set<string>();
+      list(`${p}.secrets`, e["secrets"], PLUGIN_CHAT_CHANNEL_LIMITS.channelSecrets, false).forEach((s, j) => {
+        const sp = `${p}.secrets[${j}]`;
+        if (!isObj(s)) { bad(sp, "not_object", `${sp} must be an object`); return; }
+        fields(sp, s, ["name", "label", "hosts", "url"]);
+        if ("url" in s) { bad(`${sp}.url`, "url_not_allowed", `${sp} is a binding secret, so it names hosts, not an owner-set URL`); return; }
+        const n = s["name"];
+        if (typeof n !== "string" || !PLUGIN_SECRET_NAME.test(n)) bad(`${sp}.name`, "secret_name_invalid", `${sp}.name must be upper case: A-Z, 0-9 and _, starting with a letter`);
+        else if (slotNames.has(n)) bad(`${sp}.name`, "duplicate", `${sp}.name "${n}" is listed twice`);
+        else slotNames.add(n);
+        text(`${sp}.label`, s["label"], PLUGIN_LIMITS.labelChars);
+        const hosts = list(`${sp}.hosts`, s["hosts"], PLUGIN_LIMITS.netHosts, true);
+        if (Array.isArray(s["hosts"]) && hosts.length === 0) bad(`${sp}.hosts`, "required", `${sp}.hosts must name at least one host`);
+        const seen = new Set<unknown>();
+        hosts.forEach((h, k) => {
+          if (seen.has(h)) bad(`${sp}.hosts[${k}]`, "duplicate", `${sp}.hosts[${k}] is listed twice`);
+          seen.add(h);
+          if (!isNetHost(h)) bad(`${sp}.hosts[${k}]`, "host_invalid", `${sp}.hosts[${k}] must be an exact lowercase DNS name`);
+          else if (!net.includes(h)) bad(`${sp}.hosts[${k}]`, "host_not_in_net", `${sp}.hosts[${k}] "${h}" must also be in net`);
+        });
+      });
+    });
   }
 
   // tools (#1601 §2 [automapal-orcie-be-2]): offered to agents as mcp__<id>__<name>.
@@ -163,7 +205,7 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
     else if (Buffer.byteLength(JSON.stringify(sc), "utf8") > PLUGIN_AGENT_LIMITS.toolSchemaBytes) bad(`${p}.inputSchema`, "schema_too_large", `${p}.inputSchema is larger than ${PLUGIN_AGENT_LIMITS.toolSchemaBytes} bytes`);
   });
   if (isObj(ports) && portCount === 0 && tools.length === 0 && problems.every((x) => !x.path.startsWith("ports") && !x.path.startsWith("tools"))) {
-    bad("ports", "no_ports", "the plugin must implement at least one port (signin, notify, hooks or messages) or offer a tool");
+    bad("ports", "no_ports", "the plugin must implement at least one port (signin, notify, hooks, messages or channels) or offer a tool");
   }
 
   // secrets
@@ -211,12 +253,13 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
 }
 
 /** The manifest's ports, flattened, for the approval screen and `register` checks (§4: a `register` not listed here is refused). */
-export function manifestPorts(m: PluginManifest): { signin: readonly PluginPortEntry[]; notify: readonly PluginNotifyEntry[]; hooks: readonly Required<PluginHookEntry>[]; messages: readonly PluginMessagesEntry[]; secrets: readonly PluginSecretSlot[]; tools: readonly PluginToolDecl[] } {
+export function manifestPorts(m: PluginManifest): { signin: readonly PluginPortEntry[]; notify: readonly PluginNotifyEntry[]; hooks: readonly Required<PluginHookEntry>[]; messages: readonly PluginMessagesEntry[]; channels: readonly PluginChatChannelEntry[]; secrets: readonly PluginSecretSlot[]; tools: readonly PluginToolDecl[] } {
   return {
     signin: m.ports.signin ?? [],
     notify: m.ports.notify ?? [],
     hooks: (m.ports.hooks ?? []).map((h) => ({ path: h.path, maxBody: h.maxBody ?? PLUGIN_LIMITS.hookBodyDefault })),
     messages: m.ports.messages ?? [],
+    channels: m.ports.channels ?? [],
     secrets: m.secrets ?? [],
     tools: m.tools ?? [],
   };
