@@ -154,7 +154,7 @@ describe("validateManifest", () => {
       expect(codes(ch([e("a"), e("a")]))).toContain("ports.channels[1].id:duplicate");
       expect(codes(ch([{ id: "a", label: "l".repeat(40) }]))).toEqual([]);
       expect(codes(ch([{ id: "a", label: "l".repeat(41) }]))).toContain("ports.channels[0].label:too_long");
-      expect(codes(ch([{ id: "a", label: "a‮b" }]))).toContain("ports.channels[0].label:unsafe_text");
+      expect(codes(ch([{ id: "a", label: "a\u202eb" }]))).toContain("ports.channels[0].label:unsafe_text");
       expect(codes(ch([{ id: "a", label: "" }]))).toContain("ports.channels[0].label:required");
       expect(codes(ch([{ id: "a", label: "a", as: ["self"] }]))).toContain("ports.channels[0].as:unknown_field");
       expect(codes(ch(["x"]))).toContain("ports.channels[0]:not_object");
