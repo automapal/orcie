@@ -142,7 +142,7 @@ function ChannelEntry(props: ChannelsProps & { entry: PluginChatChannelEntry; vi
       {bindings.length ? (
         <ChannelScroll rows={bindings.map((b) => b.bindingId).join()}>
         <table className="plugins-channel-table">
-          <caption className="visually-hidden">{rich(tr("plugins.channels.tableCaption"), { label: cutText(entry.label, 40) })}</caption>
+          <caption className="sr-only">{rich(tr("plugins.channels.tableCaption"), { label: cutText(entry.label, 40) })}</caption>
           <thead><tr>
             <th scope="col">{tr("plugins.channels.col.group")}</th><th scope="col">{tr("plugins.channels.col.room")}</th>
             <th scope="col">{tr("plugins.channels.col.agent")}</th><th scope="col">{tr("plugins.channels.col.grant")}</th>
@@ -154,7 +154,7 @@ function ChannelEntry(props: ChannelsProps & { entry: PluginChatChannelEntry; vi
             {bindings.map((b) => {
               const word = bindingStateWord(b, enabled, now);
               return (
-                <tr key={b.bindingId} data-testid="plugins-channel-binding" data-binding={b.bindingId}>
+                <BindingActions key={b.bindingId} {...props} b={b} canPair={enabled && canPairAgain(b, now)} cells={<>
                   <th scope="row">{cutText(b.groupLabel, 40)}</th>
                   <td>{roomName(b.conversationId)}</td>
                   <td>{agentName(b.agentId)}</td>
@@ -164,8 +164,7 @@ function ChannelEntry(props: ChannelsProps & { entry: PluginChatChannelEntry; vi
                     {tr(`plugins.channels.state.${word}` as TKey)}</span></td>
                   <td>{b.lastDeliveryAt ? ago(b.lastDeliveryAt, now) : tr("plugins.channels.never")}</td>
                   <td data-testid="plugins-channel-today">{tr("plugins.channels.today", { n: b.deliveredToday, m: b.refusedToday })}</td>
-                  <td><BindingActions {...props} b={b} canPair={enabled && canPairAgain(b, now)} /></td>
-                </tr>
+                </>} />
               );
             })}
           </tbody>
@@ -182,8 +181,11 @@ function ChannelEntry(props: ChannelsProps & { entry: PluginChatChannelEntry; vi
   );
 }
 
-function BindingActions({ api, row, b, canPair, blocked, onNote, markBusy, isBusy, put, fail, entry, view, conversations, agents }: ChannelsProps & {
-  b: ChannelBinding; canPair: boolean; entry: PluginChatChannelEntry; view: PluginChannelsView; agents: readonly AgentView[]; put: (b: ChannelBinding) => void; fail: Fail;
+// QA-1 #7684 [automapal-orcie-fe-3]: the binding's cells, then, while something is open (Edit, Senders, Revoke's confirm, a new
+// pairing code or hook address), a full-width row under it. That row's box stays at the left of the scroll box and is no wider
+// than it, so its words wrap and its buttons are on screen without scrolling sideways.
+function BindingActions({ api, row, b, canPair, blocked, onNote, markBusy, isBusy, put, fail, entry, view, conversations, agents, cells }: ChannelsProps & {
+  b: ChannelBinding; canPair: boolean; cells: ReactNode; entry: PluginChatChannelEntry; view: PluginChannelsView; agents: readonly AgentView[]; put: (b: ChannelBinding) => void; fail: Fail;
 }) {
   const tr = useT();
   const key = `${row.id}/channels/${b.bindingId}`;
@@ -223,9 +225,14 @@ function BindingActions({ api, row, b, canPair, blocked, onNote, markBusy, isBus
       aria-disabled={blocked ? true : undefined} aria-describedby={blocked}
       onClick={(ev) => { if (blocked) return; opener.current = ev.currentTarget; setOpen(open === which ? undefined : which); }}>{text}</button>
   );
+  const address = hook ?? b.hookAddress;
+  const panel = !!(code || address || open);
   return (
-    <div className="plugins-channel-actions">
-      <div className="row">
+    <>
+    <tr data-testid="plugins-channel-binding" data-binding={b.bindingId}>
+      {cells}
+      <td>
+      <div className="row plugins-channel-actions">
         {btn("edit", "plugins-channel-edit", tr("plugins.channels.edit"))}
         {canPair ? <button type="button" data-testid="plugins-channel-pair-again" aria-disabled={blocked || busy ? true : undefined} aria-describedby={blocked}
           onClick={() => void pairAgain()}>{tr("plugins.channels.pairAgain")}</button> : null}
@@ -234,9 +241,13 @@ function BindingActions({ api, row, b, canPair, blocked, onNote, markBusy, isBus
         {btn("senders", "plugins-channel-senders-open", tr("plugins.channels.sendersOpen", { n: b.rules.length }))}
         {btn("revoke", "plugins-channel-revoke", tr("plugins.channels.revoke"), true)}
       </div>
+      </td>
+    </tr>
+    {panel ? <tr className="plugins-channel-panel-row" data-testid="plugins-channel-panel" data-binding={b.bindingId}><td colSpan={9}>
+    <div className="plugins-channel-panel">
       {code ? <PairCode code={code.code} expiresAt={code.expiresAt} /> : null}
-      {hook ?? b.hookAddress ? <p className="admin-sub" data-testid="plugins-channel-hook-address">
-        {rich(tr("plugins.channels.hookAddress"), { address: <code>{hook ?? b.hookAddress}</code> })}</p> : null}
+      {address ? <p className="admin-sub" data-testid="plugins-channel-hook-address">
+        {rich(tr("plugins.channels.hookAddress"), { address: <code>{address}</code> })}</p> : null}
       {open === "edit" ? <EditBinding api={api} row={row} b={b} first={first} close={close} run={run} put={put} onNote={onNote} busy={!!busy}
         refuses={view.refusesGuests.includes(b.agentId)} /> : null}
       {open === "senders" ? <Senders api={api} row={row} b={b} first={first} close={close} run={run} put={put} /> : null}
@@ -252,6 +263,8 @@ function BindingActions({ api, row, b, canPair, blocked, onNote, markBusy, isBus
         </div>
       ) : null}
     </div>
+    </td></tr> : null}
+    </>
   );
 }
 

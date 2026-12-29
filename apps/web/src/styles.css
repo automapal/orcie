@@ -253,6 +253,12 @@ li.post:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; 
 .plugins-channel-entry { min-width: 0; } /* a grid item: without this it grows to the table and the scroll box never scrolls */
 .plugins-channel-scroll { overflow-x: auto; max-width: 100%; }
 .plugins-channel-table th, .plugins-channel-table td { white-space: nowrap; overflow-wrap: normal; word-break: keep-all; }
+/* QA-1 #7684 [automapal-orcie-fe-3]: what a binding opens (Revoke's confirm, Edit, Senders, a code) is a full-width row under it. Its
+   box sticks to the left edge of the scroll box and is no wider than it, so the words wrap and the buttons are on screen at any
+   scroll position. */
+.plugins-channel-scroll { container-type: inline-size; }
+.plugins-channel-table .plugins-channel-panel-row > td { white-space: normal; overflow-wrap: anywhere; word-break: normal; }
+.plugins-channel-panel { position: sticky; inset-inline-start: 0; box-sizing: border-box; max-width: min(100cqi, 760px); }
 .room-channels-panel { position: absolute; z-index: 20; right: 0; top: 100%; min-width: 260px; max-width: min(90vw, 420px); padding: 8px;
   border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 13px; }
 .room-channels-panel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

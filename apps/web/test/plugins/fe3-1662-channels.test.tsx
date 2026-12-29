@@ -167,6 +167,11 @@ describe("#1662 the Channels page", () => {
     const ask = screen.getByTestId("plugins-channel-revoke-confirm");
     await waitFor(() => expect(screen.getByTestId("plugins-channel-revoke-no")).toHaveFocus());
     expect(ask).toHaveTextContent("Disconnect G1 sales from Support");
+    // QA-1 #7684: the confirm sits in a full-width row under its binding, not in the nowrap actions cell.
+    const panel = ask.closest('[data-testid="plugins-channel-panel"]')!;
+    expect(panel).toHaveAttribute("data-binding", B1);
+    expect(panel.querySelector("td")).toHaveAttribute("colspan", "9");
+    expect(within(screen.getByTestId("plugins-channel-binding")).queryByTestId("plugins-channel-revoke-confirm")).toBeNull();
     fireEvent.click(screen.getByTestId("plugins-channel-revoke-no"));
     expect(screen.queryByTestId("plugins-channel-revoke-confirm")).toBeNull();
     expect(screen.getByTestId("plugins-channel-revoke")).toHaveFocus();

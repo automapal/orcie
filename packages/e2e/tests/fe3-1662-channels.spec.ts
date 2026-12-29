@@ -111,9 +111,18 @@ for (const lang of ["en", "zh-CN"]) for (const width of [1280, 390]) test(`chann
 
   // Revoke asks in place: Esc keeps it, Revoke drops it.
   const first = tr.filter({ hasText: "G1 sales" });
+  const wide = await box.evaluate((e) => e.scrollWidth);
   await first.getByTestId("plugins-channel-revoke").focus();
   await page.keyboard.press("Enter");
   await check(page, `${tag} revoke ask`, '[data-testid="plugins-channels"]', "plugins-channel-revoke-no");
+  // QA-1 #7684: the confirm wraps in a row under the binding; the table keeps its width and Disconnect is on screen.
+  expect(await box.evaluate((e) => e.scrollWidth), `${tag}: table width with the confirm open`).toBeLessThanOrEqual(wide + 2);
+  await box.evaluate((e) => { e.scrollLeft = e.scrollWidth; });
+  for (const id of ["plugins-channel-revoke-yes", "plugins-channel-revoke-no"]) {
+    const bb = (await ch.getByTestId(id).boundingBox())!;
+    expect(bb.x >= 0 && bb.x + bb.width <= width, `${tag}: ${id} on screen ${bb.x} ${bb.width}`).toBe(true);
+  }
+  await box.evaluate((e) => { e.scrollLeft = 0; });
   await page.keyboard.press("Escape");
   await expect(ch.getByTestId("plugins-channel-revoke-confirm")).toHaveCount(0);
   await expect.poll(() => focusedId(page)).toBe("plugins-channel-revoke");
