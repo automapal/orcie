@@ -242,6 +242,7 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
       const tell = (yes: boolean) => d.agentAnswer?.(peerId, { roomId, agentId: agentRef, accept: yes });
       if (!accept) { d.audit("room.external_refused", `pairing ${peerId}: ${agentRef} in ${roomId}`); tell(false); return { ok: true }; }
       const p = d.peer(peerId);
+      // A cut pairing can't carry the answer. The guest drops its waiting ask in its own peerCut, which ends the mirror (§9.6).
       if (!p || p.state !== "active") return { ok: false, reason: "pairing_not_active" };
       if (d.store.hasLeft(roomId, peerId, ORG_REF) || !d.store.invite(roomId, peerId, ORG_REF, d.now())) { tell(false); return { ok: false, reason: "not_shared" }; }
       const r = d.store.addMember({ roomId, peerId, agentRef, name: a.name, delivery: "all", joinedAt: d.now().toISOString() }, limits);
