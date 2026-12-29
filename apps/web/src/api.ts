@@ -34,7 +34,7 @@ import { normalizeExportList, normalizeExportView, normalizePreview, normalizeRe
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, type RequestDownload, type RequestMcp, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type SigninSettings, type SigninSourceSetting, type SigninSourceUpdate, type SigninSourceView, type SigninGroupRole, type SigninGroupRoles, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type SigninSourceSetting, type SigninSourceUpdate, type SigninSourceView, type SigninGroupRole, type SigninGroupRoles, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
@@ -460,11 +460,27 @@ export function signinSourcesOf(v: unknown): readonly SigninSourceView[] | undef
   if (!Array.isArray(v)) return undefined;
   return v.map(signinSourceOf).filter((x): x is SigninSourceView => x !== undefined);
 }
-function signinSettingOf(v: unknown): SigninSourceSetting | undefined {
+/** #1632 slice 3 [automapal-orcie-fe-2] (d1632 §3): who a source lets in. `invite`: only through an invite; `pending`: they ask
+ *  to join and wait for the owner; `auto`: let in at once with `joinRole`, member or viewer, never owner. Until the contract
+ *  carries these, the web reads them from §3's shape. */
+export type SigninJoinPolicy = "invite" | "pending" | "auto";
+export type SigninJoinRole = "member" | "viewer";
+export interface SigninJoin { readonly joinPolicy?: SigninJoinPolicy; readonly joinRole?: SigninJoinRole }
+export type SigninSourceRow = SigninSourceSetting & SigninJoin;
+export interface SigninSettingsView { readonly sources: readonly SigninSourceRow[] }
+const isJoinPolicy = (v: unknown): v is SigninJoinPolicy => v === "invite" || v === "pending" || v === "auto";
+const isJoinRole = (v: unknown): v is SigninJoinRole => v === "member" || v === "viewer";
+/** An untrusted join policy: kept only when it is one §3 names, and `auto` only with a member or viewer role. */
+function signinJoinOf(o: Record<string, unknown>): SigninJoin {
+  if (!isJoinPolicy(o.joinPolicy)) return {};
+  if (o.joinPolicy !== "auto") return { joinPolicy: o.joinPolicy };
+  return isJoinRole(o.joinRole) ? { joinPolicy: "auto", joinRole: o.joinRole } : {};
+}
+function signinSettingOf(v: unknown): SigninSourceRow | undefined {
   const s = signinSourceOf(v);
   const o = v as Record<string, unknown> | undefined;
-  if (!s || typeof o?.enabled !== "boolean") return undefined;
-  return { ...s, enabled: o.enabled, reachesOwner: o.reachesOwner === true };
+  if (!s || !o || typeof o.enabled !== "boolean") return undefined;
+  return { ...s, enabled: o.enabled, reachesOwner: o.reachesOwner === true, ...signinJoinOf(o) };
 }
 /** #1632 slice 4 [automapal-orcie-frontend] (d1632 §3): a source's group-to-role map holds at most this many rows, and a group
  *  name is 1-128 characters with no control characters (as the server checks them). */
@@ -484,7 +500,7 @@ export function signinGroupsOf(v: unknown): SigninGroupRole[] {
   return out.slice(0, SIGNIN_GROUPS_MAX);
 }
 export function signinSettingsOf(v: unknown): readonly SigninSourceSetting[] {
-  return Array.isArray(v) ? v.map(signinSettingOf).filter((x): x is SigninSourceSetting => x !== undefined) : [];
+  return Array.isArray(v) ? v.map(signinSettingOf).filter((x): x is SigninSourceRow => x !== undefined) : [];
 }
 /** Where a plugin source's button goes: split at the first "--" (a plugin id never holds one). */
 export function signinStartHref(id: string): string | undefined {
@@ -1891,7 +1907,7 @@ export class Api {
     return sources ? { ...base, sources } : base;
   }
   /** #1632 slice 2: Settings → Sign-in (owner only). Every source with its switch; undefined when the server doesn't serve it. */
-  async signinSettings(): Promise<SigninSettings | undefined> {
+  async signinSettings(): Promise<SigninSettingsView | undefined> {
     try {
       const r = await this.call<{ sources?: unknown }>("GET", "/api/settings/signin");
       return { sources: signinSettingsOf(r?.sources) };
@@ -1899,9 +1915,20 @@ export class Api {
   }
   /** #1632 slice 2: body exactly {enabled}. Needs two-step (403 2fa_setup_required); 409 last_owner_source keeps the owner's
    *  last way in on. Answers the updated row. */
-  async setSigninSource(id: string, enabled: boolean): Promise<SigninSourceSetting> {
+  async setSigninSource(id: string, enabled: boolean): Promise<SigninSourceRow> {
     if (!SIGNIN_SOURCE_ID.test(id)) throw new Error("invalid source id");
     const row = signinSettingOf(await this.call<unknown>("PUT", `/api/settings/signin/${encodeURIComponent(id)}`, { enabled } satisfies SigninSourceUpdate));
+    if (!row) throw new Error("bad sign-in source");
+    return row;
+  }
+  /** #1632 slice 3 [automapal-orcie-fe-2]: a source's join policy, body {joinPolicy} or {joinPolicy: "auto", joinRole}. A role
+   *  goes only with auto, and owner never goes. Needs two-step like the switch. Answers the updated row. */
+  async setSigninJoin(id: string, joinPolicy: SigninJoinPolicy, joinRole?: SigninJoinRole): Promise<SigninSourceRow> {
+    if (!SIGNIN_SOURCE_ID.test(id)) throw new Error("invalid source id");
+    if (!isJoinPolicy(joinPolicy)) throw new Error("invalid join policy");
+    if (joinPolicy === "auto" && !isJoinRole(joinRole)) throw new Error("auto needs member or viewer");
+    const body = joinPolicy === "auto" ? { joinPolicy, joinRole } : { joinPolicy };
+    const row = signinSettingOf(await this.call<unknown>("PUT", `/api/settings/signin/${encodeURIComponent(id)}`, body));
     if (!row) throw new Error("bad sign-in source");
     return row;
   }
@@ -2251,7 +2278,9 @@ export class Api {
     const ok = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 320;
     const requests = (Array.isArray(r?.requests) ? r.requests : []).filter((q): q is AccessRequest =>
       typeof q === "object" && q !== null && isValidId((q as AccessRequest).id) && ok((q as AccessRequest).displayName) && typeof (q as AccessRequest).email === "string"
-      && ok((q as AccessRequest).requestedAt) && ok((q as AccessRequest).expiresAt));
+      && ok((q as AccessRequest).requestedAt) && ok((q as AccessRequest).expiresAt))
+      // #1632 slice 3 [automapal-orcie-fe-2]: a suggested role other than member or viewer is dropped, never shown or used.
+      .map((q) => (q.suggestedRole === undefined || isJoinRole(q.suggestedRole) ? q : (({ suggestedRole: _drop, ...rest }) => rest)(q)));
     return { requests, full: r?.full === true };
   }
   /** Approve with grants. Empty by default: the owner ticks each room and agent. */
