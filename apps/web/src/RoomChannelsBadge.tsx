@@ -26,7 +26,8 @@ export function RoomChannelsBadge({ load, onRevoke }: {
   // App passes a fresh closure each render and keys this by room, so hold it in a ref and fetch on mount (and after a revoke) only.
   const loadRef = useRef(load);
   loadRef.current = load;
-  const refresh = useCallback(() => loadRef.current().then((c) => setChannels(c.filter((x) => x.state !== "revoked")), () => setChannels([])), []);
+  // A test's partial Api may lack the route; a sync throw then counts as no channels, like a failed fetch.
+  const refresh = useCallback(() => Promise.resolve().then(() => loadRef.current()).then((c) => setChannels(c.filter((x) => x.state !== "revoked")), () => setChannels([])), []);
   useEffect(() => { void refresh(); }, [refresh]);
   const panel = useRef<HTMLDivElement>(null);
   // Cancel (or Esc) puts focus back on that group's Revoke button, which the confirm replaced.
