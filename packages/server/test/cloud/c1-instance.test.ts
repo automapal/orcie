@@ -254,6 +254,28 @@ describe("C1 on the instance", () => {
     expect(await continued()).toBe(false);
   });
 
+  it("D1660 §4: the device list through the relay carries no address, and the public sign-in's audit row names no IP [automapal-orcie-be-4]", async () => {
+    await boot();
+    const o = await owner();
+    await claim(o, "ann");
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    const cookie = await publicSignIn("ann", o.secret);
+    const csrf = (JSON.parse((await via("ann", "GET", "/api/session", { cookie })).body) as { csrfToken: string }).csrfToken;
+    const r = await via("ann", "GET", "/api/me/sessions", { cookie, csrf });
+    expect(r.status).toBe(200);
+    const list = (JSON.parse(r.body) as { sessions: Array<{ ip: string | null; current: boolean }> }).sessions;
+    expect(list.length).toBeGreaterThanOrEqual(2);
+    expect(list.filter((s) => s.current)).toHaveLength(1);
+    expect(list.every((s) => s.ip === null)).toBe(true);
+    expect(r.body).not.toMatch(/\d{1,3}(\.\d{1,3}){3}|::1|::ffff/i);
+    // On this computer the owner sees the addresses.
+    const local = (await (await fetch(`${srv!.url}/api/me/sessions`, { headers: { cookie: o.cookie } })).json()) as { sessions: Array<{ ip: string | null }> };
+    expect(local.sessions.some((s) => s.ip === "127.0.0.1")).toBe(true);
+    const a = openSqliteAudit(dir, "default"); const rows = a.recent(300); a.close();
+    expect(rows.some((e) => e.kind === "signin.public")).toBe(true);
+    for (const e of rows) expect(`${e.kind} ${e.detail ?? ""}`).not.toMatch(/\d{1,3}(\.\d{1,3}){3}|::1\b|::ffff/i);
+  });
+
   it("a rename ends every session (local and public); the old name stops working, the new one starts", async () => {
     await boot();
     const o = await owner();

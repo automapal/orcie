@@ -61,6 +61,7 @@ import { createFakeIdp, createGoogleIdp, pkceChallenge, type IdentityProvider } 
 import { googleSigninSource, LEGACY_SOURCES } from "../signin-source.js";
 import { openSqliteSigninSources } from "../sqlite-signin-sources.js";
 import { openSqliteSessionPolicy } from "../sqlite-session-policy.js";
+import { sessionIpDisplay, sessionNetwork, type MySession, type MySessions } from "@orcie/contract";
 import { SESSION_LEGACY_SOURCE, SESSION_POLICY_DEFAULTS, validateSessionPolicy, type SessionPolicy, type SessionPolicyOverride, type SessionPolicySettings } from "@orcie/contract";
 import { createSigninSources, GOOGLE_SOURCE, PASSWORD_SOURCE } from "../../domain/signin-sources.js";
 import { groupRoleDecision, parseGroupMap } from "../../domain/group-roles.js";
@@ -3320,6 +3321,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // only a plugin whose current run said `ready`, with the entries it registered from its grant.
   const pluginRoutes = createPluginRoutes({
     registry, audit, clientKey: clientAddress,
+    ipHeaders: [opts.clientAddressHeader ?? "CF-Connecting-IP", "orcie-client-ip"], // #1660 slice 3: never to a hook
     plugins: () => pluginHost.mounted(),
     origin: (req) => (isPub(req) ? `https://${publicHost}` : isTs(req) ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${req.headers.host ?? ""}`),
     secureCookies: (req) => isPub(req) || isTs(req) || isLanTls(req),
@@ -4428,7 +4430,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           tsSignInTokens.delete(k);
           const sid = randomBytes(32).toString("base64url");
           const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, OWNER_ID, undefined, { source: "automapal" });
-          audit.record({ kind: "tailscale.signin", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
+          audit.record({ kind: "tailscale.signin", detail: sessions.get(hash(sid))?.publicId ?? "" }, clock.now()); // #1660: never the address
           res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
           return res.end();
         }
@@ -4449,7 +4451,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           lanSignInTokens.delete(k);
           const sid = randomBytes(32).toString("base64url");
           addSession(req, sid, randomBytes(24).toString("base64url"), false, OWNER_ID, undefined, { source: "lan" });
-          audit.record({ kind: "lan.signin", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
+          audit.record({ kind: "lan.signin", detail: sessions.get(hash(sid))?.publicId ?? "" }, clock.now()); // #1660: never the address
           res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`], "Content-Length": 0 });
           return res.end();
         }
@@ -4463,7 +4465,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           publicSignInTokens.delete(key);
           const sid = randomBytes(32).toString("base64url");
           const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, OWNER_ID, undefined, { source: "automapal" });
-          audit.record({ kind: "signin.public", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
+          audit.record({ kind: "signin.public", detail: sessions.get(hash(sid))?.publicId ?? "" }, clock.now()); // #1660: never the address
           res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
           return res.end();
         }
@@ -4786,6 +4788,34 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const me = session!.person, pins = [...new Set(ids as string[])].filter((cid) => cid !== "" && pinVisible(me, cid));
           people.setPins(me.id, pins);
           return send(res, 200, { pins });
+        }
+        case "GET /api/me/sessions": {
+          // #1660 slice 3 (d1660-sessions.md §4) [automapal-orcie-be-4]: the person's own signed-in devices, nobody else's. The address
+          // and network label are local reads (fixed private ranges, no lookup). Through the relay the address is not shown at all: it
+          // would be the relay's, and the relay must not carry one; the network label still is.
+          req.resume();
+          const me = session!.person, hideIp = isPub(req) && !staticPublic && !c1CertServing;
+          const labels = new Map(signinSources.list().map((r) => [r.id, r.label] as const));
+          const list: MySession[] = sessions.list().filter((r) => r.personId === me.id).map((r) => {
+            const raw = r.lastIp || r.firstIp, source = r.source ?? SESSION_LEGACY_SOURCE;
+            return {
+              id: r.publicId, device: r.device ?? "", source, sourceLabel: source.includes("--") ? labels.get(source) ?? null : null,
+              createdAt: new Date(r.created).toISOString(), lastUsedAt: new Date(r.last).toISOString(),
+              ip: hideIp ? null : sessionIpDisplay(raw), network: sessionNetwork(raw, policyOf(source).geo), current: r.keyHash === session!.key,
+            };
+          });
+          return send(res, 200, { sessions: list } satisfies MySessions);
+        }
+        case "DELETE /api/me/sessions/:id": {
+          // #1660 slice 3: signs out one of the person's own devices; the others stay. Gone, someone else's or no id at all: the same 404.
+          req.resume();
+          const r = /^[A-Za-z0-9_-]{16,64}$/.test(id!) ? sessions.byPublicId(id!) : undefined;
+          if (!r || r.personId !== session!.person.id) return send(res, 404, { error: "not_found", code: "not_found" });
+          sessions.delete(r.keyHash);
+          cutStreams([r.keyHash]);
+          audit.record({ kind: "session.revoked", detail: `self ${r.publicId}` }, clock.now());
+          if (r.keyHash === session!.key) res.setHeader("Set-Cookie", `${sidOf(req)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureReq(req) ? "; Secure" : ""}`);
+          return send(res, 204);
         }
         case "GET /api/me/notifications": {
           // #1444: the channels and this person's on/off for each. Ids and labels only, never a channel's address or secret.
