@@ -191,6 +191,42 @@ describe("#1632 slice 3: join policy per sign-in source", { timeout: 60_000 }, (
     expect((await w.audit()).some((e) => e.kind === "people.join")).toBe(false);
   });
 
+  // #7581 [automapal-orcie-be-4]: the three refusals in pluginSignedIn that no test reached before.
+  it("a member who uses an invite link is refused as already_member and spends no use of it", async () => {
+    const w = await boot();
+    await w.json(w.owner, "PUT", "/api/settings/signin/acme--main", { joinPolicy: "auto", joinRole: "member" });
+    expect((await w.signIn({ sub: "u-1", email: "ann@acme.example" })).location).toBe("/");
+    const made = await w.json(w.owner, "POST", "/api/invite-links", {}); // one use
+    const token = String(made.body.url).split("/join/")[1]!;
+    expect(await w.signIn({ sub: "u-1", email: "ann@acme.example" }, token)).toEqual({ location: "/?join=already_member", sid: undefined });
+    expect((await w.audit()).some((e) => e.kind === "invite.link_refused" && e.detail === "already_member")).toBe(true);
+    // The one use is still there: a stranger gets in with it.
+    expect((await w.signIn({ sub: "u-5", email: "eve@acme.example" }, token)).location).toBe("/");
+    expect((await w.people()).find((p) => p.email === "eve@acme.example")).toMatchObject({ state: "approved" });
+  });
+
+  it("a disabled person who signs in again is refused as disabled, no session", async () => {
+    const w = await boot();
+    await w.json(w.owner, "PUT", "/api/settings/signin/acme--main", { joinPolicy: "auto", joinRole: "member" });
+    expect((await w.signIn({ sub: "u-1", email: "ann@acme.example" })).location).toBe("/");
+    const ann = (await w.people()).find((p) => p.email === "ann@acme.example");
+    expect((await w.json(w.owner, "PATCH", `/api/people/${ann.id}`, { state: "disabled" })).status).toBe(200);
+    expect(await w.signIn({ sub: "u-1", email: "ann@acme.example" })).toEqual({ location: "/?signin=disabled", sid: undefined });
+    expect((await w.people()).filter((p) => p.email === "ann@acme.example")).toHaveLength(1);
+  });
+
+  it("an invite link that asks, past the hourly signup limit: rate_limited, and the use is given back", async () => {
+    const w = await boot();
+    await w.json(w.owner, "PUT", "/api/settings/signin/acme--main", { joinPolicy: "pending" });
+    for (let i = 0; i < 5; i++) expect((await w.signIn({ sub: `s-${i}`, email: `s${i}@acme.example` })).location).toBe("/"); // SIGNUPS_PER_HOUR from this address
+    const made = await w.json(w.owner, "POST", "/api/invite-links", { uses: 2 }); // more than one use and not letInWithoutAsking: the person asks
+    expect(made.status).toBe(201);
+    const token = String(made.body.url).split("/join/")[1]!;
+    expect(await w.signIn({ sub: "u-9", email: "cat@acme.example" }, token)).toEqual({ location: "/?signin=rate_limited", sid: undefined });
+    expect((await w.people()).some((p) => p.email === "cat@acme.example")).toBe(false);
+    expect(((await w.json(w.owner, "GET", "/api/invite-links")).body.links as any[]).find((l) => l.id === made.body.id)).toMatchObject({ uses: 2, used: 0 });
+  });
+
   it("core sign-in code names no vendor", () => {
     const src = join(__dirname, "../../src");
     const files: string[] = [];
