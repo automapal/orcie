@@ -13,6 +13,9 @@ import { blockHash, buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES, Q
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { waitingForDownloads } from "./browser-downloads.js";
 const UNTRUSTED_REFUSAL = "not available while handling untrusted input";
+/** #1662 §8 [automapal-orcie-be]: what a discuss turn says when a tool is refused, and the note its prompt carries. */
+export const GUEST_TOOLS_OFF = "tools are off for questions from chat guests";
+export const GUEST_TOOLS_OFF_NOTE = "Tools are off for questions from chat guests: answer in words only.";
 import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame, memberWrittenFields, ownerProfileOf, memberProfileBlock } from "./profile.js";
 import { activitySummary, builtinSummary, CONNECTOR_PROVIDERS, connectorName, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
@@ -187,6 +190,12 @@ export interface RouterDeps {
   browserCalls?: ((agentId: string) => Promise<unknown>) | undefined;
   /** D102: relaxed mode is on (the owner's switch); read when each turn starts. Absent: off. */
   relaxed?: ((conversationId: string, agentId: string) => boolean) | undefined;
+  /**
+   * #1662 §8 [automapal-orcie-be]: a chat-channel binding's grant, read at each turn ("discuss" when absent). A turn with any guest
+   * line is a guest turn: tainted, never relaxed; in discuss it gets no connector or plugin tools, no use_approval and a host agent's
+   * tools are off; in execute (every guest line's binding set so by an owner) the guests count as members and the turn stays tainted.
+   */
+  channelGrant?: ((conversationId: string, bindingId: string) => "discuss" | "execute" | undefined) | undefined;
   /** P0: true while the agent's AI provider isn't signed in (the server keeps this current); shown as `provider_signed_out`. */
   providerSignedOut?: ((agentId: string) => boolean) | undefined;
   /** V 1b (07.3): the workspace's grantable secrets for this agent's turn; read once as each turn starts. None: nothing to redact. */
@@ -563,7 +572,8 @@ export function createRouter(d: RouterDeps): Router {
     // included, until an owner saves the field: that text reaches the turn (quoted as data) and could steer it.
     const profileTainted = memberWrittenFields(agent).length > 0;
     const rtAtStart = d.restricted?.(conversationId, agentId);
-    const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true || rtAtStart?.tainted === true || profileTainted;
+    const guestTurn = unseen.some((m) => m.senderRole === "guest"); // #1662 §8: a member+guest turn is a guest turn
+    const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true || rtAtStart?.tainted === true || profileTainted || guestTurn;
     const agentWide = !isolatedTurn(rtAtStart); // #199: an isolated restricted turn's taint stays with it
     const orgs = new Set<string>(tainted ? [...(rv?.orgs ?? []), ...(sessionTainted && !ownerClears ? sessionOrgs : []), ...(retry?.taintOrgs ?? [])] : []);
     if (retry?.tainted) {
@@ -580,7 +590,7 @@ export function createRouter(d: RouterDeps): Router {
     try {
       // Trust: the turn's taint is "local" only if this room's own unreviewed member lines are all of it.
       // #1601 §3.3: a plugin's post is outside text, so a turn it taints is never local (request #87 never trusts it).
-      const localOnly = tainted && batchTainted && (rv?.orgs.length ?? 0) === 0 && rv?.plugin !== true && !(sessionTainted && !ownerClears) && retry?.tainted !== true;
+      const localOnly = tainted && batchTainted && !guestTurn && (rv?.orgs.length ?? 0) === 0 && rv?.plugin !== true && !(sessionTainted && !ownerClears) && retry?.tainted !== true;
       d.turnStarted?.(agentId, conversationId);
       try { await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos, orgs, localOnly, omitted, leftOwnerOnly, rtAtStart); }
       finally { d.turnEnded?.(agentId, conversationId); }
@@ -629,6 +639,10 @@ export function createRouter(d: RouterDeps): Router {
     const rt = rtAtStart;
     const allowed = (tool: string) => rt === undefined || rt.tools.includes(tool);
     const memberTurn = rt?.member === true;
+    // #1662 §8 [automapal-orcie-be]: a guest turn is execute only when an owner set every guest line's binding so; else discuss.
+    const guestLines = unseen.filter((m) => m.senderRole === "guest");
+    const guestTurn = guestLines.length > 0;
+    const discuss = guestTurn && !guestLines.every((m) => m.channel !== undefined && d.channelGrant?.(conversationId, m.channel.bindingId) === "execute");
     let rowKey: string | undefined; // the turn's in-flight row (G4), deleted however the turn ends in this process
     let browserRelease: (() => void) | undefined;
     let connectorRelease: (() => void) | undefined;
@@ -688,7 +702,7 @@ export function createRouter(d: RouterDeps): Router {
       const lastPerson = [...unseen].reverse().find((m) => m.senderRole === "owner" || m.senderRole === "member");
       const language = lastPerson ? d.personLocale?.(lastPerson.senderId) : undefined;
       // D145: a relaxed turn gets the room list even when tainted (the same rule as ctx.relaxed below, read once here).
-      const relaxedTurn = d.relaxed?.(conversationId, agentId) === true && rt === undefined && (RELAXED_LINKED_ORCIES || new Set([...orgs, ...agentOrgs(agentId)]).size === 0);
+      const relaxedTurn = d.relaxed?.(conversationId, agentId) === true && rt === undefined && !guestTurn && (RELAXED_LINKED_ORCIES || new Set([...orgs, ...agentOrgs(agentId)]).size === 0);
       // #373: roster and rooms blocks are sent only when the session is new or they changed since the last turn here (a stored
       // hash), not on every turn. A tainted turn still omits the rooms block; a new session that omitted it gets it next time.
       const roomsGatedByTaint = rt === undefined && tainted && !relaxedTurn;
@@ -713,6 +727,7 @@ export function createRouter(d: RouterDeps): Router {
       // d229: a connected agent gets message text only; attachments (their file lines and the files note) are never sent in v1.
       const shownMsgs = agent.providerId === "connected" ? unseen.map(({ files: _files, ...m }) => m) : unseen;
       let prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: shownMsgs, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: shownMsgs, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, disk: diskNote(d.diskSpace?.(agentId)), note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, reason: wakeReason, ...(senseRun ? { agentRun: senseRun } : {}), ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: shownMsgs, omitted: { count: omitted, conversationId }, ...(sendRoster ? { roster: rosterText } : {}), ...(sendRooms ? { rooms: roomsText } : {}), ...(sendNote ? { roomNote: noteText || ROOM_NOTE_CLEARED } : {}) });
+      if (discuss) prompt = `${prompt}\n\n${GUEST_TOOLS_OFF_NOTE}`;
       let usedTools = false;
       let refusedRestricted = false;
       let refusedGuestTool = false; // a restricted (guest) turn was refused a tool: the owner is told to ask at home
@@ -721,10 +736,14 @@ export function createRouter(d: RouterDeps): Router {
       const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs, ...(memberTurn ? { memberDm: true } : {}),
         // D102: read at each check, so turning the switch off guards at once. A restricted turn stays guarded. A turn a linked
         // Orcie stands behind (this turn's or another in-flight turn's peer orgs, D101) is relaxed only by the owner's #103 answer.
-        get relaxed() { return d.relaxed?.(conversationId, agentId) === true && rt === undefined && (RELAXED_LINKED_ORCIES || taintOrgs().length === 0); } };
+        get relaxed() { return d.relaxed?.(conversationId, agentId) === true && rt === undefined && !guestTurn && (RELAXED_LINKED_ORCIES || taintOrgs().length === 0); } };
+      // #1662 §8: what discuss refuses outside the connector path, audited with the tool name only.
+      const discussRefuses = (tool: string) => discuss && (agent.providerId === HOST_AGENT_PROVIDER || tool === "use_approval");
+      const guestRefused = (tool: string) => d.audit.record({ kind: "tool.refused", agentId, conversationId, detail: `${toolLabel(tool)}: guest_discuss` }, d.clock.now());
       /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
       const decide = (tool: string, input: unknown) => {
         if (!allowed(tool)) { refusedGuestTool = true; return { allow: false, reason: "not available in this conversation" }; }
+        if (discussRefuses(tool)) { guestRefused(tool); return { allow: false, reason: GUEST_TOOLS_OFF }; }
         const r = d.egress?.decide(agentId, tool, input) ?? { allow: true };
         if (!r.allow) d.audit.record({ kind: "vault.egress_refused", agentId, conversationId, detail: toolLabel(tool) }, d.clock.now());
         return r;
@@ -748,12 +767,15 @@ export function createRouter(d: RouterDeps): Router {
       });
       const turnGate = gate.begin(ctx);
       const full = d.toolsFor?.(ctx);
-      const inner: typeof full = full && rt !== undefined ? ((n, a, io) => (allowed(n) ? full(n, a, io) : (refusedGuestTool = true, Promise.reject(new Error("not available in this conversation"))))) : full;
+      const restrictedInner: typeof full = full && rt !== undefined ? ((n, a, io) => (allowed(n) ? full(n, a, io) : (refusedGuestTool = true, Promise.reject(new Error("not available in this conversation"))))) : full;
+      // #1662 §8: discuss refuses use_approval, and every tool of a host agent (its tools are off: it has no no-tools form).
+      const inner: typeof full = restrictedInner && discuss
+        ? ((n, a, io) => (discussRefuses(n) ? (guestRefused(n), Promise.reject(new Error(GUEST_TOOLS_OFF))) : restrictedInner(n, a, io))) : restrictedInner;
       // #642 slice 2 [automapal-orcie-be-3]: the owner's connector tools, offered only to a normal Claude Code turn (not restricted,
       // not a limited or host runtime: slices 3 and 4). Slice 4 [automapal-orcie-be-4]: Codex and Gemini turns too (CONNECTOR_PROVIDERS). A call is run here, not by the platform tools: refused unless it was offered
       // this turn and is still ticked now; its output taints the turn and is vault-redacted before the model sees it.
       // #642 [automapal-orcie-be-4]: a host agent's Claude Code too, through its per-connector entries on /host-mcp/c/<server>.
-      let offered: ConnectorTools = rt === undefined && (CONNECTOR_PROVIDERS.has(agent.providerId) || agent.providerId === "host") ? (d.connectors?.offered(agentId) ?? []) : [];
+      let offered: ConnectorTools = rt === undefined && !discuss && (CONNECTOR_PROVIDERS.has(agent.providerId) || agent.providerId === "host") ? (d.connectors?.offered(agentId) ?? []) : [];
       // #642 slice 3 [automapal-orcie-be-2]: local connectors need the agent's connector sidecar (§6: if it can't start, their
       // tools are left out for this turn and the agent is told once why).
       if (offered.length > 0 && d.connectors?.local) {
@@ -766,7 +788,8 @@ export function createRouter(d: RouterDeps): Router {
       // #1364 slice 1 [automapal-orcie-be-2] (#6056/#6061): the people behind this turn, for each tick's `who`: the person behind
       // every line in the batch, each read on its own. A person's line is them; a linked Orcie's line is `guest:<org>` (a member);
       // an agent's line is the person its chain counts to ("system", a member, when unknown). All of them must be allowed.
-      const behind = (m: (typeof unseen)[number]): string => d.usage?.payer(conversationId, [m])
+      // #1662 §8: a chat guest's line is a member trigger of its own (execute; discuss offers no such tools at all).
+      const behind = (m: (typeof unseen)[number]): string => m.senderRole === "guest" ? `guest:channel:${m.channel?.bindingId ?? "unknown"}` : d.usage?.payer(conversationId, [m])
         ?? (m.senderOrg ? `guest:${m.senderOrg}` : m.senderRole === "owner" || m.senderRole === "member" ? m.senderId : "system");
       const lines = unseen.filter((m) => m.senderRole !== "system");
       const triggers = lines.length > 0 ? [...new Set(lines.map(behind))] : ["system"];
@@ -774,6 +797,11 @@ export function createRouter(d: RouterDeps): Router {
       // #1601 §4.3: a plugin tool's thread: the one the turn answers in, else the top-level line that woke it (a post starts a thread).
       const toolThread = threadSeq ?? lines.at(-1)?.seq;
       const connectorCall = async (n: string, server: string, tool: string, a: unknown): Promise<string> => {
+        if (discuss) { // #1662 §8: no connector or plugin tool, read or write, in a turn with a chat guest's question
+          if (d.connectors?.isPlugin?.(server) === true) d.audit.record({ kind: "plugin.tool.called", agentId, conversationId, detail: `${server}.${tool} ${agentId} ${conversationId} refused guest_discuss` }, d.clock.now());
+          else d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: refused guest_discuss` }, d.clock.now());
+          throw new Error(GUEST_TOOLS_OFF);
+        }
         const viaPlugin = d.connectors?.plugin?.(agentId, server, tool, a, { conversationId, ...(toolThread !== undefined ? { threadSeq: toolThread } : {}),
           offered: offeredNames.has(n), senders: triggers, lineSenders, tainted: ctx.tainted === true, relaxed: ctx.relaxed === true,
           host: agent.providerId === "host", taint: taintNow });
@@ -794,7 +822,9 @@ export function createRouter(d: RouterDeps): Router {
         catch (e) { audit("error"); throw new Error(redactor.quiet(e instanceof Error ? e.message : `connector ${server} did not answer`)); }
       };
       const withConnectors: ToolHandler | undefined = inner ? (n, a, io) => { const c = connectorName(n); return c ? connectorCall(n, c.server, c.tool, a) : inner(n, a, io); } : undefined;
-      const handler = withConnectors ? turnGate.wrap(withConnectors) : undefined;
+      const gated = withConnectors ? turnGate.wrap(withConnectors) : undefined;
+      // #1662 §8: in discuss a connector or plugin name is refused as guest_discuss before the taint gate, so the agent hears why.
+      const handler: ToolHandler | undefined = gated && discuss ? (n, a, io) => { const c = connectorName(n); return c ? connectorCall(n, c.server, c.tool, a) : gated(n, a, io); } : gated;
       let text = "";
       // Each text event is one whole block of the turn (the providers send blocks, never deltas), redacted on its own. Only the last
       // non-empty block is posted: the earlier ones are the agent narrating its work ("Let me check...") and are dropped.
