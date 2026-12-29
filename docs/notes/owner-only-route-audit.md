@@ -104,7 +104,7 @@ None of these act on one agent. Each one would let a scoped owner or a member re
 
 | Area | Routes | Why it stays |
 |---|---|---|
-| People and invites | GET/PATCH /api/people, PUT access, PUT dm-cap, people/requests, approve, deny; GET/POST/PUT/DELETE /api/invites; invite-links; members password-reset and two-factor-reset; GET /api/sessions, revoke | These are grants over other people. **lead**: a scoped owner may need `PUT /api/people/:id/access` for rooms they see, so they can invite someone into their team's room. |
+| People and invites | GET/PATCH /api/people, PUT access, PUT dm-cap, people/requests, approve, deny; GET/POST/PUT/DELETE /api/invites; invite-links; members password-reset and two-factor-reset; GET /api/sessions, revoke; POST /api/people/:id/signout (D1660 §5) | These are grants over other people. **lead**: a scoped owner may need `PUT /api/people/:id/access` for rooms they see, so they can invite someone into their team's room. |
 | Vault | GET /api/vault (scoped ✓), POST, PATCH, DELETE /api/vault/:id; PUT grants (scoped ✓ for scope vault ids) | Secrets. D125 lists them as not allowed for members. |
 | Providers and models | all /api/providers/*; GET /api/models (scoped ✓) | D125 lists them as not allowed. |
 | Host | GET /api/host/tmux-sessions, POST /api/host/links; GET/PUT /api/safety/host-agents | Host agents are never in scope. |

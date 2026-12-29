@@ -5,7 +5,7 @@ import { M1_ROUTES, OWNER_ONLY_PERMISSIONS, PERMISSION_KEYS, isPermissionKey } f
 describe("#1633 permission keys", () => {
   it("lists the §5 keys once each; settings.*, people.*, vault and audit are owner-only", () => {
     expect(new Set(PERMISSION_KEYS).size).toBe(PERMISSION_KEYS.length);
-    for (const k of ["rooms.read", "rooms.post", "agents.view", "agents.manage", "people.view", "people.manage", "vault.use", "settings.signin", "settings.plugins", "settings.billing", "audit.view"]) expect(isPermissionKey(k)).toBe(true);
+    for (const k of ["rooms.read", "rooms.post", "agents.view", "agents.manage", "people.view", "people.manage", "people.signout", "vault.use", "settings.signin", "settings.plugins", "settings.billing", "audit.view"]) expect(isPermissionKey(k)).toBe(true);
     for (const k of ["", "rooms", "ROOMS.READ", "settings.*", 1, null]) expect(isPermissionKey(k)).toBe(false);
     for (const k of PERMISSION_KEYS.filter((k) => k.startsWith("settings."))) expect(OWNER_ONLY_PERMISSIONS).toContain(k);
   });

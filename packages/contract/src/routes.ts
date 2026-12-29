@@ -123,6 +123,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "DELETE", pattern: "/api/invites/:id", access: "owner" },
   { method: "GET", pattern: "/api/sessions", access: "owner" },
   { method: "POST", pattern: "/api/sessions/:id/revoke", access: "owner" },
+  /** D1660 §5 [automapal-orcie-be-4]: ends every sign-in of one person now (key people.signout, owner-only in v1); 204. */
+  { method: "POST", pattern: "/api/people/:id/signout", access: "owner" },
   /** Lost phone: `orcie 2fa-reset` on the machine (local request and the service token). The only way to remove 2FA. */
   { method: "POST", pattern: "/api/2fa/reset", access: "local" },
   /** Windows audit B3: `orcie down` asks the server to stop (a signal can't, on Windows). A local request with the service token. */

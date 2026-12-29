@@ -3844,11 +3844,23 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** The owner's open live browser views (B3), by session key and agent id. */
   const liveViews = new Map<string, { ws: WsConn; stop: () => void; agentId: string; releaseKeys: () => void }>();
+  /**
+   * D1660 §5 [automapal-orcie-be-4]: every WebSocket a sign-in opened, by session key. Each upgrade that passes
+   * sessionOf registers here (a test fails if one does not), so cutStreams ends them all with one walk.
+   */
+  const connsByKey = new Map<string, Set<WsConn>>();
+  const trackConn = (key: string, ws: WsConn) => {
+    let set = connsByKey.get(key);
+    if (!set) connsByKey.set(key, set = new Set());
+    set.add(ws);
+    return () => { const s = connsByKey.get(key); if (!s) return; s.delete(ws); if (s.size === 0) connsByKey.delete(key); };
+  };
   /** Ends sign-ins and cuts their live streams at once (spec 04 section 1: within 5 seconds; this is immediate). */
   const cutStreams = (keys: readonly string[]) => {
     for (const k of keys) for (const r of streamsByKey.get(k) ?? []) { r.end(); r.destroy(); }
-    // ...and the live browser views of those sign-ins (B3).
-    for (const [vk, v] of liveViews) if (keys.includes(vk.slice(0, vk.indexOf("\u0000")))) v.ws.close(1008);
+    // ...and every WebSocket of those sign-ins (B3 live views and any later kind): 1008 "signed_out", which the
+    // web client reads as "do not reconnect" (D1660 §5, §6).
+    for (const k of keys) for (const ws of [...(connsByKey.get(k) ?? [])]) ws.close(1008, "signed_out");
   };
   const mintSignInLink = () => {
     const now = clock.now().getTime();
@@ -5424,6 +5436,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (b["state"] === "disabled") cutStreams(sessions.deletePerson(person.id));
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt, ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null });
+        }
+        case "POST /api/people/:id/signout": {
+          // D1660 §5 [automapal-orcie-be-4]: force sign-out. Every sign-in of that person ends now: rows deleted, SSE ended and
+          // each WebSocket closed 1008 "signed_out" (cutStreams). Owner-only in v1 (people.signout); a co-owner, like PATCH,
+          // cannot end an owner's sign-ins, and only the first owner may end a co-owner's.
+          req.resume();
+          const person = people.get(id!);
+          if (!person) return send(res, 404, { error: "not_found" });
+          if ((person.id === OWNER_ID || isCoOwner(person)) && !isFirstOwner(session!.person) && person.id !== session!.person.id) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+          const ended = sessions.deletePerson(person.id);
+          cutStreams(ended);
+          audit.record({ kind: "person.signed_out", detail: `${person.id} by ${session!.person.id}` }, clock.now());
+          if (ended.includes(session!.key)) res.setHeader("Set-Cookie", `${sidOf(req)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureReq(req) ? "; Secure" : ""}`);
+          return send(res, 204);
         }
         case "GET /api/sessions":
           return send(res, 200, { sessions: sessions.list().filter((r) => !isCoOwner(session!.person) || r.personId === session!.person.id).map((r) => ({
@@ -9110,6 +9136,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // C1: the relay lets a WebSocket through only when the instance marks it as a signed-in session's (the relay strips it).
       const ws = acceptUpgrade(req.headers, sock, head, "binary", pub ? "orcie-auth: session\r\n" : "");
       if (!ws) return pipe.close();
+      const untrack = trackConn(session.key, ws); // D1660 §5: a sign-out ends it at once
       const viewKey = `${session.key}\u0000${a.id}`;
       liveViews.get(viewKey)?.ws.close(BROWSER_LIVE_REPLACED);
       // D136: taking control is a secret route on the home network (the owner types site passwords there), so a LAN view never
@@ -9124,7 +9151,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         checking = true;
         void (async () => {
           const s = sessions.get(session.key), p = s ? people.get(s.personId) : undefined, now = store.agent(a.id);
-          if (!s || !p || p.state === "disabled" || !now?.browser) return ws.close(1008);
+          if (!s || !p || p.state === "disabled") return ws.close(1008, "signed_out");
+          if (!now?.browser) return ws.close(1008);
           // D153 / #1780: the scope narrowed, the agent moved out of it or stopped reporting to the member, or the role changed
           if (p.role !== session.person.role || !browserAllowed(p, a.id)) return ws.close(1008);
           const fresh = browserStateOf(await opts.containers!.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
@@ -9135,7 +9163,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       check.unref();
       const releaseKeys = () => { const r = filter.releaseAll(); if (r.length) pipe.write(r); };
       // A view closing mid-press (tab closed, crash) lets go too.
-      const stop = () => { clearInterval(check); releaseKeys(); pipe.close(); if (liveViews.get(viewKey)?.ws === ws) liveViews.delete(viewKey); };
+      const stop = () => { untrack(); clearInterval(check); releaseKeys(); pipe.close(); if (liveViews.get(viewKey)?.ws === ws) liveViews.delete(viewKey); };
       liveViews.set(viewKey, { ws, stop, agentId: a.id, releaseKeys });
       ws.onClose = stop;
       pipe.onEnd(() => ws.close(1011));
