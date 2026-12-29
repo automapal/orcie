@@ -47,7 +47,7 @@ describe("#1444 a scoped owner reaches Notifications", () => {
     const api = { authMethods: vi.fn(async () => ({ google: false })), people: vi.fn(async () => []), usage: vi.fn(async () => ({ people: [], agents: [] })), notificationChannels: vi.fn(async () => channels), setNotificationChannel: vi.fn(async (_id: string, on: boolean) => on) } as unknown as Api;
     render(<SettingsPage scoped section="notifications" api={api} onSignedOut={() => undefined} linkPending={false} onSection={() => undefined} />);
     const nav = screen.getByTestId("settings-nav");
-    expect([...nav.querySelectorAll("button")].map((b) => b.getAttribute("data-testid"))).toEqual(["settings-nav-usage", "settings-nav-notifications"]);
+    expect([...nav.querySelectorAll("button")].map((b) => b.getAttribute("data-testid"))).toEqual(["settings-nav-usage", "settings-nav-security", "settings-nav-notifications"]); // #1660 slice 3 [automapal-orcie-fe-2]: and Security
     expect(screen.getByTestId("settings-nav-notifications")).toHaveAttribute("aria-current", "page");
     expect(await screen.findByRole("switch", { name: /In Orcie/ })).toBeChecked();
     expect(screen.queryByTestId("settings-nav-account")).toBeNull();
