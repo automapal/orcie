@@ -53,6 +53,19 @@ describe("#1662 a guest line", () => {
     expect(Array.from(a.textContent ?? "")).toHaveLength(64);
     expect(a.querySelector("b")).toBeNull();
   });
+  it("cuts a long group name to 40 in the label, the badge note and a failed reply, as the room badge does", () => {
+    const long = "G".repeat(60);
+    const cut = "G".repeat(39) + "…";
+    const { unmount } = render(<MessageItem message={guestMsg({ channel: { bindingId: B, groupLabel: long, entryLabel: "Team chat" } })} showHeader isOwner focused={false} />);
+    expect(screen.getByTestId("post-guest-label")).toHaveTextContent(`(guest · Chat bridge · ${cut})`);
+    fireEvent.click(screen.getByTestId("post-guest"));
+    expect(screen.getByTestId("post-guest-binding")).toHaveTextContent(`Connected group: ${cut}`);
+    expect(screen.getByTestId("post-guest-binding").textContent).not.toContain(long);
+    unmount();
+    render(<MessageItem message={agentMsg({ channelReply: { state: "failed", groupLabel: long } })} showHeader isOwner focused={false} />);
+    expect(screen.getByTestId("post-channel-reply")).toHaveTextContent(`not delivered to ${cut}`);
+    expect(screen.getByTestId("post-channel-reply").textContent).not.toContain(long);
+  });
   it("says an unknown group when the line carries none, and marks a removed channel", () => {
     render(<MessageItem message={guestMsg({ channel: { bindingId: B, removed: true } })} showHeader isOwner focused={false} />);
     expect(screen.getByTestId("post-guest-label")).toHaveTextContent("a connected group");

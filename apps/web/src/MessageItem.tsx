@@ -118,20 +118,22 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   const channel = guest ? channelOf(m) : undefined;
   const reply = system || guest ? undefined : channelReplyOf(m);
   const guestPlugin = guest ? pluginName(m.viaPluginName || m.viaPlugin || "") : "";
-  const guestGroup = channel?.groupLabel ?? tr("msg.guest.groupUnknown");
+  // The group name is the vendor's too, so it is cut to 40, as the room badge does.
+  const groupCut = channel?.groupLabel !== undefined ? cutText(channel.groupLabel, 40) : undefined;
+  const guestGroup = groupCut ?? tr("msg.guest.groupUnknown");
   const author = pluginSelf ? pluginName(m.senderName) : guest ? cutText(m.senderName, 64) : m.senderName;
   const who = system ? "" : guest ? tr("msg.who.guest", { name: author, plugin: guestPlugin, group: guestGroup, time })
     : pluginSelf ? tr("msg.who.plugin", { name: author, time })
     : viaName ? tr("msg.who.via", { name: author, plugin: viaName, time }) : tr("msg.who", { name: author, time });
   const marks = <>
     {guest ? <GuestBadge guestId={m.senderId} bindingId={guest.bindingId} senderLabel={author} entryLabel={channel?.entryLabel}
-      groupLabel={channel?.groupLabel} onBlock={isOwner ? onBlockGuest : undefined} onView={isOwner ? onViewBinding : undefined} /> : null}
+      groupLabel={groupCut} onBlock={isOwner ? onBlockGuest : undefined} onView={isOwner ? onViewBinding : undefined} /> : null}
     {guest && channel?.removed ? <span className="post-via" data-testid="post-channel-removed">{tr("msg.channel.removed")}</span> : null}
     {showTainted && !guest ? <TrustMark testId="post-tainted" label={tr("msg.tainted")} note={tr("msg.tainted.title")} /> : null}
     {fromService ? <UntrustedReplyMark /> : null}
     {reply ? <span className="post-channel-reply" data-testid="post-channel-reply-state" data-state={reply.state}>
       <TrustMark testId="post-channel-reply"
-        label={reply.state === "limited" ? tr("msg.channelReply.limited") : reply.groupLabel ? tr("msg.channelReply.failed", { group: reply.groupLabel }) : tr("msg.channelReply.failedAnon")}
+        label={reply.state === "limited" ? tr("msg.channelReply.limited") : reply.groupLabel ? tr("msg.channelReply.failed", { group: cutText(reply.groupLabel, 40) }) : tr("msg.channelReply.failedAnon")}
         note={reply.state === "limited" ? tr("msg.channelReply.limited.title") : tr("msg.channelReply.failed.title")} /></span> : null}
   </>;
 
