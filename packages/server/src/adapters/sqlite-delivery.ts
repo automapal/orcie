@@ -1,5 +1,6 @@
 import { ensureVisibleMessages } from "./sqlite-visible.js";
 import { beginSetup } from "./sqlite-setup.js";
+import { todoMetaOf } from "./sqlite-todos.js";
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +22,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
   ensureVisibleMessages(db); // D128
   const q = (sql: string) => db.prepare(sql);
   if (!(db.prepare("PRAGMA table_info(wake_requests)").all() as Array<{ name: string }>).some((c) => c.name === "conversation_id")) db.exec("ALTER TABLE wake_requests ADD COLUMN conversation_id TEXT"); // D115: the owner DM a still_working wake returns to
-  type M = { seq: number; sender_id: string; sender_name: string; sender_role: string; text: string; created_at: string; tainted: number; parent_seq?: number | null; sender_org?: string | null };
+  type M = { seq: number; sender_id: string; sender_name: string; sender_role: string; text: string; created_at: string; tainted: number; parent_seq?: number | null; sender_org?: string | null; meta?: string | null };
   // The files table belongs to the store; it may not exist yet in a delivery-only test database.
   const filesOf = (c: string, seq: number): Array<{ id: string; name: string; size: number; contentType: string }> => {
     try {
@@ -31,7 +32,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
   };
   const view = (r: M & { conversation_id?: string }): DeliveredMessage => {
     const files = r.conversation_id !== undefined ? filesOf(r.conversation_id, r.seq) : [];
-    return { seq: r.seq, senderId: r.sender_id, senderName: r.sender_name, senderRole: r.sender_role as DeliveredMessage["senderRole"], text: r.text, createdAt: r.created_at, tainted: r.tainted === 1, ...(r.parent_seq !== null && r.parent_seq !== undefined ? { parentSeq: r.parent_seq } : {}), ...(files.length > 0 ? { files } : {}), ...(r.sender_org ? { senderOrg: r.sender_org } : {}) };
+    return { seq: r.seq, senderId: r.sender_id, senderName: r.sender_name, senderRole: r.sender_role as DeliveredMessage["senderRole"], text: r.text, createdAt: r.created_at, tainted: r.tainted === 1, ...(r.parent_seq !== null && r.parent_seq !== undefined ? { parentSeq: r.parent_seq } : {}), ...(files.length > 0 ? { files } : {}), ...(r.sender_org ? { senderOrg: r.sender_org } : {}), ...(r.sender_role === "system" ? todoMetaOf(r.meta) : {}) };
   };
   // D91 clear rule. The messages table belongs to the store; columns added after it was made are checked on each call (cheap),
   // so a database the store hasn't upgraded yet is read as if no line carried a peer id.
@@ -117,20 +118,25 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     },
     unseen(a, c, limit) {
       const pos = this.position(a, c);
-      const org = cols().has("sender_org") ? ", sender_org" : ""; // D120: who a guest's line counts to
-      return (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org} FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake','help-resume')) ORDER BY seq LIMIT ?`)
-        .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view);
+      const has = cols();
+      const org = has.has("sender_org") ? ", sender_org" : ""; // D120: who a guest's line counts to
+      const meta = has.has("meta") ? ", meta" : ""; // #1669: a to-do result's id and state
+      // #1669 [automapal-orcie-be]: a to-do result (sender `todo:<agent>`) is delivered to its assigner only.
+      return (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org}${meta} FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake','help-resume') OR sender_id = 'todo:' || ?) ORDER BY seq LIMIT ?`)
+        .all(workspaceId, c, pos, a, a, Math.max(1, limit)) as M[]).map(view);
     },
     unseenTail(a, c, limit) {
       const pos = this.position(a, c);
-      const where = "WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake','help-resume'))";
-      const org = cols().has("sender_org") ? ", sender_org" : "";
-      const rows = (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org} FROM messages_visible ${where} ORDER BY seq DESC LIMIT ?`)
-        .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view).reverse();
+      const where = "WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake','help-resume') OR sender_id = 'todo:' || ?)";
+      const has = cols();
+      const org = has.has("sender_org") ? ", sender_org" : "";
+      const meta = has.has("meta") ? ", meta" : "";
+      const rows = (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org}${meta} FROM messages_visible ${where} ORDER BY seq DESC LIMIT ?`)
+        .all(workspaceId, c, pos, a, a, Math.max(1, limit)) as M[]).map(view).reverse();
       // The unseen rows before the returned ones: their count, whether any is tainted, and how many aren't the owner's clean posts.
       const first = rows[0]?.seq ?? Number.MAX_SAFE_INTEGER;
       const o = q(`SELECT COUNT(*) AS n, COALESCE(MAX(tainted), 0) AS t, COALESCE(SUM(CASE WHEN sender_role='owner' AND tainted=0 THEN 0 ELSE 1 END), 0) AS other FROM messages_visible ${where} AND seq < ?`)
-        .get(workspaceId, c, pos, a, first) as { n: number; t: number; other: number };
+        .get(workspaceId, c, pos, a, a, first) as { n: number; t: number; other: number };
       return { messages: rows, older: o.n, olderTainted: o.t === 1, olderAllOwner: o.other === 0 };
     },
     threadSenders(c, root) {

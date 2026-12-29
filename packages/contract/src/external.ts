@@ -2,6 +2,7 @@
 // Claude Code session on another machine) over a separate listener with its own token. Adapted under D38 from the earlier
 // Orcie private API (inbox, ack, reply, working) and host tools (read_room, send_message).
 import type { AgentView } from "./agents.js";
+import type { TodoResultMeta } from "./todos.js";
 
 /** POST /api/agents/external, owner only, CSRF. Closed body. `deny`: agents whose conversations it can never see. */
 export interface CreateExternalAgentBody {
@@ -45,6 +46,8 @@ export interface ExternalMessage {
   readonly text: string;
   readonly createdAt: string;
   readonly tainted?: true;
+  /** #1669 [automapal-orcie-be]: on the system message that reports a to-do's result; only the assigner gets it. */
+  readonly meta?: TodoResultMeta;
 }
 export interface ExternalInboxItem {
   readonly conversationId: string;

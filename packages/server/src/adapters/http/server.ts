@@ -35,6 +35,8 @@ import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
 import { openSqliteTurns } from "../sqlite-turns.js";
 import { openSqliteTodos } from "../sqlite-todos.js";
+import { createTodoService, type TodoService } from "../../domain/todos.js";
+import { TODO_LIMITS, type TodoAction } from "@orcie/contract";
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
@@ -1657,6 +1659,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     audit.record({ kind: "room.member_removed", agentId, detail: cid }, clock.now());
     roomLine(cid, `${store.agent(agentId)?.name ?? agentId} left the room.`, ["room.agent_left", { agent: store.agent(agentId)?.name ?? agentId }]);
     pushRoster(cid); // #357: the room's roster changed for every Orcie it is shared with
+    try { todoService?.agentLeft(agentId, cid); } catch (e) { console.error("to-do withdraw failed:", e instanceof Error ? e.message : "unknown error"); } // #1669 §7
     return "ok";
   };
   /** C4: the owner's view of a room gains its shares (host) or its mirror (guest); members never get either. */
@@ -1690,7 +1693,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery, router, control, external, audit, clock, usage });
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery, router, control, external, audit, clock, usage, todos: () => todoService });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -1703,7 +1706,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const turns = openSqliteTurns(opts.dataDir, workspaceId);
   dropMemberTwoFactor(opts.dataDir, workspaceId); // D83: an earlier version kept a two-step row per member; none is used now
   const twofaStore = openSqliteTwoFactor(opts.dataDir, workspaceId);
-  const todos = openSqliteTodos(opts.dataDir, workspaceId); // #1669 slice 1 [automapal-orcie-be]: the table; the routes come in slice 2
+  const todos = openSqliteTodos(opts.dataDir, workspaceId); // #1669 [automapal-orcie-be]: personal to-dos; the service is made below, once canSee and canPost exist
+  let todoService: TodoService | undefined;
   // One server key for 2FA and the vault; each derives its own key from it (D36).
   const serverKey = openServerKey({ dataDir: opts.dataDir, ...(opts.serverKeyPath ? { path: opts.serverKeyPath } : {}), ...(opts.serverKey ? { envKey: opts.serverKey } : {}), ...(opts.repoDir ? { repoDir: opts.repoDir } : {}) });
   // The vault (V). A missing vault id or a replaced server key leaves it closed with its reason; the rest of the server runs,
@@ -3018,7 +3022,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error"),
     imagesBuilding: () => { try { return Date.now() - Date.parse(readFileSync(join(opts.dataDir, "images-building"), "utf8").trim()) < 30 * 60_000; } catch { return false; } } });
   // Due reminders (spec 03.4): checked every 5 s against the server clock, and at once when a test moves the clock.
-  const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } };
+  const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } try { todoService?.sweep(); } catch (e) { console.error("to-do sweep failed:", e instanceof Error ? e.message : "unknown error"); } }; // #1669 [automapal-orcie-be]: the expiry sweep rides the reminder tick
   const reminderTimer = setInterval(() => { fireDue(); try { refreshRequests(); } catch (e) { console.error("requests check failed:", e instanceof Error ? e.message : "unknown error"); } try { router.tick(); } catch (e) { console.error("limits check failed:", e instanceof Error ? e.message : "unknown error"); } }, 5000);
   reminderTimer.unref();
   fireDue(); // reminders that fell due while the server was down
@@ -3852,6 +3856,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** D88a: whether a person's messages can wake agents at all: an approved member with can-send (never a viewer). */
   const canPost = (p: Person): boolean => p.role === "member" && p.state === "approved" && p.canSend;
+  // #1669 slice 2 [automapal-orcie-be]: the to-do service (d1669 §4–§7); fireDue runs its expiry sweep, so run it once now too.
+  todoService = createTodoService({ todos, store, router, audit, clock, people, roles, canSee, canPost, pluginTargetOk,
+    personName: (p) => (p.role === "owner" ? ownerName(p) : memberLabel(p)) });
+  /** #1669 slice 2 [automapal-orcie-be]: after an access change, an open to-do whose recipient lost the room is withdrawn (§7); a removed requester's go first. */
+  const recheckTodos = (removed?: string) => {
+    try { if (removed) todoService?.requesterRemoved(removed); todoService?.recheckAll(); } catch (e) { console.error("to-do recheck failed:", e instanceof Error ? e.message : "unknown error"); }
+  };
+  try { todoService.sweep(); } catch (e) { console.error("to-do sweep failed:", e instanceof Error ? e.message : "unknown error"); }
   /**
    * D88a: the agents a member may address in a conversation: every agent in that room when they can post there, otherwise none.
    * Only this room's agents (a room the member can't see, or a DM, gives none), so a post in one room never wakes another room's agent.
@@ -5447,6 +5459,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "roles.set", detail: `${role} ${diff.join(" ") || "(no change)"}` }, clock.now());
           // D1632 §5a: open sessions of this role swap their session.perms without a reload (stream-filter: only that role's streams)
           if (diff.length > 0) store.publishEvent({ type: "perms.changed", role, perms: r.after });
+          recheckTodos();
           return send(res, 200, roles.list().find((x) => x.role === role));
         }
         case "PUT /api/people/:id/access": {
@@ -5480,6 +5493,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (role !== person.role) people.setRoleMarks(person.id, { byHand: true }); // #1632 slice 4: a co-owner's demotion too (person.role was owner)
           reportWidening(session!, person, before, { state: person.state, canSend: can, rooms });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
+          recheckTodos();
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, role: p.role, canSend: p.canSend, grants: people.grants(p.id) });
         }
@@ -5522,6 +5536,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "person.state", detail: `${person.id}: ${person.state} -> ${b["state"]}` }, clock.now());
           { const g = people.grants(person.id).rooms; reportWidening(session!, person, { state: person.state, canSend: person.canSend, rooms: g }, { state: b["state"], canSend: person.canSend, rooms: g }); }
           if (b["state"] === "disabled") cutStreams(sessions.deletePerson(person.id));
+          if (b["state"] === "disabled") recheckTodos(person.id); else recheckTodos();
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt, ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null });
         }
@@ -6603,6 +6618,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const sc = scopeOf(session!.person), set = sc ? scopeSet(sc) : undefined;
           const retired = inc === "retired" && !set ? store.retiredAgents().map((a) => ({ ...agentViewOf(a, browserAvailable, "stopped", store.lastReplyAt(a.id)), retired: true as const })) : [];
           return send(res, 200, { agents: [...store.agents().filter((a) => !set || set.has(a.id)).map(agentView), ...retired] });
+        }
+        // #1669 slice 2 [automapal-orcie-be] (d1669 §2, §5): the caller's own to-dos, and acting on one. Only the recipient sees or acts.
+        case "GET /api/todos":
+          return todoService ? send(res, 200, { todos: todoService.list(session!.person.id) }) : notFound(res);
+        case "POST /api/todos/:id/complete":
+        case "POST /api/todos/:id/rework":
+        case "POST /api/todos/:id/reject": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || !Object.keys(b).every((k) => k === "note")
+            || (b["note"] !== undefined && (typeof b["note"] !== "string" || b["note"].length > TODO_LIMITS.noteMax))) {
+            return send(res, 400, { error: `send {note?}, a note of at most ${TODO_LIMITS.noteMax} characters`, code: "bad_body" });
+          }
+          if (!todoService) return notFound(res);
+          const r = todoService.act(session!.person, id!, key.slice(key.lastIndexOf("/") + 1) as TodoAction, b["note"] as string | undefined);
+          return send(res, r.status, r.body);
         }
         case "GET /api/reminders":
         case "GET /api/promises": {
@@ -8562,6 +8593,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
             if (!store.retire(a.id)) return notFound(res);
             endAgentGrants({ agentId: a.id });
+            try { todoService?.agentLeft(a.id); } catch (e) { console.error("to-do withdraw failed:", e instanceof Error ? e.message : "unknown error"); } // #1669 §7: a laid-off agent's open to-dos
             mcpStore.removeAgent(a.id); // #642 slice 2: its connector ticks go (the owner's connectors stay)
             void connectorSidecars.remove(a.id); // #642 slice 3: its connector sidecar goes too
             skillStore.remove(a.id); rmSync(skillsRoot(opts.dataDir, a.id), { recursive: true, force: true }); // #642: its skills snapshot goes with it
@@ -8699,6 +8731,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
           if (parsed.value.note !== undefined) audit.record({ kind: "room.note_set", detail: `${id}: ${[...parsed.value.note].length} characters` }, clock.now()); // D91 point 4: the length, never the text
           if (parsed.value.ownerFacing !== undefined) audit.record({ kind: "room.owner_facing", detail: `${id}: ${parsed.value.ownerFacing ?? "earliest agent"}` }, clock.now());
+          if (parsed.value.archived === true) recheckTodos();
           return send(res, 200, withC4(room));
         }
         // #85 (b): deleting a room is final, so only an archived one (archiving is the reversible step, and an archived room has
@@ -8715,6 +8748,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           for (const fid of r.fileIds) if (store.fileRowExists?.(fid) !== true) fileDisk.remove(fid);
           pluginRuntimeStore.dropTargetsIn(id!); // #1601 §3.1 [automapal-orcie-be-2]: a deleted room is no plugin's target
           audit.record({ kind: "room.deleted", detail: `${id}: ${r.messages} messages, ${r.fileIds.length} files` }, clock.now());
+          recheckTodos();
           store.publishEvent({ type: "resync" }); // every client refetches: the room leaves their lists
           res.writeHead(204).end(); return;
         }
