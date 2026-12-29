@@ -44,7 +44,7 @@ describe("server test groups", () => {
     expect(groups.units.some((f) => /^test\/(peers?[-.]|peer-|d116-|d88a-)/.test(f))).toBe(false);
     expect(groups.units.some((f) => /^test\/(server\.e2e|c1-instance|turn-retry|external-|members?-)/.test(f))).toBe(false);
     // Slice 4 [automapal-orcie-be]: the room-* files are in test/rooms/ and nowhere in the flat test/.
-    expect(groups.rooms).toHaveLength(22); // 18 after slice 25, plus room-link-answer (#198 C4) [automapal-orcie-be-2], plus 1639-pins (#1639) [automapal-orcie-be-4], plus d1669-todos (#1669) [automapal-orcie-be], plus c4-byo-rooms (§9.6) [automapal-orcie-be-2]
+    expect(groups.rooms).toHaveLength(23); // 18 after slice 25, plus room-link-answer (#198 C4) [automapal-orcie-be-2], plus 1639-pins (#1639) [automapal-orcie-be-4], plus d1669-todos and d1669-todo-close (#1669) [automapal-orcie-be], plus c4-byo-rooms (§9.6) [automapal-orcie-be-2]
     expect(groups.units.some((f) => /^test\/room-/.test(f))).toBe(false);
     // Slice 5 [automapal-orcie-be]: browser-* and vault-* are in test/browser/ and nowhere in the flat test/.
     expect(groups.browser.filter((f) => /^test\/browser\/browser-/.test(f))).toHaveLength(16);
@@ -152,7 +152,7 @@ describe("server test groups", () => {
     expect(groups.units.some((f) => /^test\/(d108-relaxed|d113-invite-links|d115-approvals|d115-dm-privacy|d115-names|d115-router|display-name|invites|invites-routes|stream-filter|c198-invites-expire|c198-remove-orcie|d111-dup-names|d111-wired|d128-delivery-store|d98-owner-api|guest-restricted-wired|invite-client|name-statement|net-pending|paired-peer|restricted-gate|restricted-turn|sqlite-pairing)\.test\.ts$/.test(f))).toBe(false);
     // Slice 18 [automapal-orcie-be]: 10 browser-sidecar, vault-request and fill-guard files joined browser/; 5 2FA and IdP files joined signin/; 3 D143/D92 files joined cloud/.
     expect(groups.browser).toHaveLength(33); // 22, plus 10 in slice 18, plus profile-seed (#635) [automapal-orcie-be-3]
-    expect(groups.signin).toHaveLength(20); // 8, plus 5 in slice 18, plus password-hash (flaky-load-waits r4) [automapal-orcie-be-2], plus 1632-identity-links (#1632) [automapal-orcie-be]; plus 1632-signin-sources (#1632 slice 2) [automapal-orcie-be-4]; plus 1632-group-roles (#1632 slice 4) [automapal-orcie-be-4]; plus 1660-session-policy (#1660 slice 2) [automapal-orcie-be-4]; plus 1660-signout (#1660 slice 4) [automapal-orcie-be-4]; plus 1660-devices (#1660 slice 3) [automapal-orcie-be-4]
+    expect(groups.signin).toHaveLength(21); // 8, plus 5 in slice 18, plus password-hash (flaky-load-waits r4) [automapal-orcie-be-2], plus 1632-identity-links (#1632) [automapal-orcie-be]; plus 1632-signin-sources (#1632 slice 2) [automapal-orcie-be-4]; plus 1632-group-roles (#1632 slice 4) [automapal-orcie-be-4]; plus 1660-session-policy (#1660 slice 2) [automapal-orcie-be-4]; plus 1660-signout (#1660 slice 4) [automapal-orcie-be-4]; plus 1660-devices (#1660 slice 3) [automapal-orcie-be-4]; plus 1632-google-join (#1632 slice 3) [automapal-orcie-be-4]
     expect(groups.cloud).toHaveLength(11); // 7, plus 3 in slice 18, plus d84-link-notice (GAPS 163)
     expect(groups.browser).toEqual(expect.arrayContaining(["test/browser/apparmor-profile.test.ts", "test/browser/d67-fill-guard.test.ts", "test/browser/release-live-host.test.ts"]));
     expect(groups.signin).toEqual(expect.arrayContaining(["test/signin/twofa.test.ts", "test/signin/d94.test.ts", "test/signin/idp-checker-fixtures.test.ts"]));

@@ -1,5 +1,5 @@
 import type { Ask } from "./domain/requests.js";
-import type { AgentReport, NoticeCode, NoticeParams, NoticeReason, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ProviderAccount, ProviderAccountKind, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState, MessageStep } from "@orcie/contract";
+import type { AgentReport, NoticeCode, NoticeParams, NoticeReason, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ProviderAccount, ProviderAccountKind, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState, MessageStep, TodoResultMeta } from "@orcie/contract";
 
 export interface LocalEndpointRow { baseUrl: string; hasKey: boolean; models: string[]; toolsOk: Record<string, boolean>; lastCheck: string }
 export interface NewMessage {
@@ -19,6 +19,8 @@ export interface NewMessage {
   /** #183: which sentence a notice's text is, and its words (see contract notice-reasons.ts). System messages only. */
   readonly noticeReason?: NoticeReason;
   readonly noticeParams?: NoticeParams;
+  /** #1669 [automapal-orcie-be]: a to-do result's id and state. System messages only. */
+  readonly meta?: TodoResultMeta;
   /** G5: uploads of this conversation not yet attached anywhere; checked and attached in the same transaction as the post. */
   readonly attachmentIds?: readonly string[];
   /**
@@ -250,7 +252,7 @@ export interface Store {
   onEvent(listener: (id: number, json: string) => void): () => void;
   /** Puts a platform event (typing, agent status, activity) on the stream, with the next event id. */
   /** Sends a live-only event: it gets the next event id but is not stored, so it is never replayed after Last-Event-ID. */
-  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "room_activity" | "room_changed" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices" | "invites" | "room_pending" | "provider-setup" | "resync" | "remotedm.updated" | "server-drain" | "proposal" | "notify" | "perms.changed"; [k: string]: unknown }): void;
+  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "room_activity" | "room_changed" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices" | "invites" | "room_pending" | "provider-setup" | "resync" | "remotedm.updated" | "server-drain" | "proposal" | "notify" | "perms.changed" | "todos.changed"; [k: string]: unknown }): void;
   close(): void;
 }
 
@@ -750,7 +752,7 @@ export interface MemoryStore {
   saveBlockHashes(agentId: string, conversationId: string, hashes: PromptBlockHashes): void;
 }
 
-export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly createdAt: string; readonly tainted: boolean; /** Set when it is a reply in a thread: the thread's first message. */ readonly parentSeq?: number; /** Files attached to it (D63): the agent sees id, name and size. */ readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }>; /** C4: the other Orcie's org for a guest's line (D120 counts it to "Guests from <org>"). */ readonly senderOrg?: string }
+export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly createdAt: string; readonly tainted: boolean; /** Set when it is a reply in a thread: the thread's first message. */ readonly parentSeq?: number; /** Files attached to it (D63): the agent sees id, name and size. */ readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }>; /** C4: the other Orcie's org for a guest's line (D120 counts it to "Guests from <org>"). */ readonly senderOrg?: string; /** #1669: a to-do result's id and state. */ readonly meta?: TodoResultMeta }
 
 /** Who is in a conversation, what each agent has seen, and what the loop guard needs (spec 01 sections 3 and 5). */
 export interface DeliveryStore {

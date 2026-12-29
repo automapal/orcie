@@ -70,6 +70,7 @@ describe("stream events", () => {
         case "provider-setup": return `setup ${ev.providerId} ${ev.state}`;
         case "notify": return `notify ${ev.personId}`;
         case "perms.changed": return `perms ${ev.role} ${ev.perms.length}`;
+        case "todos.changed": return `todos ${ev.personId}`;
         default: return assertNever(ev);
       }
     };

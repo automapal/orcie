@@ -35,6 +35,8 @@ import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
 import { openSqliteTurns } from "../sqlite-turns.js";
 import { openSqliteTodos } from "../sqlite-todos.js";
+import { createTodoService, type TodoService } from "../../domain/todos.js";
+import { TODO_LIMITS, type TodoAction } from "@orcie/contract";
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
@@ -58,12 +60,12 @@ import { hashToken, LINK_DAYS_DEFAULT, LINK_DAYS_MAX, LINK_USES_MAX, openSqliteI
 import { DEFAULT_ACCOUNT_ID, accountCredentialName, accountCredentials } from "../../domain/provider-accounts.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, type IdentityProvider } from "../google-idp.js";
-import { googleSigninSource, LEGACY_SOURCES } from "../signin-source.js";
+import { googleSigninSource, LEGACY_SOURCES, pluginLinkKey } from "../signin-source.js";
 import { openSqliteSigninSources } from "../sqlite-signin-sources.js";
 import { openSqliteSessionPolicy } from "../sqlite-session-policy.js";
 import { sessionIpDisplay, sessionNetwork, type MySession, type MySessions } from "@orcie/contract";
 import { SESSION_LEGACY_SOURCE, SESSION_POLICY_DEFAULTS, validateSessionPolicy, type SessionPolicy, type SessionPolicyOverride, type SessionPolicySettings } from "@orcie/contract";
-import { createSigninSources, GOOGLE_SOURCE, PASSWORD_SOURCE } from "../../domain/signin-sources.js";
+import { AUTO_JOINS_PER_DAY, createSigninSources, GOOGLE_SOURCE, parseJoinSetting, PASSWORD_SOURCE, pluginSourceId, type SigninSourceRow } from "../../domain/signin-sources.js";
 import { groupRoleDecision, parseGroupMap } from "../../domain/group-roles.js";
 import { lanRefusal } from "../../domain/lan-routes.js";
 import { loadLanTls, type TlsCreds } from "../../domain/lan-tls-creds.js";
@@ -286,8 +288,8 @@ export interface ServerOptions {
   readonly plugins?: {
     readonly installed?: readonly InstalledPlugin[];
     readonly processes: import("../../ports.js").PluginProcessFactory;
-    /** #1440 [automapal-orcie-be-4]: core's half of a plugin sign-in. Until the IdentityProvider port lands, every one is refused
-     *  as `not_available` (the plugin's begin and complete still run; no person is found or signed in). Tests pass their own. */
+    /** #1440 [automapal-orcie-be-4]: core's half of a plugin sign-in, replacing core's own (#1632 slice 3:
+     *  the person by link, the source's join policy, the session). Tests that only check the plugin side pass their own. */
     readonly signedIn?: SignedIn;
     /** #1440 slice 3 [automapal-orcie-be-4]: the DNS lookup a plugin's `fetch` uses (adapters/plugin-fetch.ts); tests set a fake. */
     readonly resolve?: (host: string) => Promise<string[]>;
@@ -1668,6 +1670,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     audit.record({ kind: "room.member_removed", agentId, detail: cid }, clock.now());
     roomLine(cid, `${store.agent(agentId)?.name ?? agentId} left the room.`, ["room.agent_left", { agent: store.agent(agentId)?.name ?? agentId }]);
     pushRoster(cid); // #357: the room's roster changed for every Orcie it is shared with
+    try { todoService?.agentLeft(agentId, cid); } catch (e) { console.error("to-do withdraw failed:", e instanceof Error ? e.message : "unknown error"); } // #1669 §7
     return "ok";
   };
   /** C4: the owner's view of a room gains its shares (host) or its mirror (guest); members never get either. */
@@ -1701,7 +1704,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, ...(opts.external.client ? { client: opts.external.client } : {}) });
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -1714,7 +1717,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const turns = openSqliteTurns(opts.dataDir, workspaceId);
   dropMemberTwoFactor(opts.dataDir, workspaceId); // D83: an earlier version kept a two-step row per member; none is used now
   const twofaStore = openSqliteTwoFactor(opts.dataDir, workspaceId);
-  const todos = openSqliteTodos(opts.dataDir, workspaceId); // #1669 slice 1 [automapal-orcie-be]: the table; the routes come in slice 2
+  const todos = openSqliteTodos(opts.dataDir, workspaceId); // #1669 [automapal-orcie-be]: personal to-dos; the service is made below, once canSee and canPost exist
+  let todoService: TodoService | undefined;
   // One server key for 2FA and the vault; each derives its own key from it (D36).
   const serverKey = openServerKey({ dataDir: opts.dataDir, ...(opts.serverKeyPath ? { path: opts.serverKeyPath } : {}), ...(opts.serverKey ? { envKey: opts.serverKey } : {}), ...(opts.repoDir ? { repoDir: opts.repoDir } : {}) });
   // The vault (V). A missing vault id or a replaced server key leaves it closed with its reason; the rest of the server runs,
@@ -3029,7 +3033,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error"),
     imagesBuilding: () => { try { return Date.now() - Date.parse(readFileSync(join(opts.dataDir, "images-building"), "utf8").trim()) < 30 * 60_000; } catch { return false; } } });
   // Due reminders (spec 03.4): checked every 5 s against the server clock, and at once when a test moves the clock.
-  const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } };
+  const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } try { todoService?.sweep(); } catch (e) { console.error("to-do sweep failed:", e instanceof Error ? e.message : "unknown error"); } }; // #1669 [automapal-orcie-be]: the expiry sweep rides the reminder tick
   const reminderTimer = setInterval(() => { fireDue(); try { refreshRequests(); } catch (e) { console.error("requests check failed:", e instanceof Error ? e.message : "unknown error"); } try { router.tick(); } catch (e) { console.error("limits check failed:", e instanceof Error ? e.message : "unknown error"); } }, 5000);
   reminderTimer.unref();
   fireDue(); // reminders that fell due while the server was down
@@ -3329,13 +3333,86 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const clientAddress = (req: IncomingMessage) => (isTs(req) ? clientFromForwarded(req.headers["x-forwarded-for"]) : isPub(req) ? relayClient(req) : undefined) ?? req.socket.remoteAddress ?? "unknown";
   // #1440 [automapal-orcie-be-4]: the plugin hook and sign-in routes (adapters/plugin-routes.ts), served from the host's live runs:
   // only a plugin whose current run said `ready`, with the entries it registered from its grant.
+  // #1632 slice 3 (d1632 §3, §9.3) [automapal-orcie-be-4]: core's step after a plugin source proved who someone is. The person is found
+  // only by the (source, tenant, sub) link, never by email. A stranger is let in by the source's join policy: `invite` refuses unless
+  // the sign-in came through an invite link, `pending` makes an "asks to join" card, `auto` approves them as member or viewer (never
+  // owner, no other grants) up to AUTO_JOINS_PER_DAY a source, then acts as `pending`. Refusals land on /?signin=<code> or /?join=<code>.
+  const signinRowJson = (r: SigninSourceRow) => ({ id: r.id, kind: r.kind, label: r.label, enabled: r.enabled, state: r.state, reachesOwner: r.reachesOwner, joinPolicy: r.joinPolicy, joinRole: r.joinRole });
+  const pluginSignedIn: SignedIn = async ({ pluginId, signinId, identity, req, res, joinHash }) => {
+    const sourceId = pluginSourceId(pluginId, signinId);
+    const link = pluginLinkKey(sourceId, identity);
+    const now = clock.now();
+    const respond = (where: string, cookies: string[] = []) => {
+      const had = res.getHeader("Set-Cookie");
+      res.setHeader("Set-Cookie", [...(had === undefined ? [] : Array.isArray(had) ? had.map(String) : [String(had)]), ...cookies]);
+      res.writeHead(302, { Location: where, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Content-Length": 0 });
+      res.end();
+    };
+    const refuse = (code: string, where = `/?signin=${code}`) => { respond(where); return { ok: false as const, code }; };
+    sweepAccessRequests();
+    let person = people.byLink(link);
+    // D113, as for Google: a member using a link is refused and no use is spent; a blocked or still-waiting person is not let in by one.
+    if (joinHash && person && person.state !== "disabled" && person.state !== "pending") {
+      audit.record({ kind: "invite.link_refused", detail: "already_member" }, now);
+      return refuse("already_member", "/?join=already_member");
+    }
+    const asks = (giveBack?: () => void) => {
+      if (people.pendingOpen(now).length >= REQUEST_CAP) { giveBack?.(); audit.record({ kind: "access.requests_full", detail: "" }, now); return undefined; }
+      const p = people.createLinked({ displayName: identity.name ?? "", email: identity.email ?? "" }, link, now);
+      audit.record({ kind: "access.requested", detail: p.id }, now);
+      people.markRequested(p.id, now);
+      publishAccess();
+      return p;
+    };
+    if (!person && joinHash) {
+      const linkUse = inviteLinks.take(joinHash, now);
+      if (!linkUse) { audit.record({ kind: "invite.link_refused", detail: "link_unknown" }, now); return refuse("link_unknown", "/?join=link_unknown"); }
+      const giveBack = () => inviteLinks.giveBack(linkUse.id);
+      if (linkUse.uses === 1 || linkUse.letInWithoutAsking) {
+        try {
+          person = people.createLinked({ displayName: identity.name ?? "", email: identity.email ?? "" }, link, now);
+          people.setState(person.id, "approved", now);
+          applyGrants(person.id, linkUse.grants);
+        } catch (e) { giveBack(); throw e; }
+        audit.record({ kind: "invite.link_used", detail: `${linkUse.id}: ${person.id}` }, now);
+        for (const r of linkUse.grants.rooms) clearTrust(r, "invite_accepted");
+      } else {
+        if (!people.takeSignup(clientAddress(req), now, SIGNUPS_PER_HOUR, 3_600_000)) { giveBack(); return refuse("rate_limited"); }
+        person = asks(giveBack);
+        if (!person) return refuse("requests_full");
+      }
+    } else if (!person) {
+      const join = signinSources.join(sourceId);
+      if (join.policy === "invite") return refuse("not_invited"); // plugin-routes audits every refusal: plugin.signin <id> refused <code>
+      if (!people.takeSignup(clientAddress(req), now, SIGNUPS_PER_HOUR, 3_600_000)) return refuse("rate_limited");
+      if (join.policy === "auto" && signinSourceStore.takeAutoJoin(sourceId, now, AUTO_JOINS_PER_DAY, 86_400_000)) {
+        person = people.createLinked({ displayName: identity.name ?? "", email: identity.email ?? "" }, link, now);
+        people.setState(person.id, "approved", now);
+        if (join.role !== "member") people.setRole(person.id, join.role);
+        people.setRoleMarks(person.id, { admitRole: join.role });
+        audit.record({ kind: "people.join", detail: `${person.id} auto ${sourceId} ${join.role}` }, now);
+        person = people.get(person.id)!;
+      } else {
+        person = asks();
+        if (!person) return refuse("requests_full");
+      }
+    }
+    if (person.state === "disabled") return refuse("disabled");
+    const sid = randomBytes(32).toString("base64url");
+    const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, person.id, undefined, { source: sourceId, sub: identity.sub });
+    people.touchLink(link, now);
+    audit.record({ kind: "person.signed_in", detail: `${person.id} with ${sourceId}` }, now);
+    respond("/", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
+    return { ok: true, personId: person.id, personRef: person.id };
+  };
   const pluginRoutes = createPluginRoutes({
     registry, audit, clientKey: clientAddress,
     ipHeaders: [opts.clientAddressHeader ?? "CF-Connecting-IP", "orcie-client-ip"], // #1660 slice 3: never to a hook
     plugins: () => pluginHost.mounted(),
     origin: (req) => (isPub(req) ? `https://${publicHost}` : isTs(req) ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${req.headers.host ?? ""}`),
     secureCookies: (req) => isPub(req) || isTs(req) || isLanTls(req),
-    signedIn: opts.plugins?.signedIn ?? (async () => ({ ok: false, code: "not_available" })),
+    signedIn: opts.plugins?.signedIn ?? pluginSignedIn,
+    joinHash: (t) => (TOKEN_SHAPE.test(t) && inviteLinks.usable(hashToken(t), clock.now()) ? hashToken(t) : undefined),
     now: () => clock.now().getTime(),
     sources: () => signinSources.list().flatMap((r) => (r.kind === "plugin" ? [{ pluginId: r.pluginId!, signinId: r.signinId!, enabled: r.enabled, state: r.state }] : [])),
     // #1632 slice 4 (d1632 §3) [automapal-orcie-be-4]: the source's group map sets an approved person's role (never an owner's, never
@@ -3864,6 +3941,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** D88a: whether a person's messages can wake agents at all: an approved member with can-send (never a viewer). */
   const canPost = (p: Person): boolean => p.role === "member" && p.state === "approved" && p.canSend;
+  // #1669 slice 2 [automapal-orcie-be]: the to-do service (d1669 §4–§7); fireDue runs its expiry sweep, so run it once now too.
+  todoService = createTodoService({ todos, store, router, audit, clock, people, roles, canSee, canPost, pluginTargetOk,
+    personName: (p) => (p.role === "owner" ? ownerName(p) : memberLabel(p)) });
+  /** #1669 slice 2 [automapal-orcie-be]: after an access change, an open to-do whose recipient lost the room is withdrawn (§7); a removed requester's go first. */
+  const recheckTodos = (removed?: string) => {
+    try { if (removed) todoService?.requesterRemoved(removed); todoService?.recheckAll(); } catch (e) { console.error("to-do recheck failed:", e instanceof Error ? e.message : "unknown error"); }
+  };
+  try { todoService.sweep(); } catch (e) { console.error("to-do sweep failed:", e instanceof Error ? e.message : "unknown error"); }
   /**
    * D88a: the agents a member may address in a conversation: every agent in that room when they can post there, otherwise none.
    * Only this room's agents (a room the member can't see, or a DM, gives none), so a post in one room never wakes another room's agent.
@@ -5110,13 +5195,26 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               } else {
               // A stranger on the public address asks for access (D78 part b): a pending person with no grants, within the limits.
               // Locally the owner's own sign-in still creates the person as before.
+              // #1632 slice 3 (d1632 §3) [automapal-orcie-be-4]: on the public address the owner's join policy for Google applies to a
+              // stranger with no invite: `invite` refuses, `auto` approves as member or viewer (up to AUTO_JOINS_PER_DAY), `pending` asks.
+              const join = pub && !linkUse ? signinSources.join(GOOGLE_SOURCE) : undefined;
+              if (join?.policy === "invite") { audit.record({ kind: "google.signin_refused", detail: "not_invited" }, clock.now()); return land("/?signin=not_invited"); }
               if (pub) {
                 if (!people.takeSignup(clientAddress(req), clock.now(), SIGNUPS_PER_HOUR, 3_600_000)) { if (linkUse) inviteLinks.giveBack(linkUse.id); audit.record({ kind: "google.signin_refused", detail: "too many new sign-ins from this address" }, clock.now()); return land("/?signin=rate_limited"); }
-                if (people.pendingOpen(clock.now()).length >= REQUEST_CAP) { if (linkUse) inviteLinks.giveBack(linkUse.id); audit.record({ kind: "access.requests_full", detail: "" }, clock.now()); return land("/?signin=requests_full"); }
               }
+              if (join?.policy === "auto" && signinSourceStore.takeAutoJoin(GOOGLE_SOURCE, clock.now(), AUTO_JOINS_PER_DAY, 86_400_000)) {
+                person = people.create({ displayName: claims.name, email: claims.email, googleSub: claims.sub }, clock.now());
+                people.setState(person.id, "approved", clock.now());
+                if (join.role !== "member") people.setRole(person.id, join.role);
+                people.setRoleMarks(person.id, { admitRole: join.role });
+                audit.record({ kind: "people.join", detail: `${person.id} auto ${GOOGLE_SOURCE} ${join.role}` }, clock.now());
+                person = people.get(person.id)!;
+              } else {
+              if (pub && people.pendingOpen(clock.now()).length >= REQUEST_CAP) { if (linkUse) inviteLinks.giveBack(linkUse.id); audit.record({ kind: "access.requests_full", detail: "" }, clock.now()); return land("/?signin=requests_full"); }
               person = people.create({ displayName: claims.name, email: claims.email, googleSub: claims.sub }, clock.now());
               audit.record({ kind: pub ? "access.requested" : "person.signed_up", detail: person.id }, clock.now());
               if (pub) { people.markRequested(person.id, clock.now()); publishAccess(); }
+              }
               }
             }
           }
@@ -5147,17 +5245,23 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // no session; the last enabled one that reaches the owner stays on (409 last_owner_source).
         case "GET /api/settings/signin": {
           req.resume();
-          return send(res, 200, { sources: signinSources.list().map((r) => ({ id: r.id, kind: r.kind, label: r.label, enabled: r.enabled, state: r.state, reachesOwner: r.reachesOwner })) });
+          return send(res, 200, { sources: signinSources.list().map(signinRowJson) });
         }
         case "PUT /api/settings/signin/:id": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           if (!secondStepPassed(session!)) return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
-          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "enabled" || typeof b["enabled"] !== "boolean") return send(res, 400, { error: "bad_request", code: "bad_request" });
-          const r = signinSources.set(id ?? "", b["enabled"], clock.now());
+          const isEnabled = !!b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "enabled" && typeof b["enabled"] === "boolean";
+          // #1632 slice 3 (d1632 §3) [automapal-orcie-be-4]: or the source's join policy, {joinPolicy} or {joinPolicy: "auto", joinRole}.
+          // Never an owner role. Password has no way to sign up, so it stays invite-only (409 join_not_supported).
+          const join = isEnabled ? undefined : parseJoinSetting(b);
+          if (!isEnabled && !join) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          if (join && join.policy !== "invite" && id === PASSWORD_SOURCE) return send(res, 409, { error: "join_not_supported", code: "join_not_supported" });
+          const r = join ? signinSources.setJoin(id ?? "", join, clock.now()) : signinSources.set(id ?? "", b!["enabled"] as boolean, clock.now());
           if (!r.ok) return send(res, r.code === "not_found" ? 404 : 409, { error: r.code, code: r.code });
-          audit.record({ kind: "signin.source", detail: `${r.row.id} ${r.row.enabled ? "on" : "off"}` }, clock.now());
-          return send(res, 200, { id: r.row.id, kind: r.row.kind, label: r.row.label, enabled: r.row.enabled, state: r.row.state, reachesOwner: r.row.reachesOwner });
+          if (join) audit.record({ kind: "signin.join", detail: `${r.row.id} ${join.policy}${join.policy === "auto" ? ` ${join.role}` : ""}` }, clock.now());
+          else audit.record({ kind: "signin.source", detail: `${r.row.id} ${r.row.enabled ? "on" : "off"}` }, clock.now());
+          return send(res, 200, signinRowJson(r.row));
         }
         // #1632 slice 4 (d1632 §3) [automapal-orcie-be-4]: a source's group-to-role map (member or viewer only); PUT replaces it whole.
         case "GET /api/settings/signin/:id/groups": {
@@ -5487,6 +5591,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "roles.set", detail: `${role} ${diff.join(" ") || "(no change)"}` }, clock.now());
           // D1632 §5a: open sessions of this role swap their session.perms without a reload (stream-filter: only that role's streams)
           if (diff.length > 0) store.publishEvent({ type: "perms.changed", role, perms: r.after });
+          recheckTodos();
           return send(res, 200, roles.list().find((x) => x.role === role));
         }
         case "PUT /api/people/:id/access": {
@@ -5520,6 +5625,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (role !== person.role) people.setRoleMarks(person.id, { byHand: true }); // #1632 slice 4: a co-owner's demotion too (person.role was owner)
           reportWidening(session!, person, before, { state: person.state, canSend: can, rooms });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
+          recheckTodos();
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, role: p.role, canSend: p.canSend, grants: people.grants(p.id) });
         }
@@ -5562,6 +5668,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "person.state", detail: `${person.id}: ${person.state} -> ${b["state"]}` }, clock.now());
           { const g = people.grants(person.id).rooms; reportWidening(session!, person, { state: person.state, canSend: person.canSend, rooms: g }, { state: b["state"], canSend: person.canSend, rooms: g }); }
           if (b["state"] === "disabled") cutStreams(sessions.deletePerson(person.id));
+          if (b["state"] === "disabled") recheckTodos(person.id); else recheckTodos();
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt, ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null });
         }
@@ -6643,6 +6750,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const sc = scopeOf(session!.person), set = sc ? scopeSet(sc) : undefined;
           const retired = inc === "retired" && !set ? store.retiredAgents().map((a) => ({ ...agentViewOf(a, browserAvailable, "stopped", store.lastReplyAt(a.id)), retired: true as const })) : [];
           return send(res, 200, { agents: [...store.agents().filter((a) => !set || set.has(a.id)).map(agentView), ...retired] });
+        }
+        // #1669 slice 2 [automapal-orcie-be] (d1669 §2, §5): the caller's own to-dos, and acting on one. Only the recipient sees or acts.
+        case "GET /api/todos":
+          return todoService ? send(res, 200, { todos: todoService.list(session!.person.id) }) : notFound(res);
+        case "POST /api/todos/:id/complete":
+        case "POST /api/todos/:id/rework":
+        case "POST /api/todos/:id/reject": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || !Object.keys(b).every((k) => k === "note")
+            || (b["note"] !== undefined && (typeof b["note"] !== "string" || b["note"].length > TODO_LIMITS.noteMax))) {
+            return send(res, 400, { error: `send {note?}, a note of at most ${TODO_LIMITS.noteMax} characters`, code: "bad_body" });
+          }
+          if (!todoService) return notFound(res);
+          const r = todoService.act(session!.person, id!, key.slice(key.lastIndexOf("/") + 1) as TodoAction, b["note"] as string | undefined);
+          return send(res, r.status, r.body);
         }
         case "GET /api/reminders":
         case "GET /api/promises": {
@@ -8602,6 +8725,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
             if (!store.retire(a.id)) return notFound(res);
             endAgentGrants({ agentId: a.id });
+            try { todoService?.agentLeft(a.id); } catch (e) { console.error("to-do withdraw failed:", e instanceof Error ? e.message : "unknown error"); } // #1669 §7: a laid-off agent's open to-dos
             mcpStore.removeAgent(a.id); // #642 slice 2: its connector ticks go (the owner's connectors stay)
             void connectorSidecars.remove(a.id); // #642 slice 3: its connector sidecar goes too
             skillStore.remove(a.id); rmSync(skillsRoot(opts.dataDir, a.id), { recursive: true, force: true }); // #642: its skills snapshot goes with it
@@ -8739,6 +8863,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
           if (parsed.value.note !== undefined) audit.record({ kind: "room.note_set", detail: `${id}: ${[...parsed.value.note].length} characters` }, clock.now()); // D91 point 4: the length, never the text
           if (parsed.value.ownerFacing !== undefined) audit.record({ kind: "room.owner_facing", detail: `${id}: ${parsed.value.ownerFacing ?? "earliest agent"}` }, clock.now());
+          if (parsed.value.archived === true) recheckTodos();
           return send(res, 200, withC4(room));
         }
         // #85 (b): deleting a room is final, so only an archived one (archiving is the reversible step, and an archived room has
@@ -8755,6 +8880,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           for (const fid of r.fileIds) if (store.fileRowExists?.(fid) !== true) fileDisk.remove(fid);
           pluginRuntimeStore.dropTargetsIn(id!); // #1601 §3.1 [automapal-orcie-be-2]: a deleted room is no plugin's target
           audit.record({ kind: "room.deleted", detail: `${id}: ${r.messages} messages, ${r.fileIds.length} files` }, clock.now());
+          recheckTodos();
           store.publishEvent({ type: "resync" }); // every client refetches: the room leaves their lists
           res.writeHead(204).end(); return;
         }

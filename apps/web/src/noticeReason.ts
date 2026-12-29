@@ -57,6 +57,10 @@ function sentence(reason: NoticeReason, p: NoticeParams): { key: TKey; vars: Rec
       }
       break;
     }
+    case "todo.done": case "todo.rework": case "todo.rejected":
+      // #1669: a result with the person's note keeps the server's English, which holds the whole note. [automapal-orcie-be]
+      if (p["noted"] !== undefined) return undefined;
+      break;
     default: break;
   }
   // Every {slot} in the sentence must be filled, or the server's English stays.

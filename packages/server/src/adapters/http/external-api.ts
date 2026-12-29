@@ -3,6 +3,7 @@
 // its inbox, says when it is working, replies, reads rooms and sends messages. Adapted under D38 from the earlier Orcie private
 // API (inbox, ack, reply, working, per-address lockout) and its host tools (read_room, send_message).
 import type { UsageCounter } from "../../domain/usage.js";
+import type { TodoService } from "../../domain/todos.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { keepAlive } from "./keep-alive.js";
 import { isIP } from "node:net";
@@ -29,6 +30,8 @@ export interface ExternalApiDeps {
   store: Store; delivery: DeliveryStore; router: Router; control: ControlStore; external: ExternalStore; audit: AuditLog; clock: Clock;
   /** D120: who used which agent. */
   usage?: UsageCounter;
+  /** #1669 [automapal-orcie-be]: personal to-dos (/x/v1/todos); absent, the routes answer 404. */
+  todos?: () => TodoService | undefined;
   /** byo-agents §9.6 [automapal-orcie-be-2]: the owner's grant for a room shared by another Orcie; undefined for every other conversation. */
   grant?(agentId: string, conversationId: string): "discuss" | "execute" | undefined;
   /** #1661: the client versions hello checks; EXTERNAL_CLIENT unless a test raises them. */
@@ -95,7 +98,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
   const now = () => d.clock.now();
   const refuse = (agentId: string | undefined, detail: string) => d.audit.record({ kind: "external.refused", ...(agentId ? { agentId } : {}), detail }, now());
 
-  const msgView = (m: DeliveredMessage): ExternalMessage => ({ seq: m.seq, senderId: m.senderId, senderName: m.senderName, senderRole: m.senderRole, text: m.text, createdAt: m.createdAt, ...(m.tainted ? { tainted: true as const } : {}) });
+  const msgView = (m: DeliveredMessage): ExternalMessage => ({ seq: m.seq, senderId: m.senderId, senderName: m.senderName, senderRole: m.senderRole, text: m.text, createdAt: m.createdAt, ...(m.tainted ? { tainted: true as const } : {}), ...(m.meta ? { meta: m.meta } : {}) });
   const visible = (agentId: string, conversationId: string): boolean => {
     if (!isValidId(conversationId) || !d.delivery.kind(conversationId)) return false;
     const members = d.delivery.members(conversationId);
@@ -372,6 +375,42 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
         d.control.addUsage(agentId, day, estimateTokens(tx.length), 1);
         d.audit.record({ kind: "external.send", agentId, conversationId: c, detail: `${tx.length} characters` }, now());
         return out(200, { posted: lastOwn(agentId, c, before) });
+      }
+    }
+    // #1669 [automapal-orcie-be]: personal to-dos (d1669 §4–§6).
+    const svc = route === "/todos" || route.startsWith("/todos/") ? d.todos?.() : undefined;
+    if (svc) {
+      const claimRoom = () => {
+        const given = typeof body["conversationId"] === "string" ? body["conversationId"] : u.searchParams.get("conversationId") ?? undefined;
+        if (given !== undefined && visible(agentId, given) && d.external.openClaim(agentId, given)) return given;
+        return mine(agentId).find((c) => d.external.openClaim(agentId, c.id))?.id;
+      };
+      if (req.method === "POST" && route === "/todos") {
+        const h = req.headers["idempotency-key"];
+        const p = svc.parse(body, typeof h === "string" ? h : undefined);
+        if ("status" in p) return out(p.status, p.body);
+        // §4: the source room is the open claim's room, else the given one, else the one room the agent may assign in.
+        const src = claimRoom() ?? p.conversationId ?? mine(agentId).find((c) => d.store.conversation(c.id) !== undefined)?.id;
+        if (src === undefined) return out(400, { error: "send conversationId", code: "bad_body" });
+        // A: the latest human sender in the open claim; with none, the person who registered the agent.
+        const cl = d.external.openClaim(agentId, src);
+        const human = cl ? d.delivery.unseen(agentId, src, 10_000).filter((x) => x.seq <= cl.upto && (x.senderRole === "member" || x.senderRole === "owner")).at(-1) : undefined;
+        const aId = human ? human.senderId : agent.hiredBy ?? "owner";
+        const r = svc.assign({ agentId, src, inRoom: visible(agentId, src), aId, parsed: p });
+        return out(r.status, r.body);
+      }
+      if (req.method === "GET" && route === "/todos/recipients") {
+        const c = u.searchParams.get("conversationId") ?? claimRoom();
+        if (c === undefined || !visible(agentId, c)) return out(404, { error: "not found", code: "not_found" });
+        return out(200, { recipients: svc.recipients(c) });
+      }
+      if ((m = route.match(/^\/todos\/(td_[A-Za-z0-9_-]{1,64})(\/withdraw)?$/))) {
+        if (req.method === "GET" && !m[2]) { const t = svc.get(agentId, m[1]!); return t ? out(200, { todo: t }) : out(404, { error: "not found", code: "not_found" }); }
+        if (req.method === "POST" && m[2]) {
+          if (Object.keys(body).length) return out(400, { error: "send {}", code: "bad_body" });
+          const r = svc.withdraw(agentId, m[1]!);
+          return out(r.status, r.body);
+        }
       }
     }
     return out(404, { error: "not found", code: "not_found" });

@@ -271,6 +271,10 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
     case "perms.changed":
       // #1633: this person's role got new keys; App swaps the session's perms, so the state itself has nothing to keep. [automapal-orcie-fe-3]
       return base;
+    case "todos.changed":
+      // #1669: this person's to-do queue changed (d1669 §6). The to-do list that refetches on it is fe-2's #1676; until it lands
+      // the event is known and dropped. [automapal-orcie-be]
+      return base;
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);
