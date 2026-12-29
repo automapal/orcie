@@ -54,6 +54,8 @@ export interface MessageView {
    * binding is gone. A guest never answers approvals, is never a member and has no `as`.
    */
   readonly channel?: { readonly bindingId: string; readonly groupLabel?: string; readonly entryLabel?: string; readonly removed?: boolean };
+  /** #1662 §7 [automapal-orcie-be-2]: on an agent's reply in a channel thread whose send back to the group failed or was rate-limited. */
+  readonly channelReply?: { readonly state: "failed" | "limited"; readonly groupLabel?: string };
   /** Raw markdown. Clients render it as text and sanitize; the server never sends HTML. */
   readonly text: string;
   readonly createdAt: string;
