@@ -1,0 +1,13 @@
+{
+  "id": "example-signin",
+  "name": "Example sign-in",
+  "version": "1.0.0",
+  "author": "You",
+  "orcieApi": "^1",
+  "entry": "main.js",
+  "runtime": "node20",
+  "ports": { "signin": [{ "id": "main", "label": "Example sign-in" }] },
+  "net": ["idp.example.test"],
+  "secrets": [],
+  "people": ["link"]
+}
