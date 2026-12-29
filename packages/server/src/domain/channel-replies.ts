@@ -19,7 +19,7 @@ export type ChannelReplyStore = Pick<ChannelStore, "get" | "inConversation" | "r
   route?(bindingId: string, threadSeq: number): { readonly group: string; readonly lastMessage: string } | undefined;
 };
 
-export interface ChannelReplyRequest { readonly bindingId: string; readonly conversationId: string; readonly threadSeq: number; readonly group: string; readonly replyTo: string; readonly text: string; readonly key: string }
+export interface ChannelReplyRequest { readonly bindingId: string; readonly channelId: string; readonly conversationId: string; readonly threadSeq: number; readonly group: string; readonly replyTo: string; readonly text: string; readonly key: string }
 /** The plugin side (plugin-host). `live` is asked again right before the plugin call, since replies for one plugin wait in line. */
 export interface ChannelReplyHost {
   channelReply(pluginId: string, req: ChannelReplyRequest, live: () => boolean): Promise<"ok" | "dropped" | { readonly code: string }>;
@@ -148,7 +148,7 @@ export function createChannelReplies(d: ChannelRepliesDeps): ChannelReplies {
       perThread.set(tk, [...th, t]);
       perBinding.set(b.bindingId, [...day, t]);
       const job: Job = { pluginId: b.pluginId, seq, groupLabel: b.groupLabel, tries: 0, dead: false,
-        req: { bindingId: b.bindingId, conversationId, threadSeq, group: route.group, replyTo: route.lastMessage, text: cutChannelReply(d.redact(text)), key: String(seq) } };
+        req: { bindingId: b.bindingId, channelId: b.channelId, conversationId, threadSeq, group: route.group, replyTo: route.lastMessage, text: cutChannelReply(d.redact(text)), key: String(seq) } };
       const s = jobs.get(b.bindingId) ?? new Set<Job>();
       s.add(job); jobs.set(b.bindingId, s);
       attempt(job);

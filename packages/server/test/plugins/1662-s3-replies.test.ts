@@ -68,7 +68,7 @@ describe("#1662 §7 channel.reply", () => {
     s.replies.agentPosted({ conversationId: "c1", seq: 13, threadSeq: 10, agentId: "a2", text: "another agent" });
     s.replies.agentPosted({ conversationId: "c1", seq: 14, threadSeq: 11, agentId: "a1", text: "unrouted thread" });
     await flush();
-    expect(s.calls.map((c) => c.req)).toEqual([{ bindingId: "b1", conversationId: "c1", threadSeq: 10, group: "G", replyTo: "m9", text: "hi [secret]", key: "12" }]);
+    expect(s.calls.map((c) => c.req)).toEqual([{ bindingId: "b1", channelId: "chat", conversationId: "c1", threadSeq: 10, group: "G", replyTo: "m9", text: "hi [secret]", key: "12" }]);
     expect(details(s, "channel.reply")).toEqual(["teams b1 c1 12 ok"]);
     expect(JSON.stringify(s.audit)).not.toMatch(/hi|m9|"G"/);
   });

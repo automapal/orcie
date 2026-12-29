@@ -1027,6 +1027,11 @@ export interface PluginStore {
   queuedForgets(pluginId: string): string[];
   unqueueForget(pluginId: string, personRef: string): void;
   dropQueue(pluginId: string): void;
+  /** #1662 slice 3 [automapal-orcie-be]: bindingRefs whose `channel.unbound` waits for the plugin's next start (§9 step 4). Optional so
+   *  older fakes keep compiling; unset, an unbound for a stopped plugin is not kept. `dropQueue` clears these too. */
+  queueUnbound?(pluginId: string, bindingRef: string): void;
+  queuedUnbounds?(pluginId: string): string[];
+  unqueueUnbound?(pluginId: string, bindingRef: string): void;
   /** §4 "Link my account": the ref linked an account on this notify entry (set on `link.complete` ok). */
   setLink(pluginId: string, entryId: string, personRef: string): void;
   hasLink(pluginId: string, entryId: string, personRef: string): boolean;
