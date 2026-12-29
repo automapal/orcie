@@ -111,7 +111,58 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // conversation it cannot see), 400 bad_body, 413 too_long, 423 blocked, 403 tainted, 429 rate_limited.
 // Audit kinds: external.created, external.token_issued, external.token_revoked, external.deny, external.reply, external.send,
 // external.claim (agent, conversation and upto, once per new claim), external.refused (never message text).
-export type ExternalRefusal = "too_many_steps" | "claimed" | "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container";
+// #1661 [automapal-orcie-be-2] the registry of devices (d1661-external-registry.md §3):
+// POST /x/v1/hello {deviceId, deviceName?, clientVersion, adapters[{name, output}], capabilities[], sessions?[{conversationId, adapter}]}
+//      -> 200 ExternalHello; 426 upgrade_required {minVersion, docs} below EXTERNAL_CLIENT.minVersion; 429 too_many_devices when all
+//      EXTERNAL_DEVICE_LIMITS.maxDevices are online (else the oldest offline one is replaced); 429 rate_limited past helloPerMinute.
+//      Idempotent by deviceId; a valid hello clears any offline reason.
+// POST /x/v1/bye {deviceId, reason: "exit" | "upgrade"} -> 204. Does not release claims.
+// Header X-Orcie-Device: <deviceId> on any /x/v1 call marks the device seen (written at most once per seenWriteMs); an unknown or
+//      another agent's device is ignored and the call answers as without it. With the header, claim sets the session's lastClaimAt.
+export type ExternalRefusal = "too_many_steps" | "claimed" | "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container" | "too_many_devices" | "upgrade_required";
+
+/** #1661: capability names a client may announce in hello. Unknown names are ignored (a newer client talks to an older server). */
+export const EXTERNAL_CAPABILITIES = ["claim", "progress", "ask", "session"] as const;
+export type ExternalCapability = (typeof EXTERNAL_CAPABILITIES)[number];
+/** #1661: client versions (major.minor.patch, compared as numbers), raised in the release that needs it. */
+export const EXTERNAL_CLIENT = { minVersion: "1.0.0", recommendedVersion: "1.0.0" } as const;
+export const EXTERNAL_DEVICE_LIMITS = {
+  maxDevices: 20, helloPerMinute: 10, heartbeatMs: 25_000, onlineMs: 75_000, seenWriteMs: 10_000,
+  pruneOfflineMs: 30 * 86_400_000, sessionsMax: 64, adaptersMax: 16, capabilitiesMax: 16, nameMax: 64,
+} as const;
+/** 200 from POST /x/v1/hello. `accepted`: what the client sent and this server supports. `notice` when below recommendedVersion. */
+export interface ExternalHello {
+  readonly accepted: readonly ExternalCapability[];
+  readonly minVersion: string;
+  readonly recommendedVersion: string;
+  readonly heartbeatMs: number;
+  readonly notice?: string;
+}
+export type ExternalOfflineReason = "client_exit" | "upgrading" | "upgrade_required" | "token_revoked" | "timeout";
+/** One device as the owner sees it (GET /api/external/devices, slice 3). Closed: EXTERNAL_DEVICE_ITEM_KEYS lists every key. */
+export interface ExternalDeviceItem {
+  readonly deviceId: string;
+  readonly name: string;
+  readonly agentId: string;
+  readonly agentName: string;
+  readonly clientVersion: string;
+  readonly updateAvailable: boolean;
+  readonly state: "online" | "offline";
+  readonly offlineReason?: ExternalOfflineReason;
+  readonly lastSeenAt: string;
+  readonly firstSeenAt: string;
+  readonly adapters: readonly { readonly name: string; readonly output: string }[];
+  readonly sessions: readonly { readonly conversationId: string; readonly conversationTitle: string; readonly adapter: string; readonly lastClaimAt: string | null }[];
+}
+export const EXTERNAL_DEVICE_ITEM_KEYS = ["deviceId", "name", "agentId", "agentName", "clientVersion", "updateAvailable", "state", "offlineReason", "lastSeenAt", "firstSeenAt", "adapters", "sessions"] as const;
+/** -1, 0 or 1; undefined when either is not major.minor.patch. "1.10.0" > "1.9.0". */
+export function compareExternalVersions(a: string, b: string): -1 | 0 | 1 | undefined {
+  const p = (v: string) => (typeof v === "string" && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(v) ? v.split(".").map(Number) : undefined);
+  const x = p(a), y = p(b);
+  if (!x || !y) return undefined;
+  for (let i = 0; i < 3; i++) if (x[i]! !== y[i]!) return x[i]! < y[i]! ? -1 : 1;
+  return 0;
+}
 
 /** An adapter file for `orcie-external run --adapter` (docs/design/byo-agents.md §1): data that says how to start a CLI for one
  *  turn. The runner (tools/orcie-external.mjs) validates it; this is the shape. The prompt always goes on standard input. */

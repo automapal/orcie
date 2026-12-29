@@ -14,7 +14,7 @@ import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { waitingForDownloads } from "./browser-downloads.js";
 const UNTRUSTED_REFUSAL = "not available while handling untrusted input";
 import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
-import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame, memberWrittenFields, ownerProfileOf, memberProfileBlock } from "./profile.js";
+import { BROWSER_NOTE, noBrowserNote, frameHash, normalFrame, neutralise, profileFrame, restrictedFrame, memberWrittenFields, ownerProfileOf, memberProfileBlock } from "./profile.js";
 import { activitySummary, builtinSummary, CONNECTOR_PROVIDERS, connectorName, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, capWake, diskNote, classifyAsk, nameOnly, type WakeReason, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, roomNoteBlock, ROOM_NOTE_CLEARED, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
@@ -656,7 +656,7 @@ export function createRouter(d: RouterDeps): Router {
       if (browserOn && d.browserLease) { const l = await d.browserLease(agentId); browserRelease = l.release; browserNow = l.ok; }
       // D125: only owner text goes into the frame; what a member manager wrote is quoted as data in the prompt (below).
       const own = ownerProfileOf(agent);
-      const system = rt !== undefined ? (profileFrame(agent.name, { ...own.profile, startingMemory: "" }) || restrictedFrame(agent.name, own.profile)) : [profileFrame(agent.name, own.profile, own.org), platformRules(agent.name), browserNote, runbookNote(d.runbookNames?.(agentId) ?? [])].filter(Boolean).join("\n\n");
+      const system = rt !== undefined ? (profileFrame(agent.name, { ...own.profile, startingMemory: "" }) || restrictedFrame(agent.name, own.profile)) : normalFrame(agent.name, agent.role, own.profile, own.org, [browserNote, runbookNote(d.runbookNames?.(agentId) ?? [])]);
       const memberProfile = rt !== undefined && !memberTurn ? "" : memberProfileBlock(agent, (pid) => d.memberName?.(pid) ?? "a member", QUOTED_DATA_HEADER);
       const hash = system ? frameHash(system) : "";
       const saved = d.sessions.get(agentId, conversationId, agent.providerId);

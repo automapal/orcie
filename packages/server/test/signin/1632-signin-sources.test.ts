@@ -21,7 +21,8 @@ afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [roo
 const NOW = new Date("2026-12-28T00:00:00Z");
 const memStore = (): SigninSourceStore & { rows: Map<string, boolean> } => {
   const rows = new Map<string, boolean>();
-  return { rows, enabled: (id) => rows.get(id), setEnabled: (id, on) => { rows.set(id, on); }, groupRoles: () => [], setGroupRoles: () => {} };
+  return { rows, enabled: (id) => rows.get(id), setEnabled: (id, on) => { rows.set(id, on); }, groupRoles: () => [], setGroupRoles: () => {},
+    join: () => undefined, setJoin: () => {}, takeAutoJoin: () => true };
 };
 
 describe("#1632 signin_sources table", () => {

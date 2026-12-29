@@ -8,10 +8,13 @@
 // `bindingKey`, so `channel.reply` can name the channel, tenant and group without the plugin keeping them itself.
 //
 // Sign-in and account linking (`signin.*`, `link.*`) aren't covered yet: a plugin that needs them still speaks the protocol itself.
+// The one exception is #1660's `signin.check` [automapal-orcie-be-4]: `initialize` answers api 1.1, and `signin.check` runs
+// `signinCheck` when the plugin has one, else answers `{valid: true}`.
 import { createInterface } from "node:readline";
 import {
-  PLUGIN_AGENT_LIMITS, PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_PATH, PLUGIN_PORT_ID, PLUGIN_TOOL_ERROR_CODE, PLUGIN_TOOL_LABELS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_TOOL_NAME,
-  type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginToolLabel,
+  PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_PATH, PLUGIN_SIGNIN_CHECK_REASONS, PLUGIN_PORT_ID,
+  PLUGIN_TOOL_ERROR_CODE, PLUGIN_TOOL_LABELS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_TOOL_NAME,
+  type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginSigninCheckReason, type PluginToolLabel,
 } from "@orcie/contract";
 import { checkInput } from "./schema.js";
 
@@ -131,6 +134,12 @@ export interface PluginDefinition {
   readonly personForget?: (personRef: string, orcie: Orcie) => Maybe<void>;
   /** `ports.channels[]` by id (#1662). */
   readonly channels?: Readonly<Record<string, ChannelDefinition>>;
+  /**
+   * #1660 §3: is the person who signed in with `ports.signin[id]` as `sub` still good? Core asks after a restart and every
+   * `recheck_ms`. Without it, `signin.check` answers `{valid: true}`. A throw or a timeout keeps the person signed in (grace).
+   */
+  readonly signinCheck?: (req: { id: string; personRef: string; sub: string }, orcie: Orcie) =>
+    Maybe<{ valid: true } | { valid: false; reason?: PluginSigninCheckReason }>;
 }
 
 /** Where messages go: one JSON-RPC message (already an object) per `send`. */
@@ -343,7 +352,14 @@ export function definePlugin(def: PluginDefinition): Plugin {
     const methods: { [M in keyof PluginHostCalls]?: (p: PluginHostCalls[M][0]) => Promise<PluginHostCalls[M][1]> } = {
       async initialize(p) {
         session = { pluginId: p.pluginId, grants: p.grants };
-        return {};
+        return { api: PLUGIN_API_VERSION };
+      },
+      async "signin.check"(req) {
+        if (def.signinCheck === undefined) return { valid: true };
+        const r = await def.signinCheck({ id: req.id, personRef: req.personRef, sub: req.sub }, orcie);
+        if (r.valid === true) return { valid: true };
+        const reason = (PLUGIN_SIGNIN_CHECK_REASONS as readonly unknown[]).includes(r.reason) ? r.reason : undefined;
+        return reason === undefined ? { valid: false } : { valid: false, reason };
       },
       async "notify.send"({ id, personRef, notice }) {
         const port = def.notify !== undefined && Object.hasOwn(def.notify, id) ? def.notify[id] : undefined;

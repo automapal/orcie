@@ -77,7 +77,8 @@ function AccessCard({ r, api, rooms, reload, onAnswered, onSignedOut }: {
 }) {
   const tr = useT();
   const [mode, setMode] = useState<"idle" | "approve" | "deny">("idle");
-  const grants = useGrants();
+  // #1632 slice 3 [automapal-orcie-fe-2]: approving starts on the role the person's sign-in groups suggest.
+  const grants = useGrants(r.suggestedRole ?? "viewer");
   const [busy, setBusy] = useState(false);
   // [automapal-orcie-fe-3] Busy buttons are aria-disabled, not disabled (a disabled button drops focus to the page, #858), so
   // this ref stops a second click while one runs.
@@ -124,6 +125,7 @@ function AccessCard({ r, api, rooms, reload, onAnswered, onSignedOut }: {
         <span className="req-meta"><span data-testid="access-email">{r.email}</span> · {tr("access.asked", { when: ago(r.requestedAt) })} · {tr("access.expires", { when: until(r.expiresAt) })}</span>
       </div>
       <p className="req-body">{tr("access.body")}</p>
+      {r.suggestedRole ? <p className="req-body" data-testid="access-suggested-role">{tr("access.suggestedRole", { role: tr(r.suggestedRole === "member" ? "people.roles.role.member" : "people.roles.role.viewer") })}</p> : null}
       {/* Keyed so each opens as new buttons: unkeyed, React reused Deny…'s button as the Deny confirm, so focus (and a second
           Enter) landed on Deny. */}
       {mode === "approve" ? (
