@@ -46,9 +46,11 @@ for (const w of [390, 1280]) for (const lang of ["en", "zh-CN"]) {
     await check(page, `${w} ${lang} loaded`);
 
     // A value out of range: said on the field, focus moved there, nothing saved.
-    await idle.focus();
-    await page.keyboard.press("ControlOrMeta+a");
+    // [automapal-orcie-fe-2] selectText, not ControlOrMeta+a (Meta+a on the release Mac, the only place #1720 failed): if the
+    // select-all misses, the draft is not "100", Save does nothing and no note shows. The value is checked before Save.
+    await idle.selectText();
     await page.keyboard.type("100");
+    await expect(idle).toHaveValue("100");
     await page.getByTestId("session-policy-save").focus();
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("session-policy-note")).toHaveAttribute("role", "alert");
@@ -56,8 +58,9 @@ for (const w of [390, 1280]) for (const lang of ["en", "zh-CN"]) {
     await check(page, `${w} ${lang} refused`, "session-policy-idle");
 
     // A good value plus an override for password, by keyboard.
-    await page.keyboard.press("ControlOrMeta+a");
+    await idle.selectText();
     await page.keyboard.type(String(7 + n));
+    await expect(idle).toHaveValue(String(7 + n));
     await page.getByTestId("session-policy-add-source").selectOption("password");
     await page.getByTestId("session-policy-add").focus();
     await page.keyboard.press("Enter");
