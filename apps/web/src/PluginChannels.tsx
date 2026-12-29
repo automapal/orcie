@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 import { ApiError, type Api, type PluginRow } from "./api";
 import type { AgentView, ConversationView, PluginChatChannelEntry } from "./contract";
 import { useT, type TKey } from "./i18n";
+import { FULL, formatDate } from "./i18n/dates";
 import { rich } from "./i18n/rich";
 import { targetRooms } from "./pluginAgentPorts";
 import {
@@ -248,7 +249,7 @@ function PairCode({ code, expiresAt }: { code: string; expiresAt?: string }) {
       <p>{tr("plugins.channels.codeLead")}</p>
       <p><code data-testid="plugins-channel-code">{code}</code></p>
       {at && !Number.isNaN(at.getTime()) ? <p className="admin-sub" data-testid="plugins-channel-code-expires">
-        {tr("plugins.channels.codeExpires", { time: at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })}</p> : null}
+        {tr("plugins.channels.codeExpires", { time: formatDate(at, { hour: "2-digit", minute: "2-digit" }) })}</p> : null}
     </div>
   );
 }
@@ -494,7 +495,7 @@ function Audit({ view }: { view: PluginChannelsView }) {
       <summary>{tr("plugins.channels.audit", { n: view.audit.length })}</summary>
       <ul>{view.audit.map((a, i) => (
         <li key={`${a.at}-${i}`} data-testid="plugins-channel-audit-line" data-kind={a.kind}>
-          <time dateTime={a.at}>{new Date(a.at).toLocaleString()}</time>{" "}<code>{a.kind}</code>{" "}{cutText(a.detail, 200)}
+          <time dateTime={a.at}>{formatDate(a.at, FULL)}</time>{" "}<code>{a.kind}</code>{" "}{cutText(a.detail, 200)}
         </li>
       ))}</ul>
     </details>
