@@ -315,6 +315,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/agents/:id/deny", access: "owner" },
   { method: "PUT", pattern: "/api/agents/:id/deny", access: "owner" },
   { method: "GET", pattern: "/api/external", access: "owner" },
+  { method: "GET", pattern: "/api/external/devices", access: "owner" },
   /** Per-agent pause and daily limits (spec 06.2). */
   { method: "GET", pattern: "/api/agents/:id/limits", access: "owner", perm: "agents.view" },
   { method: "GET", pattern: "/api/usage", access: "owner", perm: "agents.view" }, // D120

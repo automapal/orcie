@@ -83,6 +83,7 @@ import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js
 import { createHirePlans } from "../../domain/hire-plan.js";
 import { isFileId, cleanFileName, contentDisposition, detectType, isInlineImage, ORPHAN_BYTES_MIN_AGE_MS, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
+import { devicesPage, devicesQuery } from "../../domain/external-devices.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
 import { DiskTooSmall } from "../agent-disks.js";
 import { DiskBusy } from "../../domain/agent-containers.js";
@@ -3679,6 +3680,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "POST /api/me/notifications/:id/link", "DELETE /api/me/notifications/:id/link", "GET /api/me/pins", "PUT /api/me/pins", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
     "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
     "GET /api/usage", "GET /api/agents/activity", "GET /api/audit",
+    // #1661 [automapal-orcie-fe-2]: the handler lists only the devices of in-scope agents (external agents are never in a scope today, so the list is empty).
+    "GET /api/external/devices",
     // #1669 [automapal-orcie-be]: a to-do belongs to the person it is assigned to, like their notifications; the handler reads and acts on the caller's own only.
     "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject",
   ]);
@@ -7914,6 +7917,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         // External agents (spec 07.5, milestone X).
         case "GET /api/external": return send(res, 200, { listener: externalApi ? { host: externalApi.host, port: externalApi.port } : null });
+        case "GET /api/external/devices": {
+          // #1661 slice 3 [automapal-orcie-fe-2]: the owner's external devices, a page of the closed ExternalDeviceItem (d1661 §5).
+          const q = devicesQuery(url.searchParams);
+          if (!q) return send(res, 400, { error: "bad_query" });
+          const sc = scopeOf(session!.person), held = sc ? scopeSet(sc) : undefined, now = clock.now();
+          const ext = store.agents().filter((a) => a.providerId === EXTERNAL_PROVIDER && (!held || held.has(a.id)));
+          const names = new Map(ext.map((a) => [a.id, a.name]));
+          const records = ext.flatMap((a) => external.registry(a.id, now, opts.external?.client?.recommendedVersion).devices);
+          return send(res, 200, devicesPage(records, q, {
+            agentName: (id) => names.get(id) ?? id,
+            conversationTitle: (cid) => { const c = store.conversation(cid); return c?.title || (c?.kind === "owner-dm" ? `DM with ${names.get(c.memberIds[0] ?? "") ?? "agent"}` : "Conversation"); },
+          }));
+        }
         case "POST /api/agents/external": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });

@@ -26,7 +26,8 @@ const x = (token: string, method: string, path: string, body?: unknown, device?:
 const hb = (deviceId: string, extra: Record<string, unknown> = {}) => ({ deviceId, deviceName: "studio", clientVersion: "1.4.0", adapters: [{ name: "codex", output: "codex-jsonl" }], capabilities: ["claim", "progress", "session"], ...extra });
 const advance = (ms: number) => fetch(`${srv!.url}/api/test/clock`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` }, body: JSON.stringify({ advanceMs: ms }) });
 async function loginAs(as: "owner" | "member"): Promise<S> {
-  const r = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` }, body: JSON.stringify({ as }) });
+  // A member is a signed-in person who is not an owner (test login stands in for their Google sign-in).
+  const r = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` }, body: JSON.stringify(as === "owner" ? { as } : { as: "person", email: "member@example.com" }) });
   const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
   return { cookie, csrf: (await j(await fetch(`${srv!.url}/api/session`, { headers: { cookie } }))).csrfToken as string };
 }
