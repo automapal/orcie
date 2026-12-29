@@ -554,6 +554,10 @@ export function createPluginHost(o: {
         if (typeof picks === "string") return fail(400, picks);
         const g = pickGrants(p.manifest, body.grants, body.messages === undefined ? undefined : picks.map((x) => x.id));
         if (typeof g === "string") return fail(400, g);
+        // #1662 §2 [automapal-orcie-be-3] (lead #472): a channel is ticked only with its hook; `field` names the hook left out.
+        const tickedHooks = new Set((g.ports.hooks ?? []).map((h) => h.path));
+        const orphan = (g.ports.channels ?? []).find((c) => c.hook !== undefined && !tickedHooks.has(c.hook));
+        if (orphan) return fail(400, "bad_request", { field: orphan.hook! });
         // #1601 §3.1: the targets the new version posts to. Without a `messages` list an update keeps the old ones of entries still granted.
         const granted = g.ports.messages ?? [];
         const plan = new Map<string, PluginTarget | undefined>();

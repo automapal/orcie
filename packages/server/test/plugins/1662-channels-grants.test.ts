@@ -137,6 +137,20 @@ describe("#1662: an update that adds a channel is held for the owner", () => {
     const bad = await call(o, "POST", "/api/plugins/acme-chat/approve", ticks(["groups", "nope"]));
     expect(bad.status).toBe(400);
     expect((await j(bad)).code).toBe("grant_not_requested");
+    // A channel ticked without its hook is refused, naming the hook (lead #472); nothing is approved.
+    for (const ports of [{ hooks: [], channels: ["groups"] }, { channels: ["groups", "dms"] }]) {
+      const orphan = await call(o, "POST", "/api/plugins/acme-chat/approve", { pendingId: held.pendingId, grants: { ports } });
+      expect(orphan.status).toBe(400);
+      expect(await j(orphan)).toMatchObject({ code: "bad_request", field: "events" });
+    }
+    expect((await j(await call(o, "GET", "/api/plugins"))).plugins[0]).toMatchObject({ version: "1.1.0", pendingId: held.pendingId });
+    // A channel with no hook needs none.
+    const dmsOnly = await call(o, "POST", "/api/plugins/acme-chat/approve", { pendingId: held.pendingId, grants: { ports: { channels: ["dms"] } } });
+    expect(dmsOnly.status).toBe(200);
+    expect((await j(dmsOnly)).grants.ports).toEqual({ channels: [dms] });
+    const v4 = pkg("1.3.0", [groups, dms]);
+    const again = await j(await upload(o, v4, sigOf(v4, privateKey, "1.3.0")));
+    held.pendingId = again.pendingId;
     const one = await call(o, "POST", "/api/plugins/acme-chat/approve", ticks(["groups"]));
     expect(one.status).toBe(200);
     expect((await j(one)).grants.ports).toEqual({ hooks: [{ path: "events" }], channels: [groups] });
