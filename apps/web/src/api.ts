@@ -489,6 +489,24 @@ export function pinsOf(v: unknown): string[] {
   return out;
 }
 
+/** #1660 slice 3 [automapal-orcie-fe-2]: one of this person's own sessions (GET /api/me/sessions, d1660-sessions.md §4). */
+export type MySession = {
+  readonly id: string; readonly device?: string; readonly source?: string; readonly sourceLabel?: string;
+  readonly createdAt: string; readonly lastUsedAt: string; readonly ip?: string; readonly network?: string; readonly current: boolean;
+};
+const SESSION_ID = /^[A-Za-z0-9_-]{16,64}$/;
+function mySessionOf(r: unknown): MySession | undefined {
+  if (!r || typeof r !== "object") return undefined;
+  const o = r as Record<string, unknown>;
+  if (typeof o.id !== "string" || !SESSION_ID.test(o.id) || typeof o.current !== "boolean") return undefined;
+  if (typeof o.createdAt !== "string" || typeof o.lastUsedAt !== "string" || Number.isNaN(Date.parse(o.createdAt)) || Number.isNaN(Date.parse(o.lastUsedAt))) return undefined;
+  const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() !== "" ? v.trim().slice(0, max) : undefined);
+  const device = text(o.device, 120), source = text(o.source, 32), sourceLabel = text(o.sourceLabel, 80), ip = text(o.ip, 64);
+  const network = typeof o.network === "string" && /^[a-z0-9_-]{1,32}$/.test(o.network) ? o.network : undefined;
+  return { id: o.id, ...(device ? { device } : {}), ...(source ? { source } : {}), ...(sourceLabel ? { sourceLabel } : {}),
+    createdAt: o.createdAt, lastUsedAt: o.lastUsedAt, ...(ip ? { ip } : {}), ...(network ? { network } : {}), current: o.current };
+}
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
@@ -2172,6 +2190,20 @@ export class Api {
   async revokeSession(sessionId: string): Promise<void> {
     if (!/^[A-Za-z0-9_-]{16,64}$/.test(sessionId)) throw new Error("invalid session id");
     await this.call("POST", `/api/sessions/${sessionId}/revoke`, {});
+  }
+  /**
+   * #1660 slice 3 [automapal-orcie-fe-2]: this person's own sessions (d1660-sessions.md §4), for Settings → Security. Takes
+   * `{sessions: [...]}` or a bare array; a row with a malformed id or field is dropped, text fields are capped.
+   */
+  async mySessions(): Promise<MySession[]> {
+    const raw = await this.call<unknown>("GET", "/api/me/sessions");
+    const rows = Array.isArray(raw) ? raw : (raw as { sessions?: unknown } | null)?.sessions;
+    return Array.isArray(rows) ? rows.flatMap((r) => { const s = mySessionOf(r); return s ? [s] : []; }) : [];
+  }
+  /** #1660 slice 3: sign out one of this person's devices (DELETE /api/me/sessions/:id). A malformed id sends nothing. */
+  async signOutDevice(sessionId: string): Promise<void> {
+    if (!SESSION_ID.test(sessionId)) throw new Error("invalid session id");
+    await this.call("DELETE", `/api/me/sessions/${sessionId}`);
   }
   /** D121: is a newer Orcie out (the server's daily registry check)? Owner only; anyone else gets 404. */
   async updateStatus(): Promise<UpdateStatus> { return updateStatusOf(await this.call<unknown>("GET", "/api/update")); }
