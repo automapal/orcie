@@ -31,7 +31,8 @@ export interface TurnGate {
  */
 /** Why use_approval is refused (lead): so the agent neither retries blindly nor tells the owner the tool is broken. */
 export const APPROVAL_TAINTED = "not available while handling untrusted input: an approval can't be used in a turn that handled untrusted content, and one requested from such a turn stays tainted; ask the owner again from a clean turn";
-export function createToolGate(deps: { clock: Clock; audit: AuditLog; limits?: Partial<ToolLimits>; /** True while any in-flight turn of the agent handles tainted input (D30). */ agentTainted?: (agentId: string) => boolean }): { begin(ctx: ToolContext): TurnGate } {
+export function createToolGate(deps: { clock: Clock; audit: AuditLog; limits?: Partial<ToolLimits>; /** True while any in-flight turn of the agent handles tainted input (D30). */ agentTainted?: (agentId: string) => boolean;
+  /** #1601 §4.3 [automapal-orcie-be-3]: whether a connector name is an installed plugin's id; its tools may run in a tainted turn. */ isPlugin?: (server: string) => boolean }): { begin(ctx: ToolContext): TurnGate } {
   const L: ToolLimits = { ...TOOL_LIMITS, ...deps.limits };
   return {
     begin(ctx) {
@@ -49,7 +50,10 @@ export function createToolGate(deps: { clock: Clock; audit: AuditLog; limits?: P
           if (GATED.has(name) && !(ctx.memberDm === true && MEMBER_DM_TOOLS.has(name)) && ctx.relaxed !== true && (ctx.tainted || deps.agentTainted?.(ctx.agentId) === true)) return refuse(name, name === "use_approval" ? APPROVAL_TAINTED : "not available while handling untrusted input");
           // #642 slice 2 [automapal-orcie-be-3]: a connector tool sends the turn's text to a third party with the owner's secret, so a
           // tainted turn never reaches one, relaxed or not (stricter than GATED: relaxing lifts the taint rule for Orcie's own tools only).
-          const conn = connectorName(name) !== undefined;
+          // #1601 §4.3: a plugin's tool may run in a tainted turn (the plugin already holds what it posted); its tick, who and approval
+          // are the guard, and approval is never used in a tainted turn.
+          const cn = connectorName(name);
+          const conn = cn !== undefined && deps.isPlugin?.(cn.server) !== true;
           if (conn && (ctx.tainted || deps.agentTainted?.(ctx.agentId) === true)) return refuse(name, "not available while handling untrusted input");
           // D91 point 4 [automapal-orcie-be-3]: the room note goes into every later turn of the room, tainted or not, so a tainted turn
           // never writes it, relaxed or not (a web page could otherwise plant a standing instruction).
