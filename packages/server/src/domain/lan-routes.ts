@@ -202,6 +202,9 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "DELETE /api/me/notifications/:id/link",
   "GET /api/me/pins",
   "PUT /api/me/pins",
+  // #1660 slice 3 [automapal-orcie-be-4]: a person's own devices; the address shown is their own, and signing one out is no owner power.
+  "GET /api/me/sessions",
+  "DELETE /api/me/sessions/:id",
   "POST /api/session/logout",
   "GET /api/2fa",
   "POST /api/2fa/verify",
