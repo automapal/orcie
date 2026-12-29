@@ -113,6 +113,17 @@ describe("MirrorGrant (guest owner, own bring-your-own agent)", () => {
     expect(save).toHaveBeenCalledWith("execute");
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("mirror-grant-discuss")));
   });
+  it.each([["2fa_setup_required", "twofa.err.setupRequired"], ["2fa_required", "peerShare.err.twoStep"]] as const)("a server refusal (403 %s) leaves it talk-only and says which step is missing", async (code, key) => {
+    const save = vi.fn().mockRejectedValue(new ApiError(403, code));
+    render(<MirrorGrant agentName="Byo" load={async () => "discuss"} save={save} />);
+    fireEvent.click(await screen.findByTestId("mirror-grant-execute"));
+    fireEvent.click(screen.getByTestId("mirror-grant-confirm"));
+    expect(await screen.findByTestId("mirror-grant-error")).toHaveTextContent(catalogs.en[key] as string);
+    expect(save).toHaveBeenCalledWith("execute");
+    expect(screen.getByTestId("mirror-grant").getAttribute("data-grant")).toBe("discuss");
+    expect(screen.getByTestId("mirror-grant").textContent).toBe(catalogs.en["mirror.grant.discuss"]);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("mirror-grant-confirm")));
+  });
   it("back to discuss applies at once; a failure says so and keeps focus", async () => {
     const save = vi.fn().mockRejectedValueOnce(new ApiError(500)).mockResolvedValueOnce("discuss");
     render(<MirrorGrant agentName="Byo" load={async () => "execute"} save={save} />);

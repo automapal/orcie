@@ -41,8 +41,10 @@ export function MirrorGrant({ agentName, load, save }: {
     busyRef.current = true; setBusy(true); setError(undefined);
     try { setGrant(await save(next)); setAsking(false); focus(focusAfter); }
     catch (e) {
-      // 2fa_required is the app's two-step screen's to ask; the owner tries again after it.
-      if (!(e instanceof ApiError && e.code === "2fa_required")) setError(tr("mirror.grant.err"));
+      // Lead #460: the server asks for a passed two-step before Allow tools (403). Say which step is missing; the grant stays as it was.
+      const code = e instanceof ApiError && e.status === 403 ? e.code : undefined;
+      setError(code === "2fa_setup_required" || code === "not_enrolled" ? tr("twofa.err.setupRequired")
+        : code === "2fa_required" ? tr("peerShare.err.twoStep") : tr("mirror.grant.err"));
       focus(failFocus);
     } finally { busyRef.current = false; setBusy(false); }
   }
