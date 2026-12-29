@@ -23,7 +23,7 @@ import { TrustMark } from "./TrustMark";
 import { useFocusAfter } from "./focusAfter";
 import { useBusy } from "./busy";
 import { GuestBadge } from "./GuestBadge";
-import { channelOf, channelReplyOf, cutText, guestOf } from "./pluginChannels";
+import { channelOf, channelReplyOf, cutText, guestOf } from "./channelBindings";
 
 // As the earlier Orcie: agents need no tag (their colour and avatar say who they are); people other than the owner are marked.
 const roleWord = (r: MessageView["senderRole"]): string => (r === "member" ? t("msg.role.member") : "");

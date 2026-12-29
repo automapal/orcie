@@ -6,7 +6,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { useT } from "./i18n";
 import { useBusy } from "./busy";
 import { pluginName } from "./MessageItem";
-import { cutText, type RoomChannel } from "./pluginChannels";
+import { cutText, type RoomChannel } from "./channelBindings";
 
 export function RoomChannelsBadge({ load, onRevoke }: {
   load: () => Promise<readonly RoomChannel[]>;

@@ -11,7 +11,7 @@ import { GuestBadge } from "../../src/GuestBadge";
 import { RoomChannelsBadge } from "../../src/RoomChannelsBadge";
 import { setLocale } from "../../src/i18n";
 import type { MessageView } from "../../src/contract";
-import type { RoomChannel } from "../../src/pluginChannels";
+import type { RoomChannel } from "../../src/channelBindings";
 
 const B = "a".repeat(32);
 const S = "b".repeat(32);

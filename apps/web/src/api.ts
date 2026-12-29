@@ -13,7 +13,7 @@ import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, 
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import { urlSlotReasonOf, type UrlSlotReason } from "./pluginUrlSlot";
 import { messagesEntriesOf, toolEntriesOf, type PluginAgentPortsApproval } from "./pluginAgentPorts";
-import { channelBindingCreatedOf, channelBindingOf, isPairCode, pluginChannelsOf, roomChannelsOf, type ChannelBinding, type ChannelBindingCreated, type ChannelGrant, type ChannelSenders, type NewChannelBinding, type PluginChannelsView, type RoomChannel } from "./pluginChannels";
+import { channelBindingCreatedOf, channelBindingOf, isPairCode, pluginChannelsOf, roomChannelsOf, type ChannelBinding, type ChannelBindingCreated, type ChannelGrant, type ChannelSenders, type NewChannelBinding, type PluginChannelsView, type RoomChannel } from "./channelBindings";
 import { PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginChatChannelEntry, type PluginGrants, type PluginManifest, type PluginSecretSlot } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
@@ -2098,7 +2098,7 @@ export class Api {
     return pluginRowOf(await this.call<unknown>("POST", `/api/plugins/${id}/approve`, approval));
   }
   // #1662 slice 5 [automapal-orcie-fe-3] (d1662-chat-channels.md §3, §4, §9, §11): a plugin's chat channels. Provisional routes until
-  // slice 2's server lands; every answer goes through a parser in pluginChannels.ts, and a shape it can't read is `bad_answer`.
+  // slice 2's server lands; every answer goes through a parser in channelBindings.ts, and a shape it can't read is `bad_answer`.
   private static bindingPath(id: string, bindingId: string): string {
     if (!/^[0-9a-f]{32}$/.test(bindingId)) throw new Error("invalid binding id");
     return `${Api.pluginPath(id)}/channels/bindings/${bindingId}`;

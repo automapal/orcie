@@ -12,7 +12,7 @@ import { targetRooms } from "./pluginAgentPorts";
 import {
   bindingStateWord, canPairAgain, cutText, groupLabelOk, parseTenants, vendorIdOk,
   type ChannelBinding, type ChannelGrant, type ChannelSenders, type PluginChannelsView,
-} from "./pluginChannels";
+} from "./channelBindings";
 import type { PluginNote } from "./PluginManage";
 import { ago } from "./relativeTime";
 

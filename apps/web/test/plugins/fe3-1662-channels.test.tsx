@@ -2,7 +2,7 @@
 // pure rules (pairing code, tenant and group ids, the group label, guest ids, the state word, Pair again) and the page: each granted
 // entry's bindings with their state, "Add a binding" (focus on the room, the first problem, the pairing code, secrets cleared, Done
 // puts focus back), and Revoke asking in place. en + zh-CN.
-// Fails on main: pluginChannels.ts, PluginChannels.tsx, pluginRowOf's `ports.channels`, the plugins-channel* testids and the
+// Fails on main: channelBindings.ts, PluginChannels.tsx, pluginRowOf's `ports.channels`, the plugins-channel* testids and the
 // plugins.channels.* strings don't exist there.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +13,7 @@ import { PluginChannels } from "../../src/PluginChannels";
 import {
   bindingStateWord, canPairAgain, cutText, groupLabelOk, guestIdOf, isPairCode, parseTenants, pluginChannelsOf, vendorIdOk,
   type ChannelBinding, type PluginChannelsView,
-} from "../../src/pluginChannels";
+} from "../../src/channelBindings";
 
 const B1 = "1".repeat(32);
 const B2 = "2".repeat(32);
