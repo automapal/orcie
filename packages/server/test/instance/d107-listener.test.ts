@@ -124,6 +124,18 @@ describe("D107: the Tailscale listener", () => {
     expect(((await s.json()) as { via?: string }).via).toBe("local");
   });
 
+  // #7541: the sign-in audit row names the session's public id, never the forwarded address. [automapal-orcie-be-4]
+  it("#1660: the tailscale.signin audit row carries the session's public id, never the address", { timeout: 60_000 }, async () => {
+    const status = { current: undefined as unknown };
+    const b = await boot(status, 10_000);
+    status.current = serveCfg(b.port);
+    await b.signIn();
+    const { entries } = await (await fetch(`${srv!.url}/api/audit?limit=50`, { headers: { cookie: b.local.cookie } })).json() as { entries: Array<{ kind: string; detail: string }> };
+    const rows = entries.filter((e) => e.kind === "tailscale.signin");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.detail).not.toBe("");
+    expect(rows[0]!.detail).not.toMatch(/\d{1,3}(\.\d{1,3}){3}|::1\b|::ffff|from /i);
+  });
   it("30 failures lock sign-in on this listener for everyone, whatever X-Forwarded-For says; this computer still signs in", { timeout: 60_000 }, async () => {
     const status = { current: undefined as unknown };
     const b = await boot(status, 10_000);
