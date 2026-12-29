@@ -1,4 +1,4 @@
-import { modelNotSupportedText, modelSupported, PROVIDERS, usagePricedTokens, usageSameModel, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type NoticeParams, type NoticeReason, type ReminderView } from "@orcie/contract";
+import { modelNotSupportedText, modelSupported, PROVIDERS, usagePricedTokens, usageSameModel, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type MessageStep, type NoticeCode, type NoticeParams, type NoticeReason, type ReminderView } from "@orcie/contract";
 import { scrubTokens } from "./scrub-tokens.js";
 import { roomLines } from "./agent-tools.js";
 import type { VaultEgress } from "./vault-egress.js";
@@ -60,6 +60,34 @@ export interface RouterConnectors {
    * `drop` names the servers whose tools are left out this turn (the sidecar could not start); `note` is told to the agent once.
    */
   local?(agentId: string, servers: readonly string[]): Promise<{ drop: ReadonlySet<string>; note?: string; release(): void }>;
+  /**
+   * #1601 §4.3 [automapal-orcie-be-3]: a plugin's tool (its server is an installed plugin's id), run by the server through the
+   * plugin host: the tick, who and approval (skipped for a reply the plugin's own post asked for, §4.5), input, taint, rate, the
+   * call, the output checks and the `plugin.tool.called` audit. Undefined when `server` is not a plugin: the connector path runs.
+   * Resolves to the result text (the router still vault-redacts it), rejects with the words the agent reads.
+   */
+  plugin?(agentId: string, server: string, tool: string, args: unknown, turn: PluginToolTurn): Promise<string> | undefined;
+  /** #1601 §4.3: whether `server` is an installed plugin's id (the tool gate lets its tools run in a tainted turn). */
+  isPlugin?(server: string): boolean;
+}
+
+/** #1601 §4.3: what a plugin tool call knows of its turn. */
+export interface PluginToolTurn {
+  readonly conversationId: string;
+  /** The thread this turn is in: the last non-notice line's parent, else that line's own seq (a top-level post starts a thread). */
+  readonly threadSeq?: number;
+  /** Whether the tool was offered this turn (the tick is read again by the server). */
+  readonly offered: boolean;
+  /** The people behind the batch, as for `allowed`. */
+  readonly senders: readonly string[];
+  /** The sender ids of the batch's lines (a plugin's own post: `plugin:<id>:<install>`). */
+  readonly lineSenders: readonly string[];
+  readonly tainted: boolean;
+  readonly relaxed: boolean;
+  /** A host agent (its tools run on the owner's machine): never relaxed by the own-replies tick. */
+  readonly host: boolean;
+  /** Taints the turn: called once the call is let through, before it runs. */
+  taint(): void;
 }
 
 export interface RouterDeps {
@@ -181,7 +209,8 @@ export interface Router {
   onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[]; parentSeq?: number; qualifiedOnly?: ReadonlySet<string> }): void;
   /** An agent posts into a conversation it takes part in (the send tool). */
   /** D63: `attachmentIds` are files the agent shared (share_file), stored for this conversation and not yet attached. */
-  post(agentId: string, conversationId: string, text: string, tainted?: boolean, attachmentIds?: readonly string[]): boolean;
+  /** `steps`: byo-agents §9.3, the progress steps of the external claim this reply closes; stored on the message, never sent alone. */
+  post(agentId: string, conversationId: string, text: string, tainted?: boolean, attachmentIds?: readonly string[], steps?: readonly MessageStep[]): boolean;
   idle(): Promise<void>;
   /** #453: drain before an upgrade. On: no new turn starts (messages are stored and stay unseen); running turns finish. Off: wakes everything that waited. */
   setDraining(on: boolean): void;
@@ -246,6 +275,8 @@ export interface Router {
   stillWorking(agentId: string, minutes: number, conversationId?: string): void;
   /** External agents (spec 07.5): the remote client says it is working in a conversation, or stopped. */
   externalWorking(agentId: string, conversationId: string, on: boolean): void;
+  /** byo-agents §9.3: the external agent's latest step, shown on its typing line (and marks it working there). Never a message. */
+  externalStep(agentId: string, conversationId: string, step: string): void;
   /** What stops the agent now: its own pause, or a daily limit (every agent, D42). */
   blocked(agentId: string): "paused" | "tokens" | "actions" | undefined;
 }
@@ -364,7 +395,7 @@ export function createRouter(d: RouterDeps): Router {
   }) : undefined);
   /** #454: agent and UTC day pairs whose model mismatch was already audited (in memory). */
   const mismatchAudited = new Set<string>();
-  const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
+  const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, isPlugin: (sv) => d.connectors?.isPlugin?.(sv) === true, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   /** `perTurn`: said again once anything but a notice was posted since (a failure answers each message); else once per condition. */
   /** `agentId`: the agent the notice is about, kept with a code only, for the owner's client (Restart it, open its DM). */
   /** #183: `reason` is which sentence `text` is, with its words, so the web can translate it; every notice has one. */
@@ -739,7 +770,17 @@ export function createRouter(d: RouterDeps): Router {
         ?? (m.senderOrg ? `guest:${m.senderOrg}` : m.senderRole === "owner" || m.senderRole === "member" ? m.senderId : "system");
       const lines = unseen.filter((m) => m.senderRole !== "system");
       const triggers = lines.length > 0 ? [...new Set(lines.map(behind))] : ["system"];
+      const lineSenders = [...new Set(lines.map((m) => m.senderId))];
+      // #1601 §4.3: a plugin tool's thread: the one the turn answers in, else the top-level line that woke it (a post starts a thread).
+      const toolThread = threadSeq ?? lines.at(-1)?.seq;
       const connectorCall = async (n: string, server: string, tool: string, a: unknown): Promise<string> => {
+        const viaPlugin = d.connectors?.plugin?.(agentId, server, tool, a, { conversationId, ...(toolThread !== undefined ? { threadSeq: toolThread } : {}),
+          offered: offeredNames.has(n), senders: triggers, lineSenders, tainted: ctx.tainted === true, relaxed: ctx.relaxed === true,
+          host: agent.providerId === "host", taint: taintNow });
+        if (viaPlugin) {
+          try { return redactor.quiet(await viaPlugin); }
+          catch (e) { throw new Error(redactor.quiet(e instanceof Error ? e.message : `plugin ${server} did not answer`)); }
+        }
         const audit = (outcome: string) => d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: ${outcome}` }, d.clock.now());
         if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this connector tool is not turned on for this agent"); }
         const no = d.connectors.allowed?.(agentId, server, tool, triggers);
@@ -1189,7 +1230,7 @@ export function createRouter(d: RouterDeps): Router {
     d.store.publishEvent({ type: "server-drain", draining: scheduler.draining(), running });
   });
 
-  function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false, parentSeq?: number, attachmentIds?: readonly string[], turnOrgs: Iterable<string> = [], taintLocal = false): boolean {
+  function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false, parentSeq?: number, attachmentIds?: readonly string[], turnOrgs: Iterable<string> = [], taintLocal = false, steps?: readonly MessageStep[]): boolean {
     if (!agent || d.control?.paused() || held.has(agentId) || blocked(agentId) === "paused") return false;
     if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false; // laid off, removed, or the room was archived mid-turn
     if (d.containsLiveToken?.(text)) {
@@ -1200,7 +1241,7 @@ export function createRouter(d: RouterDeps): Router {
     // D91: it also carries the peer ids behind this turn and every other tainted turn of the agent (narrow taint_orgs).
     const isTainted = tainted || agentTainted(agentId);
     const taintOrgs = isTainted ? [...new Set([...turnOrgs, ...agentOrgs(agentId)])] : [];
-    const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: isTainted, ...(taintOrgs.length > 0 ? { taintOrgs } : {}), ...(taintLocal && isTainted && taintOrgs.length === 0 ? { taintLocal: true } : {}), ...(parentSeq !== undefined ? { parentSeq } : {}), ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}) });
+    const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: isTainted, ...(taintOrgs.length > 0 ? { taintOrgs } : {}), ...(taintLocal && isTainted && taintOrgs.length === 0 ? { taintLocal: true } : {}), ...(parentSeq !== undefined ? { parentSeq } : {}), ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}), ...(steps && steps.length > 0 ? { steps } : {}) });
     if (r.status !== "created") return false;
     onSeq?.(r.message.seq);
     onMessage(conversationId, { senderId: agent.id, senderRole: "agent", text, direct });
@@ -1306,6 +1347,19 @@ export function createRouter(d: RouterDeps): Router {
     for (const id of woken) { setWhy(id, conversationId, reasonOf(id)); scheduler.wake(id, conversationId, isAsked(id) && !idle); }
   }
 
+  function externalWorking(agentId: string, conversationId: string, on: boolean): void {
+    const ext = externalOn.get(agentId) ?? new Set<string>();
+    if (on === ext.has(conversationId)) return;
+    if (on) ext.add(conversationId); else ext.delete(conversationId);
+    externalOn.set(agentId, ext);
+    if (!running.has(agentId)) running.set(agentId, new Map());
+    const here = running.get(agentId)!;
+    if (on) here.set(conversationId, (here.get(conversationId) ?? 0) + 1);
+    else { const left = (here.get(conversationId) ?? 1) - 1; if (left > 0) here.set(conversationId, left); else here.delete(conversationId); if (here.size === 0) running.delete(agentId); }
+    d.store.publishEvent({ type: "typing", conversationId, agentId, on });
+    publishStatus(agentId);
+  }
+
   return {
     restrictedFor: (conversationId, agentId) => d.restricted?.(conversationId, agentId),
     stop(agentId: string) {
@@ -1334,10 +1388,10 @@ export function createRouter(d: RouterDeps): Router {
       }
       return out;
     },
-    post(agentId, conversationId, text, tainted = false, attachmentIds) {
+    post(agentId, conversationId, text, tainted = false, attachmentIds, steps) {
       if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false;
       d.usage?.posted(agentId, conversationId); // D120: a tool's line counts to the turn behind it
-      return post(agentId, conversationId, text, tainted, undefined, undefined, true, undefined, attachmentIds);
+      return post(agentId, conversationId, text, tainted, undefined, undefined, true, undefined, attachmentIds, [], false, steps);
     },
     idle: () => scheduler.idle(),
     setDraining(on) {
@@ -1361,17 +1415,10 @@ export function createRouter(d: RouterDeps): Router {
       }
     },
     blocked,
-    externalWorking(agentId, conversationId, on) {
-      const ext = externalOn.get(agentId) ?? new Set<string>();
-      if (on === ext.has(conversationId)) return;
-      if (on) ext.add(conversationId); else ext.delete(conversationId);
-      externalOn.set(agentId, ext);
-      if (!running.has(agentId)) running.set(agentId, new Map());
-      const here = running.get(agentId)!;
-      if (on) here.set(conversationId, (here.get(conversationId) ?? 0) + 1);
-      else { const left = (here.get(conversationId) ?? 1) - 1; if (left > 0) here.set(conversationId, left); else here.delete(conversationId); if (here.size === 0) running.delete(agentId); }
-      d.store.publishEvent({ type: "typing", conversationId, agentId, on });
-      publishStatus(agentId);
+    externalWorking,
+    externalStep(agentId, conversationId, step) {
+      externalWorking(agentId, conversationId, true);
+      d.store.publishEvent({ type: "typing", conversationId, agentId, on: true, step });
     },
     pauseAgent(agentId) {
       scheduler.cancel(agentId);

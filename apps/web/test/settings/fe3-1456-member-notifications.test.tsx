@@ -41,7 +41,7 @@ describe.each(["en", "zh-CN"] as const)("#1456 a member's Settings (%s)", (lang)
     await waitFor(() => expect(window.location.pathname).toBe("/settings"));
     expect(screen.queryByTestId("owner-only-page")).toBeNull();
     const nav = await screen.findByTestId("settings-nav");
-    expect([...nav.querySelectorAll("button")].map((b) => b.getAttribute("data-testid"))).toEqual(["settings-nav-notifications"]);
+    expect([...nav.querySelectorAll("button")].map((b) => b.getAttribute("data-testid"))).toEqual(["settings-nav-security", "settings-nav-notifications"]); // #1660 slice 3 [automapal-orcie-fe-2]: and Security (own devices)
     expect(screen.getByTestId("settings-nav-notifications")).toHaveAttribute("aria-current", "page");
     const sw = await screen.findByRole("switch", { name: new RegExp(t("settings.notifications.channel.inbox")) });
     await act(async () => { fireEvent.click(sw); });

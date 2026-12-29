@@ -66,6 +66,7 @@ const WORDS: Readonly<Record<string, TKey>> = {
   "person.signed_up": "audit.kind.person.signed_up",
   "person.state": "audit.kind.person.state",
   "session.revoked": "audit.kind.session.revoked",
+  "person.signed_out": "audit.kind.person.signed_out",
   "2fa.enroll_started": "audit.kind.2fa.enroll_started",
   "2fa.enrolled": "audit.kind.2fa.enrolled",
   "2fa.failed": "audit.kind.2fa.failed",
@@ -590,6 +591,9 @@ function structuredParts(kind: string, detail: string, names: DetailNames): Deta
       return undefined;
     case "person.signed_in":
       if ((m = /^(\S+) ([\s\S]*)$/.exec(detail))) return [person(m[1]!), { text: " " }, ...plain(m[2]!)];
+      return undefined;
+    case "person.signed_out": // #1660 §5 [automapal-orcie-fe-2]: "<personId> by <actorId>"
+      if ((m = /^([A-Za-z0-9_-]+) by ([A-Za-z0-9_-]+)$/.exec(detail))) return [person(m[1]!), { text: " by " }, person(m[2]!)];
       return undefined;
     case "google.signin_refused":
       if ((m = /^(\S+) is disabled$/.exec(detail))) return [person(m[1]!), { text: " is disabled" }];

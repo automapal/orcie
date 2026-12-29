@@ -67,7 +67,7 @@ describe("plugin upload helper", () => {
   });
 
   it.each(["install", "update"] as const)("%s: 401 signs out", async (kind) => {
-    const { api, onSignedOut } = await apiWith(() => json({}, 401));
+    const { api, onSignedOut } = await apiWith(() => json({ code: "session_expired" }, 401));
     await expect(upload[kind](api, new Blob(["zip"]))).rejects.toBeInstanceOf(SignedOutError);
     expect(onSignedOut).toHaveBeenCalledOnce();
   });

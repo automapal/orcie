@@ -1,12 +1,13 @@
 // HTTP client for the platform API. Everything goes through one place so that the rules hold
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
-// (from the session body, never a URL), and a 401 anywhere means signed out.
+// (from the session body, never a URL), and a 401 that ends the session signs out (#1660 §6: `classify` says which do).
 import { purposeProblem } from "./roomPurpose";
 import { cleanNote, noteProblem } from "./roomNote";
 import { parseHeld, parseNext, type HeldSession, type Slot } from "./sessions";
 import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract";
+import { SIGNIN_UNAVAILABLE_HEADER, sessionEndedCode, type SessionEndedCode } from "./contract";
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
@@ -17,6 +18,11 @@ import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceV
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, AgentPluginToolsView, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
+import { OWNER_ONLY_PERMISSIONS, type EditableRole, type PermissionKey, type RolePerms } from "./contract";
+import { parsePerms } from "./permGates";
+
+/** #1633: an editable role's keys and the keys it can be given (its ceiling, never an owner-only key). */
+export interface RoleGrant { readonly perms: readonly PermissionKey[]; readonly ceiling: readonly PermissionKey[] }
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
@@ -27,7 +33,7 @@ import { normalizeExportList, normalizeExportView, normalizePreview, normalizeRe
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, type RequestDownload, type RequestMcp, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type SigninSettings, type SigninSourceSetting, type SigninSourceUpdate, type SigninSourceView, type SigninGroupRole, type SigninGroupRoles, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
@@ -198,7 +204,49 @@ function normalizePendingCode(c: unknown): PendingCodeView | undefined {
 const CODE_STATES = new Set(["waiting", "accepted", "expired", "cancelled", "spoiled"]);
 
 export class SignedOutError extends Error {
-  constructor() { super("signed out"); }
+  /** #1660 §6: why the session ended. A bare 401 that the re-check confirmed reads as `session_expired`. */
+  constructor(readonly code: SessionEndedCode = "session_expired") { super("signed out"); }
+}
+
+/**
+ * #1660 §6 [automapal-orcie-fe-2]: what a failed request means for the session. `signed_out`: show the sign-in page (the draft
+ * outbox is kept). `forbidden`: stay signed in, say so in place. `retry`: stay signed in, show the connection banner and try
+ * again. `recheck`: a 401 without a session-ended code (an older or restarting server); it counts only after GET /api/session
+ * answers 401 too. Anything else (a 2xx, a route's own refusal, a 500) is undefined: not a session problem.
+ */
+export type SessionProblem =
+  | { readonly kind: "signed_out"; readonly code: SessionEndedCode }
+  | { readonly kind: "forbidden"; readonly perm?: string }
+  | { readonly kind: "retry"; readonly reason: "network" | "signin_unavailable" }
+  | { readonly kind: "recheck" };
+/** #1660 §6: the one classifier. `x` is a Response (with its parsed `body`, if read) or anything a request threw. */
+export function classify(x: unknown, body?: unknown): SessionProblem | undefined {
+  if (x instanceof SignedOutError) return { kind: "signed_out", code: x.code };
+  const isRes = typeof Response !== "undefined" && x instanceof Response;
+  if (!isRes && !(x instanceof ApiError)) {
+    // A fetch that never got an answer: TypeError (network), AbortError or TimeoutError.
+    return x instanceof Error ? { kind: "retry", reason: "network" } : undefined;
+  }
+  const status = isRes ? (x as Response).status : (x as ApiError).status;
+  const code = isRes ? wordOf(body) : (x as ApiError).code;
+  const ended = isRes ? sessionEndedCode(body) : sessionEndedCode({ code });
+  if (status === 401 && ended) return { kind: "signed_out", code: ended };
+  if ((isRes && (x as Response).headers.has(SIGNIN_UNAVAILABLE_HEADER)) || code === "signin_unavailable") return { kind: "retry", reason: "signin_unavailable" };
+  if (status === 401) return code === "bad_credentials" ? undefined : { kind: "recheck" };
+  if (status === 403 && code === "forbidden_perm") {
+    const perm = isRes ? (body as { perm?: unknown } | undefined)?.perm : undefined;
+    return typeof perm === "string" && /^[a-z0-9_.]{1,60}$/.test(perm) ? { kind: "forbidden", perm } : { kind: "forbidden" };
+  }
+  if (status === 0) return code === "aborted" ? undefined : { kind: "retry", reason: "network" };
+  if (status === 502 || status === 503 || status === 504) return { kind: "retry", reason: "network" };
+  return undefined;
+}
+function wordOf(body: unknown): string | undefined {
+  const c = body && typeof body === "object" ? (body as { code?: unknown }).code : undefined;
+  return typeof c === "string" && /^[a-z0-9_]{1,40}$/.test(c) ? c : undefined;
+}
+async function bodyOf(res: Response): Promise<unknown> {
+  try { return await res.clone().json(); } catch { return undefined; }
 }
 /** C1 (GET /api/cloud): the instance's name, its address and the tunnel. `nameState` "pending" waits for the cloud's approve. */
 export type CloudNameState = "none" | "pending" | "active" | "refused";
@@ -353,7 +401,11 @@ export interface PluginRow {
   /** #1601 slice 4a [automapal-orcie-fe-3] (plugin-agent-ports.md §7): what Remove takes, counted by the server: its tools, the agents
    *  that have them, and the room it posts in (the title, plain text). Absent when the server doesn't say. */
   removes?: { tools: number; agents: number; room: string };
+  /** #1601 §3.1 [automapal-orcie-frontend]: each granted `messages` entry that has a target. An entry left out has none (its room
+   *  was deleted, say). `parentSeq`: every post replies in that thread; without it each post starts a new one. */
+  targets?: PluginTarget[];
 }
+export interface PluginTarget { entry: string; conversationId: string; parentSeq?: number; asMember: boolean }
 export interface PluginsView { docker: boolean; plugins: PluginRow[] }
 /** #1440 step 3 slice 3 [automapal-orcie-fe-3]: an uploaded update not approved yet (§8 upload answer), as much of it as Update
  * uses: which plugin and version it is, and for an installed plugin what it asks for beyond the grants already approved. */
@@ -388,6 +440,56 @@ export interface PluginStoreView {
  *  manifest that has them. */
 export interface PluginApproval extends PluginAgentPortsApproval { pendingId: string; grants: PluginGrants; secrets: Record<string, string>; acceptUnsigned?: true }
 
+/** #1632 slice 2 [automapal-orcie-frontend]: a sign-in source id, `google`, `password` or `<pluginId>--<signinId>`. */
+const SIGNIN_SOURCE_ID = /^[a-z][a-z0-9-]{0,127}$/;
+const SIGNIN_KINDS: ReadonlySet<string> = new Set(["google", "password", "plugin"]);
+const SIGNIN_LABEL_MAX = 200;
+function signinSourceOf(v: unknown): SigninSourceView | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.id !== "string" || !SIGNIN_SOURCE_ID.test(o.id) || typeof o.kind !== "string" || !SIGNIN_KINDS.has(o.kind)) return undefined;
+  if (typeof o.label !== "string" || o.label.trim() === "" || o.label.length > SIGNIN_LABEL_MAX) return undefined;
+  if (o.kind === "plugin" && !o.id.includes("--")) return undefined;
+  if (o.state !== "ok" && o.state !== "unavailable") return undefined;
+  return { id: o.id, kind: o.kind as SigninSourceView["kind"], label: o.label, state: o.state };
+}
+/** The login page's list; undefined when the body has none (the booleans are used then). A bad entry is dropped. */
+export function signinSourcesOf(v: unknown): readonly SigninSourceView[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return v.map(signinSourceOf).filter((x): x is SigninSourceView => x !== undefined);
+}
+function signinSettingOf(v: unknown): SigninSourceSetting | undefined {
+  const s = signinSourceOf(v);
+  const o = v as Record<string, unknown> | undefined;
+  if (!s || typeof o?.enabled !== "boolean") return undefined;
+  return { ...s, enabled: o.enabled, reachesOwner: o.reachesOwner === true };
+}
+/** #1632 slice 4 [automapal-orcie-frontend] (d1632 §3): a source's group-to-role map holds at most this many rows, and a group
+ *  name is 1-128 characters with no control characters (as the server checks them). */
+export const SIGNIN_GROUPS_MAX = 200;
+export const SIGNIN_GROUP_LEN_MAX = 128;
+// eslint-disable-next-line no-control-regex
+const GROUP_CONTROL = /[\u0000-\u001f\u007f]/;
+export const isSigninGroupName = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= SIGNIN_GROUP_LEN_MAX && !GROUP_CONTROL.test(v);
+/** An untrusted GET/PUT .../groups answer: well-formed rows only, each group once, in order. */
+export function signinGroupsOf(v: unknown): SigninGroupRole[] {
+  const out: SigninGroupRole[] = [], seen = new Set<string>();
+  for (const e of Array.isArray(v) ? v : []) {
+    const o = e as Record<string, unknown> | null;
+    if (!o || typeof o !== "object" || !isSigninGroupName(o.group) || (o.role !== "member" && o.role !== "viewer") || seen.has(o.group)) continue;
+    seen.add(o.group); out.push({ group: o.group, role: o.role });
+  }
+  return out.slice(0, SIGNIN_GROUPS_MAX);
+}
+export function signinSettingsOf(v: unknown): readonly SigninSourceSetting[] {
+  return Array.isArray(v) ? v.map(signinSettingOf).filter((x): x is SigninSourceSetting => x !== undefined) : [];
+}
+/** Where a plugin source's button goes: split at the first "--" (a plugin id never holds one). */
+export function signinStartHref(id: string): string | undefined {
+  const at = id.indexOf("--");
+  if (at <= 0) return undefined;
+  return `/plugins/${id.slice(0, at)}/signin/start?entry=${encodeURIComponent(id.slice(at + 2))}`;
+}
 /** #1639 [automapal-orcie-frontend]: at most this many pinned rooms are kept. */
 export const PINS_MAX = 200;
 /** #1639: a GET/PUT /api/me/pins answer (`{pins: string[]}`), untrusted: well-formed ids only, no repeats, in order. */
@@ -397,6 +499,24 @@ export function pinsOf(v: unknown): string[] {
   const out: string[] = [];
   for (const id of raw) if (typeof id === "string" && isValidId(id) && !out.includes(id) && out.length < PINS_MAX) out.push(id);
   return out;
+}
+
+/** #1660 slice 3 [automapal-orcie-fe-2]: one of this person's own sessions (GET /api/me/sessions, d1660-sessions.md §4). */
+export type MySession = {
+  readonly id: string; readonly device?: string; readonly source?: string; readonly sourceLabel?: string;
+  readonly createdAt: string; readonly lastUsedAt: string; readonly ip?: string; readonly network?: string; readonly current: boolean;
+};
+const SESSION_ID = /^[A-Za-z0-9_-]{16,64}$/;
+function mySessionOf(r: unknown): MySession | undefined {
+  if (!r || typeof r !== "object") return undefined;
+  const o = r as Record<string, unknown>;
+  if (typeof o.id !== "string" || !SESSION_ID.test(o.id) || typeof o.current !== "boolean") return undefined;
+  if (typeof o.createdAt !== "string" || typeof o.lastUsedAt !== "string" || Number.isNaN(Date.parse(o.createdAt)) || Number.isNaN(Date.parse(o.lastUsedAt))) return undefined;
+  const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() !== "" ? v.trim().slice(0, max) : undefined);
+  const device = text(o.device, 120), source = text(o.source, 32), sourceLabel = text(o.sourceLabel, 80), ip = text(o.ip, 64);
+  const network = typeof o.network === "string" && /^[a-z0-9_-]{1,32}$/.test(o.network) ? o.network : undefined;
+  return { id: o.id, ...(device ? { device } : {}), ...(source ? { source } : {}), ...(sourceLabel ? { sourceLabel } : {}),
+    createdAt: o.createdAt, lastUsedAt: o.lastUsedAt, ...(ip ? { ip } : {}), ...(network ? { network } : {}), current: o.current };
 }
 
 export class ApiError extends Error {
@@ -1389,8 +1509,10 @@ function closedProfile(p: Partial<AgentProfile>): Partial<AgentProfile> {
 
 export interface ApiOptions {
   fetch?: typeof fetch;
-  /** Called once per 401 so the app can freeze the outbox and show the signed-out screen. */
+  /** Called once per session-ending 401 so the app can freeze the outbox and show the signed-out screen. */
   onSignedOut?: () => void;
+  /** #1660 §6: how long a bare 401 waits before GET /api/session checks it again (2 s). Tests set 0. */
+  recheckDelayMs?: number;
 }
 
 const TOTP_CODE = /^[0-9]{6}$/;
@@ -1508,6 +1630,35 @@ export class Api {
   constructor(opts: ApiOptions = {}) {
     this.doFetch = opts.fetch ?? ((...a) => fetch(...a));
     this.onSignedOut = opts.onSignedOut ?? (() => undefined);
+    this.recheckDelayMs = opts.recheckDelayMs ?? 2000;
+  }
+  private readonly recheckDelayMs: number;
+  private recheck: Promise<SessionEndedCode | "retry"> | undefined;
+
+  /**
+   * #1660 §6 [automapal-orcie-fe-2]: the error a 401 turns into. A coded 401 signs out at once; so does a bare one before this
+   * page ever held a session (a first visit). A bare 401 on a signed-in page waits 2 s and asks GET /api/session once (shared by
+   * every request that failed meanwhile): another 401 means the server is up and has no session for this cookie, so it signs out
+   * as `session_expired`; a 200, a 5xx, a fetch error or the sign-in-unavailable header is a retry, never a sign-out.
+   */
+  private async unauthorized(res: Response | undefined, body: unknown): Promise<Error> {
+    const p = res ? classify(res, body) : sessionEndedCode(body) ? { kind: "signed_out" as const, code: sessionEndedCode(body)! } : { kind: "recheck" as const };
+    if (p?.kind === "retry") return new ApiError(503, p.reason);
+    const verdict = p?.kind === "signed_out" ? p.code : this.csrf === undefined ? "session_expired" : await this.recheckSession();
+    if (verdict === "retry") return new ApiError(0, "retry");
+    this.onSignedOut();
+    return new SignedOutError(verdict);
+  }
+  private recheckSession(): Promise<SessionEndedCode | "retry"> {
+    this.recheck ??= (async (): Promise<SessionEndedCode | "retry"> => {
+      if (this.recheckDelayMs > 0) await new Promise((r) => setTimeout(r, this.recheckDelayMs));
+      try {
+        const r = await this.doFetch("/api/session", { method: "GET", headers: { Accept: "application/json" }, credentials: "same-origin" });
+        if (r.status !== 401 || r.headers.has(SIGNIN_UNAVAILABLE_HEADER)) return "retry";
+        return sessionEndedCode(await bodyOf(r)) ?? "session_expired";
+      } catch { return "retry"; }
+    })().finally(() => { this.recheck = undefined; });
+    return this.recheck;
   }
 
   csrfToken(): string | undefined { return this.csrf; }
@@ -1532,8 +1683,10 @@ export class Api {
     const res = await this.doFetch(path, init);
     // D109: on PUT /api/me/password a 401 with bad_credentials is a wrong current password, not an ended session.
     if (res.status === 401 && opts.refusal401) { const r = await refusal(res.clone()); if (r.code === "bad_credentials") throw new ApiError(401, r.code); }
-    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (res.status === 401) throw await this.unauthorized(res, await bodyOf(res));
     if (!res.ok) {
+      // #1660 §6: a sign-in source that can't be reached says so in a header; keep that, whatever the status.
+      if (res.headers.has(SIGNIN_UNAVAILABLE_HEADER)) throw new ApiError(res.status, "signin_unavailable");
       const r = await refusal(res);
       // Only the global gate means the session itself needs 2FA (or approval): re-read it. A route's own 2fa_required
       // (browser, vault and provider writes for an owner without 2FA) is shown inline where it happened.
@@ -1593,6 +1746,8 @@ export class Api {
   scopedOwner = false;
   /** #1317 [automapal-orcie-fe-3]: the signed-in person's id from the last GET /api/session, so a manager's own answer reads as theirs. */
   personId: string | undefined = undefined;
+  /** #1633 [automapal-orcie-fe-3]: the keys the last GET /api/session held (known keys only); undefined from a server that sends none. */
+  perms: readonly PermissionKey[] | undefined = undefined;
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
   publicAddress = false;
   /** D136: the listener the last GET /api/session came in on (`via`); undefined when the server doesn't say (older servers). */
@@ -1617,7 +1772,30 @@ export class Api {
     this.firstOwner = s.role === "owner" && (s as { firstOwner?: unknown }).firstOwner === true;
     this.scopedOwner = s.role === "owner" && (s as { scopedOwner?: unknown }).scopedOwner === true;
     this.personId = typeof s.personId === "string" && isValidId(s.personId) ? s.personId : undefined;
+    this.perms = parsePerms((s as { perms?: unknown }).perms);
     return s;
+  }
+  /**
+   * #1633 (D1632 §5) [automapal-orcie-fe-3]: each editable role's keys and ceiling (GET /api/roles, full owner). A ceiling is
+   * the server's known keys minus the owner-only ones, and a role's keys are clamped to its ceiling.
+   */
+  async rolePerms(): Promise<Record<EditableRole, RoleGrant>> {
+    const body = await this.call<unknown>("GET", "/api/roles");
+    const list = (body as { roles?: unknown } | null)?.roles;
+    const rows = Array.isArray(list) ? list as Partial<Record<keyof RolePerms, unknown>>[] : [];
+    const grant = (role: EditableRole): RoleGrant => {
+      const row = rows.find((r) => r?.role === role);
+      const ceiling = (parsePerms(row?.ceiling) ?? []).filter((k) => !OWNER_ONLY_PERMISSIONS.includes(k));
+      return { ceiling, perms: (parsePerms(row?.perms) ?? []).filter((k) => ceiling.includes(k)) };
+    };
+    return { member: grant("member"), viewer: grant("viewer") };
+  }
+  /** #1633: sets a role's keys (PUT /api/roles/:role). Never sends a key past the role's ceiling; answers the saved list. */
+  async saveRolePerms(role: EditableRole, keys: readonly PermissionKey[], ceiling: readonly PermissionKey[]): Promise<readonly PermissionKey[]> {
+    const perms = keys.filter((k) => ceiling.includes(k));
+    const body = await this.call<unknown>("PUT", `/api/roles/${role}`, { perms });
+    const saved = parsePerms((body as { perms?: unknown } | null)?.perms);
+    return saved ? saved.filter((k) => ceiling.includes(k)) : perms;
   }
   async twoFactorStatus(): Promise<TwoFactorStatus> {
     return this.call<TwoFactorStatus>("GET", "/api/2fa");
@@ -1647,7 +1825,41 @@ export class Api {
   async authMethods(): Promise<AuthMethods> {
     const r = await this.call<AuthMethods>("GET", "/api/auth/methods");
     // The home-network listener (lan: true): the server says google only on its https listener through the cloud (#184).
-    return { google: r?.google === true, lan: r?.lan === true, automapal: r?.automapal === true, memberPassword: r?.automapal === true && r.memberPassword === true }; // D149 PR 2
+    const base = { google: r?.google === true, lan: r?.lan === true, automapal: r?.automapal === true, memberPassword: r?.automapal === true && r.memberPassword === true }; // D149 PR 2
+    // #1632 slice 2 [automapal-orcie-frontend]: the enabled sources in the server's order. Without the list (an older server)
+    // the page goes by the booleans above.
+    const sources = signinSourcesOf((r as { sources?: unknown } | undefined)?.sources);
+    return sources ? { ...base, sources } : base;
+  }
+  /** #1632 slice 2: Settings → Sign-in (owner only). Every source with its switch; undefined when the server doesn't serve it. */
+  async signinSettings(): Promise<SigninSettings | undefined> {
+    try {
+      const r = await this.call<{ sources?: unknown }>("GET", "/api/settings/signin");
+      return { sources: signinSettingsOf(r?.sources) };
+    } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** #1632 slice 2: body exactly {enabled}. Needs two-step (403 2fa_setup_required); 409 last_owner_source keeps the owner's
+   *  last way in on. Answers the updated row. */
+  async setSigninSource(id: string, enabled: boolean): Promise<SigninSourceSetting> {
+    if (!SIGNIN_SOURCE_ID.test(id)) throw new Error("invalid source id");
+    const row = signinSettingOf(await this.call<unknown>("PUT", `/api/settings/signin/${encodeURIComponent(id)}`, { enabled } satisfies SigninSourceUpdate));
+    if (!row) throw new Error("bad sign-in source");
+    return row;
+  }
+  /** #1632 slice 4: Settings → Sign-in, one source's group-to-role map (owner only). */
+  async signinGroups(id: string): Promise<SigninGroupRole[]> {
+    if (!SIGNIN_SOURCE_ID.test(id)) throw new Error("invalid source id");
+    return signinGroupsOf((await this.call<{ groups?: unknown }>("GET", `/api/settings/signin/${encodeURIComponent(id)}/groups`))?.groups);
+  }
+  /** #1632 slice 4: replaces the whole map. Needs two-step (403 2fa_setup_required); 400 bad_request for a bad list. Answers the map. */
+  async setSigninGroups(id: string, groups: readonly SigninGroupRole[]): Promise<SigninGroupRole[]> {
+    if (!SIGNIN_SOURCE_ID.test(id)) throw new Error("invalid source id");
+    const body: SigninGroupRoles = { groups: groups.map(({ group, role }) => ({ group, role })) };
+    return signinGroupsOf((await this.call<{ groups?: unknown }>("PUT", `/api/settings/signin/${encodeURIComponent(id)}/groups`, body))?.groups);
+  }
+  /** #1632 slice 4 (d1632 §3): hands a person's role back to their groups; the map applies from their next sign-in. */
+  async clearRoleByHand(personId: string): Promise<void> {
+    await this.call<unknown>("DELETE", `/api/people/${Api.id(personId)}/role-by-hand`);
   }
   async people(): Promise<readonly PersonView[]> {
     return (await this.call<{ people: PersonView[] }>("GET", "/api/people")).people.filter((p) => isValidId(p.id));
@@ -1801,6 +2013,12 @@ export class Api {
     if (r?.held === true) return { set: false, held: true };
     return { set: r?.set !== false, ...(typeof r?.setAt === "string" ? { setAt: r.setAt } : {}) };
   }
+  /** #1601 §3.1 [automapal-orcie-frontend]: set (or with null clear) where one granted `messages` entry posts
+   *  (PUT /api/plugins/:id/messages/:entry/target). Answers the plugin's row. Refusals: 400 `bad_target`, `grant_not_requested`. */
+  async setPluginTarget(id: string, entry: string, target: { conversationId: string; parentSeq?: number } | null, asMember?: boolean): Promise<PluginRow | undefined> {
+    return pluginRowOf(await this.call<unknown>("PUT", `${Api.pluginPath(id)}/messages/${encodeURIComponent(entry)}/target`,
+      { target, ...(asMember !== undefined ? { asMember } : {}) }));
+  }
   /** Clear one secret slot (DELETE /api/plugins/:id/secrets/:name). */
   async clearPluginSecret(id: string, name: string): Promise<void> {
     await this.call<unknown>("DELETE", `${Api.pluginPath(id)}/secrets/${Api.slotName(name)}`);
@@ -1814,7 +2032,7 @@ export class Api {
   async uploadPluginUpdate(file: Blob, sig?: Blob): Promise<PluginPackage> {
     if (file.size > PLUGIN_LIMITS.packageBytes) throw new ApiError(413, "too_big");
     const res = await this.postPluginPackage(file, sig);
-    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (res.status === 401) throw await this.unauthorized(res, await bodyOf(res));
     if (!res.ok) throw await pluginRefusalOf(res, PluginUpdateRefusedError);
     const p = pluginPackageOf(await res.json());
     if (!p) throw new ApiError(500, "bad_answer");
@@ -1857,7 +2075,7 @@ export class Api {
   async uploadPlugin(file: Blob, sig?: Blob): Promise<PluginPending> {
     if (file.size > PLUGIN_LIMITS.packageBytes) throw new PluginRefusedError(413, "too_big_file");
     const res = await this.postPluginPackage(file, sig);
-    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (res.status === 401) throw await this.unauthorized(res, await bodyOf(res));
     if (!res.ok) throw await pluginRefusalOf(res, PluginRefusedError);
     const p = pluginPendingOf(await res.json());
     if (!p) throw new Error("bad upload answer");
@@ -1950,6 +2168,10 @@ export class Api {
   async resetOwnerTwoFactor(personId: string): Promise<void> {
     await this.call<unknown>("POST", `/api/members/${Api.id(personId)}/two-factor-reset`, {});
   }
+  /** #1660 §5 [automapal-orcie-fe-2]: end every session of this person now (204); their live views close and they sign in again. */
+  async signOutPerson(personId: string): Promise<void> {
+    await this.call<unknown>("POST", `/api/people/${Api.id(personId)}/signout`, {});
+  }
   /** D109: a password member changes their own password; their other sign-ins end. */
   async changePassword(current: string, next: string): Promise<void> {
     await this.call<unknown>("PUT", "/api/me/password", { current, next }, { refusal401: true });
@@ -1981,6 +2203,20 @@ export class Api {
     if (!/^[A-Za-z0-9_-]{16,64}$/.test(sessionId)) throw new Error("invalid session id");
     await this.call("POST", `/api/sessions/${sessionId}/revoke`, {});
   }
+  /**
+   * #1660 slice 3 [automapal-orcie-fe-2]: this person's own sessions (d1660-sessions.md §4), for Settings → Security. Takes
+   * `{sessions: [...]}` or a bare array; a row with a malformed id or field is dropped, text fields are capped.
+   */
+  async mySessions(): Promise<MySession[]> {
+    const raw = await this.call<unknown>("GET", "/api/me/sessions");
+    const rows = Array.isArray(raw) ? raw : (raw as { sessions?: unknown } | null)?.sessions;
+    return Array.isArray(rows) ? rows.flatMap((r) => { const s = mySessionOf(r); return s ? [s] : []; }) : [];
+  }
+  /** #1660 slice 3: sign out one of this person's devices (DELETE /api/me/sessions/:id). A malformed id sends nothing. */
+  async signOutDevice(sessionId: string): Promise<void> {
+    if (!SESSION_ID.test(sessionId)) throw new Error("invalid session id");
+    await this.call("DELETE", `/api/me/sessions/${sessionId}`);
+  }
   /** D121: is a newer Orcie out (the server's daily registry check)? Owner only; anyone else gets 404. */
   async updateStatus(): Promise<UpdateStatus> { return updateStatusOf(await this.call<unknown>("GET", "/api/update")); }
   /** D94: the owner's security notices (new-device alerts). Owner only; anyone else gets 404. */
@@ -2005,7 +2241,7 @@ export class Api {
       method: "POST", credentials: "same-origin", body: file,
       headers: { Accept: "application/json", "X-CSRF-Token": this.csrf, "Content-Type": "application/octet-stream", [FILE_NAME_HEADER]: encodeURIComponent(name.slice(0, 500)) },
     });
-    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (res.status === 401) throw await this.unauthorized(res, await bodyOf(res));
     if (!res.ok) { const r = await refusal(res); throw new ApiError(res.status, r.code); }
     const f = (await res.json()) as UploadedFile;
     if (!isValidId(f.id) || typeof f.url !== "string" || !f.url.startsWith("/api/files/")) throw new Error("bad upload answer");
@@ -3105,8 +3341,8 @@ export class Api {
       x.onerror = () => reject(new ApiError(0, "network"));
       x.onabort = () => reject(new ApiError(0, "aborted"));
       x.onload = () => {
-        if (x.status === 401) { this.onSignedOut(); reject(new SignedOutError()); return; }
         let body: unknown; try { body = JSON.parse(x.responseText); } catch { body = undefined; }
+        if (x.status === 401) { void this.unauthorized(undefined, body).then(reject); return; }
         const code = (body as { code?: unknown; error?: unknown } | undefined);
         const c = typeof code?.code === "string" ? code.code : typeof code?.error === "string" ? code.error : undefined;
         if (x.status < 200 || x.status >= 300) { reject(new ApiError(x.status, c && /^[a-z0-9_]{1,40}$/.test(c) ? c : undefined)); return; }
@@ -3486,10 +3722,20 @@ export function pluginRowOf(v: unknown): PluginRow | undefined {
   const rm = (typeof o.removes === "object" && o.removes !== null ? o.removes : {}) as Record<string, unknown>;
   const rmTools = count(rm.tools), rmAgents = count(rm.agents), rmRoom = str(rm.room, 128);
   const removes = rmTools !== undefined && rmAgents !== undefined && rmRoom ? { tools: rmTools, agents: rmAgents, room: rmRoom } : undefined;
+  const targets = Array.isArray(o.targets) ? o.targets.flatMap((x): PluginTarget[] => {
+    const t = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+    const entry = str(t.entry, 64), conversationId = str(t.conversationId, 128);
+    if (!entry || !conversationId) return [];
+    const seq = typeof t.parentSeq === "number" && Number.isInteger(t.parentSeq) && t.parentSeq > 0 ? t.parentSeq : undefined;
+    // A thread we can't read would post somewhere else than the row says: drop the target rather than show the room alone.
+    if (t.parentSeq !== undefined && seq === undefined) return [];
+    return [{ entry, conversationId, ...(seq !== undefined ? { parentSeq: seq } : {}), asMember: t.asMember === true }];
+  }) : undefined;
   return {
     id, name, version, author: str(o.author, 128) ?? "", badge, state, signInOnly: count(o.signInOnly) ?? 0, grants: grantsOf(o.grants), slots,
     ...(restartTry !== undefined ? { restartTry } : {}), ...(exitCode !== undefined ? { exitCode } : {}),
     ...(held ? { held } : {}), ...(pendingId ? { pendingId } : {}), ...(removes ? { removes } : {}),
+    ...(targets ? { targets } : {}),
   };
 }
 

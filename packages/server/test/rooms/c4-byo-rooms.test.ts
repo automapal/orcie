@@ -12,11 +12,11 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let dirs: string[] = []; let servers: RunningServer[] = [];
 const j = (r: Response) => r.json() as Promise<any>;
-async function instance(name: string) {
+async function instance(name: string, enroll = true) {
   const dir = mkdtempSync(join(tmpdir(), "orcie-c4byo-")); dirs.push(dir);
   const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, instanceName: name, peerTimers: false, peer: { host: "127.0.0.1", port: 0 }, external: { host: "127.0.0.1", port: 0 } });
   servers.push(srv);
-  const { cookie, csrf } = await ownerSession(srv.url, dir, true);
+  const { cookie, csrf } = await ownerSession(srv.url, dir, enroll);
   const call = (method: string, path: string, body?: unknown) =>
     fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const get = async (path: string) => j(await call("GET", path));
@@ -40,8 +40,8 @@ async function pair(a: I, b: I) {
   return { aToB: pa.id as string, bToA: pb.id as string };
 }
 /** A (host) shares a room with B (guest); B accepts; B hires a bring-your-own agent. */
-async function setup() {
-  const a = await instance("Alpha"), b = await instance("Beta");
+async function setup(guestTwoStep = true) {
+  const a = await instance("Alpha"), b = await instance("Beta", guestTwoStep);
   const { aToB } = await pair(a, b);
   const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
   expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
@@ -76,6 +76,10 @@ describe("byo-agents §9.6: a bring-your-own agent in a room another Orcie hosts
     expect(ask.name).toBe("Cody (external, bring-your-own)");
     expect(ask.org).toBe("Beta");
     expect((await a.audit("room.external_ask")).length).toBe(1);
+    // #7498: there is no accept/refuse UI yet (#1702), so the notice must not send the owner to one.
+    await until(async () => ((await a.get(`/api/conversations/${rid}/messages`)).messages as any[]).some((m) => m.reason?.[0] === "room.external_ask" || /asks to join/.test(m.text ?? "")));
+    const askLine = ((await a.get(`/api/conversations/${rid}/messages`)).messages as any[]).find((m) => /asks to join/.test(m.text ?? ""));
+    expect(askLine.text).toBe("Cody (external, bring-your-own) (Beta) asks to join. It stays out of the room until the room's owner accepts it.");
     expect(await a.audit("room.agent_joined")).toEqual([]);
     // Before the accept, a host post reaches the room but never wakes the agent.
     await post(a, rid, "before the accept");
@@ -111,6 +115,25 @@ describe("byo-agents §9.6: a bring-your-own agent in a room another Orcie hosts
     expect((await a.audit("room.external_refused")).length).toBe(1);
     expect(await a.audit("room.agent_joined")).toEqual([]);
     expect((await a.get(`/api/rooms/${rid}/external-agents`)).pending).toEqual([]);
+  });
+
+  it("#7531: allowing tools (execute) needs the owner's second step on the server; discuss does not", async () => {
+    const { a, b, rid, mirror, ext } = await setup(false);
+    const grant = `/api/agents/${ext}/rooms/${mirror}/grant`;
+    expect((await b.call("PATCH", `/api/agents/${ext}`, { sharedRooms: true })).status).toBe(200);
+    expect((await b.call("POST", `/api/conversations/${mirror}/mirror/agents`, { agentId: ext })).status).toBe(200);
+    await until(async () => ((await a.get(`/api/rooms/${rid}/external-agents`)).pending as any[]).length === 1);
+    const ask = ((await a.get(`/api/rooms/${rid}/external-agents`)).pending as any[])[0];
+    expect((await a.call("POST", `/api/rooms/${rid}/external-agents/answer`, { peerId: ask.peerId, agentRef: ask.agentRef, accept: true })).status).toBe(200);
+    await until(async () => (await a.audit("room.agent_joined")).length === 1);
+    const put = await b.call("PUT", grant, { grant: "execute" });
+    expect(put.status).toBe(403);
+    expect((await j(put)).code).toBe("2fa_setup_required");
+    expect(await b.get(grant)).toEqual({ grant: "discuss" });
+    expect(await b.audit("agent.external_grant")).toEqual([]);
+    expect(await b.audit("owner.refused")).toEqual([`PUT /api/agents/:id/rooms/:roomId/grant needs_2fa`]);
+    // Back to discuss takes nothing away, so it needs no second step.
+    expect((await b.call("PUT", grant, { grant: "discuss" })).status).toBe(200);
   });
 
   it("test 4 and 6: execute is a local owner grant per room; a removal drops it, and a re-add starts at discuss", async () => {

@@ -431,6 +431,10 @@ button.activity-toggle { cursor: pointer; }
 .admin-form { padding: 0; }
 .google-signin { display: inline-block; padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px; color: inherit; text-decoration: none; font-weight: 600; }
 .google-signin:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+/* #1632 slice 2 [automapal-orcie-frontend]: every sign-in source one neutral button, in a column; an unavailable one dimmed. */
+.signin-sources > p { margin: 0 0 10px; }
+.signin-source { background: transparent; font: inherit; font-weight: 600; cursor: pointer; }
+.signin-source-off .google-signin { opacity: 0.55; cursor: not-allowed; background: transparent; font: inherit; font-weight: 600; }
 button.link { border: 0; background: none; color: var(--accent); padding: 0; font: inherit; cursor: pointer; text-decoration: underline; }
 
 /* Sidebar themes (U1), adapted from the earlier Orcie client (D38): eight palettes chosen in the footer. #463: shades tuned so all

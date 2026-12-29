@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ApiError, PluginUpdateRefusedError, type Api, type PluginPackage, type PluginRow } from "./api";
-import type { PluginGrants } from "./contract";
+import type { ConversationView, MessageView, PluginGrants, PluginMessagesEntry } from "./contract";
 import { useFocusAfter } from "./focusAfter";
 import { useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
+import { messagesEntriesOf, targetRooms, threadLine, type PluginMessagesTarget } from "./pluginAgentPorts";
 import { urlSlotSyntax, type UrlSlotCheck } from "./pluginUrlSlot";
 import { ago } from "./relativeTime";
 
@@ -90,8 +91,12 @@ export function grantLines(id: string, g: PluginGrants, secrets: readonly Secret
 
 const escape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
 
-export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, onNote, onRow, onUpdating, onRemoved, signedOut, onNeeds2fa, markBusy, isBusy, lead, tail, storeUpdate }: {
+export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, onNote, onRow, onUpdating, onRemoved, signedOut, onNeeds2fa, markBusy, isBusy, lead, tail, storeUpdate, conversations, loadThreads }: {
   api: Api; row: PluginRow;
+  /** #1601 §3.1: the conversations (undefined while they load), to name a messages entry's room and offer the ones it can change to. */
+  conversations?: readonly ConversationView[] | undefined;
+  /** A room's recent threads, for the one-thread picker. */
+  loadThreads?: ((roomId: string) => Promise<readonly MessageView[]>) | undefined;
   /** #1538 step 4: the package Browse → Update fetched for this row; `seq` grows with each press. */
   storeUpdate?: { pkg: PluginPackage; seq: number } | undefined;
   /** The row's id base (`${idBase}-plugin-${i}`): the ids in here start with it. */
@@ -342,6 +347,10 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
           <ul className="plugins-grant-lines">
             {grantLines(row.id, row.grants, row.slots, tr, true).map((l) => <li key={l.key} data-grant={l.key}>{l.text}</li>)}
           </ul>
+          {messagesEntriesOf(row.grants.ports.messages, row.grants.people).map((e) => (
+            <MessagesTarget key={e.id} api={api} row={row} entry={e} rowId={rowId} blocked={blocked} noteFor={noteFor} onNote={onNote} onRow={onRow}
+              signedOut={signedOut} fail2fa={fail2fa} markBusy={markBusy} isBusy={isBusy} conversations={conversations} loadThreads={loadThreads} />
+          ))}
           {row.slots.map((s) => (
             <SecretSlot key={s.name} api={api} row={row} slot={s} rowId={rowId} blocked={blocked} noteFor={noteFor} onNote={onNote} onRow={onRow}
               signedOut={signedOut} fail2fa={fail2fa} markBusy={markBusy} />
@@ -544,6 +553,126 @@ function SecretSlot({ api, row, slot, rowId, blocked, noteFor, onNote, onRow, si
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** Why a target change was refused, by the server's code; anything else says `plugins.target.failed`. */
+const TARGET_REFUSALS: Readonly<Record<string, TKey>> = {
+  bad_target: "plugins.target.badTarget", grant_not_requested: "plugins.target.notGranted",
+};
+
+/**
+ * #1601 §3.1 [automapal-orcie-frontend] (docs/design/plugin-agent-ports.md §3.1): where one granted `messages` entry posts, and Change,
+ * which offers the rooms it can post into (never a DM or a room shared from a peer Orcie) or one thread of one. Saving needs two-step
+ * sign-in, as every other plugin change does. An entry without a target, or whose room is gone, says it has none.
+ */
+function MessagesTarget({ api, row, entry, rowId, blocked, noteFor, onNote, onRow, signedOut, fail2fa, markBusy, isBusy, conversations, loadThreads }: {
+  api: Api; row: PluginRow; entry: PluginMessagesEntry; rowId: string; blocked: string | undefined;
+  noteFor: (key: string) => string | undefined; onNote: (n: PluginNote | undefined) => void; onRow: (row: PluginRow) => void;
+  signedOut: (e: unknown) => boolean; fail2fa: (e: unknown) => void; markBusy: (key: string, on: boolean) => boolean; isBusy: (key: string) => boolean;
+  conversations: readonly ConversationView[] | undefined; loadThreads: ((roomId: string) => Promise<readonly MessageView[]>) | undefined;
+}) {
+  const tr = useT();
+  const key = `${row.id}/target/${entry.id}`;
+  const base = `${rowId}-target-${entry.id}`;
+  const current = row.targets?.find((t) => t.entry === entry.id);
+  const room = current ? conversations?.find((c) => c.id === current.conversationId) : undefined;
+  // A target whose room is no longer listed (deleted) is no target.
+  const has = current !== undefined && (conversations === undefined || room !== undefined);
+  const [draft, setDraft] = useState<PluginMessagesTarget | null | undefined>(undefined);
+  const editing = draft !== undefined;
+  const [threads, setThreads] = useState<ReadonlyMap<string, readonly MessageView[]>>(new Map());
+  const changeRef = useRef<HTMLButtonElement>(null);
+  const firstRef = useRef<HTMLSelectElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (editing) firstRef.current?.focus();
+    else if (refocus.current) { refocus.current = false; changeRef.current?.focus(); }
+  }, [editing]);
+  const rooms = targetRooms(conversations ?? []);
+  const want = (roomId: string) => {
+    if (roomId !== "" && loadThreads && !threads.has(roomId)) {
+      loadThreads(roomId).then((ms) => setThreads((t) => new Map(t).set(roomId, ms)), () => { /* only the room can be chosen then */ });
+    }
+  };
+  const open = () => {
+    if (blocked) return;
+    const start = has && current ? { conversationId: current.conversationId, ...(current.parentSeq ? { parentSeq: current.parentSeq } : {}) } : null;
+    if (start) want(start.conversationId);
+    setDraft(start);
+  };
+  // Change is not mounted while the editor is open, so focus goes back to it once it is.
+  const close = () => { refocus.current = true; setDraft(undefined); };
+  // #1680 [automapal-orcie-frontend]: the server says not_found both for an uninstalled plugin and for an entry an update dropped, so
+  // the installed list tells them apart. A row without the entry is shown as it now is. If the list can't be read, or still has the
+  // entry, the page says only that it failed.
+  const whyNotFound = async (): Promise<TKey> => {
+    let fresh: PluginRow | undefined;
+    try { fresh = (await api.plugins()).plugins.find((p) => p.id === row.id); } catch { return "plugins.target.failed"; }
+    if (!fresh) return "plugins.target.gone";
+    if (fresh.grants.ports.messages?.some((m) => m.id === entry.id)) return "plugins.target.failed";
+    onRow(fresh);
+    return "plugins.target.entryGone";
+  };
+  const save = async () => {
+    if (blocked || !draft || !markBusy(key, true)) return;
+    onNote(undefined);
+    try {
+      const r = await api.setPluginTarget(row.id, entry.id, draft, current?.asMember);
+      markBusy(key, false);
+      onRow(r ?? { ...row, targets: [...(row.targets ?? []).filter((t) => t.entry !== entry.id), { entry: entry.id, ...draft, asMember: current?.asMember ?? false }] });
+      close();
+      onNote({ id: key, text: tr("plugins.target.saved", { label: entry.label }), alert: false });
+    } catch (e) {
+      markBusy(key, false);
+      if (signedOut(e)) return;
+      fail2fa(e);
+      const code = e instanceof ApiError ? e.code : undefined;
+      const why = code === "not_found" ? await whyNotFound() : (code && TARGET_REFUSALS[code]) || "plugins.target.failed";
+      onNote({ id: key, text: tr(why, { label: entry.label }), alert: true });
+    }
+  };
+  const title = room?.title ?? "";
+  const stateText = !has ? tr("plugins.target.none")
+    : conversations === undefined ? tr("common.loading")
+    : current?.parentSeq ? tr("plugins.target.thread", { room: title, seq: current.parentSeq }) : tr("plugins.target.room", { room: title });
+  const describedBy = [`${base}-state`, blocked, noteFor(key)].filter(Boolean).join(" ");
+  const draftThreads = draft ? threads.get(draft.conversationId) ?? [] : [];
+  return (
+    <div className="plugins-secret" data-testid="plugins-target" data-entry={entry.id} role="group" aria-labelledby={`${base}-label`}>
+      <p className="plugins-sub" id={`${base}-label`}>{rich(tr("plugins.target.title"), { label: <strong>{entry.label}</strong> })}</p>
+      <p><span className={has ? "provider-state on" : "provider-state todo"} id={`${base}-state`} data-testid="plugins-target-state"
+        data-has={has ? "true" : "false"}>{stateText}</span></p>
+      {!editing ? (
+        <button type="button" data-testid="plugins-target-change" ref={changeRef} aria-disabled={blocked ? true : undefined} aria-describedby={describedBy}
+          onClick={open}>{tr("plugins.target.change")}</button>
+      ) : (
+        <form className="plugins-messages-target" onKeyDown={escape(close)} onSubmit={(ev) => { ev.preventDefault(); void save(); }}>
+          <label className="vault-field">{tr("plugins.messages.room")}
+          <select data-testid="plugins-messages-target" data-entry={entry.id} required aria-required="true" ref={firstRef}
+            aria-describedby={[blocked, noteFor(key)].filter(Boolean).join(" ") || undefined} value={draft?.conversationId ?? ""}
+            onChange={(ev) => { const id = ev.currentTarget.value; want(id); setDraft(id === "" ? null : { conversationId: id }); }}>
+            <option value="">{tr("plugins.messages.chooseRoom")}</option>
+            {rooms.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
+          </select></label>
+          {conversations !== undefined && rooms.length === 0 ? <p className="admin-sub" data-testid="plugins-messages-no-rooms">{tr("plugins.target.noRooms")}</p> : null}
+          {draft ? (
+            <label className="vault-field">{tr("plugins.messages.thread")}
+            <select data-testid="plugins-messages-thread" data-entry={entry.id} value={draft.parentSeq ?? ""}
+              onChange={(ev) => { const v = Number(ev.currentTarget.value); setDraft({ conversationId: draft.conversationId, ...(v > 0 ? { parentSeq: v } : {}) }); }}>
+              <option value="">{tr("plugins.messages.newThread")}</option>
+              {draft.parentSeq && !draftThreads.some((m) => m.seq === draft.parentSeq) ? <option value={draft.parentSeq}>{`#${draft.parentSeq}`}</option> : null}
+              {draftThreads.map((m) => <option key={m.seq} value={m.seq}>{threadLine(m)}</option>)}
+            </select></label>
+          ) : null}
+          <div className="row">
+            <button type="submit" data-testid="plugins-target-save" aria-disabled={blocked || !draft || isBusy(key) ? true : undefined}
+              aria-describedby={describedBy}>{tr("plugins.target.save")}</button>
+            <button type="button" data-testid="plugins-target-cancel" onClick={close}>{tr("common.cancel")}</button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

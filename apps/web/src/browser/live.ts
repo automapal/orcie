@@ -32,12 +32,14 @@ export class GatedChannel {
   onServerData: (() => void) | null = null;
   /** The close code from the server, once closed (4001: a newer view replaced this one). */
   closeCode = 0;
+  /** The close reason from the server, once closed (#1660 §5: "signed_out" with 1008). */
+  closeReason = "";
   constructor(private readonly ws: SocketLike) {
     ws.binaryType = "arraybuffer";
     ws.onopen = (e) => this.onopen?.(e);
     ws.onmessage = (e) => { this.onServerData?.(); this.onmessage?.(e); };
     ws.onerror = (e) => this.onerror?.(e);
-    ws.onclose = (e) => { this.closeCode = e.code; this.onclose?.(e); };
+    ws.onclose = (e) => { this.closeCode = e.code; this.closeReason = typeof e.reason === "string" ? e.reason : ""; this.onclose?.(e); };
   }
   get protocol(): string { return this.ws.protocol; }
   get readyState(): number { return this.ws.readyState; }
@@ -88,8 +90,21 @@ export type LiveStatus =
   | { readonly kind: "shots"; readonly why?: LiveFallback } // fell back to screenshots (no why: the page stopped it)
   | { readonly kind: "replaced" }; // the same view opened somewhere newer (close code 4001)
 
+/** #1660 §5 [automapal-orcie-fe-2]: the server ends a signed-out person's live views with this close; never reconnect on it. */
+export const WS_SIGNED_OUT = { code: 1008, reason: "signed_out" } as const;
+export const isSignedOutClose = (code: number, reason: string): boolean => code === WS_SIGNED_OUT.code && reason === WS_SIGNED_OUT.reason;
+
+let liveSignedOut: (() => void) | undefined;
+/** The app's "go to the sign-in page" (the same as a session-ended 401), for a live view closed as signed out. Returns an undo. */
+export function setLiveSignedOut(fn: () => void): () => void {
+  liveSignedOut = fn;
+  return () => { if (liveSignedOut === fn) liveSignedOut = undefined; };
+}
+
 export interface LiveDeps {
   loadRfb: () => Promise<RfbCtor>;
+  /** Called when the server closes the view as signed out; defaults to the hook set with setLiveSignedOut. */
+  onSignedOut?: () => void;
   openSocket: (url: string) => SocketLike;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (t: unknown) => void;
@@ -150,6 +165,8 @@ export function startLive(target: HTMLElement, path: string, holding: boolean, o
     rfb.addEventListener("disconnect", (e) => {
       rfb = undefined; // already disconnected: calling disconnect() again only logs an error
       if (channel?.closeCode === BROWSER_LIVE_REPLACED) { end({ kind: "replaced" }); return; }
+      // #1660 §5: signed out everywhere. No reason, so the panel offers no reconnect; the app shows the sign-in page.
+      if (channel && isSignedOutClose(channel.closeCode, channel.closeReason)) { end({ kind: "shots" }); (deps.onSignedOut ?? liveSignedOut)?.(); return; }
       end({ kind: "shots", why: e.detail?.clean ? "closed" : "dropped" });
     });
   })();

@@ -208,6 +208,13 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
             <ol>{m.workLog.map((w, i) => <li key={i}>{w.kind === "tool" && w.tool ? <code>{w.tool}</code> : null} {w.text}</li>)}</ol>
           </details>
         ) : null}
+        {m.steps && m.steps.length > 0 ? (
+          // byo-agents §9.3: what the agent published while it worked, shown to everyone as plain text.
+          <details className="post-steps" data-testid="post-steps">
+            <summary>{tr("msg.steps", { count: m.steps.length, seconds: Math.round(m.steps.reduce((a, s) => a + (s.ms ?? 0), 0) / 1000) })}</summary>
+            <ol>{m.steps.map((s, i) => <li key={i} data-status={s.status}>{s.step} · {tr(`msg.step.${s.status}`)}{s.ms !== undefined ? ` · ${Math.round(s.ms / 100) / 10} s` : ""}{s.publicNote ? ` — ${s.publicNote}` : ""}</li>)}</ol>
+          </details>
+        ) : null}
         {replies > 0 ? (onOpenThread ? (
           <button type="button" className="post-thread-link" data-testid="open-thread" aria-describedby={system ? undefined : whoId} onClick={() => onOpenThread(m.seq)}>
             {replyLabel(replies)}{m.lastReplyAt ? <span className="post-thread-when"> · {tr("msg.lastReply", { time: shortTime(m.lastReplyAt) })}</span> : null}

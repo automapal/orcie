@@ -132,6 +132,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "POST /api/rooms/:id/agents",
   "POST /api/rooms/:id/members",
   "POST /api/sessions/:id/revoke",
+  "POST /api/people/:id/signout",
   "POST /api/tasks/:id/approve",
   "POST /api/tasks/:id/retry",
   "PUT /api/agents/:id/autonomy",
@@ -160,6 +161,8 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "PUT /api/conversations/:id/relaxed",
   "PUT /api/invites/:id",
   "PUT /api/people/:id/access",
+  "PUT /api/settings/signin/:id/groups", // #1632 slice 4 [automapal-orcie-be-4]: the group map sets other people's roles
+  "DELETE /api/people/:id/role-by-hand", // #1632 slice 4: hands a person's role back to the group map
   "PUT /api/people/:id/dm-cap",
   "PUT /api/roles/:role", // #1633 [automapal-orcie-be-4]: changing what a role may do is other people's access
   "PUT /api/rooms/:id/trust",
@@ -199,6 +202,9 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "DELETE /api/me/notifications/:id/link",
   "GET /api/me/pins",
   "PUT /api/me/pins",
+  // #1660 slice 3 [automapal-orcie-be-4]: a person's own devices; the address shown is their own, and signing one out is no owner power.
+  "GET /api/me/sessions",
+  "DELETE /api/me/sessions/:id",
   "POST /api/session/logout",
   "GET /api/2fa",
   "POST /api/2fa/verify",
@@ -221,6 +227,13 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/notices",
   "POST /api/notices/:id/dismiss",
   "GET /api/settings/google",
+  // #1632 slice 2 [automapal-orcie-be-4]: which sign-in sources let people in is owner power; no secret in either direction.
+  "GET /api/settings/signin",
+  "PUT /api/settings/signin/:id",
+  "GET /api/settings/signin/:id/groups",
+  // #1660 slice 2 [automapal-orcie-be-4]: how long sign-ins last is owner power; durations only, no secret in either direction.
+  "GET /api/settings/sessions",
+  "PUT /api/settings/sessions",
   "GET /api/vault",
   "GET /api/people",
   "GET /api/people/requests",
@@ -302,6 +315,8 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/requests",
   "POST /api/requests/:id/snooze",
   "POST /api/requests/:id/dismiss",
+  // #1669 [automapal-orcie-be]: a person's own to-dos; not an approval and no owner power (d1669 §3).
+  "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject",
   "GET /api/activity",
   "GET /api/activity/:id/detail",
   "POST /api/files",

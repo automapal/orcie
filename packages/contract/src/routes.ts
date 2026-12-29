@@ -50,6 +50,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** #1639 [automapal-orcie-be-4]: the person's own pinned conversations, in their order (MePins). Per person; PUT replaces the whole list. */
   { method: "GET", pattern: "/api/me/pins", access: "session" },
   { method: "PUT", pattern: "/api/me/pins", access: "session" },
+  /** #1660 slice 3 [automapal-orcie-be-4]: the person's own signed-in devices (MySessions); DELETE signs out that one device by its public id. */
+  { method: "GET", pattern: "/api/me/sessions", access: "session" },
+  { method: "DELETE", pattern: "/api/me/sessions/:id", access: "session" },
   { method: "PUT", pattern: "/api/me/password", access: "session" },
   { method: "PUT", pattern: "/api/owner/password", access: "owner" },
   { method: "POST", pattern: "/api/owner/password/reset", access: "local" },
@@ -86,6 +89,14 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/auth/google/link", access: "owner" },
   { method: "POST", pattern: "/api/auth/google/link/complete", access: "owner" },
   { method: "POST", pattern: "/api/auth/google/unlink", access: "owner" },
+  { method: "GET", pattern: "/api/settings/signin", access: "owner" },
+  { method: "PUT", pattern: "/api/settings/signin/:id", access: "owner" },
+  /** #1632 slice 4: one source's group-to-role map ({groups: [{group, role: member|viewer}]}, at most 200); PUT replaces it whole. */
+  { method: "GET", pattern: "/api/settings/signin/:id/groups", access: "owner" },
+  { method: "PUT", pattern: "/api/settings/signin/:id/groups", access: "owner" },
+  /** D1660 §2: session policy (workspace row + per-source overrides). Owner, 2FA; settings.signin is owner-only in v1. */
+  { method: "GET", pattern: "/api/settings/sessions", access: "owner" },
+  { method: "PUT", pattern: "/api/settings/sessions", access: "owner" },
   { method: "GET", pattern: "/api/settings/google", access: "owner" },
   { method: "PUT", pattern: "/api/settings/google", access: "owner" },
   /** The vault (spec 07.2, D37): owner only; no route ever returns a secret. */
@@ -98,6 +109,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PATCH", pattern: "/api/people/:id", access: "owner" },
   /** L2.3: role (member or viewer), can-send, and the rooms and agents a member is granted. The owner's record is never changed. */
   { method: "PUT", pattern: "/api/people/:id/access", access: "owner" },
+  /** #1632 slice 4: clears the set-by-hand mark, so the next sign-in's groups set the role again. */
+  { method: "DELETE", pattern: "/api/people/:id/role-by-hand", access: "owner" },
   /** D116: the owner sets how many agent turns a member may use in their DMs per day ({perDay: 1 to 1000}, or null for the default of 50). */
   { method: "PUT", pattern: "/api/people/:id/dm-cap", access: "owner" },
   /** D108: relaxed mode for one conversation ({mode: default|on|off}); the first owner only. */
@@ -113,6 +126,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "DELETE", pattern: "/api/invites/:id", access: "owner" },
   { method: "GET", pattern: "/api/sessions", access: "owner" },
   { method: "POST", pattern: "/api/sessions/:id/revoke", access: "owner" },
+  /** D1660 §5 [automapal-orcie-be-4]: ends every sign-in of one person now (key people.signout, owner-only in v1); 204. */
+  { method: "POST", pattern: "/api/people/:id/signout", access: "owner" },
   /** Lost phone: `orcie 2fa-reset` on the machine (local request and the service token). The only way to remove 2FA. */
   { method: "POST", pattern: "/api/2fa/reset", access: "local" },
   /** Windows audit B3: `orcie down` asks the server to stop (a signal can't, on Windows). A local request with the service token. */
@@ -158,6 +173,12 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** The latest plan HR proposed in its DM (agents.ts HirePlanView), 404 when none. */
   { method: "GET", pattern: "/api/conversations/:id/hire-plan", access: "owner" },
   { method: "GET", pattern: "/api/search", access: "viewer", perm: "rooms.read" },
+  /** #1669 [automapal-orcie-be] (d1669-personal-todos.md §2): the caller's open to-dos (todos.ts TodoListBody). */
+  { method: "GET", pattern: "/api/todos", access: "viewer", perm: "rooms.read" },
+  /** #1669: the recipient acts on an open to-do (body todos.ts TodoActionBody, answers TodoBody); 409 todo_closed when not open. */
+  { method: "POST", pattern: "/api/todos/:id/complete", access: "viewer", perm: "rooms.read" },
+  { method: "POST", pattern: "/api/todos/:id/rework", access: "viewer", perm: "rooms.read" },
+  { method: "POST", pattern: "/api/todos/:id/reject", access: "viewer", perm: "rooms.read" },
   { method: "GET", pattern: "/api/providers", access: "owner" },
   /** P1: save or delete a provider's API key (providers.ts). Never returns the key. */
   { method: "PUT", pattern: "/api/providers/:id", access: "owner" },

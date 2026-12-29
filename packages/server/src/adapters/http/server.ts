@@ -26,7 +26,7 @@ import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type Doc
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
-import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
+import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, PLUGIN_AGENT_LIMITS, PLUGIN_TOOL_ERROR_CODE, type PluginToolDecl, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint, ROOM_NOTE_MAX, MAX_PINS } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
@@ -34,6 +34,7 @@ import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
 import { openSqliteTurns } from "../sqlite-turns.js";
+import { openSqliteTodos } from "../sqlite-todos.js";
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
@@ -57,7 +58,13 @@ import { hashToken, LINK_DAYS_DEFAULT, LINK_DAYS_MAX, LINK_USES_MAX, openSqliteI
 import { DEFAULT_ACCOUNT_ID, accountCredentialName, accountCredentials } from "../../domain/provider-accounts.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, type IdentityProvider } from "../google-idp.js";
-import { googleSigninSource } from "../signin-source.js";
+import { googleSigninSource, LEGACY_SOURCES } from "../signin-source.js";
+import { openSqliteSigninSources } from "../sqlite-signin-sources.js";
+import { openSqliteSessionPolicy } from "../sqlite-session-policy.js";
+import { sessionIpDisplay, sessionNetwork, type MySession, type MySessions } from "@orcie/contract";
+import { SESSION_LEGACY_SOURCE, SESSION_POLICY_DEFAULTS, validateSessionPolicy, type SessionPolicy, type SessionPolicyOverride, type SessionPolicySettings } from "@orcie/contract";
+import { createSigninSources, GOOGLE_SOURCE, PASSWORD_SOURCE } from "../../domain/signin-sources.js";
+import { groupRoleDecision, parseGroupMap } from "../../domain/group-roles.js";
 import { lanRefusal } from "../../domain/lan-routes.js";
 import { loadLanTls, type TlsCreds } from "../../domain/lan-tls-creds.js";
 import { createLanManager, type LanManager } from "./lan-manager.js";
@@ -94,7 +101,7 @@ import { Readable } from "node:stream";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
 import { openSqliteExternal } from "../sqlite-external.js";
 import { openSqliteConnectors } from "../sqlite-connectors.js";
-import { CONNECTED_PROVIDER, createConnectedProvider } from "../connected-provider.js";
+import { CONNECTED_PROVIDER, CONNECTOR_RATE, createConnectedProvider, createRateWindow } from "../connected-provider.js";
 import { connectorMemoryBlock } from "../../domain/connector-memory.js";
 import { createHttpsConnector, parseConnectorUrl, ConnectorError, type AgentConnector } from "../https-connector.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
@@ -157,7 +164,7 @@ import { agentShareable } from "../../domain/shareable.js";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { agentPairResolver, createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, MANAGER_HIRE_CAP, type HireCaps } from "../../domain/hiring.js";
-import { BROWSER_CALLS_MS, createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
+import { BROWSER_CALLS_MS, createRouter, EXTERNAL_PROVIDER, type PluginToolTurn } from "../../domain/conversation-router.js";
 import { auditActor, openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
@@ -759,6 +766,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const viaOf = (req: IncomingMessage): "local" | "public" | "lan" | "tailscale" => (isTs(req) ? "tailscale" : isLanTls(req) ? "public" : isLan(req) ? "lan" : isPub(req) ? "public" : "local"); // D144: the page treats the encrypted home address like the public one
   const sessionIdleMs = opts.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
   const sessionMaxMs = opts.sessionMaxMs ?? DEFAULT_SESSION_MAX_MS;
+  // D1660 §2 [automapal-orcie-be-4]: the built-in policy when the workspace has saved none; the server options still set idle and max.
+  const policyDefaults: SessionPolicy = { ...SESSION_POLICY_DEFAULTS, idleMs: sessionIdleMs, maxMs: sessionMaxMs };
   // The cookie lasts as long as the absolute limit, so closing the browser does not sign out either; the server still ends it when idle.
   // Cookies follow the listener: __Host- and Secure on the public one (HTTPS at the tunnel), plain host-only on the local one.
   const localCookieAttrs = sessionCookieAttrs({ publicMode: false, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
@@ -930,17 +939,32 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** A workspace row may use the private ranges only while both its own flag and the owner's switch are on. */
   const rowAllowsPrivate = (r: ConnectorRow) => r.allowPrivate === true && mcpStore.allowPrivate();
   const mcpFound = (folders: readonly string[]) => discoverMcp({ ...(opts.mcpClaudeJson ? { claudeJson: opts.mcpClaudeJson } : {}), folders });
-  /** The connector's tools an agent has ticked, as still listed by the last Refresh. */
+  /**
+   * #1601 §4 [automapal-orcie-be-3]: an enabled, approved plugin's tools, when `server` names one (plugin ids and connector names
+   * share one namespace, §4.2, so a connector row of that name wins). Undefined for anything else.
+   */
+  const pluginToolsOf = (server: string): readonly PluginToolDecl[] | undefined => {
+    if (mcpStore.get(server)) return undefined;
+    const r = pluginStore.get(server);
+    return r?.enabled && r.current?.grants ? (r.current.manifest.tools ?? []) : undefined;
+  };
+  /** The connector's (or plugin's) tools an agent has ticked, as still listed by the last Refresh (or the approved manifest). */
   const mcpOffered = (agentId: string) => mcpStore.agent(agentId).flatMap((p) => {
     const row = mcpStore.get(p.server);
-    const tools = (row?.tools ?? []).filter((t) => p.tools.includes(t.name)).map((t) => ({ name: t.name, inputSchema: t.inputSchema, ...(t.description ? { description: t.description } : {}) }));
+    const listed = row?.tools ?? pluginToolsOf(p.server) ?? [];
+    const tools = listed.filter((t) => p.tools.includes(t.name)).map((t) => ({ name: t.name, inputSchema: t.inputSchema, ...(t.description ? { description: t.description } : {}) }));
     return tools.length ? [{ server: p.server, tools }] : [];
   });
   /** #1364 slice 1 [automapal-orcie-be-2]: a tool's label now: the owner's override, else its annotations from the last Refresh. */
   /** [automapal-orcie-be-4] #1364 (§10.2): an imported operation's HTTP method, the label source after the owner's override. */
   const opMethodOf = (r: ConnectorRow | undefined, tool: string) => r?.openapi?.ops.find((o) => o.tool === tool)?.method;
   const withMethods = (r: ConnectorRow | undefined) => r?.tools.map((t) => { const m = opMethodOf(r, t.name); return m !== undefined ? { ...t, method: m } : t; });
-  const mcpLabelOf = (server: string, tool: string) => { const r = mcpStore.get(server); return mcpToolLabel(r?.tools.find((t) => t.name === tool)?.annotations, mcpStore.labels(server)[tool], opMethodOf(r, tool)); };
+  const mcpLabelOf = (server: string, tool: string) => {
+    const r = mcpStore.get(server);
+    // #1601 §4.1: a plugin tool's label is its manifest's (read or write), under the owner's override or a §4.4 hold.
+    const decl = r ? undefined : pluginToolsOf(server)?.find((t) => t.name === tool);
+    if (decl) return mcpToolLabel({ readOnlyHint: decl.label === "read" }, mcpStore.labels(server)[tool]);
+    return mcpToolLabel(r?.tools.find((t) => t.name === tool)?.annotations, mcpStore.labels(server)[tool], opMethodOf(r, tool)); };
   /**
    * #1364 slice 1: whether every person behind a turn may trigger a ticked tool, per the tick's `who` (an old-shape tick: the
    * default for the tool's label now). Roles are read fresh: an unknown id, a guest or "system" is a member, and a scoped owner is
@@ -994,6 +1018,61 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       audit.record({ kind: "connector.approval_asked", agentId, detail: `${server}.${tool}: #${r.request.id} ${hash}` }, now);
     } else if (r.marked) publishRequest(r.request);
     return `waiting for owner approval #${r.request.id}; call again with the same arguments after approval`;
+  };
+  /**
+   * #1601 §4.3 [automapal-orcie-be-3] (docs/design/plugin-agent-ports.md): a plugin tool through the connector path. The tick
+   * (read now), then `who` and `approval` (skipped, §4.5, when only this plugin's own posts woke the turn and the owner ticked
+   * "Answer its own messages", outside relaxed mode and host agents), the input (an object, 64 KB, no saved vault secret), taint,
+   * the rate, the call, the output (`{text}` or `{error:{code}}`, the plugin's own secrets hidden), and one audit line per call
+   * with no input or output. Undefined when `server` is not a plugin: the connector path runs.
+   */
+  const pluginToolRate = createRateWindow(CONNECTOR_RATE);
+  const pluginToolCall = (agentId: string, server: string, tool: string, args: unknown, t: PluginToolTurn): Promise<string> | undefined => {
+    const tools = pluginToolsOf(server);
+    if (!tools) return undefined;
+    const started = clock.now().getTime();
+    let asReply = false;
+    const record = (outcome: string) => audit.record({ kind: "plugin.tool.called", agentId, conversationId: t.conversationId,
+      detail: `${server}.${tool} ${agentId} ${t.conversationId} ${outcome}${asReply ? " as reply" : ""}` }, clock.now());
+    const refuse = (reason: string, words: string) => { record(`refused ${reason}`); return Promise.reject(new Error(words)); };
+    const pick = mcpStore.agent(agentId).find((p) => p.server === server);
+    if (!t.offered || !pick?.tools.includes(tool) || !tools.some((d) => d.name === tool)) return refuse("not_ticked", "this tool is not turned on for this agent");
+    const own = `plugin:${server}:`;
+    asReply = pick.ownReplies?.[tool] === true && !t.relaxed && !t.host && t.lineSenders.length > 0 && t.lineSenders.every((s) => s.startsWith(own));
+    if (!asReply) {
+      const no = mcpAllowed(agentId, server, tool, t.senders);
+      if (no !== undefined) return refuse("who", `this tool is ${no}`);
+      const wait = mcpApprove(agentId, server, tool, args, { tainted: t.tainted, senders: t.senders });
+      if (wait !== undefined) return refuse(wait.startsWith("owner denied") ? "approval_denied" : "approval_pending", wait);
+    }
+    if (typeof args !== "object" || args === null || Array.isArray(args)) return refuse("bad_input", "the input must be a JSON object");
+    const json = JSON.stringify(args);
+    if (Buffer.byteLength(json) > PLUGIN_AGENT_LIMITS.toolInputBytes) return refuse("too_large", `the input is over ${PLUGIN_AGENT_LIMITS.toolInputBytes} bytes`);
+    if ((vault?.redactionSecrets(agentId) ?? []).some((v) => v.secret.length > 0 && json.includes(v.secret))) return refuse("holds_secret", "the input holds a saved password; it was not sent");
+    t.taint(); // what a plugin tool returns is outside text, whatever it says
+    if (!pluginToolRate.take(`${agentId}\n${server}`, clock.now().getTime())) return refuse("rate_limited", `this plugin allows ${CONNECTOR_RATE.calls} calls a minute; try again shortly`);
+    const people1 = t.senders.filter((sid) => people.get(sid === "owner" ? OWNER_ID : sid) !== undefined);
+    const personId = t.senders.length === 1 && people1.length === 1 ? (people1[0] === "owner" ? OWNER_ID : people1[0]) : undefined;
+    const hide = (text: string) => hideSecrets(text, pluginStore.secretNames(server).map((n) => pluginStore.secret(server, n) ?? ""));
+    return (async () => {
+      let out: unknown;
+      try {
+        out = await pluginHost.callTool(server, tool, args as Record<string, unknown>, { agentId, conversationId: t.conversationId,
+          ...(t.threadSeq !== undefined ? { threadSeq: t.threadSeq } : {}), ...(personId !== undefined ? { personId } : {}), ...(asReply ? { reply: true } : {}) });
+      } catch (e) {
+        const code = e instanceof PluginRpcError ? e.code : "stopped";
+        if (code === "stopped" || code === "timeout" || code === "not_origin" || code === "reply_limited") { record(`refused ${code}`); throw new Error(`the plugin tool was refused: ${code}`); }
+        const c = PLUGIN_TOOL_ERROR_CODE.test(code) ? code : "error";
+        record(`error ${c}`); throw new Error(`the plugin tool failed: ${c}`);
+      }
+      const o = typeof out === "object" && out !== null ? out as { text?: unknown; error?: { code?: unknown } } : {};
+      if (typeof o.text === "string" && Buffer.byteLength(o.text) <= PLUGIN_AGENT_LIMITS.toolOutputBytes) {
+        record(`ok ${clock.now().getTime() - started}`);
+        return hide(o.text);
+      }
+      const c = typeof o.error?.code === "string" && PLUGIN_TOOL_ERROR_CODE.test(o.error.code) ? o.error.code : "bad_result";
+      record(`error ${c}`); throw new Error(`the plugin tool failed: ${c}`);
+    })();
   };
   /** The header values for a connector, from the vault at call time (a vault entry removed since: refused). */
   const mcpHeaders = (headers: Readonly<Record<string, HeaderSecret>>): { headers: Record<string, string>; secrets: string[] } => {
@@ -1632,6 +1711,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const turns = openSqliteTurns(opts.dataDir, workspaceId);
   dropMemberTwoFactor(opts.dataDir, workspaceId); // D83: an earlier version kept a two-step row per member; none is used now
   const twofaStore = openSqliteTwoFactor(opts.dataDir, workspaceId);
+  const todos = openSqliteTodos(opts.dataDir, workspaceId); // #1669 slice 1 [automapal-orcie-be]: the table; the routes come in slice 2
   // One server key for 2FA and the vault; each derives its own key from it (D36).
   const serverKey = openServerKey({ dataDir: opts.dataDir, ...(opts.serverKeyPath ? { path: opts.serverKeyPath } : {}), ...(opts.serverKey ? { envKey: opts.serverKey } : {}), ...(opts.repoDir ? { repoDir: opts.repoDir } : {}) });
   // The vault (V). A missing vault id or a replaced server key leaves it closed with its reason; the rest of the server runs,
@@ -1718,7 +1798,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!r.current?.grants) continue;
       try {
         const packageDir = pluginStore.unpack(r.id, r.current.version, r.current.digest);
-        pluginHost.add({ pluginId: r.id, packageDir, entry: r.current.manifest.entry, grants: r.current.grants, name: r.current.manifest.name }, r.enabled);
+        pluginHost.add({ pluginId: r.id, packageDir, entry: r.current.manifest.entry, grants: r.current.grants, name: r.current.manifest.name, ...(r.current.manifest.tools ? { tools: r.current.manifest.tools } : {}) }, r.enabled);
       } catch { audit.record({ kind: "plugin.failing", detail: `${r.id} unpack_failed` }, clock.now()); }
     }
   }
@@ -1741,6 +1821,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const had = mcpStore.dropServer(pid);
         for (const agentId of had) audit.record({ kind: "connector.removed", agentId, detail: `${pid}: plugin removed` }, clock.now());
         return had;
+      },
+      // #1601 §5 [automapal-orcie-be-3]: Disable and Remove deny the approvals pending for its tools, so none can be used later.
+      denyApprovals: (pid) => {
+        const now = clock.now();
+        const mine = mcpAction(pid, "", "").trimEnd(); // "mcp <id>."
+        for (const r of [...requests.list("open"), ...requests.list("snoozed")]) {
+          if (r.kind !== "approval" || !r.action?.startsWith(mine)) continue;
+          if (typeof requests.answer(r.id, { option: 1 }, now) !== "object") continue;
+          audit.record({ kind: "request.answered", agentId: r.agentId, detail: `#${r.id} approval denied: plugin disabled` }, now);
+        }
+      },
+      // #1601 §4.4 [automapal-orcie-be-3]: a dropped tool loses its ticks on every agent; a changed one keeps them, held at write.
+      toolsChanged: (pid, keep, held) => {
+        mcpStore.keepTicks(pid, keep);
+        const at = clock.now().toISOString();
+        for (const tool of held) mcpStore.setLabel(pid, tool, "write", LABEL_HELD_BY, at);
       },
       roomTitle: (cid) => store.conversation(cid)?.title } });
   // #1538 [automapal-orcie-be]: the plugin store's index and its 6-hour refresh (domain/plugin-store-index.ts).
@@ -1942,6 +2038,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   cloudRefresh.unref();
   if (cloud?.instanceId()) void cloud.refreshKeys().catch(() => undefined);
   const googleConfigured = () => viaCloud() || !!(credentials.get("signin", "google-client-id") && credentials.get("signin", "google-client-secret"));
+  // #1632 slice 2 (d1632 §1) [automapal-orcie-be-4]: the sign-in sources and the owner's switch for each. Google here is every flow the
+  // Google button starts (directly or through the cloud); the owner reaches it with a bound Google, cloud or Automapal account.
+  const signinSourceStore = openSqliteSigninSources(opts.dataDir, workspaceId);
+  const legacySources: readonly string[] = LEGACY_SOURCES;
+  const signinSources = createSigninSources({
+    store: signinSourceStore, googleConfigured, plugins: () => pluginHost.signinSources(),
+    ownerReaches: (id, kind) => {
+      if (kind === "google") return !!people.get(OWNER_ID)?.googleSub || people.links(OWNER_ID).some((l) => legacySources.includes(l.source));
+      if (kind === "password") return passwords.has(OWNER_ID) && passwords.ownerLogin() !== undefined;
+      return people.links(OWNER_ID).some((l) => l.source === id);
+    },
+  });
   type Flow = { kind: "signin" | "link"; via?: "cloud"; preHash?: string; sessionKey?: string; nonce: string; verifier: string; redirectUri: string; created: number; used: boolean; result?: { sub: string; email: string }; done?: boolean; returnTo?: string; /** D113: the hash of the invite-link token this sign-in carries (the token itself is never kept). */ joinHash?: string };
   const FLOW_MS = 10 * 60_000;
   const flows = new Map<string, Flow>(); // keyed by the state value
@@ -2039,7 +2147,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Applies an invite's grants to a new person: a member or viewer's rooms and agents, or the owner role (D115). */
   const applyGrants = (personId: string, g: InviteGrants) => {
     if (g.role === "owner") { people.makeOwner(personId, g.ownerScope); audit.record({ kind: "owner.created", detail: `${personId}${g.ownerScope ? " (scoped)" : ""}` }, clock.now()); }
-    else setAccessAudited(personId, { ...g, role: g.role });
+    else { setAccessAudited(personId, { ...g, role: g.role }); people.setRoleMarks(personId, { byHand: true }); } // #1632 slice 4: an invite's role is set by hand
   };
   /**
    * D153: an `ownerScope` from a request body, checked: three lists of known ids (agents and org nodes are agents, vault ids are
@@ -2906,7 +3014,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, allowed: mcpAllowed, approve: mcpApprove, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, allowed: mcpAllowed, approve: mcpApprove, local: connectorsLocal, plugin: pluginToolCall, isPlugin: (sv) => !mcpStore.get(sv) && pluginStore.get(sv) !== undefined }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -2965,8 +3073,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
 
   // Browser sign-ins, kept in the database by the sha256 of the cookie token, so a restart does not sign the owner out.
   const sessions = openSqliteWebSessions(opts.dataDir, workspaceId);
-  sessions.purge(clock.now().getTime(), sessionIdleMs, sessionMaxMs);
-  const touchEvery = Math.min(60_000, Math.floor(sessionIdleMs / 100)); // "last used" is written at most this often
+  // D1660 §2 [automapal-orcie-be-4]: idle, max and renew come from each session's source policy (override, workspace row, defaults).
+  const sessionPolicy = openSqliteSessionPolicy(opts.dataDir, workspaceId);
+  const policyOf = (source: string | undefined): SessionPolicy => sessionPolicy.effective(source ?? SESSION_LEGACY_SOURCE, policyDefaults);
+  sessions.purge(clock.now().getTime(), policyOf);
   const hash = (t: string) => createHash("sha256").update(t).digest("hex");
   // The operator's CLI token (spec 04 section 4): a file in the data folder, mode 600, new at every start.
   mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
@@ -3190,14 +3300,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const now = clock.now().getTime();
     // Ends after the idle limit without use, or the absolute limit after sign-in, whichever comes first.
     const lanTls = isLanTls(req), lan = !lanTls && isLan(req);
+    // D1660 §2: the limits are the source's policy; with renew off, idle counts from sign-in. Plain-http LAN keeps its clamps as a ceiling.
+    const p = policyOf(s.source);
+    const idleMs = lan ? Math.min(p.idleMs, LAN_SESSION_IDLE_MS) : p.idleMs, maxMs = lan ? Math.min(p.maxMs, LAN_SESSION_MAX_MS) : p.maxMs;
     const expired = lanTls ? now - s.last > LAN_TLS_REMEMBER_MS
-      : now - s.last > (lan ? Math.min(sessionIdleMs, LAN_SESSION_IDLE_MS) : sessionIdleMs) || now - s.created > (lan ? Math.min(sessionMaxMs, LAN_SESSION_MAX_MS) : sessionMaxMs);
+      : now - (p.renew ? s.last : s.created) > idleMs || now - s.created > maxMs;
     if (expired) { sessions.delete(key); return undefined; }
     // A disabled or removed person has no session (spec 04 section 1).
     const person = people.get(s.personId);
     if (!person || person.state === "disabled") { sessions.delete(key); return undefined; }
-    const touched = now - s.last >= touchEvery;
-    if (touched) { sessions.touch(key, now); people.seen(person.id, clock.now()); }
+    const touched = now - s.last >= Math.min(60_000, Math.floor(p.idleMs / 100)); // "last used" is written at most this often
+    if (touched) { sessions.touch(key, now, clientAddress(req)); people.seen(person.id, clock.now()); }
     return { ...s, key, person, touched };
   };
   /** The client address for the 2FA lockout: the socket's, or the trusted tunnel's header when one is configured. */
@@ -3215,11 +3328,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // only a plugin whose current run said `ready`, with the entries it registered from its grant.
   const pluginRoutes = createPluginRoutes({
     registry, audit, clientKey: clientAddress,
+    ipHeaders: [opts.clientAddressHeader ?? "CF-Connecting-IP", "orcie-client-ip"], // #1660 slice 3: never to a hook
     plugins: () => pluginHost.mounted(),
     origin: (req) => (isPub(req) ? `https://${publicHost}` : isTs(req) ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${req.headers.host ?? ""}`),
     secureCookies: (req) => isPub(req) || isTs(req) || isLanTls(req),
     signedIn: opts.plugins?.signedIn ?? (async () => ({ ok: false, code: "not_available" })),
     now: () => clock.now().getTime(),
+    sources: () => signinSources.list().flatMap((r) => (r.kind === "plugin" ? [{ pluginId: r.pluginId!, signinId: r.signinId!, enabled: r.enabled, state: r.state }] : [])),
+    // #1632 slice 4 (d1632 §3) [automapal-orcie-be-4]: the source's group map sets an approved person's role (never an owner's, never
+    // one set by hand), and only suggests one for a pending person. The groups themselves are not kept or audited.
+    groupRoles: ({ sourceId, personId, groups }) => {
+      const person = people.get(personId);
+      if (!person) return;
+      const d = groupRoleDecision(person, groups, signinSourceStore.groupRoles(sourceId));
+      if (d.kind === "suggest") { if ((person.suggestedRole ?? null) !== d.role) { people.setRoleMarks(personId, { suggestedRole: d.role }); publishAccess(); } }
+      else if (d.kind === "set" && people.setRole(personId, d.to)) audit.record({ kind: "people.role", detail: `${personId} ${d.from}→${d.to} group-map ${sourceId}` }, clock.now());
+    },
   });
   // 2FA refusals are the contract's TwoFactorRefusal / TooManyAttempts shapes: the code alone, no text (spec 04 section 2).
   const TWOFA_STATUS: Record<TwoFactorRefusalCode, number> = { bad_code: 400, too_many_attempts: 429, not_enrolled: 409, already_enrolled: 409, "2fa_key_unavailable": 503 };
@@ -3244,7 +3368,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const old = sessions.get(oldKey);
     sessions.delete(oldKey);
     const sid = randomBytes(32).toString("base64url");
-    addSession(req, sid, randomBytes(24).toString("base64url"), passed, personId, old ? { created: old.created, ...(old.device !== undefined ? { device: old.device } : {}), ...(old.deviceNew !== undefined ? { deviceNew: old.deviceNew } : {}) } : undefined);
+    addSession(req, sid, randomBytes(24).toString("base64url"), passed, personId, old ? { created: old.created, ...(old.device !== undefined ? { device: old.device } : {}), ...(old.deviceNew !== undefined ? { deviceNew: old.deviceNew } : {}), ...(old.source !== undefined ? { source: old.source } : {}), ...(old.sub !== undefined ? { sub: old.sub } : {}) } : undefined);
     res.setHeader("Set-Cookie", `${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`);
     const newKey = hash(sid);
     for (const f of flows.values()) if (f.sessionKey === oldKey) f.sessionKey = newKey; // an open Google link goes with the browser
@@ -3463,6 +3587,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "POST /api/me/notifications/:id/link", "DELETE /api/me/notifications/:id/link", "GET /api/me/pins", "PUT /api/me/pins", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
     "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
     "GET /api/usage", "GET /api/agents/activity", "GET /api/audit",
+    // #1669 [automapal-orcie-be]: a to-do belongs to the person it is assigned to, like their notifications; the handler reads and acts on the caller's own only.
+    "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject",
   ]);
   /**
    * D153: the one gate for a scoped owner, before the handlers. "ok" lets the handler run; "hidden" answers 404 (an id outside
@@ -3797,7 +3923,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * whether that device had signed in before. Returns the device cookie to set when a new one was made. `carry`: a session that
    * replaces another one in the same browser (the owner's code step) keeps the first one's device and time.
    */
-  const addSession = (req: IncomingMessage, sid: string, csrf: string, passed = false, personId: string = OWNER_ID, carry?: { created: number; device?: string; deviceNew?: boolean }): string | undefined => {
+  const addSession = (req: IncomingMessage, sid: string, csrf: string, passed = false, personId: string = OWNER_ID, carry?: { created: number; device?: string; deviceNew?: boolean; source?: string; sub?: string }, who?: { source: string; sub?: string }): string | undefined => {
     const now = clock.now().getTime();
     let devCookie: string | undefined;
     let device = carry?.device, deviceNew = carry?.deviceNew;
@@ -3807,16 +3933,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       deviceNew = !sessions.knownDevice(personId, hash(dev), now, !secureReq(req));
       device = deviceLabel(req.headers["user-agent"]);
     }
-    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? lanTlsSessionHost(lanPort) : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
+    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? lanTlsSessionHost(lanPort) : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true,
+      // D1660 §1, §4 [automapal-orcie-be-4]: how it signed in (a carried session keeps the first one's) and from where.
+      source: carry?.source ?? who?.source ?? SESSION_LEGACY_SOURCE, ...((carry ? carry.sub : who?.sub) !== undefined ? { sub: (carry ? carry.sub : who?.sub)! } : {}),
+      firstIp: clientAddress(req), lastIp: clientAddress(req) }, MAX_SESSIONS);
     return devCookie;
   };
   /** The owner's open live browser views (B3), by session key and agent id. */
   const liveViews = new Map<string, { ws: WsConn; stop: () => void; agentId: string; releaseKeys: () => void }>();
+  /**
+   * D1660 §5 [automapal-orcie-be-4]: every WebSocket a sign-in opened, by session key. Each upgrade that passes
+   * sessionOf registers here (a test fails if one does not), so cutStreams ends them all with one walk.
+   */
+  const connsByKey = new Map<string, Set<WsConn>>();
+  const trackConn = (key: string, ws: WsConn) => {
+    let set = connsByKey.get(key);
+    if (!set) connsByKey.set(key, set = new Set());
+    set.add(ws);
+    return () => { const s = connsByKey.get(key); if (!s) return; s.delete(ws); if (s.size === 0) connsByKey.delete(key); };
+  };
   /** Ends sign-ins and cuts their live streams at once (spec 04 section 1: within 5 seconds; this is immediate). */
   const cutStreams = (keys: readonly string[]) => {
     for (const k of keys) for (const r of streamsByKey.get(k) ?? []) { r.end(); r.destroy(); }
-    // ...and the live browser views of those sign-ins (B3).
-    for (const [vk, v] of liveViews) if (keys.includes(vk.slice(0, vk.indexOf("\u0000")))) v.ws.close(1008);
+    // ...and every WebSocket of those sign-ins (B3 live views and any later kind): 1008 "signed_out", which the
+    // web client reads as "do not reconnect" (D1660 §5, §6).
+    for (const k of keys) for (const ws of [...(connsByKey.get(k) ?? [])]) ws.close(1008, "signed_out");
   };
   const mintSignInLink = () => {
     const now = clock.now().getTime();
@@ -4181,7 +4322,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (token === "" || expiry === undefined || expiry < clock.now().getTime()) return send(res, 401);
           signInTokens.delete(key);
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"));
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, OWNER_ID, undefined, { source: "automapal" });
           res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
           return res.end();
         }
@@ -4295,8 +4436,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (token === "" || expiry === undefined || expiry < clock.now().getTime()) { tsCap.fail(clock.now().getTime()); return send(res, 401); }
           tsSignInTokens.delete(k);
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"));
-          audit.record({ kind: "tailscale.signin", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, OWNER_ID, undefined, { source: "automapal" });
+          audit.record({ kind: "tailscale.signin", detail: sessions.get(hash(sid))?.publicId ?? "" }, clock.now()); // #1660: never the address
           res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
           return res.end();
         }
@@ -4316,8 +4457,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (minted.tls !== isLanTls(req)) return send(res, 401);
           lanSignInTokens.delete(k);
           const sid = randomBytes(32).toString("base64url");
-          addSession(req, sid, randomBytes(24).toString("base64url"));
-          audit.record({ kind: "lan.signin", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
+          addSession(req, sid, randomBytes(24).toString("base64url"), false, OWNER_ID, undefined, { source: "lan" });
+          audit.record({ kind: "lan.signin", detail: sessions.get(hash(sid))?.publicId ?? "" }, clock.now()); // #1660: never the address
           res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`], "Content-Length": 0 });
           return res.end();
         }
@@ -4330,8 +4471,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (token === "" || expiry === undefined || expiry < clock.now().getTime()) return send(res, 401);
           publicSignInTokens.delete(key);
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"));
-          audit.record({ kind: "signin.public", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, OWNER_ID, undefined, { source: "automapal" });
+          audit.record({ kind: "signin.public", detail: sessions.get(hash(sid))?.publicId ?? "" }, clock.now()); // #1660: never the address
           res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
           return res.end();
         }
@@ -4482,7 +4623,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             personId = found.id;
           }
           const token = randomBytes(32).toString("base64url");
-          const dev = addSession(req, token, randomBytes(24).toString("base64url"), false, personId);
+          const dev = addSession(req, token, randomBytes(24).toString("base64url"), false, personId, undefined, { source: "automapal" });
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${token}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           return send(res, 200, { ok: true });
         }
@@ -4494,6 +4635,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           const addr = clientAddress(req);
           if (limited(`joinpw:${addr}`, 10, 3_600_000, true)) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
+          // #1632 slice 2: joining with a password signs in with one, so an off password source refuses it too.
+          if (!signinSources.enabled(PASSWORD_SOURCE)) return send(res, 403, { error: "source_off", code: "source_off" });
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "email,password" || typeof b["email"] !== "string" || typeof b["password"] !== "string") return send(res, 400, { error: "bad_request", code: "bad_request" });
           const email = b["email"].trim();
           if (email.length > 254 || !/^[^\s@<>"',;:()\[\]\\]+@[^\s@<>"',;:()\[\]\\]+\.[^\s@<>"',;:()\[\]\\]+$/.test(email)) return send(res, 400, { error: "bad_request", code: "bad_email" });
@@ -4537,7 +4680,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // On the public address no session is passed: a password member's second factor comes in slice 2, and until then
           // the gate below keeps every password session from the member routes.
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !passwordNeedsSecondFactor(req, people.get(person.id)!), person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !passwordNeedsSecondFactor(req, people.get(person.id)!), person.id, undefined, { source: "password" });
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with a password` }, clock.now());
           return send(res, admitted ? 201 : 202, { state: admitted ? "approved" : "pending", signedIn: true, ...(passwordNeedsSecondFactor(req, people.get(person.id)!) ? { secondFactor: "enrol" } : {}) });
@@ -4547,6 +4690,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           const addr = clientAddress(req);
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "email,password" || typeof b["email"] !== "string" || typeof b["password"] !== "string" || b["email"].length > 254 || b["password"].length > 1024) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          // #1632 slice 2: with the password source off no password signs in (a session it made earlier stays).
+          if (!signinSources.enabled(PASSWORD_SOURCE)) { audit.record({ kind: "password.signin_failed", detail: "source_off" }, clock.now()); return send(res, 403, { error: "source_off", code: "source_off" }); }
           const email = normalizeLogin(b["email"]);
           if (passwords.lockedUntil(email, clock.now()) !== undefined || passwords.locked(email, addr, clock.now())) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
           // D137: the owner's own login name (set with PUT /api/owner/password). Any other email goes the member way; a member can't take the owner's name.
@@ -4576,7 +4721,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           passwords.clearFailures(email); passwords.clearBackoff(email);
           const needs = person.id === OWNER_ID || passwordNeedsSecondFactor(req, person);
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !needs, person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !needs, person.id, undefined, { source: "password" });
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with a password` }, clock.now());
           return send(res, 200, { state: person.state, ...(needs ? { secondFactor: person.id === OWNER_ID ? "verify" : memberTwofa(person.id, person.email ?? person.id).enrolled() ? "verify" : "enrol" } : {}) });
@@ -4650,6 +4795,34 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const me = session!.person, pins = [...new Set(ids as string[])].filter((cid) => cid !== "" && pinVisible(me, cid));
           people.setPins(me.id, pins);
           return send(res, 200, { pins });
+        }
+        case "GET /api/me/sessions": {
+          // #1660 slice 3 (d1660-sessions.md §4) [automapal-orcie-be-4]: the person's own signed-in devices, nobody else's. The address
+          // and network label are local reads (fixed private ranges, no lookup). Through the relay the address is not shown at all: it
+          // would be the relay's, and the relay must not carry one; the network label still is.
+          req.resume();
+          const me = session!.person, hideIp = isPub(req) && !staticPublic && !c1CertServing;
+          const labels = new Map(signinSources.list().map((r) => [r.id, r.label] as const));
+          const list: MySession[] = sessions.list().filter((r) => r.personId === me.id).map((r) => {
+            const raw = r.lastIp || r.firstIp, source = r.source ?? SESSION_LEGACY_SOURCE;
+            return {
+              id: r.publicId, device: r.device ?? "", source, sourceLabel: source.includes("--") ? labels.get(source) ?? null : null,
+              createdAt: new Date(r.created).toISOString(), lastUsedAt: new Date(r.last).toISOString(),
+              ip: hideIp ? null : sessionIpDisplay(raw), network: sessionNetwork(raw, policyOf(source).geo), current: r.keyHash === session!.key,
+            };
+          });
+          return send(res, 200, { sessions: list } satisfies MySessions);
+        }
+        case "DELETE /api/me/sessions/:id": {
+          // #1660 slice 3: signs out one of the person's own devices; the others stay. Gone, someone else's or no id at all: the same 404.
+          req.resume();
+          const r = /^[A-Za-z0-9_-]{16,64}$/.test(id!) ? sessions.byPublicId(id!) : undefined;
+          if (!r || r.personId !== session!.person.id) return send(res, 404, { error: "not_found", code: "not_found" });
+          sessions.delete(r.keyHash);
+          cutStreams([r.keyHash]);
+          audit.record({ kind: "session.revoked", detail: `self ${r.publicId}` }, clock.now());
+          if (r.keyHash === session!.key) res.setHeader("Set-Cookie", `${sidOf(req)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureReq(req) ? "; Secure" : ""}`);
+          return send(res, 204);
         }
         case "GET /api/me/notifications": {
           // #1444: the channels and this person's on/off for each. Ids and labels only, never a channel's address or secret.
@@ -4756,8 +4929,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/auth/methods": {
           // D149 PR 2 (lead #37): on the https home-network address with the cloud, one "Sign in with your Automapal account" button (the
           // same start as Google: the cloud's hosted page has Google and email/password) and the member form behind a toggle.
-          const automapal = lan && isLanTls(req) && viaCloud();
-          return send(res, 200, { google: !ts && (lan ? automapal : googleConfigured()), ...(lan ? { lan: true } : {}), ...(automapal ? { automapal: true, memberPassword: true } : {}) });
+          // #1632 slice 2: an off source is not offered. `sources` lists the enabled ones (Google only where its button shows); the
+          // home-network and local sign-ins are no source and are never listed.
+          const googleOn = signinSources.enabled(GOOGLE_SOURCE);
+          const automapal = lan && isLanTls(req) && viaCloud() && googleOn;
+          const google = !ts && (lan ? automapal : googleConfigured()) && googleOn;
+          const sources = signinSources.list().filter((r) => r.enabled && (r.kind !== "google" || google)).map((r) => ({ id: r.id, kind: r.kind, label: r.label, state: r.state }));
+          return send(res, 200, { google, ...(lan ? { lan: true } : {}), ...(automapal ? { automapal: true, memberPassword: true } : {}), sources });
         }
         case "GET /api/auth/google/start":
         case "GET /api/auth/google/link": {
@@ -4768,6 +4946,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const linking = key === "GET /api/auth/google/link";
           const client0 = clientAddress(req);
           if (!linking && limited(`start:${client0}`, 10, 5 * 60_000, true)) return redirect("/?signin=rate_limited");
+          // #1632 slice 2: an off Google source starts no sign-in (linking the owner's own account stays possible).
+          if (!linking && !signinSources.enabled(GOOGLE_SOURCE)) { audit.record({ kind: "google.signin_refused", detail: "source_off" }, clock.now()); return redirect("/?signin=failed"); }
           const cloudFlow = viaCloud();
           if (!client && !cloudFlow) return redirect(linking ? "/settings?link=failed" : "/?signin=failed");
           // Google sends the browser back to the address it started from: the public name over https, or this machine. The cloud
@@ -4829,6 +5009,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           flow.used = true;
           // Each flow comes back only on its own callback: a cloud code on the Google route, or the reverse, is refused.
           if ((flow.via === "cloud") !== (key === "GET /api/auth/cloud/callback")) return fail("the callback does not match the flow");
+          // #1632 slice 2: turned off after the start, the sign-in is not finished either (the state is spent, nothing is traded).
+          if (flow.kind === "signin" && !signinSources.enabled(GOOGLE_SOURCE)) return fail("source_off");
           if (flow.kind === "signin") {
             const pre = readCookie(req.headers.cookie, preSigninCookieName(isPub(req)));
             if (!pre || !flow.preHash || !sameToken(hash(pre), flow.preHash)) return fail("the sign-in was started in another browser");
@@ -4937,7 +5119,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return land("/?signin=disabled"); }
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, person.id, undefined, { source: "google", sub: claims.sub });
           audit.record({ kind: "person.signed_in", detail: `${person.id} with Google` }, clock.now());
           return land(flow.returnTo ?? "/", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
         }
@@ -4957,6 +5139,66 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           people.setSub(OWNER_ID, null);
           audit.record({ kind: "google.unlinked", detail: "owner" }, clock.now());
           return send(res, 204);
+        }
+        // #1632 slice 2 (d1632 §1) [automapal-orcie-be-4]: every sign-in source and the owner's switch for each. Turning one off ends
+        // no session; the last enabled one that reaches the owner stays on (409 last_owner_source).
+        case "GET /api/settings/signin": {
+          req.resume();
+          return send(res, 200, { sources: signinSources.list().map((r) => ({ id: r.id, kind: r.kind, label: r.label, enabled: r.enabled, state: r.state, reachesOwner: r.reachesOwner })) });
+        }
+        case "PUT /api/settings/signin/:id": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!secondStepPassed(session!)) return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "enabled" || typeof b["enabled"] !== "boolean") return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const r = signinSources.set(id ?? "", b["enabled"], clock.now());
+          if (!r.ok) return send(res, r.code === "not_found" ? 404 : 409, { error: r.code, code: r.code });
+          audit.record({ kind: "signin.source", detail: `${r.row.id} ${r.row.enabled ? "on" : "off"}` }, clock.now());
+          return send(res, 200, { id: r.row.id, kind: r.row.kind, label: r.row.label, enabled: r.row.enabled, state: r.row.state, reachesOwner: r.row.reachesOwner });
+        }
+        // #1632 slice 4 (d1632 §3) [automapal-orcie-be-4]: a source's group-to-role map (member or viewer only); PUT replaces it whole.
+        case "GET /api/settings/signin/:id/groups": {
+          req.resume();
+          if (!signinSources.list().some((r) => r.id === id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          return send(res, 200, { groups: signinSourceStore.groupRoles(id!) });
+        }
+        case "PUT /api/settings/signin/:id/groups": {
+          const body = await readJson(req);
+          if (!secondStepPassed(session!)) return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
+          const map = body.ok ? parseGroupMap(body.value) : undefined;
+          if (!map) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          if (!signinSources.list().some((r) => r.id === id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          const key = (g: readonly { group: string; role: string }[]) => JSON.stringify([...g].map((e) => [e.group, e.role]).sort());
+          const changed = key(signinSourceStore.groupRoles(id!)) !== key(map);
+          signinSourceStore.setGroupRoles(id!, map, clock.now());
+          audit.record({ kind: "signin.groups", detail: `${id} ${map.length}` }, clock.now());
+          // [automapal-orcie-be-4] Groups aren't kept, so a pending person's suggestion can't be worked out again under a changed map:
+          // drop it now (an approve with no role then gives viewer) and let the next sign-in suggest afresh. A suggestion doesn't
+          // record its source, so every pending one goes.
+          if (changed) {
+            const stale = people.list().filter((p) => p.state === "pending" && p.suggestedRole !== undefined);
+            for (const p of stale) people.setRoleMarks(p.id, { suggestedRole: null });
+            if (stale.length) publishAccess();
+          }
+          return send(res, 200, { groups: signinSourceStore.groupRoles(id!) });
+        }
+        // D1660 §2 [automapal-orcie-be-4]: the session policy. GET shows the saved rows (the built-in ones until the first save);
+        // PUT replaces the workspace row and every override. Each row that changed is audited with the fields it carries.
+        case "GET /api/settings/sessions": {
+          req.resume();
+          const stored = sessionPolicy.get();
+          return send(res, 200, { workspace: stored.workspace ?? policyDefaults, overrides: stored.overrides, defaults: policyDefaults });
+        }
+        case "PUT /api/settings/sessions": {
+          const body = await readJson(req);
+          if (!secondStepPassed(session!)) return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
+          const check = body.ok ? validateSessionPolicy(body.value) : { ok: false as const, field: "body" };
+          if (!check.ok) return send(res, 400, { error: "policy_invalid", code: "policy_invalid", field: check.field });
+          const before = sessionPolicy.get();
+          sessionPolicy.replace(check.value, clock.now());
+          for (const line of sessionPolicyChanges(before, check.value)) audit.record({ kind: "session.policy", detail: line }, clock.now());
+          const after = sessionPolicy.get();
+          return send(res, 200, { workspace: after.workspace ?? policyDefaults, overrides: after.overrides, defaults: policyDefaults });
         }
         case "GET /api/settings/google": {
           const id = credentials.get("signin", "google-client-id");
@@ -4982,6 +5224,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null,
             ...(p.state === "pending" && people.denial(p.id, clock.now()) ? { deniedUntil: new Date(people.denial(p.id, clock.now())!).toISOString() } : {}),
             ...(p.role === "owner" ? {} : { canSend: p.canSend, grants: people.grants(p.id), dmCap: people.dmCap(p.id) }),
+            ...(p.role !== "owner" && p.roleByHand ? { roleByHand: true } : {}),
             // D153 [automapal-orcie-fe-2]: a scoped co-owner's scope, so People can say what they own (a full owner has none).
             ...(p.role === "owner" && p.ownerScope ? { ownerScope: p.ownerScope } : {}),
             ...(managed.get(p.id)?.length || via.get(p.id)?.length ? { manages: { agents: managed.get(p.id) ?? [], via: via.get(p.id) ?? [] } } : {}),
@@ -5068,14 +5311,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/people/requests": {
           sweepAccessRequests();
           const open = people.pendingOpen(clock.now());
-          return send(res, 200, { requests: open.map((p) => ({ id: p.id, displayName: p.displayName, email: p.email, requestedAt: p.createdAt, expiresAt: new Date(new Date(p.createdAt).getTime() + REQUEST_TTL_MS).toISOString() })), full: open.length >= REQUEST_CAP });
+          return send(res, 200, { requests: open.map((p) => ({ id: p.id, displayName: p.displayName, email: p.email, requestedAt: p.createdAt, expiresAt: new Date(new Date(p.createdAt).getTime() + REQUEST_TTL_MS).toISOString(), ...(p.suggestedRole ? { suggestedRole: p.suggestedRole } : {}) })), full: open.length >= REQUEST_CAP });
         }
         case "POST /api/people/:id/approve": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["role", "canSend", "rooms", "agents"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const strs = (v: unknown): string[] | undefined => v === undefined ? [] : (Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100) ? [...new Set(v as string[])] : undefined);
-          const role = b["role"] ?? "viewer", rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
+          // #1632 slice 4: with no role given, the group map's suggestion (else viewer). A role other than the suggestion is set by hand.
+          const suggested = people.get(id!)?.suggestedRole;
+          const role = b["role"] ?? suggested ?? "viewer", rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
           if ((role !== "member" && role !== "viewer") || (b["canSend"] !== undefined && typeof b["canSend"] !== "boolean") || !rooms || !agentIds) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const person = people.get(id!);
           if (!person || person.role === "owner") return send(res, 404, { error: "not_found", code: "not_found" });
@@ -5084,6 +5329,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           people.clearDenial(person.id);
           people.setState(person.id, "approved", clock.now());
           setAccessAudited(person.id, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds });
+          people.setRoleMarks(person.id, { byHand: suggested !== undefined && role !== suggested, admitRole: role as "member" | "viewer", suggestedRole: null });
           reportWidening(session!, person, { state: person.state, canSend: false, rooms: [] }, { state: "approved", canSend: b["canSend"] === true && role === "member", rooms });
           audit.record({ kind: "access.approved", detail: `${person.id}: role ${role}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           publishAccess();
@@ -5268,10 +5514,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const role = b!["role"] as "member" | "viewer", can = b!["canSend"] === true && role === "member"; // a viewer never sends
           const before = { state: person.state, canSend: person.canSend, rooms: people.grants(person.id).rooms };
           setAccessAudited(person.id, { role, canSend: can, rooms, agents: agentIds });
+          if (role !== person.role) people.setRoleMarks(person.id, { byHand: true }); // #1632 slice 4: a co-owner's demotion too (person.role was owner)
           reportWidening(session!, person, before, { state: person.state, canSend: can, rooms });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, role: p.role, canSend: p.canSend, grants: people.grants(p.id) });
+        }
+        // #1632 slice 4 [automapal-orcie-be-4]: the owner hands a person's role back to the sign-in groups (from their next sign-in).
+        case "DELETE /api/people/:id/role-by-hand": {
+          req.resume();
+          const person = people.get(id!);
+          if (!person || person.role === "owner") return send(res, 404, { error: "not_found", code: "not_found" });
+          people.setRoleMarks(person.id, { byHand: false });
+          audit.record({ kind: "people.role", detail: `${person.id} by-hand cleared` }, clock.now());
+          return send(res, 200, { id: person.id, role: person.role, roleByHand: false });
         }
         case "PATCH /api/people/:id": {
           const body = await readJson(req);
@@ -5305,6 +5561,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (b["state"] === "disabled") cutStreams(sessions.deletePerson(person.id));
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt, ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null });
+        }
+        case "POST /api/people/:id/signout": {
+          // D1660 §5 [automapal-orcie-be-4]: force sign-out. Every sign-in of that person ends now: rows deleted, SSE ended and
+          // each WebSocket closed 1008 "signed_out" (cutStreams). Owner-only in v1 (people.signout); a co-owner, like PATCH,
+          // cannot end an owner's sign-ins, and only the first owner may end a co-owner's.
+          req.resume();
+          const person = people.get(id!);
+          if (!person) return send(res, 404, { error: "not_found" });
+          if ((person.id === OWNER_ID || isCoOwner(person)) && !isFirstOwner(session!.person) && person.id !== session!.person.id) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+          const ended = sessions.deletePerson(person.id);
+          cutStreams(ended);
+          audit.record({ kind: "person.signed_out", detail: `${person.id} by ${session!.person.id}` }, clock.now());
+          if (ended.includes(session!.key)) res.setHeader("Set-Cookie", `${sidOf(req)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureReq(req) ? "; Secure" : ""}`);
+          return send(res, 204);
         }
         case "GET /api/sessions":
           return send(res, 200, { sessions: sessions.list().filter((r) => !isCoOwner(session!.person) || r.personId === session!.person.id).map((r) => ({
@@ -7204,24 +7474,30 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // #1364 slice 1 [automapal-orcie-be-2]: a tick is a tool name (who: the default for its label, at call time) or
           // {name, who?}; an object without who stores the default for the tool's label now.
           const tickOk = (t: unknown) => typeof t === "string" ? CONNECTOR_TOOL.test(t)
-            : !!t && typeof t === "object" && !Array.isArray(t) && Object.keys(t).every((k) => k === "name" || k === "who" || k === "approval") && typeof (t as Record<string, unknown>)["name"] === "string"
+            : !!t && typeof t === "object" && !Array.isArray(t) && Object.keys(t).every((k) => k === "name" || k === "who" || k === "approval" || k === "ownReplies") && typeof (t as Record<string, unknown>)["name"] === "string"
               && CONNECTOR_TOOL.test((t as Record<string, string>)["name"]!) && ((t as Record<string, unknown>)["who"] === undefined || parseWho((t as Record<string, unknown>)["who"]) !== undefined)
               // #1604 [automapal-orcie-be]: a write tool's per-call approval, never or always (none sent: the label's default at call time).
-              && ((t as Record<string, unknown>)["approval"] === undefined || (t as Record<string, unknown>)["approval"] === "never" || (t as Record<string, unknown>)["approval"] === "always");
+              && ((t as Record<string, unknown>)["approval"] === undefined || (t as Record<string, unknown>)["approval"] === "never" || (t as Record<string, unknown>)["approval"] === "always")
+              // #1601 §4.5 [automapal-orcie-be-3]: "Answer its own messages", for a plugin's tools only (checked below).
+              && ((t as Record<string, unknown>)["ownReplies"] === undefined || typeof (t as Record<string, unknown>)["ownReplies"] === "boolean");
           const pickOk = (c: unknown) => { const o = c as Record<string, unknown> | null; return !!o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).every((k) => k === "server" || k === "tools")
             && typeof o["server"] === "string" && Array.isArray(o["tools"]) && o["tools"].length <= MCP_LIMITS.tools && o["tools"].every(tickOk); };
           if (!Array.isArray(list) || list.length > 100 || !list.every(pickOk)) return send(res, 400, { error: "send {connectors: [{server, tools: (string | {name, who?, approval?})[]}]}", code: "bad_body" });
           const a = store.agent(id ?? "");
           if (!a) return send(res, 404, { error: "not_found", code: "not_found" });
-          const sent = list as { server: string; tools: (string | { name: string; who?: unknown; approval?: McpToolApproval })[] }[];
+          const sent = list as { server: string; tools: (string | { name: string; who?: unknown; approval?: McpToolApproval; ownReplies?: boolean })[] }[];
           if (new Set(sent.map((c) => c.server)).size !== sent.length) return send(res, 400, { error: "a server is named twice", code: "bad_body" });
-          const pick: { server: string; tools: string[]; who?: Record<string, McpToolWho>; approval?: Record<string, McpToolApproval> }[] = [];
+          const pick: { server: string; tools: string[]; who?: Record<string, McpToolWho>; approval?: Record<string, McpToolApproval>; ownReplies?: Record<string, true> }[] = [];
           for (const c of sent) {
             const row = mcpStore.get(c.server);
-            if (!row) return send(res, 409, { error: `${c.server} is not connected: refresh it first`, code: "connector_unknown" });
+            // #1601 §4.1 [automapal-orcie-be-3]: an approved plugin's tools are ticked under its id, from its approved manifest (also while it is off).
+            const plugin = row ? undefined : pluginStore.get(c.server);
+            const listed: readonly { name: string }[] | undefined = row?.tools ?? (plugin?.current?.grants ? (plugin.current.manifest.tools ?? []) : undefined);
+            if (!listed) return send(res, 409, { error: `${c.server} is not connected: refresh it first`, code: "connector_unknown" });
             const names = c.tools.map((t) => (typeof t === "string" ? t : t.name));
             if (new Set(names).size !== names.length) return send(res, 400, { error: "a tool is ticked twice", code: "bad_body" });
-            const missing = names.filter((t) => !row.tools.some((x) => x.name === t));
+            if (row && c.tools.some((t) => typeof t !== "string" && t.ownReplies !== undefined)) return send(res, 400, { error: "ownReplies is for a plugin's tools only", code: "bad_body" });
+            const missing = names.filter((t) => !listed.some((x) => x.name === t));
             if (missing.length) return send(res, 409, { error: `${c.server} doesn't list these tools: refresh it`, code: "tool_unknown", tools: missing });
             const who: Record<string, McpToolWho> = {};
             // Follow-up to #1433 [automapal-orcie-be-3]: only a who the owner sent is stored. A tick without one (a bare name, or
@@ -7232,13 +7508,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (unknown.length) return send(res, 409, { error: "a person in who is not in this workspace", code: "person_unknown" });
             const approval: Record<string, McpToolApproval> = {};
             for (const t of c.tools) if (typeof t !== "string" && t.approval !== undefined) approval[t.name] = t.approval;
-            pick.push({ server: c.server, tools: names, ...(Object.keys(who).length > 0 ? { who } : {}), ...(Object.keys(approval).length > 0 ? { approval } : {}) });
+            const ownReplies: Record<string, true> = {};
+            for (const t of c.tools) if (typeof t !== "string" && t.ownReplies === true) ownReplies[t.name] = true;
+            pick.push({ server: c.server, tools: names, ...(Object.keys(who).length > 0 ? { who } : {}), ...(Object.keys(approval).length > 0 ? { approval } : {}),
+              ...(Object.keys(ownReplies).length > 0 ? { ownReplies } : {}) });
           }
-          const tickKey = (c: { tools: readonly string[]; who?: Readonly<Record<string, McpToolWho>>; approval?: Readonly<Record<string, McpToolApproval>> }) =>
-            c.tools.map((t) => `${t}${c.who?.[t] !== undefined ? ` ${JSON.stringify(c.who[t])}` : ""}${c.approval?.[t] !== undefined ? ` approval=${c.approval[t]}` : ""}`).join("\n");
-          const before = new Map(mcpStore.agent(a.id).map((c) => [c.server, tickKey(c)]));
+          const tickKey = (c: { tools: readonly string[]; who?: Readonly<Record<string, McpToolWho>>; approval?: Readonly<Record<string, McpToolApproval>>; ownReplies?: Readonly<Record<string, true>> }) =>
+            c.tools.map((t) => `${t}${c.who?.[t] !== undefined ? ` ${JSON.stringify(c.who[t])}` : ""}${c.approval?.[t] !== undefined ? ` approval=${c.approval[t]}` : ""}${c.ownReplies?.[t] ? " own" : ""}`).join("\n");
+          const prior = mcpStore.agent(a.id);
+          const before = new Map(prior.map((c) => [c.server, tickKey(c)]));
           mcpStore.setAgent(a.id, pick);
           const after = mcpStore.agent(a.id);
+          // #1601 §6 [automapal-orcie-be-3]: `plugin.tool.ticked <id>.<tool> <agentId> on|off`, plus who (and "own replies"), for each
+          // plugin tool whose tick changed. Ids and codes only.
+          const tickOf = (cs: ReturnType<typeof mcpStore.agent>, sv: string, t: string) => { const c = cs.find((x) => x.server === sv); return c?.tools.includes(t) ? tickKey({ ...c, tools: [t] }) : undefined; };
+          for (const sv of new Set([...prior, ...after].map((c) => c.server))) {
+            if (mcpStore.get(sv) || !pluginStore.get(sv)) continue;
+            for (const t of new Set([...prior, ...after].filter((c) => c.server === sv).flatMap((c) => c.tools))) {
+              const was = tickOf(prior, sv, t), now = tickOf(after, sv, t);
+              if (was === now) continue;
+              const c = after.find((x) => x.server === sv);
+              const w = c?.who?.[t];
+              const whoText = w === undefined ? "default" : typeof w === "string" ? w : `people ${w.people.length}`;
+              audit.record({ kind: "plugin.tool.ticked", agentId: a.id, detail: now === undefined ? `${sv}.${t} ${a.id} off` : `${sv}.${t} ${a.id} on who ${whoText}${c?.ownReplies?.[t] ? " own replies" : ""}` }, clock.now());
+            }
+          }
           for (const c of after) {
             const was = before.get(c.server);
             if (was === undefined) audit.record({ kind: "connector.added", agentId: a.id, detail: `${c.server}: ${c.tools.join(", ").slice(0, 500)}` }, clock.now());
@@ -8497,6 +8791,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const v = body.value as Record<string, unknown> | null;
           const g = v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 ? v["grant"] : undefined;
           if (g !== "discuss" && g !== "execute") return send(res, 400, { error: "send {grant: \"discuss\" | \"execute\"}", code: "bad_body" });
+          // #7531 [automapal-orcie-be-2]: letting an agent use its tools for another Orcie's room needs the owner's second step,
+          // as other owner settings that widen what runs here do; a confirm in the UI alone is not enough. Back to discuss needs none.
+          if (g === "execute" && store.externalGrant(id!, roomId) !== "execute" && !secondStepPassed(session!)) {
+            audit.record({ kind: "owner.refused", detail: "PUT /api/agents/:id/rooms/:roomId/grant needs_2fa" }, clock.now());
+            return send(res, 403, { error: "allowing tools needs two-step sign-in set up and passed", code: "2fa_setup_required" });
+          }
           if (store.externalGrant(id!, roomId) !== g) {
             store.setExternalGrant(id!, roomId, g);
             audit.record({ kind: "agent.external_grant", agentId: id!, detail: `${roomId}: ${g}` }, clock.now());
@@ -9033,6 +9333,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // C1: the relay lets a WebSocket through only when the instance marks it as a signed-in session's (the relay strips it).
       const ws = acceptUpgrade(req.headers, sock, head, "binary", pub ? "orcie-auth: session\r\n" : "");
       if (!ws) return pipe.close();
+      const untrack = trackConn(session.key, ws); // D1660 §5: a sign-out ends it at once
       const viewKey = `${session.key}\u0000${a.id}`;
       liveViews.get(viewKey)?.ws.close(BROWSER_LIVE_REPLACED);
       // D136: taking control is a secret route on the home network (the owner types site passwords there), so a LAN view never
@@ -9047,7 +9348,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         checking = true;
         void (async () => {
           const s = sessions.get(session.key), p = s ? people.get(s.personId) : undefined, now = store.agent(a.id);
-          if (!s || !p || p.state === "disabled" || !now?.browser) return ws.close(1008);
+          if (!s || !p || p.state === "disabled") return ws.close(1008, "signed_out");
+          if (!now?.browser) return ws.close(1008);
           // D153 / #1780: the scope narrowed, the agent moved out of it or stopped reporting to the member, or the role changed
           if (p.role !== session.person.role || !browserAllowed(p, a.id)) return ws.close(1008);
           const fresh = browserStateOf(await opts.containers!.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
@@ -9058,7 +9360,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       check.unref();
       const releaseKeys = () => { const r = filter.releaseAll(); if (r.length) pipe.write(r); };
       // A view closing mid-press (tab closed, crash) lets go too.
-      const stop = () => { clearInterval(check); releaseKeys(); pipe.close(); if (liveViews.get(viewKey)?.ws === ws) liveViews.delete(viewKey); };
+      const stop = () => { untrack(); clearInterval(check); releaseKeys(); pipe.close(); if (liveViews.get(viewKey)?.ws === ws) liveViews.delete(viewKey); };
       liveViews.set(viewKey, { ws, stop, agentId: a.id, releaseKeys });
       ws.onClose = stop;
       pipe.onEnd(() => ws.close(1011));
@@ -9511,7 +9813,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // byo-agents §9.6: another Orcie's bring-your-own agent waits for this owner's accept (GET/POST /api/rooms/:id/external-agents) [automapal-orcie-be-2].
       audit.record({ kind: "room.external_ask", detail: `pairing ${x.peerId}: a bring-your-own agent asks to join a shared room` }, clock.now());
       const name = cleanPeerName(externalLabel(x.name)).slice(0, 90), org = cleanPeerName(x.org).slice(0, 60);
-      roomLine(x.roomId, `${name} (${org}) asks to join. Accept or refuse it in the room's members.`, ["room.external_ask", { name, org }], true);
+      roomLine(x.roomId, `${name} (${org}) asks to join. It stays out of the room until the room's owner accepts it.`, ["room.external_ask", { name, org }], true);
     }, acked: (a) => roomOutbox?.acked(a), slow: (s) => {
       audit.record({ kind: "room.slow", detail: `pairing ${s.peerId}: asked the host to slow down` }, clock.now());
       roomLine(s.roomId, `${cleanPeerName(s.org).slice(0, 60)} asks to slow down.`, ["room.guest_slow", { org: cleanPeerName(s.org).slice(0, 60) }], true);
@@ -9767,6 +10069,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         sessionStore.close();
         sessions.close();
         twofaStore.close();
+        todos.close();
         for (const m of memberStores.values()) m.store.close();
         vault?.close();
         external.close();
@@ -9774,6 +10077,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         invites.close();
         inviteLinks.close();
         passwords.close();
+        signinSourceStore.close();
+        sessionPolicy.close();
         memory.close();
         delivery.close();
         audit.close();
@@ -9825,4 +10130,27 @@ export function pluginStoreConfig(o: ServerOptions["pluginStoreIndex"], env: Nod
   // #1538 e2e: with the loopback hook (test login only) the test's mirror on localhost serves the packages too.
   const hosts = [...new Set([...STORE_HOSTS, ...(o?.hosts ?? []), host, ...(loopback ? ["localhost"] : [])])];
   return { url, key, hosts };
+}
+
+/** D1660 §2 [automapal-orcie-be-4]: a policy duration for the audit line ("7d", "15m", "90s"). */
+const policySpan = (ms: number): string => {
+  for (const [unit, n] of [["d", 86_400_000], ["h", 3_600_000], ["m", 60_000], ["s", 1000]] as const) if (ms >= n && ms % n === 0) return `${ms / n}${unit}`;
+  return `${ms}ms`;
+};
+const policyFields = (r: Partial<SessionPolicy>): string => [
+  r.idleMs !== undefined ? `idle=${policySpan(r.idleMs)}` : "", r.maxMs !== undefined ? `max=${policySpan(r.maxMs)}` : "",
+  r.renew !== undefined ? `renew=${r.renew ? "on" : "off"}` : "", r.recheckMs !== undefined ? `recheck=${policySpan(r.recheckMs)}` : "",
+  r.graceMs !== undefined ? `grace=${policySpan(r.graceMs)}` : "", r.geo !== undefined ? `geo=${r.geo}` : "",
+].filter(Boolean).join(" ");
+/** The audit lines for a PUT: `<source> <fields>` for each row that is new or changed, `<source> removed` for a dropped override. */
+export function sessionPolicyChanges(before: { workspace?: SessionPolicy; overrides: readonly SessionPolicyOverride[] }, after: SessionPolicySettings): string[] {
+  const lines: string[] = [];
+  const w = policyFields(after.workspace);
+  if (!before.workspace || policyFields(before.workspace) !== w) lines.push(`* ${w}`);
+  for (const o of after.overrides) {
+    const was = before.overrides.find((b) => b.source === o.source), now = policyFields(o);
+    if (!was || policyFields(was) !== now) lines.push(`${o.source}${now ? ` ${now}` : ""}`);
+  }
+  for (const b of before.overrides) if (!after.overrides.some((o) => o.source === b.source)) lines.push(`${b.source} removed`);
+  return lines;
 }

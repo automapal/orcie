@@ -203,7 +203,7 @@ describe.each(["en", "zh-CN"] as const)("#1440 installed plugins (%s)", (locale)
 
   it("signs out on a 401", async () => {
     act(() => setLocale(locale));
-    const { signedOut } = await setup({ docker: true, plugins: [] }, { list: () => json({ error: "signed_out" }, 401) });
+    const { signedOut } = await setup({ docker: true, plugins: [] }, { list: () => json({ error: "signed_out", code: "session_expired" }, 401) });
     await waitFor(() => expect(signedOut).toHaveBeenCalled());
   });
 

@@ -3,7 +3,7 @@
 // caps its stderr, computes personRefs, sends `person.forget` (queued when the plugin can't take it), and owns the session-bound
 // "Link my account" state. A plugin never sees a person id, a session or a cookie.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_LIMITS, type PluginGrants, type PluginNotifyEntry } from "@orcie/contract";
+import { PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_LIMITS, type PluginGrants, type PluginNotifyEntry, type PluginToolDecl } from "@orcie/contract";
 import type { AuditLog, MemberNotification, NotificationPrefs, PluginProcess, PluginProcessFactory, PluginStore } from "../ports.js";
 import type { Notifier } from "./notifications.js";
 import { buildPluginChannel, pluginChannelId } from "./plugin-channel.js";
@@ -22,7 +22,21 @@ export interface InstalledPlugin {
   readonly secretSlots?: readonly { readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string }[];
   /** #1601 §3.3 [automapal-orcie-be-2]: the manifest's `name`, for a `self` post's sender name (else the id). */
   readonly name?: string;
+  /** #1601 §4 [automapal-orcie-be-3]: the manifest's tools, as the owner approved them. A `register {port:"tools"}` names one of these. */
+  readonly tools?: readonly PluginToolDecl[];
 }
+
+/** #1601 §4.3 [automapal-orcie-be-3]: who is calling a plugin tool, and from where. */
+export interface PluginToolCallCtx {
+  readonly agentId: string;
+  readonly personId?: string;
+  readonly conversationId?: string;
+  /** The thread the turn is in (its first post's seq), if any. */
+  readonly threadSeq?: number;
+  /** §4.5: the "Answer its own messages" tick let this call skip who and approval, so it must go to the origin thread, within limits. */
+  readonly reply?: boolean;
+}
+export type PluginToolResult = { text: string } | { error: { code: string; message?: string } };
 
 /** #1601 §3 [automapal-orcie-be-2]: what `messages.post` needs from the rooms. Unset: `messages.post` answers `not_implemented`. */
 export interface PluginMessagesDeps {
@@ -53,6 +67,7 @@ export const PLUGIN_KV = { keyBytes: 256 } as const;
 export const LINK_STATE = { ttlMs: 10 * 60_000, max: 1000 } as const;
 const PERSON_REF_PURPOSE = "orcie-plugin-person-ref/v1";
 const THREAD_REF_PURPOSE = "orcie-plugin-thread-ref/v1";
+const AGENT_REF_PURPOSE = "orcie-plugin-agent-ref/v1";
 /** §3.3: a `self` post's name is the manifest name cut to this many code points ("…" included). */
 const PLUGIN_NAME_CHARS = 40;
 export const pluginSenderName = (name: string): string => {
@@ -122,7 +137,21 @@ export interface PluginHost {
    * ends or restarts fails with `closed`, so a route never reaches a newer run it didn't look up.
    */
   mounted(): MountedRun[];
+  /**
+   * #1632 slice 2 [automapal-orcie-be-4]: every granted `signin` entry of an added plugin the owner hasn't disabled, with the granted
+   * label. `ok` when the current run said `ready` and registered it; otherwise (starting, stopped, failing, never registered) `unavailable`.
+   */
+  signinSources(): PluginSigninSource[];
+  /**
+   * #1601 §4.3 [automapal-orcie-be-3]: sends `tool.call {name, input, call:{agent, person?, thread?}}` to the current run (30 s). A run
+   * that isn't live, or didn't register the tool, is `stopped`; so is one that ends mid-call. With `reply`, §4.5: the turn must be in a
+   * thread this install started (or its target thread), else `not_origin`; over 5 a thread in 10 minutes or 200 a day, `reply_limited`.
+   * The result is the plugin's answer as it came (the caller checks its shape and size); a refusal is a PluginRpcError.
+   */
+  callTool(pluginId: string, name: string, input: Record<string, unknown>, ctx: PluginToolCallCtx): Promise<unknown>;
 }
+
+export interface PluginSigninSource { readonly pluginId: string; readonly signinId: string; readonly label: string; readonly state: "ok" | "unavailable" }
 
 /** One live run as the `/plugins/` routes see it (structurally the adapter's MountedPlugin). */
 export interface MountedRun {
@@ -153,6 +182,10 @@ interface Running {
   stderrTail: string;
   /** #1601: the registered `messages` entry ids. */
   readonly messages: Set<string>;
+  /** #1601 §4: the registered tool names. */
+  readonly tools: Set<string>;
+  /** #1662 §2 [automapal-orcie-be-3]: the granted `ports.channels` ids the plugin registered. */
+  readonly chatChannels: Set<string>;
 }
 interface Slot {
   plugin: InstalledPlugin;
@@ -165,6 +198,8 @@ interface Slot {
   fetch?: PluginFetcher;
   /** #1601 §3.5: post times for the per-plugin minute and day windows, per thread for its minute, and the audited minute. */
   posts: { minute: number[]; day: number[]; threads: Map<string, number[]>; limited?: { start: number; count: number; entry: string } };
+  /** #1601 §4.5: reply times for the per-plugin day and the per-thread 10 minutes. */
+  replies: { day: number[]; threads: Map<string, number[]> };
 }
 interface LinkState { readonly pluginId: string; readonly id: string; readonly sessionKey: string; readonly personId: string; readonly expires: number }
 
@@ -194,6 +229,13 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     return s && entry ? { s, entry } : undefined;
   };
 
+  /** #1601 §4.3: an agent as the plugin sees it, stable per install, never the agent id. */
+  const agentRef = (pluginId: string, agentId: string): string => {
+    const key = deps.serverKey.load(true);
+    if (!key) throw new Error("no server key");
+    const sub = createHmac("sha256", key).update(AGENT_REF_PURPOSE).digest();
+    return createHmac("sha256", sub).update(`${pluginId}\n${deps.store.installId(pluginId)}\n${agentId}`).digest("base64url");
+  };
   const personRef = (pluginId: string, personId: string): string => {
     const key = deps.serverKey.load(true);
     if (!key) throw new Error("no server key");
@@ -378,6 +420,18 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           r.messages.add(e.id);
           return { ok: true };
         }
+        if (p.port === "tools") {
+          const t = typeof p.name === "string" ? s.plugin.tools?.find((x) => x.name === p.name) : undefined;
+          if (!t) throw new PluginRpcError("not_granted");
+          r.tools.add(t.name);
+          return { ok: true };
+        }
+        if (p.port === "channels") {
+          const e = typeof p.id === "string" ? s.plugin.grants.ports.channels?.find((x) => x.id === p.id) : undefined;
+          if (!e) throw new PluginRpcError("not_granted");
+          r.chatChannels.add(e.id);
+          return { ok: true };
+        }
         if (p.port !== "notify") throw new PluginRpcError("bad_port");
         if (typeof p.id !== "string" || !notifyEntry(s, p.id)) throw new PluginRpcError("not_granted");
         const id = p.id;
@@ -465,7 +519,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       onCall: (m, params) => onCall(s, r)(m, params),
       onProtocolError: (code) => { r.crashReason = code; proc.kill(); },
     });
-    r = { proc, rpc, channels: new Set(), signin: new Map(), hooks: new Map(), ready: false, waiters: [], stderrTail: "", messages: new Set() };
+    r = { proc, rpc, channels: new Set(), signin: new Map(), hooks: new Map(), ready: false, waiters: [], stderrTail: "", messages: new Set(), tools: new Set(), chatChannels: new Set() };
     s.run = r;
     proc.onStdout((c) => rpc.feed(c));
     proc.onStderr((c) => appendStderr(s, r, c));
@@ -528,7 +582,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
   const add = (p: InstalledPlugin, enabled = true) => {
     if (slots.has(p.pluginId)) throw new Error(`plugin ${p.pluginId} is already added`);
     pluginChannelId(p.pluginId, "x"); // the id rule (§2)
-    slots.set(p.pluginId, { plugin: p, status: enabled ? "stopped" : "disabled", crashes: [], log: "", window: { start: now(), bytes: 0, capped: false }, posts: emptyPosts() });
+    slots.set(p.pluginId, { plugin: p, status: enabled ? "stopped" : "disabled", crashes: [], log: "", window: { start: now(), bytes: 0, capped: false }, posts: emptyPosts(), replies: { day: [], threads: new Map() } });
     if (enabled) start(p.pluginId);
   };
 
@@ -640,6 +694,50 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       deps.store.dropLink(c.s.plugin.pluginId, c.entry.id, ref);
     },
     stderrLog: (pluginId) => slots.get(pluginId)?.log ?? "",
+    signinSources() {
+      const out: PluginSigninSource[] = [];
+      for (const s of slots.values()) {
+        if (s.status === "disabled") continue;
+        const r = s.run, live = !!r && r.ready && !r.rpc.closed && s.status === "running";
+        for (const e of s.plugin.grants.ports.signin ?? []) out.push({ pluginId: s.plugin.pluginId, signinId: e.id, label: e.label, state: live && r!.signin.has(e.id) ? "ok" : "unavailable" });
+      }
+      return out;
+    },
+    async callTool(pluginId, name, input, ctx) {
+      const s = slots.get(pluginId);
+      const r = s?.run;
+      if (!s || !r || !r.ready || r.rpc.closed || s.status !== "running" || !r.tools.has(name)) throw new PluginRpcError("stopped");
+      // §4.3: `thread` only for a thread this install started, or its target's own thread.
+      let thread: string | undefined;
+      const { conversationId: cid, threadSeq: seq } = ctx;
+      if (cid !== undefined && seq !== undefined) {
+        const ours = deps.store.hasThread(pluginId, cid, seq)
+          || (s.plugin.grants.ports.messages ?? []).some((e) => { const t = deps.store.getTarget(pluginId, e.id); return t?.conversationId === cid && t.parentSeq === seq; });
+        if (ours) thread = `${seq}.${threadRef(pluginId, cid, seq)}`;
+      }
+      if (ctx.reply) {
+        if (!thread) throw new PluginRpcError("not_origin");
+        const t = now(), w = s.replies;
+        w.day = w.day.filter((x) => t - x < 86_400_000);
+        const tk = `${cid}\n${seq}`;
+        const th = (w.threads.get(tk) ?? []).filter((x) => t - x < PLUGIN_AGENT_LIMITS.replyWindowMs);
+        w.threads.set(tk, th);
+        if (th.length >= PLUGIN_AGENT_LIMITS.repliesPerThread || w.day.length >= PLUGIN_AGENT_LIMITS.repliesPerDay) throw new PluginRpcError("reply_limited");
+        th.push(t);
+        w.day.push(t);
+      }
+      const call = {
+        agent: agentRef(pluginId, ctx.agentId),
+        ...(ctx.personId !== undefined ? { person: personRef(pluginId, ctx.personId) } : {}),
+        ...(thread !== undefined ? { thread } : {}),
+      };
+      try {
+        return await r.rpc.call("tool.call", { name, input, call }, PLUGIN_AGENT_LIMITS.toolTimeoutMs);
+      } catch (e) {
+        // The run ended or restarted mid-call: `stopped`, like one that wasn't live (§5).
+        throw e instanceof PluginRpcError && e.code !== "closed" && s.run === r && !r.rpc.closed ? e : new PluginRpcError("stopped");
+      }
+    },
     mounted() {
       const out: MountedRun[] = [];
       for (const s of slots.values()) {

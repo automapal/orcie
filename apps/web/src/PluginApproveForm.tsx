@@ -14,18 +14,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { PluginApproval, PluginPending } from "./api";
 import type { AgentView, ConversationView, MessageView } from "./contract";
-import type { PluginAgentPortsApproval, PluginMessagesTarget } from "./pluginAgentPorts";
+import { threadLine, type PluginAgentPortsApproval, type PluginMessagesTarget } from "./pluginAgentPorts";
 import { useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 import { initialGrants, msgKey, msgMemberKey, netKey, PEOPLE_LINK, peopleOffNote, portKey, secretKey, secretValues, setGrant, toGrants, toolKey, type GrantKey, type GrantState } from "./pluginGrants";
 import { urlSlotSyntax, type UrlSlotCheck } from "./pluginUrlSlot";
-
-/** A thread's line in the picker: its number and the start of its text, plain. */
-function threadLine(msg: MessageView): string {
-  const flat = msg.text.replace(/\s+/g, " ").trim();
-  const chars = [...flat];
-  return `#${msg.seq} ${chars.length <= 60 ? flat : chars.slice(0, 59).join("").trimEnd() + "\u2026"}`;
-}
 
 export function PluginApproveForm({ pending, busy, error, errorId, onApprove, onCancel, rooms = [], agents = [], loadThreads }: {
   pending: PluginPending;

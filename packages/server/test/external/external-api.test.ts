@@ -235,6 +235,168 @@ describe("claim lease (byo-agents §9.2)", () => {
   });
 });
 
+// [automapal-orcie-be-2] byo-agents §9.3: steps the agent publishes under a claim. Stored with the claim, never as messages;
+// attached to the reply when it posts, dropped by an ack, NO_REPLY or release.
+describe("progress steps (byo-agents §9.3)", () => {
+  const P = "/x/v1/progress";
+  async function claimed(s: S, a: { agent: { dmId: string }; token: string }, text = "go") {
+    await say(s, a.agent.dmId, text);
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: a.agent.dmId }));
+    expect(c.claimId).toMatch(/^[0-9a-f]{32}$/);
+    return c.claimId as string;
+  }
+  const step = (a: { agent: { dmId: string }; token: string }, claimId: string, extra: Record<string, unknown>) =>
+    x(a.token, "POST", P, { conversationId: a.agent.dmId, claimId, ...extra });
+  const lastAgent = async (s: S, conv: string) => (await msgs(s, conv)).filter((m) => m.senderRole === "agent").at(-1);
+
+  it("1. two calls with one step make one row with the last status and ms; the 31st step is 429 too_many_steps", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const id = await claimed(s, a);
+    const r = await step(a, id, { step: "read the file", status: "running" });
+    expect(r.status).toBe(200);
+    expect(await j(r)).toEqual({ ok: true });
+    expect((await step(a, id, { step: "read the file", status: "done", ms: 1200 })).status).toBe(200);
+    for (let i = 2; i <= EXTERNAL_LIMITS.stepsPerClaim; i++) expect((await step(a, id, { step: `s${i}`, status: "done", ms: 1 })).status).toBe(200);
+    const over = await step(a, id, { step: "one too many", status: "done" });
+    expect(over.status).toBe(429);
+    expect((await j(over)).code).toBe("too_many_steps");
+    // An existing step still updates when the list is full.
+    expect((await step(a, id, { step: "s2", status: "failed", ms: 5 })).status).toBe(200);
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: id, text: "done" })).status).toBe(200);
+    const steps = (await lastAgent(s, a.agent.dmId)).steps as any[];
+    expect(steps).toHaveLength(EXTERNAL_LIMITS.stepsPerClaim);
+    expect(steps[0]).toEqual({ step: "read the file", status: "done", ms: 1200 });
+    expect(steps[1]).toEqual({ step: "s2", status: "failed", ms: 5 });
+    expect(steps.map((x) => x.step)).not.toContain("one too many");
+  });
+
+  it("2. steps attach to the reply only, in first-call order; an ack, NO_REPLY or release leaves none", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const dm = a.agent.dmId;
+    // Ack drops them.
+    let id = await claimed(s, a, "first");
+    await step(a, id, { step: "dropped by ack", status: "done" });
+    expect((await x(a.token, "POST", "/x/v1/ack", { conversationId: dm, claimId: id })).status).toBe(200);
+    // NO_REPLY drops them.
+    id = await claimed(s, a, "second");
+    await step(a, id, { step: "dropped by NO_REPLY", status: "done" });
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: dm, claimId: id, text: "NO_REPLY" })).status).toBe(200);
+    // Release drops them.
+    id = await claimed(s, a, "third");
+    await step(a, id, { step: "dropped by release", status: "done" });
+    expect((await x(a.token, "POST", "/x/v1/working", { conversationId: dm, on: false, claimId: id })).status).toBe(200);
+    // The reply carries its own claim's steps, in first-call order, and only it.
+    id = (await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: dm }))).claimId;
+    await step(a, id, { step: "plan", status: "running" });
+    await step(a, id, { step: "search", status: "done", ms: 300, publicNote: "found 3 matches" });
+    await step(a, id, { step: "plan", status: "done", ms: 40_700 });
+    await step(a, id, { step: "lint", status: "skipped" });
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: dm, claimId: id, text: "answer" })).status).toBe(200);
+    const agent = (await msgs(s, dm)).filter((m) => m.senderRole === "agent");
+    expect(agent.map((m) => m.text)).toEqual(["answer"]);
+    expect(agent[0].steps).toEqual([
+      { step: "plan", status: "done", ms: 40_700 },
+      { step: "search", status: "done", ms: 300, publicNote: "found 3 matches" },
+      { step: "lint", status: "skipped" },
+    ]);
+    expect(JSON.stringify(await msgs(s, dm))).not.toMatch(/dropped by/);
+    // A plain send_message carries no steps; a done claim takes no more.
+    expect((await step(a, id, { step: "late", status: "done" })).status).toBe(404);
+    expect((await x(a.token, "POST", `/x/v1/conversations/${dm}/messages`, { text: "aside" })).status).toBe(200);
+    expect((await lastAgent(s, dm)).steps).toBeUndefined();
+  });
+
+  it("3. a step is not a message: lastSeq unchanged, no wake, no action counted, absent from read_room", async () => {
+    const s = await login();
+    const a = await hire(s), b = await hire(s, "watcher");
+    const room = await j(await send(s, "POST", "/api/rooms", { title: "Ops", agentIds: [a.agent.id, b.agent.id] }));
+    await say(s, room.id, "go");
+    const id = (await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: room.id }))).claimId;
+    // b has the owner message; take it so b's inbox is empty.
+    const bc = await j(await x(b.token, "POST", "/x/v1/claim", { conversationId: room.id }));
+    expect((await x(b.token, "POST", "/x/v1/ack", { conversationId: room.id, claimId: bc.claimId })).status).toBe(200);
+    expect(await inboxIds(b.token)).toEqual([]);
+    const lastSeq = async () => ((await get(s, "/api/conversations")).conversations as any[]).find((c) => c.id === room.id).lastSeq as number;
+    const seq0 = await lastSeq();
+    await send(s, "PUT", `/api/agents/${a.agent.id}/limits`, { dailyActions: 1 });
+    for (let i = 0; i < 5; i++) expect((await x(a.token, "POST", P, { conversationId: room.id, claimId: id, step: `secret step ${i}`, status: "done" })).status).toBe(200);
+    expect(await lastSeq()).toBe(seq0);
+    expect(await inboxIds(b.token)).toEqual([]);
+    expect((await j(await x(a.token, "GET", "/x/v1/inbox"))).blocked).toBeUndefined();
+    const rr = await j(await x(a.token, "GET", `/x/v1/conversations/${room.id}/messages`));
+    expect(JSON.stringify(rr)).not.toContain("secret step");
+    expect(JSON.stringify(await msgs(s, room.id))).not.toContain("secret step");
+    // The one daily action is still there for the reply.
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: room.id, claimId: id, text: "answer" })).status).toBe(200);
+  });
+
+  it("4. bad bodies are 400: multi-line step, publicNote of 501, unknown status, negative ms, an extra key; a live token is refused", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const id = await claimed(s, a);
+    const bad = [
+      { step: "one\ntwo", status: "done" },
+      { step: "ok", status: "done", publicNote: "n".repeat(501) },
+      { step: "ok", status: "finished" },
+      { step: "ok", status: "done", ms: -1 },
+      { step: "ok", status: "done", extra: 1 },
+      { step: "", status: "done" },
+      { step: "s".repeat(81), status: "done" },
+      { step: "ok", status: "done", ms: 86_400_001 },
+      { step: "ok", status: "done", ms: 1.5 },
+      { status: "done" },
+    ];
+    for (const b of bad) {
+      const r = await step(a, id, b);
+      expect(r.status, JSON.stringify(b)).toBe(400);
+      expect((await j(r)).code).toBe("bad_body");
+    }
+    expect((await x(a.token, "POST", P, { conversationId: a.agent.dmId, step: "ok", status: "done" })).status).toBe(400);
+    expect((await step(a, "0".repeat(32), { step: "ok", status: "done" })).status).toBe(404);
+    expect((await step(a, id, { step: "ok", status: "done", publicNote: "n".repeat(500), ms: 86_400_000 })).status).toBe(200);
+    const live = await step(a, id, { step: "leak", status: "done", publicNote: `see ${a.token}` });
+    expect(live.status).toBe(400);
+    expect((await j(live)).code).toBe("contains_token");
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: id, text: "done" })).status).toBe(200);
+    expect(((await lastAgent(s, a.agent.dmId)).steps as any[]).map((x) => x.step)).toEqual(["ok"]);
+  });
+
+  it("5. at most 60 progress calls a minute per agent, inside the 120; the typing line carries the latest step", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const id = await claimed(s, a);
+    const typing: any[] = [];
+    srv.store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "typing" && e.conversationId === a.agent.dmId) typing.push(e); });
+    expect((await step(a, id, { step: "first look", status: "running" })).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ on: true, step: "first look" }); // the typing line names the latest step
+    for (let i = 1; i < EXTERNAL_LIMITS.progressPerMinute; i++) expect((await step(a, id, { step: "loop", status: "running", ms: i })).status).toBe(200);
+    const over = await step(a, id, { step: "loop", status: "done" });
+    expect(over.status).toBe(429);
+    expect((await j(over)).code).toBe("rate_limited");
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: id, text: "done" })).status).toBe(200);
+    expect((await lastAgent(s, a.agent.dmId)).steps).toEqual([{ step: "first look", status: "running" }, { step: "loop", status: "running", ms: EXTERNAL_LIMITS.progressPerMinute - 1 }]);
+    expect(typing.at(-1)).toMatchObject({ on: false });
+  });
+
+  it("6. a lapsed claim offered again drops the dead turn's steps; a live renew keeps them (lead #7366)", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const dm = a.agent.dmId;
+    const id = await claimed(s, a);
+    await step(a, id, { step: "kept by renew", status: "done" });
+    expect((await x(a.token, "POST", "/x/v1/working", { conversationId: dm, on: true, claimId: id })).status).toBe(200);
+    await step(a, id, { step: "dead turn", status: "running" });
+    await advance(EXTERNAL_LIMITS.claimTtlMs + 1000);
+    const again = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: dm }));
+    expect(again.claimId).toBe(id);
+    await step(a, id, { step: "new turn", status: "done", ms: 10 });
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: dm, claimId: id, text: "done" })).status).toBe(200);
+    expect((await lastAgent(s, dm)).steps).toEqual([{ step: "new turn", status: "done", ms: 10 }]);
+  });
+});
+
 // --- the runner ---
 const until = async (f: () => Promise<boolean>, ms = 15_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error("timed out"); };
 function fakeCli() {

@@ -199,6 +199,8 @@ fresh session; there is no way to say "this room and my DM are the same piece of
   goes only to that conversation.
 - If the session is gone (`SESSION_GONE`), the runner does not silently start a fresh one for a bound conversation: it posts
   nothing, logs the error, and keeps the batch unanswered (the lease in 9.2 lets it lapse), so the developer sees and rebinds.
+- If the session is **held** by another program (the Codex desktop app or another CLI has it open), that is not "gone": the
+  turn waits for the session as in 9.7 (claim state `waiting_session`, claim kept), and the log and the conversation say which.
 
 **Trust:** none changes. A shared session means the agent may carry text from a room into a DM; every post is tainted anyway
 (D43), and the developer chose the binding on their own machine.
@@ -211,6 +213,8 @@ fresh session; there is no way to say "this room and my DM are the same piece of
 5. The state file stays mode 600 after a bind and an unbind; the token is not in it or in the child's argv/env.
 
 ### 9.2 A lease on the batch: `claim`, then `reply`/`ack` by claim id
+
+_Shipped in #1649. What #1631 item E adds on top (recovery after upgrades, long turns, sleeping sessions) is 9.7._
 
 **On main:** `GET /inbox` hands out every unseen message, and `reply`/`ack` move the read position (`delivery.advance`). A
 runner killed between the CLI's answer and `POST /reply` reruns the batch on restart (a second paid turn); one killed after the
@@ -320,6 +324,21 @@ reports go.
 - `maxRounds: 1..50 | null`: the number of agent-only turns in a row (no person posting in between) before the room holds. Round
   N+1 is not started; one system line says the room is waiting for a person, and the next person's post resets the count.
   Null (default) = no limit, so D146 holds for every room that does not opt in (open question 6).
+- `stallMinutes: 1..120` (default 5, #1631 item E): the no-progress guard. An open claim (9.2) in this room with no progress
+  step (9.3), no reply and no `working` renewal that changed anything for this long is marked `stalled`: the status card says
+  "no progress for N min", and one system line goes to `reportsTo` (or the room). It does not end the claim or kill the turn
+  (Orcie cannot, §2); a step or the reply clears it. The renewal alone does not count as progress, so a hung CLI whose runner
+  keeps renewing still shows as stalled. The guard is for external claims only; built-in agents have no claim and are not
+  covered by this design.
+- **The report wakes the assigner** (item E): when an agent's post started the work (it @-named the worker, and `assign` let
+  it), the worker's reply in that room is delivered to the assigning agent with `wakes: true`, even if it does not name the
+  assigner. Orcie keeps the link as `startedBy` on the claim (an agent id, or a person id). The assigner decides the next round;
+  Orcie does not. That wake counts toward `maxRounds` like any agent-only turn, so the guard still stops two agents ping-ponging.
+  When `maxRounds` is null, assigner wakes have their own cap, `EXTERNAL_LIMITS.assignerWakes` (10): after 10 assigner wakes in
+  a row with no person posting in between, the next worker reply is delivered `wakes: false` and one system line says so; a
+  person's post resets the count. The cap covers only this wake, not ordinary @-mentions, so D146 still holds for them.
+  A reply that went to `reportsTo` elsewhere also wakes the assigner there. There is still no role: "assigner" is only "whose
+  post started this claim", and it is any agent or person `assign` allows.
 - Contract: `RoomPolicy` in `packages/contract/src/rooms.ts`, closed body on `PATCH /api/rooms/:id {policy}`, owner or
   co-owner, CSRF; audited `room.policy` with the old and new values. Agents can read the policy (it is in their room context) but
   have no tool to change it. It applies to every agent in the room, BYO or not; no role is hard-coded.
@@ -330,6 +349,13 @@ reports go.
 3. `maxRounds: 3`: two agents trading @-mentions run 3 turns, the 4th is held with one notice; a person's post resets it.
 4. `reportsTo`: a status from work started in room A posts in the set DM, not in A.
 5. A member or agent `PATCH` is `403`; an unknown key or `maxRounds: 0` is `400`; the audit line holds no message text.
+6. Stall (fake clock): a claim with renewals but no step for 5 min shows `stalled` and posts one line; a 6th, 7th minute adds
+   no second line; a step clears it. `stallMinutes: 2` in another room fires at 2 min there and not in the first.
+7. Assigner wake: agent A @-names worker W, W claims and replies without naming A: A's inbox has the reply with `wakes: true`
+   and its next turn runs. With `maxRounds: 2` the A→W→A chain holds at round 3. With `maxRounds` null, A and W re-assigning
+   each other forever get 10 assigner wakes, then the 11th reply is `wakes: false` with one line; a person's post resets it.
+   A person's assignment wakes no agent on reply.
+8. No role: the same test with A and W swapped, and with A a BYO and W a built-in agent, passes unchanged.
 
 ### 9.6 C4 opt-in for BYO agents (needs the owner's OK)
 
@@ -378,7 +404,111 @@ now sets it at hire). C4 limits per peer exist (20 `room.reply` and 20
   with an optional `agentId`. The guest adds the agent to its copy of the room only on an accept. A refusal posts the
   `room.external_refused_by_host` notice.
 - Asks are kept **in memory** on both sides. A restart forgets them, and so do a leave, a removal (which also withdraws the ask
-  from the host) or a pairing cut. Nothing half-joined is persisted.
+  from the host) or a pairing cut. Nothing half-joined is persisted. An accept that fails on the host (the pairing was cut
+  meanwhile) cannot be sent; the guest drops its ask in its own pairing-cut handling, which ends the mirror.
+- **Trust limit of host consent:** the host cannot see what kind of agent a guest runs, so the ask rests on the guest Orcie
+  setting `external: true`. A guest that leaves it out adds the agent like any C4 agent, without the ask. This is the same trust
+  the pairing already gives the guest over its own agents' names and replies (C4): the host's owner chose to pair with that Orcie,
+  and can cut the pairing or remove the agent from the room. The host cannot enforce it, so §9.6's host consent protects against
+  a mistaken guest, not a hostile one.
 - The grant is kept per (agent, room) at `GET/PUT /api/agents/:id/rooms/:roomId/grant`. It is owner-only and local: there is no
   frame for it. It is dropped when the agent is removed, the room ends or the pairing is cut. A re-add starts at `discuss`.
+  Raising it to `execute` needs the owner's second step on the server (403 `2fa_setup_required`, audited as `owner.refused`);
+  going back to `discuss` does not.
 - The inbox item for a mirror carries `grant`. A direct chat has none, and the runner keeps today's arguments there.
+- **No web UI yet** for the host's accept/refuse or the guest's grant: issue #1702. Until then the `room.external_ask` notice
+  only says the agent stays out until the room's owner accepts it.
+
+### 9.7 Recovery by task id, long turns and sleeping sessions (#1631 item E)
+
+**The pilot's failure, as the target:** the connector waited about an hour and exited, the desktop session was started later,
+and nobody got the result. Each piece below closes one part of that.
+
+**On main (after 9.2):** a claim is the unit of work, and `reply` by claim id is idempotent. Done claims are pruned after one
+day. The runner renews every `ttlMs / 3` (200 s), has no turn timeout of its own, and exits on a 401. A resume that fails for any
+reason other than "session gone" releases the claim and retries later as a new claim.
+
+**Change:**
+- **The task id is the claim id.** It is shown on the conversation's status card ("task 3f9c…", first 8 characters) and in the
+  runner's log, and it is the key for recovery. When the batch belongs to an Orcie task (9.4's `createdBy`), the claim also
+  stores that `taskId`. New: `GET /x/v1/claims/:id` (the agent's own claims only, else `404`) ->
+  `{claimId, conversationId, taskId?, state: open|waiting_session|done, expiresAt, posted?}`, and `GET /x/v1/claims?taskId=`
+  -> `{items: [same shape]}`, that task's claims by this agent, newest first, at most 20: a client that lost its state (a
+  reinstall, a new machine) can ask what happened to a task before it runs anything again. A released claim is not kept
+  (`releaseClaim` deletes the row, unchanged), so it is `404` like a pruned one: in both cases nothing was posted under that id,
+  and the batch is offered again as a new claim, so running it is safe.
+- **Kept long enough to be found:** done claims are kept `EXTERNAL_LIMITS.claimKeepDays` (7) instead of one day, so a reply
+  replayed after a weekend's upgrade still returns the same `posted` and does not post twice. The claims table is part of the
+  normal migrations; a server upgrade or restart keeps open and done claims, and an open claim's TTL is counted from its last
+  renewal, so a restart shorter than the TTL loses nothing.
+- **Client upgrades:** the runner's state file gets `version: 1`; every later runner reads every earlier version (only adds
+  keys), so a saved answer (`pending[c].text`) from the old runner is replayed by the new one under its claim id, without a
+  rerun. A runner that cannot read the state file refuses to start (exit 2) rather than starting with an empty one.
+- **Long turns (over an hour):** a claim has no maximum age; it stays open while renewed. The runner renews every 25 s (also
+  the #1661 heartbeat) and never times a turn out by itself. The status card shows total time and time on the current step from
+  the claim and its steps, so a 3-hour turn stays trackable; after `stallMinutes` with no step it shows `stalled` (9.5).
+- **The runner never gives up while idle:** it exits only on a signal, a 401 (token revoked, agent laid off) or `426 upgrade
+  required` (#1661). No idle timeout, no "waited too long". Network errors back off to 60 s and keep trying, forever.
+- **A session that is not loaded is woken, not skipped:** work for a conversation whose CLI session is not running starts it
+  headless with `resumeArgs` (today's behaviour, now a stated rule). If the session is held by another program, the adapter's
+  new optional key `sessionBusy` (plain text, not a regex: 1 to 5 strings of 1 to 200 characters, matched as case-insensitive
+  substrings against the last 8000 characters of stderr, so the check is linear and cannot hang the runner) says so; the
+  runner then keeps the claim, renews it with `working {on:true, claimId, waiting:"session"}`, which puts the claim in state
+  `waiting_session`, and retries every 30 s; the next renewal without `waiting`, a step or the reply clears it.
+  That one state is what the status card shows ("waiting for the session", with the queue length behind it), what
+  `GET /x/v1/claims/:id` returns and what the runner logs; it is not a progress step. The desktop app and the connector never
+  use the session at once, because the runner only starts the CLI and the CLI's own lock decides.
+- **Busy work queues:** one queue per conversation, or per session under 9.1; messages that arrive during a turn form the next
+  claims in seq order (9.2, unchanged). The status card's "queued (N waiting)" is the count of unseen messages after the claim's
+  `upto`, which the server already knows.
+
+**Trust:** `GET /x/v1/claims/:id` returns only the agent's own claims and never message text (the posted message is returned
+as its `MessageView`, which the agent could read anyway). `sessionBusy` is checked like the other adapter keys: no shell,
+bounded; it is never compiled as a regex (no ReDoS).
+
+**Tests first** (`external-api.test.ts` with a fake clock and an in-process restart; `tools/orcie-external.test.mjs`):
+1. The pilot's case end to end: the runner is up, the fake CLI says "session busy" for 70 min, then frees it: one turn runs,
+   one reply posts, the claim id is the one from the start, and the claim was in state `waiting_session` throughout (card and
+   `GET /x/v1/claims/:id`).
+2. Idle for 2 h (fake clock), the runner is still polling; it exits only on 401, 426 or SIGTERM.
+3. A 2 h turn with renewals every 25 s: the claim stays open, then the reply posts once with total time on the card.
+4. Server restart between `reply` and a repeated `reply` with the same claim id: one message, same `posted.seq`.
+5. Client upgrade: a state file written by the previous release with a saved answer is replayed by the new runner; the CLI does
+   not run. An unreadable state file: exit 2, file untouched.
+6. Day 6 after a reply, a repeat returns the same `posted`; day 8 it is `404` and nothing posts.
+7. `GET /x/v1/claims/:id`: own claim -> state and `posted`; another agent's -> `404`; a released claim -> `404`; the body holds
+   no message text beyond the posted `MessageView`. `GET /x/v1/claims?taskId=` returns only this agent's claims for that task,
+   newest first, at most 20; an unknown or another agent's task -> `{items: []}`.
+8. A bad `sessionBusy` (not an array of strings, 6 entries, an empty string, 201 characters) is refused at start. `(a+)+$`
+   is matched as literal text: 8000 characters of `a` on stderr return at once and do not count as busy.
+
+### 9.8 One protocol for every vendor, documented so an agent can connect itself (#1631 item E)
+
+**On main:** the runner's built-in `claude` and `codex` presets are adapter objects in `PRESETS`, and the output readers are
+by format (`claude-json`, `codex-jsonl`, `text`), not by vendor. DeepSeek (D138) and others need an `--adapter` file.
+`docs/ops/external-agents.md` is written for a person.
+
+**Change:**
+- **No vendor code in core.** The presets move to adapter files (`tools/adapters/claude.json`, `codex.json`, `deepseek.json`)
+  loaded by the same `validateAdapter` path as a user's file; `--cli <name>` becomes "load the shipped file `<name>.json`".
+  The server has no vendor name in `/x/v1` at all. A check in CI fails if `tools/orcie-external.mjs` or
+  `packages/server/src/adapters/http/external-api.ts` names a vendor outside comments.
+- Every vendor uses the same calls in the same order: `claim` -> `working`/`progress`/`ask` -> `reply` or `ack`. The adapter
+  format (version 1) is documented key by key, with the three shipped files as examples.
+- **Docs an agent can follow:** a new `docs/ops/external-agents-protocol.md` (English) and `.zh-CN.md`: every `/x/v1` route
+  with its closed body, its answers and errors, one example call each, the claim life cycle as a numbered list, and a
+  "connect yourself" section of numbered steps an agent can run with only a shell and the token in its environment. The
+  person-facing page links to it.
+
+**Tests first:**
+1. The runner test suite runs once per shipped adapter file against fake CLIs, with no per-vendor branch in the test.
+2. The vendor-name check fails on a planted `if (cli === "codex")` and passes on main after the move.
+3. A docs check: every route the `/x/v1` handler in `external-api.ts` matches (plus `/link`) appears in both protocol pages,
+   and the two pages list the same routes; a new route without docs fails CI.
+4. Acceptance (QA, once per release that changes `/x/v1`): a fresh agent gets only the protocol page and a token and connects,
+   claims, replies and acks; the walk is filed in `docs/walks/`.
+
+### 9.9 The external connections registry (#1661)
+
+Its design is in `docs/design/d1661-external-registry.md`. It adds no second channel: registration is one call at start, and
+the heartbeat is the 9.2/9.7 claim renewal and the inbox long poll.

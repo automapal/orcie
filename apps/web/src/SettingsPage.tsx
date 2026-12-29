@@ -14,6 +14,7 @@ import { takePendingOAuth } from "./McpEndpointForm";
 import { SkillsSettingsSection } from "./SkillsSettingsSection";
 import { VmSection } from "./VmSection";
 import { SafetySection } from "./SafetySection";
+import { SigninSourcesSection } from "./SigninSourcesSection";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { SharedNameSection } from "./SharedNameSection";
@@ -29,6 +30,9 @@ import { LanguagePicker } from "./i18n/LanguagePicker";
 import { t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 import { serverForm } from "./commands";
+import type { PermissionKey } from "./contract";
+import { permitted } from "./permGates";
+import { DevicesSection } from "./DevicesSection";
 
 /** D122: the sub-nav, in order. `hint` is the line under each on the phone list. */
 // D140: each entry reads the catalog in the current language when read (getters).
@@ -55,7 +59,16 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ scoped = false, member = false, account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor, exports = false, lan = false, tailscale = false, sharedAgents = false, remoteDms, providerSetup, setModels }: { /** D153: a scoped owner sees Usage and (#1444) Notifications only (the other sections read full-owner routes). */ scoped?: boolean;
+/**
+ * #1633 (D1632 §5) [automapal-orcie-fe-3]: the sections a session sees. A member sees Notifications, a scoped owner Usage and
+ * Notifications. #1660 slice 3 [automapal-orcie-fe-2]: everyone also sees Security (their own devices). Plugins and skills need `settings.plugins` and Usage `settings.billing`; no `perms` (an older server) hides none.
+ */
+export function listedSections({ member = false, scoped = false, exports = false, perms }: { member?: boolean; scoped?: boolean; exports?: boolean; perms?: readonly PermissionKey[] | undefined }): readonly SettingsSection[] {
+  const base: readonly SettingsSection[] = member ? ["security", "notifications"] : scoped ? ["usage", "security", "notifications"] : SETTINGS_SECTIONS.filter((id) => id !== "export" || exports);
+  return base.filter((id) => (id !== "connectors" && id !== "skills" || permitted(perms, "settings.plugins")) && (id !== "usage" || permitted(perms, "settings.billing")));
+}
+
+export function SettingsPage({ perms, scoped = false, member = false, account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor, exports = false, lan = false, tailscale = false, sharedAgents = false, remoteDms, providerSetup, setModels }: { /** #1633: the session's permission keys; undefined shows today's sections. */ perms?: readonly PermissionKey[] | undefined; /** D153: a scoped owner sees Usage and (#1444) Notifications only (the other sections read full-owner routes). */ scoped?: boolean;
   /** #1456 [automapal-orcie-fe-3]: a member sees Notifications only (GET/PUT /api/me/notifications are any approved person's; the rest are the owner's). */ member?: boolean; /** #454: each agent's set model by id (Usage flags a turn that ran on another). */ setModels?: ReadonlyMap<string, string> | undefined; account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
   /** D122: the section in the address (/settings/<id>); none: the list on a phone, Account on a wider screen. */
   section?: SettingsSection | undefined; onSection?: ((s: SettingsSection | undefined) => void) | undefined;
@@ -149,8 +162,9 @@ export function SettingsPage({ scoped = false, member = false, account = {}, api
   });
   const [oauthReturn, setOAuthReturn] = useState(oauthLanded);
   useEffect(() => { if (oauthLanded && !scoped && !member && section === undefined) onSection?.("connectors"); }, [oauthLanded, scoped, member, section, onSection]);
-  const listed: readonly SettingsSection[] = member ? ["notifications"] : scoped ? ["usage", "notifications"] : SETTINGS_SECTIONS.filter((id) => id !== "export" || exports);
-  const shown: SettingsSection = section !== undefined && listed.includes(section) ? section : member ? "notifications" : scoped ? "usage" : claudeOpen ? "providers" : oauthLanded ? "connectors" : "account";
+  const listed = listedSections({ member, scoped, exports, perms });
+  const fallback: SettingsSection = member ? "notifications" : scoped ? "usage" : claudeOpen ? "providers" : oauthLanded ? "connectors" : "account";
+  const shown: SettingsSection = section !== undefined && listed.includes(section) ? section : listed.includes(fallback) ? fallback : listed[0] ?? "notifications";
   const listOnPhone = section === undefined && !claudeOpen && !oauthLanded;
   const sections: Readonly<Record<SettingsSection, () => ReactNode>> = {
     account: () => <>
@@ -179,6 +193,7 @@ export function SettingsPage({ scoped = false, member = false, account = {}, api
           : <p className="admin-sub" data-testid="google-status">{rich(tr("settings.google.notSetUp"), { cmd: <code>{SIGNIN_CMD}</code>, cmd2: <code>{SIGNIN_CMD_LOCAL}</code>, cmd3: <code>{serverForm(SIGNIN_CMD)}</code> })}<br /><button type="button" className="to-cloud" data-testid="google-to-cloud" onClick={toCloud}>{tr("settings.google.toCloud")}</button></p>}
       </>}
     </>,
+    security: () => <DevicesSection api={api} onSignedOut={onSignedOut} />,
     notifications: () => <NotificationsSection api={api} onSignedOut={onSignedOut} />,
     providers: () => <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} providerSetup={providerSetup} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />,
     agents: () => <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />,
@@ -186,6 +201,7 @@ export function SettingsPage({ scoped = false, member = false, account = {}, api
     connectors: () => <ConnectorsSettingsSection api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} twoFactor={twoFactor} oauthReturn={oauthReturn} onOAuthTaken={() => setOAuthReturn(undefined)} />,
     browser: () => <BrowserSettingsSection api={api} onSignedOut={onSignedOut} />,
     safety: () => <SafetySection api={api} onSignedOut={onSignedOut} />,
+    signin: () => <SigninSourcesSection api={api} onSignedOut={onSignedOut} />,
     connections: () => <>
       <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} lan={onLanListener(api.listener)} />
       <PairingSection api={api} invites={invites} invitesChanges={invitesChanges} onSignedOut={onSignedOut} sharedAgents={sharedAgents} {...(remoteDms ? { remoteDms } : {})} />

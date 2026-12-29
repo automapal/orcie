@@ -71,6 +71,17 @@ describe("D136 LAN listener", () => {
     const me = JSON.parse((await lanReq("GET", "/api/session", [hostH(), ["Cookie", sc.split(";")[0]!]])).body);
     expect(me.via).toBe("lan"); expect(me.features.lan).toBe(true);
   });
+  // #7541: the sign-in audit row names the session's public id, never where the owner signed in from. [automapal-orcie-be-4]
+  it("#1660: the lan.signin audit row carries the session's public id, never the address", async () => {
+    await start(true);
+    await lanOwner();
+    const local = await ownerSession(srv!.url, dir, false);
+    const { entries } = await (await fetch(`${srv!.url}/api/audit?limit=50`, { headers: { cookie: local.cookie } })).json() as { entries: Array<{ kind: string; detail: string }> };
+    const rows = entries.filter((e) => e.kind === "lan.signin");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.detail).not.toBe("");
+    expect(rows[0]!.detail).not.toMatch(/\d{1,3}(\.\d{1,3}){3}|::1\b|::ffff|from /i);
+  });
   it("the LAN cookie is not a session on the local listener, and the sign-in link is not served there", async () => {
     await start(true);
     const w = await lanOwner();

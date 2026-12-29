@@ -64,10 +64,13 @@ with the result; do not poll."
 
 1. **The agent may act in the room.** The agent is a member of the source room (`room_members`), and the room is not
    archived, not a mirror (C4), not a peer DM. An agent-pair conversation is refused (`not_a_room`). A scheduled turn in
-   a room is allowed: it has no on-behalf-of, so check 2 is skipped and the card shows no "on behalf of".
+   a room is allowed: it has no on-behalf-of, so check 2 is skipped and the card shows no "on behalf of". An external
+   agent's call is never a scheduled turn (see 2).
 2. **The person behind the turn may post.** Only when the turn serves a person A: A holds `rooms.post` through `allowed(A, "rooms.post")`
    (#1633 table, d1632 §5a), and A's `canSee(A, room)` holds. A viewer's turn cannot assign (`forbidden_perm`). Until
    `allowed()` lands in the server, the same check is today's `canPost` (server.ts) and the test pins it either way.
+   For an external agent, A is the sender of the latest human message in its open claim; with no open claim, A is the
+   person who registered the agent (its owner), so check 2 always runs and not claiming cannot skip it. [automapal-orcie-be]
 3. **The recipient can see the room now.** B is an approved person, `canSee(B, room)` is true (the same function the
    roster uses: room grant, not archived, not a mirror; an owner's scope applies), and `allowed(B, "rooms.read")`.
    Otherwise `recipient_not_eligible`. `list_todo_recipients` returns exactly the people for whom 3 holds, so the list and
@@ -153,8 +156,9 @@ The table is new, so the migration is `CREATE … IF NOT EXISTS` only. Export/im
 
 - **Permissions:** an agent not in the room; a viewer's turn; a recipient without the room grant, pending,
   removed, in an archived room or a mirror; another room's id. Each is refused with its code and stores nothing.
-  `list_todo_recipients` equals the set check 3 accepts, and never lists an agent. A scheduled turn in a room assigns, with
-  no on-behalf-of. A `due` past `maxAgeDays` is `bad_due`.
+  `list_todo_recipients` equals the set check 3 accepts, and never lists an agent. An external agent with no open claim
+  assigns on behalf of its owner; with a claim, A is the latest human sender (a viewer last is `forbidden_perm`). A `due`
+  past `maxAgeDays` is `bad_due`.
 - **Requester changes:** removing A withdraws A's open to-dos and wakes the agent; A losing `rooms.post` leaves them open
   and refuses a new assign on A's behalf.
 - **Not an approval:** `use_approval` with a to-do id is `not_found`; completing a to-do leaves grants, roles,
