@@ -22,7 +22,7 @@ function api(room: Record<string, unknown>, later?: Record<string, unknown>) {
   return {
     session: vi.fn(async () => ({ personId: "o", displayName: "Owner", role: "owner", status: "approved", canSend: true, secondFactorPassed: true, csrfToken: "t" })),
     conversations: vi.fn(async () => [calls++ > 0 && later ? later : room]), messages: vi.fn(async () => []), agents: vi.fn(async () => []), people: vi.fn(async () => []),
-    authMethods: vi.fn(async () => ({ google: false })), peers: vi.fn(async () => ({ peers: [], codes: [] })), providers: vi.fn(async () => []), version: vi.fn(async () => ({ version: "dev" })),
+    authMethods: vi.fn(async () => ({ google: false })), peers: vi.fn(async () => ({ peers: [], codes: [] })), providers: vi.fn(async () => []), version: vi.fn(async () => ({ version: "dev" })), externalAgents: vi.fn(async () => []),
     csrfToken: () => "t",
   } as unknown as Api;
 }

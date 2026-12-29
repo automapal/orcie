@@ -49,6 +49,14 @@ export interface PeopleStore {
   list(): Person[];
   /** A new person, pending, as a member. */
   create(p: { displayName: string; email: string; googleSub: string | null }, at: Date): Person;
+  /**
+   * #1632 slice 3 [automapal-orcie-be-4]: a new person, pending, as a member, found later only through `link` (a plugin source's
+   * (source, tenant, sub)); `google_sub` stays NULL. The person and the link are written in one transaction, so a link someone else
+   * already holds throws and writes nothing.
+   */
+  createLinked(p: { displayName: string; email: string }, link: LinkKey, at: Date): Person;
+  /** #1632 slice 3: records the link's last use. */
+  touchLink(link: LinkKey, at: Date): void;
   /** Approving also records `approvedAt` and clears `requested_at`, so a person approved through the public flow is never swept as a request. */
   setState(id: string, state: PersonState, at: Date): void;
   /** Binds (or with null, removes) the Google account of a person. */
@@ -200,6 +208,19 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
         if (p.googleSub !== null) relink(id, p.googleSub, at);
       });
       return this.get(id)!;
+    },
+    createLinked(p, link, at) {
+      const id = `p_${randomBytes(9).toString("base64url")}`;
+      tx(() => {
+        q("INSERT INTO people (workspace_id, id, display_name, email, state, role, google_sub, created_at) VALUES (?,?,?,?, 'pending', 'member', NULL, ?)")
+          .run(workspaceId, id, p.displayName, p.email, at.toISOString());
+        q("INSERT INTO identity_links (workspace_id, source_id, tenant, sub, person_id, created_at) VALUES (?,?,?,?,?,?)")
+          .run(workspaceId, link.source, link.tenant, link.sub, id, at.toISOString());
+      });
+      return this.get(id)!;
+    },
+    touchLink(link, at) {
+      q("UPDATE identity_links SET last_used_at=? WHERE workspace_id=? AND source_id=? AND tenant=? AND sub=?").run(at.toISOString(), workspaceId, link.source, link.tenant, link.sub);
     },
     setState(id, state, at) {
       if (state === "approved") q("UPDATE people SET state='approved', approved_at=?, requested_at=NULL WHERE workspace_id=? AND id=? AND id<>?").run(at.toISOString(), workspaceId, id, OWNER_ID);
