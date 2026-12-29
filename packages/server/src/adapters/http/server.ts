@@ -3325,16 +3325,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * asked). `invalid`: the session ends here (row, streams, audit) and the caller answers 401 `signed_out`. The plugin can't
    * answer: grace, the request goes on with `Orcie-Signin-Unavailable`, `checked_at` stays, and the next ask is a minute later.
    * Never a sign-out on a plugin error, even after `graceMs` (open choice 2). Other sources only record the check: what core
-   * re-checks (the person exists and isn't disabled) `sessionOf` already does on every request.
+   * re-checks (the person exists and isn't disabled) `sessionOf` already does on every request. `res` is where the unavailable
+   * header goes; a WebSocket (upgrade or its 1.5 s check) has none and passes `undefined`.
    */
-  const recheckSession = async (res: ServerResponse, s: LiveSession): Promise<LiveSession | undefined> => {
+  const recheckSession = async (res: ServerResponse | undefined, s: LiveSession): Promise<LiveSession | undefined> => {
     const now = clock.now().getTime();
     const source = s.source ?? SESSION_LEGACY_SOURCE;
     const failing = s.checkFailedAt !== undefined;
     if (!failing && s.checkedAt !== undefined && s.checkedAt >= bootAt && now - s.checkedAt <= policyOf(source).recheckMs) return s;
     const cut = source.indexOf("--");
     if (cut <= 0 || s.sub === undefined) { sessions.checked(s.key, now, true); return s; }
-    if (failing && s.checkTriedAt !== undefined && now - s.checkTriedAt < SIGNIN_RETRY_MS) { res.setHeader(SIGNIN_UNAVAILABLE_HEADER, source); return s; }
+    if (failing && s.checkTriedAt !== undefined && now - s.checkTriedAt < SIGNIN_RETRY_MS) { res?.setHeader(SIGNIN_UNAVAILABLE_HEADER, source); return s; }
     // Parallel requests of one session share one ask.
     let ask = checksInFlight.get(s.key);
     if (!ask) {
@@ -3351,7 +3352,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       }
       return undefined;
     }
-    if (r.state === "unavailable") { sessions.checked(s.key, now, false); res.setHeader(SIGNIN_UNAVAILABLE_HEADER, source); return s; }
+    if (r.state === "unavailable") { sessions.checked(s.key, now, false); res?.setHeader(SIGNIN_UNAVAILABLE_HEADER, source); return s; }
     sessions.checked(s.key, now, true);
     return s;
   };
@@ -4230,7 +4231,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (linkBack) {
         req.resume();
         if (req.method !== "GET") return notFound(res);
-        const sess = sessionOf(req);
+        // D1660 §3 [automapal-orcie-be-4]: a session the re-check finds invalid ends here and links as no session.
+        const seen = sessionOf(req);
+        const sess = seen && await recheckSession(res, seen);
         const q = target.indexOf("?");
         // No approved session spends the state too, and lands as other_session ("start again from this browser").
         const who = sess && sess.person.state === "approved" ? { sessionKey: sess.key, personId: sess.person.id } : {};
@@ -9451,7 +9454,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const m = /^\/api\/agents\/([^/?#]+)\/browser\/live$/.exec(target);
       if (!m || !isValidId(m[1]!)) return refuseUpgrade(sock, 404);
       if (req.headers.origin !== (pub ? `https://${publicHost}` : ts ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${hostHeader}`)) return refuseUpgrade(sock, 403);
-      const session = sessionOf(req);
+      // D1660 §3 [automapal-orcie-be-4]: the identity re-check when due, as on HTTP; invalid ends the session and refuses 401.
+      const seen = sessionOf(req);
+      const session = seen && await recheckSession(undefined, seen);
       if (!session) return refuseUpgrade(sock, 401);
       const owner = session.person.role === "owner";
       // D153 + #1780: the live view is an agent route like the browser's HTTP ones: a scoped owner sees only its scope's agents and
@@ -9488,6 +9493,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         void (async () => {
           const s = sessions.get(session.key), p = s ? people.get(s.personId) : undefined, now = store.agent(a.id);
           if (!s || !p || p.state === "disabled") return ws.close(1008, "signed_out");
+          // D1660 §3: the re-check when due, so a view with no HTTP requests is still asked; invalid cuts it (cutStreams) too.
+          if (!await recheckSession(undefined, { ...s, key: session.key, person: p, touched: false })) return ws.close(1008, "signed_out");
           if (!now?.browser) return ws.close(1008);
           // D153 / #1780: the scope narrowed, the agent moved out of it or stopped reporting to the member, or the role changed
           if (p.role !== session.person.role || !browserAllowed(p, a.id)) return ws.close(1008);

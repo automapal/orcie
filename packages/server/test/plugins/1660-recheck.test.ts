@@ -4,13 +4,16 @@
 // answer puts the session in grace (the request goes on, `Orcie-Signin-Unavailable`, asked again at most once a minute). A 1.0
 // plugin is never asked. A plugin reply that tries to set a cookie sets none and is audited once per plugin per start.
 import { mkdtempSync, rmSync } from "node:fs";
+import { request } from "node:http";
+import type { Duplex } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { PLUGIN_API_VERSION, SIGNIN_UNAVAILABLE_HEADER, type PluginGrants } from "@orcie/contract";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import type { InstalledPlugin } from "../../src/domain/plugin-host.js";
-import type { PluginProcess, PluginProcessSpec } from "../../src/ports.js";
+import type { BrowserLiveStream, PluginProcess, PluginProcessSpec } from "../../src/ports.js";
+import type { AgentContainers } from "../../src/domain/agent-containers.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
 import { openSqliteSigninSources } from "../../src/adapters/sqlite-signin-sources.js";
 import { openSqliteWebSessions } from "../../src/adapters/sqlite-web-sessions.js";
@@ -57,7 +60,7 @@ interface Script {
   hook: () => unknown;
 }
 
-async function boot(script: Script, dir?: string, startMs = Date.now(), reuse?: { cookie: string; csrf: string }) {
+async function boot(script: Script, dir?: string, startMs = Date.now(), reuse?: { cookie: string; csrf: string }, extra: Record<string, unknown> = {}) {
   if (!dir) {
     root = mkdtempSync(join(tmpdir(), "orcie-1660s5-"));
     dir = join(root, "data");
@@ -83,6 +86,7 @@ async function boot(script: Script, dir?: string, startMs = Date.now(), reuse?: 
     port: 0, dataDir: dir, testLogin: true, serverKeyPath: join(root, "key", "server.key"), ownerEmail: "Boss@Example.com", passwordLogN: 12,
     clock: { now: () => new Date(clock.ms) },
     plugins: { installed: [installed], processes: (spec: PluginProcessSpec) => { const p = new FakePlugin(spec, handlers); procs.push(p); return p; } },
+    ...extra,
   });
   const s = srv;
   const owner = reuse ?? await ownerSession(s.url, dir, true);
@@ -111,6 +115,48 @@ async function boot(script: Script, dir?: string, startMs = Date.now(), reuse?: 
 }
 
 const ok = () => ({ url: "https://login.acme.example/auth" });
+
+/** A browser sidecar that is always there and sends only the RFB greeting (as in 1660-signout.test.ts). */
+function containers() {
+  return {
+    useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
+    removeBrowser: async () => undefined,
+    browserControl: async () => ({ running: true, control: { holder: "agent", since: 1, pending: false }, session: 1 }),
+    browserLive: async (): Promise<BrowserLiveStream> => {
+      let end = () => {};
+      return { write: () => undefined, onData: (fn) => { fn(Buffer.from("RFB 003.008\n")); }, onEnd: (fn) => { end = fn; }, close: () => { end(); } };
+    },
+    egressHold: async () => true,
+  } as unknown as AgentContainers;
+}
+type Ws = { status: number; sock?: Duplex; closeCode?: number; closeReason?: string; closedAt?: number };
+/** A WebSocket client that records the close frame's code and reason. */
+function openWs(url: string, headers: Record<string, string>): Promise<Ws> {
+  return new Promise((resolve) => {
+    const c: Ws = { status: 0 };
+    const req = request(url, { setHost: false, headers: { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", "sec-websocket-protocol": "binary", ...headers } });
+    req.on("response", (r) => { c.status = r.statusCode ?? 0; r.resume(); resolve(c); });
+    req.on("upgrade", (r, sock, head: Buffer) => {
+      c.status = r.statusCode ?? 0; c.sock = sock;
+      let buf = Buffer.alloc(0);
+      const feed = (d: Buffer) => {
+        buf = Buffer.concat([buf, d]);
+        while (buf.length >= 2) {
+          const len = buf[1]! & 0x7f; if (len > 125 || buf.length < 2 + len) break;
+          const op = buf[0]! & 0x0f, p = buf.subarray(2, 2 + len); buf = buf.subarray(2 + len);
+          if (op === 8 && c.closeCode === undefined) { c.closeCode = p.length >= 2 ? p.readUInt16BE(0) : 1005; c.closeReason = p.subarray(2).toString("utf8"); c.closedAt = Date.now(); }
+        }
+      };
+      sock.on("data", feed);
+      sock.on("error", () => undefined);
+      if (head.length) feed(head);
+      resolve(c);
+    });
+    req.on("error", () => resolve(c));
+    req.end();
+  });
+}
+const until = async (ok: () => boolean, ms = 5000) => { const t = Date.now(); while (!ok() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 20)); return ok(); };
 
 describe("#1660 slice 5: the identity re-check", { timeout: 60_000 }, () => {
   it("asks a 1.1 plugin only when due; grace on error with the header, asked at most once a minute; invalid signs out", async () => {
@@ -229,6 +275,83 @@ describe("#1660 slice 5: the identity re-check", { timeout: 60_000 }, () => {
     const r = await w2.get("/api/session", sid);
     expect(w2.calls("signin.check")).toHaveLength(1);
     expect(r.status).toBe(401);
+  });
+});
+
+describe("#1660 slice 5: the re-check on the live view and the link callback", { timeout: 60_000 }, () => {
+  /** The plugin-signed-in member manages agent Cy, so its live view opens; `live(sid)` upgrades with that cookie. */
+  async function liveWorld() {
+    let answer: () => unknown = () => ({ valid: true });
+    const w = await boot({ api: "1.1.0", check: () => answer(), begin: ok, hook: () => ({ status: 204 }) }, undefined, Date.now(), undefined, { containers: containers(), browserAvailable: true });
+    const sid = await w.signIn();
+    const mine = () => w.rows().find((r) => r.source === "acme--main");
+    const personId = mine()!.personId;
+    const call = (method: string, path: string, body?: unknown) => fetch(`${w.s.url}${path}`, { method, headers: { "content-type": "application/json", cookie: w.owner.cookie, "x-csrf-token": w.owner.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    expect((await call("POST", "/api/agents", { name: "Cy", providerId: "fake", web: true, browser: true })).status).toBe(201);
+    const first = await call("PATCH", "/api/agents/cy", { org: { managerPerson: personId } });
+    const confirmAgents = ((await first.json()) as { agents?: Array<{ id: string }> }).agents?.map((a) => a.id) ?? [];
+    if (first.status === 409) expect((await call("PATCH", "/api/agents/cy", { org: { managerPerson: personId }, confirmAgents })).status).toBe(200);
+    const host = new URL(w.s.url).host;
+    const live = (cookie: string) => openWs(`${w.s.url}/api/agents/cy/browser/live`, { host, origin: `http://${host}`, cookie });
+    const ended = async (publicId: string) => (await w.audit()).filter((e) => e.kind === "session.ended" && e.detail === `${publicId} plugin_check revoked`);
+    return { w, sid, mine, live, ended, set: (a: () => unknown) => { answer = a; } };
+  }
+
+  it("the upgrade asks when due: invalid refuses it 401 and ends the session; valid opens it", async () => {
+    const x = await liveWorld();
+    const ok1 = await x.live(x.sid);
+    expect(ok1.status).toBe(101);
+    expect(x.w.calls("signin.check")).toHaveLength(0);
+    ok1.sock!.destroy();
+    x.set(() => ({ valid: false, reason: "revoked" }));
+    x.w.clock.ms += 16 * MIN;
+    const publicId = x.mine()!.publicId;
+    const r = await x.live(x.sid);
+    expect(r.status).toBe(401);
+    expect(x.w.calls("signin.check")).toHaveLength(1);
+    expect(x.mine()).toBeUndefined();
+    expect(await x.ended(publicId)).toHaveLength(1);
+  });
+
+  it("a revoke found by an HTTP request closes the open live view 1008 signed_out right away (cutStreams)", async () => {
+    const x = await liveWorld();
+    const v = await x.live(x.sid);
+    expect(v.status).toBe(101);
+    x.set(() => ({ valid: false, reason: "revoked" }));
+    x.w.clock.ms += 16 * MIN;
+    const r = await x.w.get("/api/session", x.sid);
+    const tResp = Date.now();
+    expect(r.status).toBe(401);
+    expect(await until(() => v.closeCode !== undefined)).toBe(true);
+    expect([v.closeCode, v.closeReason]).toEqual([1008, "signed_out"]);
+    // The view's own 1.5 s check would close it too, later: closing by the response (give or take 100 ms) is cutStreams.
+    expect(v.closedAt! - tResp, "ms after the response").toBeLessThanOrEqual(100);
+  });
+
+  it("a live view making no HTTP requests is re-checked by its 1.5 s check: invalid closes it 1008 signed_out", async () => {
+    const x = await liveWorld();
+    const v = await x.live(x.sid);
+    expect(v.status).toBe(101);
+    const publicId = x.mine()!.publicId;
+    x.set(() => ({ valid: false, reason: "revoked" }));
+    x.w.clock.ms += 16 * MIN;
+    expect(await until(() => v.closeCode !== undefined)).toBe(true);
+    expect([v.closeCode, v.closeReason]).toEqual([1008, "signed_out"]);
+    expect(x.w.calls("signin.check")).toHaveLength(1);
+    expect(x.mine()).toBeUndefined();
+    expect(await x.ended(publicId)).toHaveLength(1);
+  });
+
+  it("the link callback re-checks too: an invalid session ends there and is no session to link", async () => {
+    const x = await liveWorld();
+    const publicId = x.mine()!.publicId;
+    x.set(() => ({ valid: false, reason: "revoked" }));
+    x.w.clock.ms += 16 * MIN;
+    const r = await x.w.get("/plugins/acme/link/callback?state=nope", x.sid);
+    expect(r.status).toBe(302);
+    expect(x.w.calls("signin.check")).toHaveLength(1);
+    expect(x.mine()).toBeUndefined();
+    expect(await x.ended(publicId)).toHaveLength(1);
   });
 });
 
