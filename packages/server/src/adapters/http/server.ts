@@ -208,7 +208,7 @@ import { pluginFetcher } from "../plugin-fetch.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
 import { createNotifier } from "../../domain/notifications.js";
 import { agentRequestView, answerMessage, APPROVAL_TTL_MS, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
-import type { RequestTools } from "../../domain/agent-tools.js";
+import type { RequestTools, TodoTools } from "../../domain/agent-tools.js";
 import { openSqliteControl } from "../sqlite-control.js";
 import { openSqliteActivity } from "../sqlite-activity.js";
 import { openSqliteDelivery } from "../sqlite-delivery.js";
@@ -2730,6 +2730,40 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       return JSON.stringify({ used: true });
     },
   };
+  // #1669 slice 3 [automapal-orcie-be-4]: the built-in to-do tools call the same service as /x/v1/todos (d1669 §2, §4).
+  // The source room is the turn's conversation; A is the latest human in the turn, else the person who hired the agent.
+  const todoTools: TodoTools = {
+    call(ctx, name, args) {
+      const svc = todoService;
+      if (!svc) throw new Error("to-dos are not available on this Orcie");
+      const src = ctx.conversationId;
+      const fail = (r: { body: unknown }): never => {
+        const b = r.body as { error?: string; code?: string };
+        throw new Error(`${b.code ?? "refused"}: ${b.error ?? "refused"}`);
+      };
+      const done = (r: { status: number; body: unknown }) => (r.status === 200 ? JSON.stringify(r.body) : fail(r));
+      if (name === "list_todo_recipients") {
+        const c = toolArgs(args, ["conversationId"])["conversationId"];
+        if (c !== undefined && c !== src) fail({ body: { error: "list recipients for the room you are working in", code: "cross_room" } });
+        return JSON.stringify({ recipients: svc.recipients(src) });
+      }
+      if (name === "assign_todo") {
+        const p = svc.parse(toolArgs(args, ["recipientId", "title", "body", "action", "links", "due", "key", "conversationId"]), undefined);
+        if ("status" in p) return fail(p);
+        const agent = store.agent(ctx.agentId);
+        if (!agent) throw new Error("unknown agent");
+        const inRoom = delivery.members(src).some((m) => m.id === ctx.agentId);
+        return done(svc.assign({ agentId: ctx.agentId, src, inRoom, aId: ctx.onBehalfOf ?? agent.hiredBy ?? "owner", parsed: p }));
+      }
+      const id = toolArgs(args, ["todoId"])["todoId"];
+      if (typeof id !== "string" || !/^td_[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error("bad_body: todoId is a to-do id (td_...)");
+      if (name === "check_todo") {
+        const t = svc.get(ctx.agentId, id);
+        return t ? JSON.stringify({ todo: t }) : fail({ body: { error: "not found", code: "not_found" } });
+      }
+      return done(svc.withdraw(ctx.agentId, id));
+    },
+  };
   // D63: fetch_file and share_file. The secret check is the redactor's list (every vault secret, granted or not) and live tokens.
   const fileTools = createFileTools({
     clock, audit, disk: fileDisk, store, uploads,
@@ -2759,7 +2793,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const r = store.appendRoomNote?.(roomId, line, ROOM_NOTE_MAX);
       if (r === "ok") { audit.record({ kind: "room.note_added", agentId, conversationId: roomId, detail: `${roomId}: ${[...line].length} characters` }, clock.now()); roomChanged(roomId); }
       return r;
-    });
+    }, todoTools);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {

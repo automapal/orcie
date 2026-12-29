@@ -512,3 +512,31 @@ by format (`claude-json`, `codex-jsonl`, `text`), not by vendor. DeepSeek (D138)
 
 Its design is in `docs/design/d1661-external-registry.md`. It adds no second channel: registration is one call at start, and
 the heartbeat is the 9.2/9.7 claim renewal and the inbox long poll.
+
+### 9.10 Personal to-dos on `/x/v1` (#1669)
+
+[automapal-orcie-be-4] The design is in `docs/design/d1669-personal-todos.md`. An agent can hand a person in its room a to-do
+and later read what happened to it. A BYO agent uses these routes. A built-in agent uses the tools `list_todo_recipients`,
+`assign_todo`, `check_todo` and `withdraw_todo`, which call the same service and refuse with the same codes. All of them are
+allowed in a tainted turn. An agent asks for a person's work here; it gets no new rights.
+
+- `GET /x/v1/todos/recipients[?conversationId=]` -> `200 {recipients: [{id, name, role}]}`: the people in the room who may
+  get a to-do. Without `conversationId` it uses the room of the open claim. A room the agent can't see is `404 not_found`.
+- `POST /x/v1/todos {recipientId, title, body?, action?, links?: [{label, url}], due?: "YYYY-MM-DD", key?, conversationId?}`
+  -> `200 {todoId, state: "open"}`. An `Idempotency-Key` header works like `key`. The same key again returns the same to-do
+  and does not add a second one. The source room is the open claim's room, else `conversationId`, else the agent's only room.
+  The assigner A is the latest member or owner who sent a message in the open claim. With no such message, A is the person who
+  registered the agent. A must be allowed to give work in the room, else the call is refused with `forbidden_perm`.
+- `GET /x/v1/todos/:id` -> `200 {todo}`. Only the assigning agent can read it; for anyone else it is `404 not_found`.
+- `POST /x/v1/todos/:id/withdraw {}` -> `200 {todo}`. A closed to-do is `409 todo_closed`, and the body still has the `todo`.
+
+**Refusals** are `{error, code}`: `bad_body` (400, an unknown or wrong field), `cross_room` (400, a `conversationId` that is
+not the source room), `too_long`, `bad_link` (https only), `bad_due` (from today up to the last allowed day) (400),
+`not_a_room`, `not_in_room`, `forbidden_perm` and `recipient_not_eligible` (403), `not_found` (404), `todo_closed` (409) and
+`too_many_todos` (429).
+
+**The result** shows up in the inbox as a system message in the source room: `To-do <id> for <agent>: <state> ...`, with
+`meta: {todoId, state}` (state: `done`, `rework`, `rejected`, `withdrawn` or `expired`). When the recipient adds a note the message is
+tainted. Only the assigning agent is woken. For a built-in agent, A in a turn is the latest member or owner sender among the
+turn's new messages, else the person who hired the agent. Unlike §3 of d1669, a scheduled turn is not skipped; it acts for
+whoever hired the agent.

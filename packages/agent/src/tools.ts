@@ -8,6 +8,10 @@ const ORG_ARG = { type: "object", description: "Where the agent sits in the org 
   manager: str("The name of the agent it reports to; empty or \"owner\" for the owner.", 40),
   responsibilities: str("What it is responsible for, up to 1000 characters.", 1000),
 }, additionalProperties: false } as const;
+/** #1669: a copy of TODO_TOOL_TEXT in packages/contract/src/todos.ts (this package does not depend on it); a server test compares them. */
+export const TODO_TEXT = "Use assign_todo to ask a person in this room to do something you cannot do yourself. It is not an approval and gives " +
+  "nobody access. Call list_todo_recipients first; pass a key so a retry does not create a second to-do. You are woken " +
+  "with the result; do not poll.";
 
 
 /**
@@ -77,6 +81,25 @@ const ALL_TOOLS: readonly ToolDef[] = [
     inputSchema: { type: "object", properties: { id: { type: "integer", minimum: 1 }, action: str("The exact action text of the approved request.", 500) }, required: ["id", "action"], additionalProperties: false } },
   { name: "report_status", description: "Tell the owner what you are doing, in one line: it shows next to your name and the next report replaces it. It needs no answer and does not wait. At most one a minute and 200 characters; plain text, no secrets.",
     inputSchema: { type: "object", properties: { text: str("One line, at most 200 characters.", 2000) }, required: ["text"], additionalProperties: false } },
+  // #1669 slice 3 [automapal-orcie-be-4]: personal to-dos (d1669 §2). Each description starts with TODO_TOOL_TEXT
+  // (packages/contract/src/todos.ts); d1669-s3-agent-tools.test.ts fails when they differ.
+  { name: "list_todo_recipients", description: `${TODO_TEXT} list_todo_recipients: the people in this room who may receive a to-do now, as {id, name, role}. Agents are never listed.`,
+    inputSchema: { type: "object", properties: { conversationId: str("The room; defaults to this conversation.", 64) }, additionalProperties: false } },
+  { name: "assign_todo", description: `${TODO_TEXT} assign_todo: give one person (a recipientId from list_todo_recipients) a to-do in this room. Answers {todoId, state}; the same key again returns the first to-do.`,
+    inputSchema: { type: "object", properties: {
+      recipientId: str("The person's id, from list_todo_recipients.", 64),
+      title: str("What to do, one line, at most 120 characters.", 120),
+      body: str("Details, at most 4000 characters.", 4000),
+      action: str("One suggested step, like: Review and merge the MR. At most 200 characters.", 200),
+      links: { type: "array", maxItems: 5, description: "Up to 5 https links.", items: { type: "object", properties: { label: str("What the link is.", 120), url: str("An https URL.", 2000) }, required: ["label", "url"], additionalProperties: false } },
+      due: str("Optional due day, YYYY-MM-DD, from today to 30 days ahead.", 10),
+      key: str("Your own id for this to-do (at most 64 characters), so a retry does not create a second one.", 64),
+      conversationId: str("Only this conversation; another room is refused.", 64),
+    }, required: ["recipientId", "title"], additionalProperties: false } },
+  { name: "check_todo", description: `${TODO_TEXT} check_todo: read one of your own to-dos: its state, who handled it and when, and their note.`,
+    inputSchema: { type: "object", properties: { todoId: str("The to-do id, like td_ followed by 16 characters.", 70) }, required: ["todoId"], additionalProperties: false } },
+  { name: "withdraw_todo", description: `${TODO_TEXT} withdraw_todo: take back one of your own open to-dos; it leaves the person's queue.`,
+    inputSchema: { type: "object", properties: { todoId: str("The to-do id, like td_ followed by 16 characters.", 70) }, required: ["todoId"], additionalProperties: false } },
   { name: "fetch_file", description: "Save a file attached to a message into your storage, so you can open it. Give the id from its [file <id>: <name>, <size>] line. Returns the path it was saved to.",
     inputSchema: { type: "object", properties: { id: str("The file id, like f_ followed by 22 characters.", 40) }, required: ["id"], additionalProperties: false } },
   { name: "share_file", description: "Post a file from your storage into the current conversation, as an attachment people can download (at most 25 MB). Not available after you read untrusted content in this turn.",

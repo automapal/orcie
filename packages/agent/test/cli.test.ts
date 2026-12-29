@@ -59,8 +59,21 @@ describe("#372 orcie-tool CLI: argument mapping", () => {
     expect(buildCall(["read_room", "--json", '{"room":"#x","limit":3}']).args).toEqual({ room: "#x", limit: 3 });
     expect(buildCall(["remember", "--json", '{"text":"via json"}']).args).toEqual({ text: "via json" });
   });
+  it("#1669 [automapal-orcie-be-4]: maps the to-do commands to the tool arguments", () => {
+    expect(buildCall(["list_todo_recipients"])).toEqual({ name: "list_todo_recipients", args: {} });
+    expect(buildCall(["list_todo_recipients", "--conversationId", "c_1"]).args).toEqual({ conversationId: "c_1" });
+    expect(buildCall(["assign_todo", "p_1", "Review the MR"])).toEqual({ name: "assign_todo", args: { recipientId: "p_1", title: "Review the MR" } });
+    expect(buildCall(["assign_todo", "p_1", "Review the MR", "--body", "details", "--action", "Merge it", "--link", "MR|https://git.example.test/1", "--link", "CI | https://ci.example.test/2",
+      "--due", "2027-01-05", "--key", "k1", "--conversationId", "c_1"]).args).toEqual({
+      recipientId: "p_1", title: "Review the MR", body: "details", action: "Merge it", due: "2027-01-05", key: "k1", conversationId: "c_1",
+      links: [{ label: "MR", url: "https://git.example.test/1" }, { label: "CI", url: "https://ci.example.test/2" }],
+    });
+    expect(buildCall(["check_todo", "td_1"])).toEqual({ name: "check_todo", args: { todoId: "td_1" } });
+    expect(buildCall(["withdraw_todo", "td_1"])).toEqual({ name: "withdraw_todo", args: { todoId: "td_1" } });
+  });
   it("explains usage instead of calling the tool when arguments are missing or wrong", () => {
-    for (const bad of [["remember"], ["recall"], ["read_room"], ["read_room", "#x", "--limit", "no"], ["send_message", "#x"], ["remind_me", "20m"], ["still_working", "soon"],
+    for (const bad of [["assign_todo", "p_1"], ["assign_todo", "p_1", "t", "--link", "no-bar"], ["assign_todo", "p_1", "t", "--link", "label|"], ["check_todo"], ["withdraw_todo"], ["check_todo", "td_1", "--x", "y"],
+      ["remember"], ["recall"], ["read_room"], ["read_room", "#x", "--limit", "no"], ["send_message", "#x"], ["remind_me", "20m"], ["still_working", "soon"],
       ["ask_owner", "maybe", "t"], ["ask_owner", "decision"], ["check_request", "abc"], ["share_file"], ["hire_agent"], ["hire_agent", "x", "--cpus", "1"], ["set_agent_org"], ["create_room", "t"], ["propose_plan"],
       ["read_room", "--json", "[1]"], ["read_room", "--json", "not json"], ["remember", "--unknown"]]) {
       expect(usageErr(bad), bad.join(" ")).toMatch(/.+/);

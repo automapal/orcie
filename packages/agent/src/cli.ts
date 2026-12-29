@@ -169,6 +169,26 @@ const COMMANDS: readonly Command[] = [
   { name: "check_request", usage: "check_request <id>", run: (p) => { need(p, 1, "check_request <id>"); const id = int(p.pos[0], "id"); if (id === undefined) throw new UsageError("check_request <id>"); return { id }; } },
   { name: "use_approval", usage: `use_approval <request id> "<the exact action text you asked to approve>"`, run: (p) => { need(p, 2, `use_approval <id> "<exact action>"`); const id = int(p.pos[0], "id"); if (id === undefined) throw new UsageError("use_approval <id> \"<exact action>\""); return { id, action: note(p, 1) }; } },
   { name: "report_status", usage: `report_status "<one line: what was done or where things stand>"`, run: (p) => { need(p, 1, `report_status "<one line>"`); noFlags(p, `report_status "<one line>"`); return { text: note(p, 0) }; } },
+  // #1669 [automapal-orcie-be-4]: personal to-dos (d1669 §2).
+  { name: "list_todo_recipients", usage: "list_todo_recipients [--conversationId ID]", run: (p) => { const o: Record<string, unknown> = {}; put(o, "conversationId", one(p, "conversationId") ?? one(p, "conversation")); return o; } },
+  {
+    name: "assign_todo", usage: `assign_todo <recipientId> "<title>" [--body "<details>"] [--action "<one suggested step>"] [--link "<label>|<https url>"]... [--due YYYY-MM-DD] [--key K] [--conversationId ID]`,
+    run: (p) => {
+      need(p, 2, `assign_todo <recipientId> "<title>" [--body ...]`);
+      const o: Record<string, unknown> = { recipientId: p.pos[0], title: note(p, 1) };
+      put(o, "body", one(p, "body")); put(o, "action", one(p, "action")); put(o, "due", one(p, "due")); put(o, "key", one(p, "key"));
+      put(o, "conversationId", one(p, "conversationId") ?? one(p, "conversation"));
+      const links = many(p, "link").map((l) => {
+        const bar = l.indexOf("|");
+        if (bar <= 0 || bar === l.length - 1) throw new UsageError(`--link must be "<label>|<https url>"`);
+        return { label: l.slice(0, bar).trim(), url: l.slice(bar + 1).trim() };
+      });
+      if (links.length) o["links"] = links;
+      return o;
+    },
+  },
+  { name: "check_todo", usage: "check_todo <todoId>", run: (p) => { need(p, 1, "check_todo <todoId>"); noFlags(p, "check_todo <todoId>"); return { todoId: p.pos[0] }; } },
+  { name: "withdraw_todo", usage: "withdraw_todo <todoId>", run: (p) => { need(p, 1, "withdraw_todo <todoId>"); noFlags(p, "withdraw_todo <todoId>"); return { todoId: p.pos[0] }; } },
   { name: "fetch_file", usage: "fetch_file <id>", run: (p) => { need(p, 1, "fetch_file <id>"); return { id: p.pos[0] }; } },
   { name: "share_file", usage: `share_file <path> ["caption"]`, run: (p) => { need(p, 1, `share_file <path> ["caption"]`); const o: Record<string, unknown> = { path: p.pos[0] }; const caption = note(p, 1) || one(p, "caption"); put(o, "caption", caption); return o; } },
   { name: "request_browser_help", usage: `request_browser_help "<what you need the owner to do in the browser>"`, run: (p) => { need(p, 1, `request_browser_help "<reason>"`); return { reason: note(p, 0) }; } },
