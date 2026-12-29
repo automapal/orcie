@@ -1,0 +1,117 @@
+// #1672 slice 2 [automapal-orcie-be-3] (docs/design/d1672-policies.md §7): the policy store. `policies`, `custom_roles` and
+// `policy_version` in orcie.db; every write bumps the version and rows() re-reads only when the version moved, so a write from
+// any connection is seen on the next request. The #1633 role_perms_off rows migrate once into role denies on `*`, and the
+// RolePermsStore shim keeps /api/roles and the legacy key gate working on top of those denies.
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { LEGACY_KEY, isPermissionKey, type EditableRole, type Permission, type PermissionKey } from "@orcie/contract";
+import { beginSetup } from "./sqlite-setup.js";
+import type { PolicyRow } from "../domain/policies.js";
+import type { RolePermsStore } from "../domain/role-perms.js";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
+export interface PolicyInput { principalKind: "person" | "role" | "group"; principalId: string; effect: "allow" | "deny"; perm: Permission; resource: string; createdBy: string }
+
+export interface PoliciesStore extends RolePermsStore {
+  /** Every row of the workspace, fresh as of the current version. */
+  rows(): readonly PolicyRow[];
+  version(): number;
+  /** Inserts (or keeps, if the same row exists) and bumps the version. Returns the row id. */
+  add(p: PolicyInput, at: Date): string;
+  /** Deletes by id and bumps the version. False when no such row. */
+  remove(id: string): boolean;
+  close(): void;
+}
+
+export function openSqlitePolicies(dataDir: string, workspaceId: string): PoliciesStore {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS policies (
+      workspace_id TEXT NOT NULL, id TEXT NOT NULL,
+      principal_kind TEXT NOT NULL CHECK (principal_kind IN ('person','role','group')), principal_id TEXT NOT NULL,
+      effect TEXT NOT NULL CHECK (effect IN ('allow','deny')), perm TEXT NOT NULL, resource TEXT NOT NULL,
+      created_by TEXT NOT NULL, created_at INTEGER NOT NULL,
+      PRIMARY KEY (workspace_id, id),
+      UNIQUE (workspace_id, principal_kind, principal_id, effect, perm, resource));
+    CREATE TABLE IF NOT EXISTS custom_roles (workspace_id TEXT NOT NULL, name TEXT NOT NULL, label TEXT NOT NULL,
+      base TEXT NOT NULL CHECK (base IN ('member','viewer')), created_at INTEGER NOT NULL, PRIMARY KEY (workspace_id, name));
+    CREATE TABLE IF NOT EXISTS policy_version (workspace_id TEXT PRIMARY KEY, version INTEGER NOT NULL);
+    -- #1633's table stays (read once by the migration below, never written or emptied again).
+    CREATE TABLE IF NOT EXISTS role_perms_off (workspace_id TEXT NOT NULL, role TEXT NOT NULL, perm TEXT NOT NULL, updated_at TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, role, perm));
+  `);
+  const getVersion = db.prepare("SELECT version FROM policy_version WHERE workspace_id=?");
+  const setVersion = db.prepare("INSERT INTO policy_version (workspace_id, version) VALUES (?, ?) ON CONFLICT(workspace_id) DO UPDATE SET version=excluded.version");
+  const bump = db.prepare("INSERT INTO policy_version (workspace_id, version) VALUES (?, 1) ON CONFLICT(workspace_id) DO UPDATE SET version=version+1");
+  const insert = db.prepare(`INSERT OR IGNORE INTO policies (workspace_id, id, principal_kind, principal_id, effect, perm, resource, created_by, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?)`);
+  const findId = db.prepare("SELECT id FROM policies WHERE workspace_id=? AND principal_kind=? AND principal_id=? AND effect=? AND perm=? AND resource=?");
+  const del = db.prepare("DELETE FROM policies WHERE workspace_id=? AND id=?");
+  const delRoleDeny = db.prepare("DELETE FROM policies WHERE workspace_id=? AND principal_kind='role' AND principal_id=? AND effect='deny' AND perm=? AND resource='*'");
+  const all = db.prepare("SELECT id, principal_kind, principal_id, effect, perm, resource FROM policies WHERE workspace_id=? ORDER BY created_at, id");
+  const tx = <T>(f: () => T): T => {
+    db.exec("BEGIN IMMEDIATE");
+    try { const v = f(); db.exec("COMMIT"); return v; } catch (e) { db.exec("ROLLBACK"); throw e; }
+  };
+  const put = (p: PolicyInput, at: Date): string => {
+    insert.run(workspaceId, randomUUID(), p.principalKind, p.principalId, p.effect, p.perm, p.resource, p.createdBy, at.getTime());
+    return (findId.get(workspaceId, p.principalKind, p.principalId, p.effect, p.perm, p.resource) as { id: string }).id;
+  };
+
+  // §7 migration: once, when the version row is absent. Idempotent (INSERT OR IGNORE), in one transaction.
+  tx(() => {
+    if (getVersion.get(workspaceId)) return;
+    const off = db.prepare("SELECT role, perm FROM role_perms_off WHERE workspace_id=?").all(workspaceId) as Array<{ role: string; perm: string }>;
+    const at = new Date();
+    for (const { role, perm: key } of off) {
+      if (!isPermissionKey(key)) continue;
+      for (const perm of LEGACY_KEY[key]) put({ principalKind: "role", principalId: role, effect: "deny", perm, resource: "*", createdBy: "migration" }, at);
+    }
+    setVersion.run(workspaceId, 1);
+  });
+  setupDone();
+
+  let cachedAt = -1, cached: PolicyRow[] = [];
+  const version = () => (getVersion.get(workspaceId) as { version: number } | undefined)?.version ?? 0;
+  const rows = (): readonly PolicyRow[] => {
+    const v = version();
+    if (v !== cachedAt) {
+      cached = (all.all(workspaceId) as Array<{ id: string; principal_kind: string; principal_id: string; effect: string; perm: string; resource: string }>)
+        .map((r) => ({ id: r.id, principalKind: r.principal_kind, principalId: r.principal_id, effect: r.effect, perm: r.perm, resource: r.resource }));
+      cachedAt = v;
+    }
+    return cached;
+  };
+  /** A legacy key is off for a role when every one of its permissions carries a role deny on `*`. */
+  const keyOff = (role: string, key: PermissionKey, rs: readonly PolicyRow[]) =>
+    LEGACY_KEY[key].every((perm) => rs.some((r) => r.principalKind === "role" && r.principalId === role && r.effect === "deny" && r.perm === perm && r.resource === "*"));
+
+  return {
+    rows,
+    version,
+    add: (p, at) => tx(() => { const id = put(p, at); bump.run(workspaceId); return id; }),
+    remove: (id) => tx(() => { const n = Number(del.run(workspaceId, id).changes); if (n) bump.run(workspaceId); return n > 0; }),
+    // §7 shim: /api/roles reads and writes its keys as role denies on `*`.
+    off: (role: EditableRole) => { const rs = rows(); return (Object.keys(LEGACY_KEY) as PermissionKey[]).filter((k) => keyOff(role, k, rs)); },
+    setOff: (role, offKeys, at) => tx(() => {
+      const rs = rows();
+      for (const key of Object.keys(LEGACY_KEY) as PermissionKey[]) {
+        const want = offKeys.includes(key);
+        if (want === keyOff(role, key, rs)) continue;
+        for (const perm of LEGACY_KEY[key]) {
+          if (want) put({ principalKind: "role", principalId: role, effect: "deny", perm, resource: "*", createdBy: "owner" }, at);
+          else delRoleDeny.run(workspaceId, role, perm);
+        }
+      }
+      bump.run(workspaceId);
+    }),
+    close: () => db.close(),
+  };
+}

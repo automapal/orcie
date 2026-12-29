@@ -37,6 +37,7 @@ import { openSqliteTurns } from "../sqlite-turns.js";
 import { openSqliteTodos } from "../sqlite-todos.js";
 import { createTodoService, type TodoService } from "../../domain/todos.js";
 import { TODO_LIMITS, type TodoAction } from "@orcie/contract";
+import { LEGACY_KEY, type Permission } from "@orcie/contract"; // #1672 slice 2 [automapal-orcie-be-3]
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
@@ -199,7 +200,8 @@ import { openSqliteSelfEdit } from "../sqlite-self-edit.js";
 import { createSelfEdit } from "../../domain/self-edit.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
 import { openSqliteNotificationPrefs } from "../sqlite-notification-prefs.js";
-import { openSqliteRolePerms } from "../sqlite-role-perms.js";
+import { openSqlitePolicies } from "../sqlite-policies.js";
+import { evaluate, denied, explicitlyAllowed, type Subject, type Target } from "../../domain/policies.js";
 import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
 import { MEMBER_AGENT_ROUTES, MEMBER_BROWSER_ROUTES, memberOpenRoute } from "../../domain/member-reach.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
@@ -1751,8 +1753,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // only that person's own streams carry (stream-filter.ts); the channels given in opts come after it.
   const notifyPrefs = openSqliteNotificationPrefs(opts.dataDir, workspaceId);
   // #1633 [automapal-orcie-be-4]: roles → permission keys (d1632 §5). No row: the role's defaults, today's access.
-  const rolePermsDb = openSqliteRolePerms(opts.dataDir, workspaceId);
-  const roles = rolePerms(rolePermsDb);
+  // #1672 slice 2 [automapal-orcie-be-3]: the policy store; /api/roles keeps working through its role-deny shim (d1672 §7).
+  const policiesStore = openSqlitePolicies(opts.dataDir, workspaceId);
+  const roles = rolePerms(policiesStore);
   const notifier = createNotifier({ prefs: notifyPrefs, audit, now: () => clock.now() });
   notifier.register({ id: "inbox", label: "In Orcie", defaultOn: true,
     send: (to, n) => { store.publishEvent({ type: "notify", personId: to.personId, title: n.title, text: n.text, ...(n.link ? { link: n.link } : {}) }); } });
@@ -3921,12 +3924,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** D116: "midnight on the server's clock": the local calendar day. */
   const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  /** #1672 slice 2 [automapal-orcie-be-3]: who asks, for evaluate() (d1672 §6), read fresh per call: grants and D125 managers. */
+  const subjectOf = (p: Person): Subject => {
+    const g = people.grants(p.id);
+    return { id: p.id, role: p.role, approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
+      grantedRooms: g.rooms, grantedAgents: g.agents, managedAgents: p.state === "approved" ? managedBy(p.id) : [] };
+  };
+  const check = (p: Person, perm: Permission, t: Target) => evaluate(policiesStore.rows(), subjectOf(p), perm, t);
+  // #1672 slice 2 [automapal-orcie-be-3]: `agent:granted` is list-only (the org chart); the per-agent routes read without it.
+  const agentSubjectOf = (p: Person): Subject => ({ ...subjectOf(p), grantedAgents: [] });
+  const checkAgent = (p: Person, perm: Permission, aid: string) => evaluate(policiesStore.rows(), agentSubjectOf(p), perm, { kind: "agent", id: aid });
   const canSee = (p: Person, cid: string): boolean => {
     if (p.role === "owner") { const sc = scopeOf(p); return !sc || scopedSees(p, scopeSet(sc), cid); }
     if (p.state !== "approved") return false;
     const md = store.memberDmOf(cid); // D116: a member's DM is theirs alone, while the grant stands and the agent is still one the owner can share
     if (md !== undefined) return md.personId === p.id && memberDmGranted(p, md.agentId);
-    if (!people.grants(p.id).rooms.includes(cid)) return false;
+    if (!check(p, "room.read", { kind: "room", id: cid }).ok) return false; // #1672: the room.read default (granted rooms), widened by allows, narrowed by denies
     const conv = store.conversation(cid);
     if (conv?.archived) return false; // an archived room is out of sight for members: lists, reads, stream, search (owner rule, 2026-12-17)
     return conv?.kind === "room" && !mirrors.byConversation(cid); // C4: another Orcie's room is the owner's to read only
@@ -4412,12 +4425,21 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // unknown route; a read-only member's write gets 403. Both refusals are audited.
           const agentRoute = memberRoute ? MEMBER_AGENT_ROUTES.get(`${method} ${pat}`) : undefined;
           if (agentRoute) {
+            // #1672 slice 2 [automapal-orcie-be-3] (d1672 §6): the route's verb on agent:<id>. A default (managed) or any explicit
+            // allow for the verb tells a refusal (403 naming verb and resource); otherwise the route looks missing, as before.
             const aid = hit!.params["id"] ?? "";
-            if (!isValidId(aid) || !managedBy(session.person.id).includes(aid)) {
+            const key = hit!.policy.perm;
+            const verb: Permission | undefined = hit!.policy.verb ?? (key ? LEGACY_KEY[key][0] : undefined);
+            const v = verb && isValidId(aid) ? checkAgent(session.person, verb, aid) : undefined;
+            if (!v || !v.reach) {
               req.resume(); audit.record({ kind: "owner.refused", detail: `${method} ${pat} (not managed)` }, clock.now());
               return send(res, 404, { error: "not_found" });
             }
-            if (agentRoute === "write" && !canPost(session.person)) {
+            if (!v.ok && v.reason !== "cannot_send" && !(v.reason === "deny" && key && roles.removed(session.person.role, key))) {
+              req.resume(); audit.record({ kind: "owner.refused", agentId: aid, detail: `${method} ${pat} (no perm ${verb} agent:${aid})` }, clock.now());
+              return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: verb, resource: `agent:${aid}` });
+            }
+            if ((agentRoute === "write" || (!v.ok && v.reason === "cannot_send")) && !canPost(session.person)) {
               req.resume(); audit.record({ kind: "owner.refused", agentId: aid, detail: `${method} ${pat} (cannot send)` }, clock.now());
               return send(res, 403, { error: "cannot_send", code: "cannot_send" });
             }
@@ -6496,6 +6518,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!isOwner) {
             if (!canSee(me, id!)) { req.resume(); return notFound(res); }
             if (me.role !== "member" || !me.canSend) { req.resume(); audit.record({ kind: "member.send_refused", detail: me.id }, clock.now()); return send(res, 403, { error: "cannot_send" }); }
+            // #1672 slice 2 [automapal-orcie-be-3]: posting is its own verb. A room reached by a room.read allow alone is not one she
+            // may post in; a member's own DM stays on the D116 check above (no policy reaches a DM).
+            if (store.memberDmOf(id!) === undefined) {
+              const v = check(me, "room.post", { kind: "room", id: id! });
+              if (!v.ok) {
+                req.resume();
+                if (!v.reach) return notFound(res);
+                audit.record({ kind: "owner.refused", detail: `POST /api/conversations/:id/messages (no perm room.post room:${id})` }, clock.now());
+                return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "room.post", resource: `room:${id}` });
+              }
+            }
           }
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
@@ -6920,7 +6953,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               audit.record({ kind: "owner.refused", ...(r && status !== 404 ? { agentId: r.agentId } : {}), detail: `${key} #${rid} by member ${me.id}: ${why}` }, clock.now());
               return status === 404 ? notFound(res) : send(res, status, { error: code, code });
             };
-            if (!r || !managedBy(me.id).includes(r.agentId)) return refuse(404, "not_found", r ? "not their managed agent" : "no such request");
+            // #1672 slice 2 [automapal-orcie-be-3]: agent.run on the request's agent; out of reach stays 404, a deny or a miss
+            // within reach is 403 forbidden_perm, canSend off stays cannot_send.
+            if (!r) return refuse(404, "not_found", "no such request");
+            const v = checkAgent(me, "agent.run", r.agentId);
+            if (!v.reach) return refuse(404, "not_found", "not their managed agent");
+            if (!v.ok && v.reason !== "cannot_send") {
+              audit.record({ kind: "owner.refused", agentId: r.agentId, detail: `${key} #${rid} by member ${me.id}: no perm agent.run agent:${r.agentId}` }, clock.now());
+              return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "agent.run", resource: `agent:${r.agentId}` });
+            }
             if (!canPost(me)) return refuse(403, "cannot_send", "read-only");
             if (r.kind === "approval" || r.kind === "password") return refuse(403, "owner_only_request", `a ${r.kind} request is the owner's`);
           }
@@ -7126,9 +7167,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // unknown one, answers 404; a read-only manager's cancel 403 cannot_send. Both are audited owner.refused.
           if (session && session.person.role !== "owner") {
             const own = isValidId(id ?? "") ? tasks.get(id!) : undefined;
-            if (!own || !managedBy(session.person.id).includes(own.agentId)) {
+            // #1672 slice 2 [automapal-orcie-be-3]: agent.run on the task's agent; out of reach 404, a deny or miss within reach 403.
+            const v = own ? checkAgent(session.person, "agent.run", own.agentId) : undefined;
+            if (!own || !v?.reach) {
               audit.record({ kind: "owner.refused", ...(own ? { agentId: own.agentId } : {}), detail: "POST /api/tasks/:id/cancel (not managed)" }, clock.now());
               return notFound(res);
+            }
+            if (!v.ok && v.reason !== "cannot_send") {
+              audit.record({ kind: "owner.refused", agentId: own.agentId, detail: `POST /api/tasks/:id/cancel (no perm agent.run agent:${own.agentId})` }, clock.now());
+              return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "agent.run", resource: `agent:${own.agentId}` });
             }
             if (!canPost(session.person)) {
               audit.record({ kind: "owner.refused", agentId: own.agentId, detail: "POST /api/tasks/:id/cancel (cannot send)" }, clock.now());
@@ -8935,7 +8982,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "agentId" || !isValidId(b["agentId"])) return send(res, 400, { error: "send {agentId}" });
           const agentId = b["agentId"] as string;
           const room = store.conversation(id!);
-          if (!room || room.kind !== "room" || !canSee(me, room.id) || !managedBy(me.id).includes(agentId)) return notFound(res);
+          // #1672 slice 2 [automapal-orcie-be-3]: room.manage on the room (reached through the room grant, as before, or an explicit
+          // allow; a deny is 403) and agent.configure on the agent (the managed default, or an allow; a miss within reach is 403).
+          if (!room || room.kind !== "room") return notFound(res);
+          // The owner adds agents on the owner routes; here, as before, only an agent the owner manages (none) is reached.
+          if (me.role === "owner" && (!canSee(me, room.id) || !managedBy(me.id).includes(agentId))) return notFound(res);
+          const rows = policiesStore.rows(), sub = subjectOf(me), rt: Target = { kind: "room", id: room.id };
+          if (!canSee(me, room.id) && !explicitlyAllowed(rows, sub, "room.manage", rt)) return notFound(res);
+          const av = evaluate(rows, sub, "agent.configure", { kind: "agent", id: agentId });
+          if (!av.reach) return notFound(res);
+          if (denied(rows, sub, "room.manage", rt)) return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "room.manage", resource: `room:${room.id}` });
+          if (!av.ok && av.reason !== "cannot_send") return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "agent.configure", resource: `agent:${agentId}` });
           if (store.agent(agentId)?.providerId === CONNECTED_PROVIDER) return send(res, 403, { error: "a connected agent sends the room's messages to another service; ask an owner to add it", code: "consent_required" });
           if (!canPost(me)) return send(res, 403, { error: "you can read this room but not post in it", code: "cannot_send" });
           if (room.archived) return send(res, 409, { error: "the room is archived", code: "archived" });
@@ -10340,7 +10397,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         delivery.close();
         audit.close();
         reminders.close(); tasks.close(); selfEditStore.close(); notices.close(); skillStore.close(); mcpStore.close();
-        requests.close(); notifyPrefs.close(); rolePermsDb.close(); pluginRuntimeStore.close();
+        requests.close(); notifyPrefs.close(); policiesStore.close(); pluginRuntimeStore.close();
         control.close();
         activity.close();
         turns.close();
