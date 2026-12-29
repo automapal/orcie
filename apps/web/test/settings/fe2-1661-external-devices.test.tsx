@@ -55,6 +55,12 @@ describe("Api: external devices", () => {
     await a.externalDevices("c:2~x");
     expect(calls).toEqual(["/api/external/devices", "/api/external/devices?cursor=c%3A2~x"]);
   });
+  it("keeps an opaque base64 cursor with + / = and sends it back encoded", async () => {
+    const { api: a, calls } = api({ items: [A], nextCursor: "eyJ0Ijo+MX0/a==" });
+    expect((await a.externalDevices()).nextCursor).toBe("eyJ0Ijo+MX0/a==");
+    await a.externalDevices("eyJ0Ijo+MX0/a==");
+    expect(calls[1]).toBe("/api/external/devices?cursor=eyJ0Ijo%2BMX0%2Fa%3D%3D");
+  });
   it("a 404 is an ApiError the section reads as not served", async () => {
     const { api: a } = api({ error: "not_found" }, 404);
     await expect(a.externalDevices()).rejects.toMatchObject({ status: 404 });
@@ -75,7 +81,7 @@ describe("externalDevicesPageOf: the closed item shape", () => {
         { ...B, name: "  Lap\u0000top  ", offlineReason: "kicked", sessions: [{ conversationId: "bad id", conversationTitle: "", adapter: "x", lastClaimAt: null }, A.sessions[0]] },
         { ...C, name: "n".repeat(200) },
       ],
-      nextCursor: "has space",
+      nextCursor: "bad\u0000cursor",
     });
     expect(got.items.map((d) => d.deviceId)).toEqual(["dev_b", "dev_c"]);
     expect(got.items[0]!.name).toBe("Laptop");
@@ -84,6 +90,9 @@ describe("externalDevicesPageOf: the closed item shape", () => {
     expect(got.items[1]!.name.length).toBe(64);
     expect(got).not.toHaveProperty("nextCursor");
     expect(externalDevicesPageOf(null)).toEqual({ items: [] });
+    expect(externalDevicesPageOf({ items: [], nextCursor: "x".repeat(513) })).not.toHaveProperty("nextCursor");
+    expect(externalDevicesPageOf({ items: [], nextCursor: "" })).not.toHaveProperty("nextCursor");
+    expect(externalDevicesPageOf({ items: [], nextCursor: "has space" }).nextCursor).toBe("has space");
   });
 });
 

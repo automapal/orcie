@@ -7,10 +7,13 @@ import { EXTERNAL_DEVICE_LIMITS, type ExternalDeviceItem, type ExternalOfflineRe
 export interface ExternalDevicesPage { readonly items: readonly ExternalDeviceItem[]; readonly nextCursor?: string }
 
 const REASONS: readonly ExternalOfflineReason[] = ["client_exit", "upgrading", "upgrade_required", "token_revoked", "timeout"];
-const CURSOR = /^[A-Za-z0-9._~:-]{1,512}$/;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+
+// §5 calls the cursor opaque: any 1–512 character string without control characters is passed back as given (api.ts encodes it).
+const cursorOf = (v: unknown): string | undefined =>
+  typeof v === "string" && v.length >= 1 && v.length <= 512 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(v) ? v : undefined;
 
 const text = (v: unknown, max: number): string | undefined => (typeof v === "string" ? v.replace(CONTROL, "").trim().slice(0, max) : undefined);
 const when = (v: unknown): string | undefined => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : undefined);
@@ -50,6 +53,6 @@ export function externalDeviceOf(v: unknown): ExternalDeviceItem | undefined {
 export function externalDevicesPageOf(raw: unknown): ExternalDevicesPage {
   const o = rec(raw);
   const items = Array.isArray(o?.items) ? o.items.flatMap((v) => { const d = externalDeviceOf(v); return d ? [d] : []; }) : [];
-  const nextCursor = typeof o?.nextCursor === "string" && CURSOR.test(o.nextCursor) ? o.nextCursor : undefined;
+  const nextCursor = cursorOf(o?.nextCursor);
   return { items, ...(nextCursor ? { nextCursor } : {}) };
 }
