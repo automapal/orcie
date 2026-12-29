@@ -2138,6 +2138,10 @@ export class Api {
   async resetOwnerTwoFactor(personId: string): Promise<void> {
     await this.call<unknown>("POST", `/api/members/${Api.id(personId)}/two-factor-reset`, {});
   }
+  /** #1660 §5 [automapal-orcie-fe-2]: end every session of this person now (204); their live views close and they sign in again. */
+  async signOutPerson(personId: string): Promise<void> {
+    await this.call<unknown>("POST", `/api/people/${Api.id(personId)}/signout`, {});
+  }
   /** D109: a password member changes their own password; their other sign-ins end. */
   async changePassword(current: string, next: string): Promise<void> {
     await this.call<unknown>("PUT", "/api/me/password", { current, next }, { refusal401: true });

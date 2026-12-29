@@ -198,6 +198,11 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
   }
   const nameOf = (id: string) => people?.find((p) => p.id === id)?.displayName ?? tr("people.someone");
   const pending = (people ?? []).filter((p) => p.state === "pending" && !p.deniedUntil);
+  // #1660 §5 [automapal-orcie-fe-2]: end every sign-in of one approved person (owner only, two steps); focus stays on the opener.
+  const signOutAction = (p: PersonView, i: number) => p.state !== "approved" ? null : confirming === `signout:${p.id}`
+    ? <InlineConfirm ask={tr("people.signout.ask", { name: p.displayName })} cancelTestid="person-signout-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-signout"))}>
+        <button type="button" className="danger" data-testid="person-signout-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.signOutPerson(p.id), inRow(p.id, "person-signout"), inRow(p.id, "person-signout"), tr("people.done.signout", { name: p.displayName }))}>{tr("people.signout.confirm")}</button></InlineConfirm>
+    : <button type="button" data-testid="person-signout" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(`signout:${p.id}`, inRow(p.id, "person-signout-cancel"))}>{tr("people.signout")}</button>;
 
   return (
     <section className="admin" data-testid="people-page" aria-label={tr("side.people")}>
@@ -238,6 +243,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                       ? <InlineConfirm ask={tr("people.2fa.ask", { name: p.displayName })} cancelTestid="person-2fa-reset-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-2fa-reset"))}>
                           <button type="button" className="danger" data-testid="person-2fa-reset-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.resetOwnerTwoFactor(p.id), inRow(p.id, "person-2fa-reset"), inRow(p.id, "person-2fa-reset"), tr("people.done.2fa", { name: p.displayName }))}>{tr("people.2fa.clear")}</button></InlineConfirm>
                       : <button type="button" data-testid="person-2fa-reset" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(`2fa:${p.id}`, inRow(p.id, "person-2fa-reset-cancel"))}>{tr("people.2fa.reset")}</button>}
+                    {signOutAction(p, i)}
                     {p.state !== "disabled" ? (confirming === p.id
                       ? <InlineConfirm ask={tr("people.off.ask", { name: p.displayName })} cancelTestid="person-disable-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-disable"))}>
                           <button type="button" className="danger" data-testid="person-disable-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"), inRow(p.id, "person-approve"), inRow(p.id, "person-disable"), tr("people.done.off", { name: p.displayName }))}>{tr("people.off")}</button></InlineConfirm>
@@ -253,6 +259,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                     {p.roleByHand === true ? <button type="button" data-testid="person-role-to-groups" aria-describedby={`${rowId}-p${i}`} aria-disabled={off}
                       onClick={() => void act(p.id, () => api.clearRoleByHand(p.id), inRow(p.id, p.state === "approved" ? "person-edit-access" : p.state === "disabled" ? "person-approve" : "person-disable"), inRow(p.id, "person-role-to-groups"), tr("people.done.toGroups", { name: p.displayName }))}>{tr("people.toGroups")}</button> : null}
                     {p.state !== "pending" && p.email && !p.googleLinked ? <button type="button" data-testid="person-reset" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => void makeReset(p.id)}>{tr("people.reset.title")}</button> : null}
+                    {signOutAction(p, i)}
                     {p.state !== "disabled" ? (confirming === p.id
                       ? <InlineConfirm ask={tr("people.off.ask", { name: p.displayName })} cancelTestid="person-disable-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-disable"))}>
                           <button type="button" className="danger" data-testid="person-disable-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"), inRow(p.id, "person-approve"), inRow(p.id, "person-disable"), tr("people.done.off", { name: p.displayName }))}>{tr("people.off")}</button></InlineConfirm>

@@ -592,6 +592,9 @@ function structuredParts(kind: string, detail: string, names: DetailNames): Deta
     case "person.signed_in":
       if ((m = /^(\S+) ([\s\S]*)$/.exec(detail))) return [person(m[1]!), { text: " " }, ...plain(m[2]!)];
       return undefined;
+    case "person.signed_out": // #1660 §5 [automapal-orcie-fe-2]: "<personId> by <actorId>"
+      if ((m = /^([A-Za-z0-9_-]+) by ([A-Za-z0-9_-]+)$/.exec(detail))) return [person(m[1]!), { text: " by " }, person(m[2]!)];
+      return undefined;
     case "google.signin_refused":
       if ((m = /^(\S+) is disabled$/.exec(detail))) return [person(m[1]!), { text: " is disabled" }];
       return undefined;
