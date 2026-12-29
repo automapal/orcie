@@ -29,7 +29,7 @@ function answerLine(agents: readonly { name: string; answersYou: boolean }[]): s
   return t("header.answers.many", { count: a.length });
 }
 
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onManagedProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, managerAdd, providerOff, pairNames }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onManagedProfile, onEditMemberProfile, roomControls, channelBadge, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, managerAdd, providerOff, pairNames }: {
   /** D125: a member who manages agents may add one of them to this room (the server decides; the refusal is shown here). */
   managerAdd?: { readonly agents: readonly { id: string; name: string }[]; readonly onAdd: (agentId: string) => Promise<void> } | undefined;
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
@@ -55,6 +55,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   onOpenSettings?: (() => void) | undefined;
   /** Owner controls for a room (U2): the Agents checklist and the room menu. */
   roomControls?: ReactNode;
+  /** #1662 §11 [automapal-orcie-fe-3], owner only: the chat groups bound to this room, with Revoke. */
+  channelBadge?: ReactNode;
   /** Owner only (B3): the button that opens an agent's browser view. */
   browserButton?: ReactNode;
   /** Owner only: the agent menu for a DM (U4): Restart and Lay off. */
@@ -221,6 +223,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         </details>
       ) : null}
       {browserButton ?? null}
+      {isRoom && channelBadge ? channelBadge : null}
       {isRoom && roomControls ? roomControls : null}
       {!isRoom && agent && onEditProfile ? (
         <button type="button" className="edit-profile" data-testid="edit-profile" onClick={onEditProfile} aria-label={tr("header.profile")} title={tr("header.profile")}>

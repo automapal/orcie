@@ -34,7 +34,7 @@ function textOf(n: ReactNode): string {
 // keyboard user can reach and scroll it (axe scrollable-region-focusable); one that fits adds no tab stop. It measures again
 // when the box resizes and whenever `content` changes, since text growing in place (a streaming reply) can overflow a box
 // that keeps its size. [automapal-orcie-fe-4]
-function useScrolls<T extends HTMLElement>(content: string): [RefObject<T | null>, boolean] {
+export function useScrolls<T extends HTMLElement>(content: string): [RefObject<T | null>, boolean] {
   const ref = useRef<T | null>(null);
   const [scrolls, setScrolls] = useState(false);
   useEffect(() => {

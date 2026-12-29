@@ -2,7 +2,7 @@
 // so the untick rules are tested without a DOM. Everything starts ticked; the plugin gets only what stays ticked.
 import type { PluginGrants, PluginManifest, PluginPorts } from "./contract";
 
-/** One checkbox's `data-grant`: `port:signin:<id>`, `port:notify:<id>`, `port:hooks:<path>`, `net:<host>`, `secret:<NAME>`, `people:link`. */
+/** One checkbox's `data-grant`: `port:signin:<id>`, `port:notify:<id>`, `port:hooks:<path>`, `port:channels:<id>`, `net:<host>`, `secret:<NAME>`, `people:link`. */
 export type GrantKey = string;
 
 export interface GrantState {
@@ -28,6 +28,7 @@ export function allGrantKeys(m: PluginManifest): GrantKey[] {
     ...(m.ports.notify ?? []).map((e) => portKey("notify", e.id)),
     ...(m.ports.hooks ?? []).map((h) => portKey("hooks", h.path)),
     ...(m.ports.messages ?? []).flatMap((e) => [msgKey(e.id), ...(e.as.includes("member") ? [msgMemberKey(e.id)] : [])]),
+    ...(m.ports.channels ?? []).map((e) => portKey("channels", e.id)),
     ...(m.tools ?? []).map((t) => toolKey(t.name)),
     ...m.net.map(netKey),
     ...(m.secrets ?? []).map((s) => secretKey(s.name)),
@@ -52,9 +53,19 @@ export function setGrant(m: PluginManifest, s: GrantState, key: GrantKey, tick: 
     autoOff.delete(key);
     const slot = (m.secrets ?? []).find((x) => secretKey(x.name) === key);
     for (const h of slot?.hosts ?? []) on.add(netKey(h));
+    // #1662 §3.4 [automapal-orcie-fe-3]: a channel entry with a `hook` needs that hook granted (the server refuses it otherwise).
+    const ch = (m.ports.channels ?? []).find((e) => portKey("channels", e.id) === key);
+    if (ch?.hook) on.add(portKey("hooks", ch.hook));
   } else {
     on.delete(key);
     autoOff.delete(key);
+    if (key.startsWith("port:hooks:")) {
+      const path = key.slice("port:hooks:".length);
+      for (const e of m.ports.channels ?? []) {
+        const k = portKey("channels", e.id);
+        if (e.hook === path && on.has(k)) { on.delete(k); autoOff.set(k, path); }
+      }
+    }
     if (key.startsWith("net:")) {
       const host = key.slice(4);
       for (const x of m.secrets ?? []) {
@@ -71,8 +82,11 @@ export function toGrants(m: PluginManifest, s: GrantState): PluginGrants {
   const signin = (m.ports.signin ?? []).filter((e) => s.on.has(portKey("signin", e.id)));
   const notify = (m.ports.notify ?? []).filter((e) => s.on.has(portKey("notify", e.id)));
   const hooks = (m.ports.hooks ?? []).filter((h) => s.on.has(portKey("hooks", h.path)));
+  // #1662 §11 [automapal-orcie-fe-3]: a ticked channel entry goes in `grants`; approving makes no binding.
+  const channels = (m.ports.channels ?? []).filter((e) => s.on.has(portKey("channels", e.id)));
   return {
-    ports: { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}) },
+    ports: { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}),
+      ...(channels.length ? { channels } : {}) },
     net: m.net.filter((h) => s.on.has(netKey(h))),
     secrets: (m.secrets ?? []).filter((x) => s.on.has(secretKey(x.name))).map((x) => x.name),
     people: s.on.has(PEOPLE_LINK) ? ["link"] : [],
