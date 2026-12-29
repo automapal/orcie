@@ -17,7 +17,7 @@ export type { AgentCreateRefusal, AgentProfile, ProfileRefusal, UpdateAgentBody 
 export { PROFILE_LIMITS, ORG_LIMITS } from "@orcie/contract";
 export type { AgentOrg } from "@orcie/contract";
 export type { TwoFactorStatus, TwoFactorEnrollBody, TwoFactorConfirmBody, TwoFactorVerifyRequest, TwoFactorRefusal } from "@orcie/contract";
-export type { PersonView, PersonState, SessionView, AuthMethods, GoogleSettings, SigninOutcome, PeopleRefusal, SigninSettings, SigninSourceSetting, SigninSourceUpdate, SigninSourceView } from "@orcie/contract";
+export type { PersonView, PersonState, SessionView, AuthMethods, GoogleSettings, SigninOutcome, PeopleRefusal, SigninSettings, SigninSourceSetting, SigninSourceUpdate, SigninSourceView, SigninGroupRole, SigninGroupRoles } from "@orcie/contract";
 export type { AuditEntry, AuditListBody, ReminderView, PromiseView } from "@orcie/contract";
 export { REMINDER_LIMITS, PROMISE_LIMITS } from "@orcie/contract";
 export type { AutonomyLevel, PauseState, ActivityEntry, ActivityEndReason } from "@orcie/contract";
