@@ -184,6 +184,8 @@ interface Running {
   readonly messages: Set<string>;
   /** #1601 §4: the registered tool names. */
   readonly tools: Set<string>;
+  /** #1662 §2 [automapal-orcie-be-3]: the granted `ports.channels` ids the plugin registered. */
+  readonly chatChannels: Set<string>;
 }
 interface Slot {
   plugin: InstalledPlugin;
@@ -424,6 +426,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           r.tools.add(t.name);
           return { ok: true };
         }
+        if (p.port === "channels") {
+          const e = typeof p.id === "string" ? s.plugin.grants.ports.channels?.find((x) => x.id === p.id) : undefined;
+          if (!e) throw new PluginRpcError("not_granted");
+          r.chatChannels.add(e.id);
+          return { ok: true };
+        }
         if (p.port !== "notify") throw new PluginRpcError("bad_port");
         if (typeof p.id !== "string" || !notifyEntry(s, p.id)) throw new PluginRpcError("not_granted");
         const id = p.id;
@@ -511,7 +519,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       onCall: (m, params) => onCall(s, r)(m, params),
       onProtocolError: (code) => { r.crashReason = code; proc.kill(); },
     });
-    r = { proc, rpc, channels: new Set(), signin: new Map(), hooks: new Map(), ready: false, waiters: [], stderrTail: "", messages: new Set(), tools: new Set() };
+    r = { proc, rpc, channels: new Set(), signin: new Map(), hooks: new Map(), ready: false, waiters: [], stderrTail: "", messages: new Set(), tools: new Set(), chatChannels: new Set() };
     s.run = r;
     proc.onStdout((c) => rpc.feed(c));
     proc.onStderr((c) => appendStderr(s, r, c));
