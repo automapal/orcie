@@ -259,6 +259,10 @@ li.post:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; 
 .plugins-channel-scroll { container-type: inline-size; }
 .plugins-channel-table .plugins-channel-panel-row > td { white-space: normal; overflow-wrap: anywhere; word-break: normal; }
 .plugins-channel-panel { position: sticky; inset-inline-start: 0; box-sizing: border-box; max-width: min(100cqi, 760px); }
+/* QA-1 #7729 [automapal-orcie-fe-3]: the shared `.connectors-settings .row` wraps, which in a table cell put each of a binding's
+   buttons on its own line. Here they stay on one line; at 390 px the table scrolls in its own box to reach them. */
+.plugins-channel-table .row.plugins-channel-actions { flex-wrap: nowrap; align-items: center; }
+.plugins-channel-table .plugins-channel-actions > button { flex: none; white-space: nowrap; }
 .room-channels-panel { position: absolute; z-index: 20; right: 0; top: 100%; min-width: 260px; max-width: min(90vw, 420px); padding: 8px;
   border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 13px; }
 .room-channels-panel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

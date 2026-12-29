@@ -4,7 +4,7 @@
 // the first problem, a good one shows the pairing code once and clears the secret, Done puts focus back on Add. Revoke asks in place.
 // The room badge names the group. Nothing scrolls sideways and axe (ORCIE_AXE) finds nothing at each step.
 import { readFileSync } from "node:fs";
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { ownServer } from "./own-server";
 test.use({ bypassCSP: true });
 const AXE = process.env.ORCIE_AXE ? readFileSync(process.env.ORCIE_AXE, "utf8") : "";
@@ -29,6 +29,27 @@ async function check(page: Page, label: string, scope: string, focus?: string) {
 const srv = ownServer("fe3-1662c");
 test.beforeAll(async () => { await srv.setup(); });
 test.afterAll(async () => { await srv.teardown(); });
+
+// QA-1 #7729: each binding's actions sit on one line, so the row stays one line tall and no button is clipped; scrolled to the
+// end of the table's box, every button is on screen.
+async function actionsOnOneLine(rows: Locator, box: Locator, width: number, tag: string) {
+  const got = await rows.evaluateAll((trs) => trs.map((t) => {
+    const btns = [...t.querySelectorAll(".plugins-channel-actions > button")] as HTMLElement[];
+    return { h: Math.round(t.getBoundingClientRect().height), tops: new Set(btns.map((b) => Math.round(b.getBoundingClientRect().top))).size,
+      clipped: btns.filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.dataset.testid), n: btns.length };
+  }));
+  for (const g of got) {
+    expect(g.n, `${tag}: action buttons`).toBeGreaterThan(1);
+    expect(g.tops, `${tag}: actions on one line`).toBe(1);
+    expect(g.h, `${tag}: binding row height`).toBeLessThanOrEqual(60);
+    expect(g.clipped, `${tag}: clipped buttons`).toEqual([]);
+  }
+  await box.evaluate((e) => { e.scrollLeft = e.scrollWidth; });
+  const off = await rows.locator(".plugins-channel-actions > button").evaluateAll((bs, w) => bs.map((b) => b.getBoundingClientRect())
+    .filter((r) => r.left < 0 || r.right > w).map((r) => `${Math.round(r.left)}..${Math.round(r.right)}`), width);
+  expect(off, `${tag}: buttons off screen at the end of the scroll`).toEqual([]);
+  await box.evaluate((e) => { e.scrollLeft = 0; });
+}
 
 for (const lang of ["en", "zh-CN"]) for (const width of [1280, 390]) test(`channels by keyboard at ${width} px, ${lang}`, async ({ page }) => {
   test.setTimeout(45_000);
@@ -83,6 +104,7 @@ for (const lang of ["en", "zh-CN"]) for (const width of [1280, 390]) test(`chann
     await expect(box).toHaveAttribute("role", "region");
     await expect(box).toHaveAttribute("tabindex", "0");
   }
+  await actionsOnOneLine(tr, box, width, `${tag} list`);
 
   // Add a binding by keyboard.
   await ch.getByTestId("plugins-channel-add").focus();
@@ -104,6 +126,7 @@ for (const lang of ["en", "zh-CN"]) for (const width of [1280, 390]) test(`chann
   expect(adds).toHaveLength(1);
   expect(adds[0]).toMatchObject({ channelId: "team", conversationId: roomId, agentId: "echo", groupLabel: "G2 support", secrets: { BOT: CANARY } });
   await expect(tr).toHaveCount(2);
+  await actionsOnOneLine(tr, ch.getByTestId("plugins-channel-scroll"), width, `${tag} pairing`);
   await check(page, `${tag} code`, '[data-testid="plugins-channels"]', "plugins-channel-made-done");
   await page.keyboard.press("Enter");
   await expect(ch.getByTestId("plugins-channel-made")).toHaveCount(0);
