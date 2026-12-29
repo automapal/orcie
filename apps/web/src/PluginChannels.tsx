@@ -2,7 +2,7 @@
 // Channels. The tenant list, each granted channel entry's bindings (Edit, Pair again, Revoke, New hook address, allowed senders), "Add
 // a binding" with its pairing code, and the last 100 channel audit lines. Every vendor or plugin string is React text only. A
 // binding's secrets live only in uncontrolled password fields, read once at submit and cleared at once.
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ApiError, type Api, type PluginRow } from "./api";
 import type { AgentView, ConversationView, PluginChatChannelEntry } from "./contract";
 import { useT, type TKey } from "./i18n";
@@ -14,6 +14,7 @@ import {
   type ChannelBinding, type ChannelGrant, type ChannelSenders, type PluginChannelsView,
 } from "./channelBindings";
 import type { PluginNote } from "./PluginManage";
+import { useScrolls } from "./MessageText";
 import { ago } from "./relativeTime";
 
 const escape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
@@ -110,6 +111,17 @@ function Tenants({ api, row, rowId, blocked, noteFor, onNote, markBusy, isBusy, 
   );
 }
 
+// QA-1 #7644 [automapal-orcie-fe-3]: below 640 px the 9 columns don't fit, so the table keeps its words whole and scrolls sideways in
+// its own box. While it scrolls, the box is a named region in the Tab order, so a keyboard user can scroll it too (as a chat table is).
+function ChannelScroll({ rows, children }: { rows: string; children: ReactNode }) {
+  const tr = useT();
+  const [box, scrolls] = useScrolls<HTMLDivElement>(rows);
+  return (
+    <div ref={box} className="plugins-channel-scroll" data-testid="plugins-channel-scroll"
+      {...(scrolls ? { tabIndex: 0, role: "region", "aria-label": tr("msgText.tableScrolls") } : {})}>{children}</div>
+  );
+}
+
 function ChannelEntry(props: ChannelsProps & { entry: PluginChatChannelEntry; view: PluginChannelsView; agents: readonly AgentView[]; put: (b: ChannelBinding) => void; fail: Fail }) {
   const { row, rowId, entry, view, conversations, agents } = props;
   const tr = useT();
@@ -128,6 +140,7 @@ function ChannelEntry(props: ChannelsProps & { entry: PluginChatChannelEntry; vi
       <p className="plugins-sub" id={`${base}-h`}>{rich(tr("plugins.channels.entry"), { label: <strong>{cutText(entry.label, 40)}</strong> })}</p>
       {!entry.hook ? <p className="admin-sub" role="note" data-testid="plugins-channel-nohook" data-entry={entry.id}>{tr("plugins.grant.channelNoHook")}</p> : null}
       {bindings.length ? (
+        <ChannelScroll rows={bindings.map((b) => b.bindingId).join()}>
         <table className="plugins-channel-table">
           <caption className="visually-hidden">{rich(tr("plugins.channels.tableCaption"), { label: cutText(entry.label, 40) })}</caption>
           <thead><tr>
@@ -157,6 +170,7 @@ function ChannelEntry(props: ChannelsProps & { entry: PluginChatChannelEntry; vi
             })}
           </tbody>
         </table>
+        </ChannelScroll>
       ) : <p className="admin-sub" data-testid="plugins-channel-none">{tr("plugins.channels.none")}</p>}
       {!adding ? (
         <button type="button" ref={addRef} data-testid="plugins-channel-add" aria-disabled={props.blocked ? true : undefined}

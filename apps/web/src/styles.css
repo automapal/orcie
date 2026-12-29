@@ -241,6 +241,18 @@ li.post:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; 
 @media (max-width: 640px) { .post-guest-actions button, .room-channels-panel button { min-height: 44px; } }
 .room-channels { position: relative; }
 .room-channel-badge { min-height: 32px; font-size: 13px; }
+/* QA-1 #7644 [automapal-orcie-fe-3]: at 390 px the badge took the header, hiding the room title and wrapping "1 member" a letter a line.
+   Below 640 px it's cut to one line with an ellipsis; its name and the panel keep the whole text. */
+@media (max-width: 640px) {
+  .chat-header:has(.room-channels) .chat-heading { min-width: 6rem; }
+  .chat-header .room-channels { position: static; min-width: 2.75rem; max-width: 9rem; flex: 0 1 auto; }
+  .chat-header:has(.room-channels) { position: relative; } /* the panel opens under the header's right edge, not past the screen's left */
+  .room-channel-badge { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* QA-1 #7644: the bindings table never breaks a word or a zh-CN header; it scrolls sideways in its own box when it doesn't fit. */
+.plugins-channel-entry { min-width: 0; } /* a grid item: without this it grows to the table and the scroll box never scrolls */
+.plugins-channel-scroll { overflow-x: auto; max-width: 100%; }
+.plugins-channel-table th, .plugins-channel-table td { white-space: nowrap; overflow-wrap: normal; word-break: keep-all; }
 .room-channels-panel { position: absolute; z-index: 20; right: 0; top: 100%; min-width: 260px; max-width: min(90vw, 420px); padding: 8px;
   border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 13px; }
 .room-channels-panel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

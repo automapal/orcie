@@ -74,6 +74,15 @@ for (const lang of ["en", "zh-CN"]) for (const width of [1280, 390]) test(`chann
   await expect(tr).toHaveCount(1);
   await expect(tr.getByTestId("plugins-channel-state")).toHaveAttribute("data-state", "on");
   await check(page, `${tag} list`, '[data-testid="plugins-channels"]');
+  // QA-1 #7644: no header breaks inside a word (one line box each); at 390 px the table scrolls in its own box, a named region.
+  const lines = await ch.locator(".plugins-channel-table th").evaluateAll((ths) => ths.map((t) => { const r = document.createRange(); r.selectNodeContents(t);
+    const tops = new Set([...r.getClientRects()].map((x) => Math.round(x.top))); return tops.size; }));
+  expect(lines.every((n) => n <= 1), `${tag}: headers on one line ${lines}`).toBe(true);
+  const box = ch.getByTestId("plugins-channel-scroll");
+  if (width === 390) {
+    await expect(box).toHaveAttribute("role", "region");
+    await expect(box).toHaveAttribute("tabindex", "0");
+  }
 
   // Add a binding by keyboard.
   await ch.getByTestId("plugins-channel-add").focus();
@@ -118,8 +127,16 @@ for (const lang of ["en", "zh-CN"]) for (const width of [1280, 390]) test(`chann
   await page.goto(`${srv.base()}/c/${roomId}`);
   const badge = page.getByTestId("room-channel-badge");
   await expect(badge).toContainText("G2 support");
+  // QA-1 #7644: the badge never takes the header: the title keeps room and "1 member" stays on one line.
+  expect((await page.getByTestId("chat-title-name").boundingBox())!.width, `${tag}: title width`).toBeGreaterThan(60);
+  const count = page.getByTestId("conversation-status").locator(".subtitle-line");
+  expect(await count.evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e);
+    return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; }), `${tag}: member count on one line`).toBe(1);
+  await expect(badge).toHaveAttribute("title", /G2 support/);
   await badge.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("room-channels-panel")).toBeVisible();
+  const pb = (await page.getByTestId("room-channels-panel").boundingBox())!;
+  expect(pb.x >= 0 && pb.x + pb.width <= width, `${tag}: panel on screen ${pb.x} ${pb.width}`).toBe(true);
   await check(page, `${tag} room badge`, '[data-testid="room-channels"]');
 });

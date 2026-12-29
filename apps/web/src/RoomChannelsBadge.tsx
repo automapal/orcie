@@ -68,7 +68,7 @@ export function RoomChannelsBadge({ load, onRevoke }: {
   };
   return (
     <div className="room-channels" data-testid="room-channels" onKeyDown={onKey}>
-      {live.length > 0 ? <button ref={badge} type="button" className="room-channel-badge" data-testid="room-channel-badge" aria-expanded={open}
+      {live.length > 0 ? <button ref={badge} type="button" className="room-channel-badge" data-testid="room-channel-badge" title={label} aria-expanded={open}
         aria-controls={open ? id : undefined} onClick={() => { setOpen((o) => !o); setAsking(undefined); setError(""); }}>{label}</button> : null}
       {open && live.length > 0 ? (
         <div ref={panel} className="room-channels-panel" id={id} role="group" aria-label={tr("room.channels.list")} data-testid="room-channels-panel">
