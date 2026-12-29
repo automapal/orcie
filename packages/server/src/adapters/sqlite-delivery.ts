@@ -142,7 +142,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     threadSenders(c, root) {
       const r = q("SELECT sender_id, sender_role, text FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq=? AND parent_seq IS NULL").get(workspaceId, c, root) as { sender_id: string; sender_role: string; text: string } | undefined;
       const reps = q("SELECT DISTINCT sender_id FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND parent_seq=? AND sender_role<>'system'").all(workspaceId, c, root) as Array<{ sender_id: string }>;
-      return { ...(r ? { root: { senderId: r.sender_id, senderRole: r.sender_role as "owner" | "member" | "agent" | "system", text: r.text } } : {}), repliers: reps.map((x) => x.sender_id) };
+      return { ...(r ? { root: { senderId: r.sender_id, senderRole: r.sender_role as "owner" | "member" | "agent" | "system" | "guest", text: r.text } } : {}), repliers: reps.map((x) => x.sender_id) };
     },
     trailingAgentRun(c) {
       const rows = q("SELECT sender_role FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND sender_role != 'system' ORDER BY seq DESC LIMIT 100").all(workspaceId, c) as Array<{ sender_role: string }>;

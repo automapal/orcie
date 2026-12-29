@@ -206,7 +206,7 @@ export interface Router {
   /** Call for every stored message: decides who is woken (no loop guard, D146). */
   /** #407: per agent, from `fromDay` (UTC, YYYY-MM-DD): turns run, turns that ended in NO_REPLY, agent-only runs it took part in, chats paused. In memory. */
   replyStats(fromDay: string): Map<string, { turns: number; noReply: number; runs: number }>;
-  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[]; parentSeq?: number; qualifiedOnly?: ReadonlySet<string> }): void;
+  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system" | "guest"; text: string; addressable?: readonly string[]; parentSeq?: number; qualifiedOnly?: ReadonlySet<string>; wakeOnly?: string }): void;
   /** An agent posts into a conversation it takes part in (the send tool). */
   /** D63: `attachmentIds` are files the agent shared (share_file), stored for this conversation and not yet attached. */
   /** `steps`: byo-agents §9.3, the progress steps of the external claim this reply closes; stored on the message, never sent alone. */
@@ -1254,9 +1254,15 @@ export function createRouter(d: RouterDeps): Router {
   /** Agent-pair chats whose last message was a send_message: who sent it, waiting for an answer. */
   const pairAsker = new Map<string, string>();
   /** `direct`: the agent sent it on purpose with send_message, not as the answer of its turn. */
-  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean; addressable?: readonly string[]; parentSeq?: number; /** D111: local agents a plain name doesn't reach for this sender. */ qualifiedOnly?: ReadonlySet<string>; }) {
+  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system" | "guest"; text: string; direct?: boolean; addressable?: readonly string[]; parentSeq?: number; /** D111: local agents a plain name doesn't reach for this sender. */ qualifiedOnly?: ReadonlySet<string>; /** #1662 §6: a guest post wakes only its binding's agent, as if @-mentioned. */ wakeOnly?: string }) {
     const kind = d.delivery.kind(conversationId);
     if (!kind || m.senderRole === "system" || d.control?.paused()) return;
+    // #1662 §6 [automapal-orcie-be-2]: a guest (a chat-channel sender) wakes the bound agent only, and only while it's a member here; never anyone else.
+    if (m.senderRole === "guest") {
+      const x = m.wakeOnly !== undefined ? d.delivery.members(conversationId).find((y) => y.id === m.wakeOnly) : undefined;
+      if (x) { setWhy(x.id, conversationId, classifyAsk(m.text)); scheduler.wake(x.id, conversationId, true); }
+      return;
+    }
     if (d.wakesFromPeerOnly?.(conversationId) === true) return; // C4 mirror: only the host's room.msg wakes anyone (wakeIn)
     // #407: agents may answer each other freely, but the platform watches for runs of agent-only messages: from AGENT_RUN_SENSE a wake says
     // so and a reply that only names the other agent wakes it unasked. Nothing pauses the chat (owner #468 removed the 30-message backstop).

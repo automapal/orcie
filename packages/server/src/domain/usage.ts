@@ -16,7 +16,7 @@ export const USAGE_KEEP_DAYS = 31;
 /** D114's host agents' provider id; their model tunnel goes to Claude. */
 export const USAGE_HOST_PROVIDER = "host";
 
-export interface UsageLine { readonly senderId: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly senderOrg?: string }
+export interface UsageLine { readonly senderId: string; readonly senderRole: "owner" | "member" | "agent" | "system" | "guest"; readonly senderOrg?: string }
 /** `providerId` and `model` are the agent's when the turn ran, so each row is priced by its own model (lead on d43bb5eb); "" on a
  * row counted before the model was kept, priced by the agent's model now. */
 export interface UsageRow extends UsageBuckets { readonly day: string; readonly personKey: string; readonly agentId: string; readonly providerId: string; readonly model: string; readonly providerAccountId?: string; readonly turns: number; readonly estTurns: number }

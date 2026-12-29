@@ -2,9 +2,9 @@
 from typing import Literal
 
 ConversationViewKind = Literal["owner-dm", "room", "agent-pair"]
-MessageMemberViewSenderRole = Literal["owner", "member", "agent", "system"]
+MessageMemberViewSenderRole = Literal["owner", "member", "agent", "system", "guest"]
 MessageMemberViewNoticeCode = Literal["paused-fan-out", "agent-failed", "agent-unavailable"]
-MessageOwnerViewSenderRole = Literal["owner", "member", "agent", "system"]
+MessageOwnerViewSenderRole = Literal["owner", "member", "agent", "system", "guest"]
 MessageOwnerViewNoticeCode = Literal["paused-fan-out", "agent-failed", "agent-unavailable", "approval-expired", "budget-stop"]
 WorkLogEntryKind = Literal["narration", "tool"]
 MemberStreamEventType = Literal["message", "conversation", "agent", "typing", "session-revoked", "resync"]
@@ -139,7 +139,8 @@ RULES = {
         "owner",
         "member",
         "agent",
-        "system"
+        "system",
+        "guest"
       ],
       "required": True
     },
@@ -204,7 +205,8 @@ RULES = {
         "owner",
         "member",
         "agent",
-        "system"
+        "system",
+        "guest"
       ],
       "required": True
     },

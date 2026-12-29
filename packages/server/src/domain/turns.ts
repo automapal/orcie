@@ -4,7 +4,7 @@ import { flatten, neutralize, normalizeText } from "./memory-block.js";
 export const NO_REPLY = "NO_REPLY";
 const ACK_PHRASES = ["ok", "okay", "thanks", "thank you", "got it", "noted", "will do", "sounds good", "agreed"];
 
-export interface Delivered { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly parentSeq?: number; readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }>; /** C4: set on a line from another Orcie (its org label); never on our own people. */ readonly senderOrg?: string }
+export interface Delivered { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system" | "guest"; readonly text: string; readonly parentSeq?: number; readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }>; /** C4: set on a line from another Orcie (its org label); never on our own people. */ readonly senderOrg?: string }
 
 const RESERVED = ["user", "owner", "system", "platform", "you", "me", "everyone", "here"];
 const nameKey = (n: string) => n.toLowerCase().replace(/[\s_-]+/g, " ").trim();

@@ -241,7 +241,7 @@ export interface Store {
   /** Bytes of every stored file (the instance quota). */
   fileBytes(): number;
   /** D63: who posted the message a file is attached to, and whether it was tainted; undefined while unattached (an owner upload). */
-  fileOrigin?(id: string): { senderRole: "owner" | "member" | "agent" | "system"; tainted: boolean } | undefined;
+  fileOrigin?(id: string): { senderRole: "owner" | "member" | "agent" | "system" | "guest"; tainted: boolean } | undefined;
   /** D63: bytes of all files agents shared (FILE_LIMITS.agentTotalBytes). */
   agentFileBytes?(): number;
   markRead(conversationId: string): void;
@@ -752,7 +752,7 @@ export interface MemoryStore {
   saveBlockHashes(agentId: string, conversationId: string, hashes: PromptBlockHashes): void;
 }
 
-export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly createdAt: string; readonly tainted: boolean; /** Set when it is a reply in a thread: the thread's first message. */ readonly parentSeq?: number; /** Files attached to it (D63): the agent sees id, name and size. */ readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }>; /** C4: the other Orcie's org for a guest's line (D120 counts it to "Guests from <org>"). */ readonly senderOrg?: string; /** #1669: a to-do result's id and state. */ readonly meta?: TodoResultMeta }
+export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system" | "guest"; readonly text: string; readonly createdAt: string; readonly tainted: boolean; /** Set when it is a reply in a thread: the thread's first message. */ readonly parentSeq?: number; /** Files attached to it (D63): the agent sees id, name and size. */ readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }>; /** C4: the other Orcie's org for a guest's line (D120 counts it to "Guests from <org>"). */ readonly senderOrg?: string; /** #1669: a to-do result's id and state. */ readonly meta?: TodoResultMeta }
 
 /** Who is in a conversation, what each agent has seen, and what the loop guard needs (spec 01 sections 3 and 5). */
 export interface DeliveryStore {
@@ -789,7 +789,7 @@ export interface DeliveryStore {
    */
   unseenTail?(agentId: string, conversationId: string, limit: number): { messages: DeliveredMessage[]; older: number; olderTainted: boolean; olderAllOwner: boolean };
   /** A thread's root (its text, whoever wrote it, a system notice too) and who replied (ids only, no system notices): room thread routing. */
-  threadSenders?(conversationId: string, rootSeq: number): { root?: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string }; repliers: string[] };
+  threadSenders?(conversationId: string, rootSeq: number): { root?: { senderId: string; senderRole: "owner" | "member" | "agent" | "system" | "guest"; text: string }; repliers: string[] };
   /** System notices posted after the last message that isn't one (newest first), at most 50. */
   noticesSinceLastPost?(conversationId: string): string[];
   /** Idle wake: wake lines (sender "wake") since the last owner message and since `dayStart`, the time of the last message, and whether the last agent message was tainted. */

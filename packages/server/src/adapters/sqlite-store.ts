@@ -725,7 +725,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         }
         const next = (q("SELECT COALESCE(MAX(seq),0)+1 AS n FROM messages WHERE workspace_id=? AND conversation_id=?").get(workspaceId, m.conversationId) as { n: number }).n;
         const createdAt = clock.now().toISOString();
-        const tainted = m.tainted === true || m.senderRole === "member" || m.senderOrg !== undefined || m.viaPlugin !== undefined || (m.taintOrgs?.length ?? 0) > 0;
+        const tainted = m.tainted === true || m.senderRole === "member" || m.senderRole === "guest" || m.senderOrg !== undefined || m.viaPlugin !== undefined || (m.taintOrgs?.length ?? 0) > 0;
         const orgs = tainted && m.senderRole === "agent" && m.taintOrgs && m.taintOrgs.length > 0 ? JSON.stringify([...new Set(m.taintOrgs)].sort()) : null;
         q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id, tainted, notice_code, sender_org, sender_peer, taint_orgs, taint_local, notice_agent_id, delivery, notice_reason, notice_params, via_plugin, via_plugin_name, steps, meta) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
           .run(workspaceId, m.conversationId, next, m.senderId, m.senderName, m.senderRole, m.text, createdAt, parent ?? null, m.clientMessageId ?? null, tainted ? 1 : 0, m.senderRole === "system" ? m.noticeCode ?? null : null, m.senderOrg ?? null, m.senderOrg !== undefined ? m.senderPeer ?? null : null, orgs, tainted && m.senderRole === "agent" && m.taintLocal === true ? 1 : 0, m.senderRole === "system" && m.noticeCode ? m.noticeAgentId ?? null : null, m.delivery ?? null,
@@ -818,7 +818,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     fileOrigin(id) {
       const r = q(`SELECT m.sender_role, m.tainted FROM files f JOIN messages m ON m.workspace_id=f.workspace_id AND m.conversation_id=f.conversation_id AND m.seq=f.message_seq
                    WHERE f.workspace_id=? AND f.id=?`).get(workspaceId, id) as { sender_role: string; tainted: number } | undefined;
-      return r && { senderRole: r.sender_role as "owner" | "member" | "agent" | "system", tainted: r.tainted === 1 };
+      return r && { senderRole: r.sender_role as "owner" | "member" | "agent" | "system" | "guest", tainted: r.tainted === 1 };
     },
     agentFileBytes() {
       return Number((q(`SELECT COALESCE(SUM(f.size),0) AS n FROM files f JOIN messages m ON m.workspace_id=f.workspace_id AND m.conversation_id=f.conversation_id AND m.seq=f.message_seq
