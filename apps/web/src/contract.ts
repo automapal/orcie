@@ -92,6 +92,9 @@ export { PLUGIN_AGENT_LIMITS, PLUGIN_ID_MAX, PLUGIN_MESSAGE_AS, PLUGIN_TOOL_LABE
 // #1661 slice 3 [automapal-orcie-fe-2]: the owner's external devices (d1661-external-registry.md §5).
 export type { ExternalDeviceItem, ExternalOfflineReason } from "@orcie/contract";
 export { EXTERNAL_DEVICE_ITEM_KEYS, EXTERNAL_DEVICE_LIMITS } from "@orcie/contract";
+// #1660 slice 2 [automapal-orcie-fe-3]: the session policy (d1660 §2).
+export { SESSION_BUILTIN_SOURCES, SESSION_POLICY_DEFAULTS, SESSION_POLICY_LIMITS, validateSessionPolicy, effectiveSessionPolicy, isPluginSessionSource, isSessionOverrideSource } from "@orcie/contract";
+export type { SessionPolicy, SessionPolicyWorkspace, SessionPolicyOverride, SessionPolicySettings } from "@orcie/contract";
 // #1669 [automapal-orcie-fe-2]: personal to-dos (d1669 §2).
 export type { TodoCard, TodoAction, TodoState, TodoLink, TodoListBody, TodoBody, TodoActionBody } from "@orcie/contract";
 export { TODO_STATES, TODO_ACTIONS, TODO_LIMITS } from "@orcie/contract";
