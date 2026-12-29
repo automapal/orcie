@@ -6,7 +6,18 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { PLUGIN_CHAT_CHANNEL_LIMITS as L } from "@orcie/contract";
 import { beginSetup } from "./sqlite-setup.js";
+import { derive } from "./server-key.js";
+import { openSecret, sealSecret } from "./sqlite-vault.js";
 import type { ChannelBindingRow, ChannelReserve, ChannelSenderRule, ChannelStore } from "../ports.js";
+
+/** The one way a binding's secret slot is sealed and opened ([automapal-orcie-be-2]): the owner's secret route seals and
+ * `channel.reply`'s fetch opens with the same derived key and namespace, so the two can't drift. */
+export const CHANNEL_SECRET_PURPOSE = "channel-secrets";
+export const sealChannelSecret = (serverKey: Buffer, bindingId: string, slot: string, value: string): string =>
+  sealSecret(derive(serverKey, CHANNEL_SECRET_PURPOSE), `channel:${bindingId}`, slot, value);
+/** Throws if the sealed value is not this binding's slot (wrong key, binding or slot). */
+export const openChannelSecret = (serverKey: Buffer, bindingId: string, slot: string, sealed: string): string =>
+  openSecret(derive(serverKey, CHANNEL_SECRET_PURPOSE), `channel:${bindingId}`, slot, sealed);
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 

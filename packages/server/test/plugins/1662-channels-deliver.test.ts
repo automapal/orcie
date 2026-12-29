@@ -7,7 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PluginChatChannelEntry, PluginGrants } from "@orcie/contract";
-import { openSqliteChannels } from "../../src/adapters/sqlite-channels.js";
+import { openChannelSecret, openSqliteChannels } from "../../src/adapters/sqlite-channels.js";
+import { derive } from "../../src/adapters/server-key.js";
+import { openSecret } from "../../src/adapters/sqlite-vault.js";
 import { createPluginChatChannels, type GuestPost, type PluginChannelsCtx } from "../../src/domain/plugin-chat-channels.js";
 
 const dirs: string[] = [];
@@ -35,7 +37,7 @@ function setup(opts: { eventCap?: number } = {}) {
   let seq = 0;
   let clock = Date.UTC(2026, 11, 1, 12);
   const ch = createPluginChatChannels({
-    store, serverKey: () => Buffer.alloc(32, 7), sealKey: () => Buffer.alloc(32, 9),
+    store, serverKey: () => Buffer.alloc(32, 7),
     audit: (kind, detail) => { audit.push({ kind, detail }); }, now: () => clock,
     pluginSecret: () => undefined, canPost: () => true, isAgentMember: () => true, checkText: () => undefined,
     postGuest: (p) => { posts.push(p); seq += 1; return { seq, threadSeq: p.parentSeq ?? seq }; },
@@ -236,5 +238,18 @@ describe("#1662 s2: hook.verify (§3.4)", () => {
     expect(JSON.stringify(seen)).not.toContain(CANARY);
     // Sealed at rest, too.
     expect(t.store.secret(t.ch.view("acme").bindings.find((b) => b.state === "pairing")!.bindingId, "BOT_SECRET")).not.toContain(CANARY);
+  });
+
+  it("a sealed slot opens with exactly the key and namespace channel.reply's fetch uses, and only for its own binding and slot", async () => {
+    const t = setup();
+    const { bid } = await hooked(t, "G1");
+    const other = (await hooked(t, "G2", "other-secret")).bid;
+    const sealed = t.store.secret(bid, "BOT_SECRET")!;
+    // The read #1741 makes when it fills a slot (server.ts): derive(serverKey, "channel-secrets"), `channel:${bindingId}`, slot.
+    expect(openSecret(derive(Buffer.alloc(32, 7), "channel-secrets"), `channel:${bid}`, "BOT_SECRET", sealed)).toBe(CANARY);
+    expect(openChannelSecret(Buffer.alloc(32, 7), bid, "BOT_SECRET", sealed)).toBe(CANARY);
+    expect(() => openChannelSecret(Buffer.alloc(32, 7), other, "BOT_SECRET", sealed)).toThrow();
+    expect(() => openChannelSecret(Buffer.alloc(32, 7), bid, "OTHER", sealed)).toThrow();
+    expect(() => openChannelSecret(Buffer.alloc(32, 8), bid, "BOT_SECRET", sealed)).toThrow();
   });
 });

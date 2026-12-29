@@ -1783,7 +1783,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // pair/deliver/verify calls and the keyed hook addresses. A guest line is tainted and wakes only the binding's agent (§4, §6).
   const channels = createPluginChatChannels({
     store: openSqliteChannels(opts.dataDir, workspaceId),
-    serverKey: () => serverKey.load(true)!, sealKey: () => derive(serverKey.load(true)!, "plugin-channel-secrets"),
+    serverKey: () => serverKey.load(true)!,
     audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); }, now: () => clock.now().getTime(),
     pluginSecret: () => undefined,
     canPost: (cid) => pluginTargetOk(cid),

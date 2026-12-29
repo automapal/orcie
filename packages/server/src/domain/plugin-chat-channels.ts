@@ -8,10 +8,9 @@ import {
 } from "@orcie/contract";
 import type { ChannelBindingRow, ChannelGrant, ChannelKeys, ChannelSenders, ChannelStore } from "../ports.js";
 import { PluginRpcError } from "./plugin-rpc.js";
-import { openSecret, sealSecret } from "../adapters/sqlite-vault.js";
+import { openChannelSecret, sealChannelSecret } from "../adapters/sqlite-channels.js";
 
 const BINDING_REF_PURPOSE = "orcie-plugin-binding-ref/v1";
-const SEAL_VAULT = "plugin-channel";
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -52,8 +51,6 @@ export interface GuestPost {
 export interface PluginChannelsDeps {
   readonly store: ChannelStore;
   serverKey(): Buffer;
-  /** The key binding secrets are sealed with. */
-  sealKey(): Buffer;
   audit(kind: string, detail: string): void;
   now?(): number;
   /** An install-wide secret (`grants.secrets`) value. */
@@ -289,7 +286,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       const e = b ? entryOf(ctx.grants, b.channelId) : undefined;
       if (!b || !e?.secrets?.some((s) => s.name === p.slot)) return fail("secret_scope");
       const sealed = store.secret(b.bindingId, p.slot);
-      if (sealed !== undefined) { try { value = openSecret(deps.sealKey(), SEAL_VAULT, `${b.bindingId}/${p.slot}`, sealed); } catch { value = undefined; } }
+      if (sealed !== undefined) { try { value = openChannelSecret(deps.serverKey(), b.bindingId, p.slot, sealed); } catch { value = undefined; } }
     } else {
       if (!ctx.grants.secrets.includes(p.slot)) return fail("secret_scope");
       value = deps.pluginSecret(pid, p.slot);
@@ -399,7 +396,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
   const putSecret = (b: ChannelBindingRow, e: PluginChatChannelEntry, slot: string, value: unknown) => {
     if (!e.secrets?.some((s) => s.name === slot)) throw new ChannelOpError("not_found", 404);
     if (typeof value !== "string" || value.length > SECRET_MAX) throw new ChannelOpError("bad_params", 400);
-    store.setSecret(b.bindingId, slot, value === "" ? undefined : sealSecret(deps.sealKey(), SEAL_VAULT, `${b.bindingId}/${slot}`, value));
+    store.setSecret(b.bindingId, slot, value === "" ? undefined : sealChannelSecret(deps.serverKey(), b.bindingId, slot, value));
   };
 
   const view = (pid: string) => {
