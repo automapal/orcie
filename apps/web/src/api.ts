@@ -130,6 +130,18 @@ export function normalizeTailscale(v: unknown): TailscaleStatus {
 // D98/D101: invites by cloud name. One row per invite, from this Orcie's point of view. The 6-digit code comes from this Orcie's
 // own server (it computes it; the cloud never sends it) and is kept only while the row is in a state that shows it.
 // The route and field names follow orcie-backend-dev's D98 owner API (on main since 2e20bead).
+/** byo-agents §9.6 [automapal-orcie-frontend]: one bring-your-own agent from another Orcie waiting to join a room (host owner). */
+export interface ExternalAsk { readonly peerId: string; readonly org: string; readonly agentRef: string; readonly name: string; readonly at: number }
+/** byo-agents §9.6: what my bring-your-own agent may do in a room another Orcie shares: talk only (tools off) or use its own tools. */
+export type ExternalGrant = "discuss" | "execute";
+export function parseExternalAsk(x: unknown): ExternalAsk[] {
+  if (!x || typeof x !== "object") return [];
+  const o = x as Record<string, unknown>;
+  if (typeof o["peerId"] !== "string" || typeof o["agentRef"] !== "string" || !isValidId(o["peerId"]) || !isValidId(o["agentRef"])) return [];
+  const name = typeof o["name"] === "string" ? o["name"].slice(0, 200) : "";
+  const org = typeof o["org"] === "string" ? o["org"].slice(0, 200) : "";
+  return [{ peerId: o["peerId"], agentRef: o["agentRef"], name, org, at: typeof o["at"] === "number" && Number.isFinite(o["at"]) ? o["at"] : 0 }];
+}
 export type InviteOutState = "waiting" | "code" | "paired" | "not_accepted" | "failed" | "cancelled";
 export type InviteInState = "code" | "confirming" | "paired" | "failed" | "declined";
 export type InviteView =
@@ -2250,6 +2262,24 @@ export class Api {
   async addMirrorAgent(conversationId: string, agentId: string): Promise<void> { await this.call("POST", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/agents`, { agentId }); }
   /** C4 guest: take one of my own agents out of a mirrored shared room again. */
   async removeMirrorAgent(conversationId: string, agentId: string): Promise<void> { await this.call("DELETE", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/agents/${encodeURIComponent(agentId)}`); }
+  /** byo-agents §9.6 (host owner): other Orcies' bring-your-own agents waiting to join this room. [automapal-orcie-frontend] */
+  async externalAgents(roomId: string): Promise<readonly ExternalAsk[]> {
+    const r = await this.call<{ pending?: unknown }>("GET", `/api/rooms/${encodeURIComponent(roomId)}/external-agents`);
+    return Array.isArray(r?.pending) ? r.pending.flatMap(parseExternalAsk) : [];
+  }
+  /** byo-agents §9.6 (host owner): accept or refuse one waiting bring-your-own agent. */
+  async answerExternalAgent(roomId: string, ask: { peerId: string; agentRef: string }, accept: boolean): Promise<void> {
+    await this.call("POST", `/api/rooms/${encodeURIComponent(roomId)}/external-agents/answer`, { peerId: ask.peerId, agentRef: ask.agentRef, accept });
+  }
+  /** byo-agents §9.6 (guest owner): my bring-your-own agent's local grant in a room another Orcie shares; discuss when unclear. */
+  async agentRoomGrant(agentId: string, roomId: string): Promise<ExternalGrant> {
+    const r = await this.call<{ grant?: unknown }>("GET", `/api/agents/${encodeURIComponent(agentId)}/rooms/${encodeURIComponent(roomId)}/grant`);
+    return r?.grant === "execute" ? "execute" : "discuss";
+  }
+  async setAgentRoomGrant(agentId: string, roomId: string, grant: ExternalGrant): Promise<ExternalGrant> {
+    const r = await this.call<{ grant?: unknown }>("PUT", `/api/agents/${encodeURIComponent(agentId)}/rooms/${encodeURIComponent(roomId)}/grant`, { grant });
+    return r?.grant === "execute" ? "execute" : "discuss";
+  }
   /** C4 guest: leave a mirrored shared room. */
   async leaveMirror(conversationId: string): Promise<void> { await this.call("POST", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/leave`, {}); }
   /** Ends only the current session. D94: the answer may name a held session this browser falls back to (reload then). */

@@ -6,12 +6,15 @@ import { t } from "./i18n";
 export type NoticeAction =
   | { readonly kind: "settings" }
   | { readonly kind: "restart"; readonly agentId: string }
-  | { readonly kind: "dm"; readonly agentId: string };
+  | { readonly kind: "dm"; readonly agentId: string }
+  // byo-agents §9.6 [automapal-orcie-frontend]: another Orcie's agent asks to join; the answer is in the room's members panel.
+  | { readonly kind: "members" };
 
 const AGENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-export function noticeAction(m: { noticeCode?: string | undefined; noticeAgentId?: unknown }, isOwner: boolean): NoticeAction | undefined {
+export function noticeAction(m: { noticeCode?: string | undefined; noticeAgentId?: unknown; noticeReason?: string | undefined }, isOwner: boolean): NoticeAction | undefined {
   if (!isOwner) return undefined;
+  if (m.noticeReason === "room.external_ask") return { kind: "members" };
   const agentId = typeof m.noticeAgentId === "string" && AGENT_ID.test(m.noticeAgentId) ? m.noticeAgentId : undefined;
   switch (m.noticeCode) {
     case "provider_signed_out": return { kind: "settings" };
@@ -25,6 +28,7 @@ export function noticeAction(m: { noticeCode?: string | undefined; noticeAgentId
 export function noticeActionLabel(a: NoticeAction, code: string | undefined, name: string | undefined): string {
   const who = name ?? t("notice.theAgent");
   if (a.kind === "settings") return t("notice.action.settings");
+  if (a.kind === "members") return t("notice.action.members");
   if (a.kind === "restart") return t("notice.action.restart", { name: who });
   return code === "budget-stop" ? t("notice.action.limits", { name: who }) : t("notice.action.dm", { name: who });
 }
