@@ -152,7 +152,9 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
   useEffect(() => { if (reloadKey) void load(); }, [reloadKey, load]);
   // #1601 §3.1 [automapal-orcie-frontend]: the conversations, read once some row has a granted messages entry, so its Settings can
   // name the room it posts in and offer the rooms it can change to. Read again when the block is told the list changed.
-  const wantsRooms = view?.plugins.some((p) => messagesEntriesOf(p.grants.ports.messages, p.grants.people).length > 0) ?? false;
+  // #1662 [automapal-orcie-fe-3]: a granted channels entry needs them too, to name each binding's room and offer rooms to bind.
+  const wantsRooms = view?.plugins.some((p) => messagesEntriesOf(p.grants.ports.messages, p.grants.people).length > 0
+    || (p.grants.ports.channels ?? []).length > 0) ?? false;
   const [conversations, setConversations] = useState<readonly ConversationView[] | undefined>(undefined);
   useEffect(() => {
     if (!wantsRooms) return;

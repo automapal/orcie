@@ -232,6 +232,20 @@ li.post:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; 
 .post-tainted:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 .post-mark-note { display: block; flex-basis: 100%; margin: 2px 0; padding: 4px 8px; border-left: 3px solid var(--mark-text); border-radius: 4px;
   background: color-mix(in srgb, var(--mark-text) 10%, transparent); font-size: 13px; color: var(--fg); }
+/* #1662 [automapal-orcie-fe-3]: the guest badge is core's mark on a chat group's line; its panel holds the owner's Block and View
+   binding. The room header's channel badge opens the room's bound groups with Revoke. */
+.post-guest { font-weight: 600; }
+.post-guest-note { display: flex; flex-direction: column; gap: 2px; }
+.post-guest-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.post-guest-actions button { min-height: 32px; }
+@media (max-width: 640px) { .post-guest-actions button, .room-channels-panel button { min-height: 44px; } }
+.room-channels { position: relative; }
+.room-channel-badge { min-height: 32px; font-size: 13px; }
+.room-channels-panel { position: absolute; z-index: 20; right: 0; top: 100%; min-width: 260px; max-width: min(90vw, 420px); padding: 8px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 13px; }
+.room-channels-panel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.room-channels-panel li, .room-channel-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.room-channels-panel button { min-height: 32px; }
 .post-files { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .post-files li { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
 .post-worklog { font-size: 13px; color: var(--muted); margin-top: 2px; }

@@ -13,6 +13,7 @@ import type { SessionBody, ProviderAccount, AutonomyLevel } from "./contract";
 import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
+import { RoomChannelsBadge } from "./RoomChannelsBadge";
 import { ActivityRow } from "./ActivityRow";
 import { DetailLoader, RelaxedHere } from "./CallDetail";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
@@ -1839,6 +1840,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onEditMemberProfile={editProfile}
               onManagedProfile={managedAgent ? () => setPanel("managed") : undefined}
               browserButton={browserButton}
+              channelBadge={selected.kind === "room" && isOwner && !selected.mirror
+                ? <RoomChannelsBadge key={selected.id} load={() => api.roomChannels(selected.id)} onRevoke={(b) => api.revokeRoomChannel(b)} /> : undefined}
               roomControls={selected.kind === "room" && isOwner ? (
                 selected.mirror ? (
                   <MirrorControls mirror={selected.mirror as MirrorView} hostAgents={mirrorHost} myAgents={mirrorMine} hiddenNote={mirrorHidden}
@@ -1900,6 +1903,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               agentName={(id) => allAgents.find((x) => x.id === id)?.name}
               agentAccount={(id) => agentAccounts[id]}
               connectedSender={(id) => connectorOf(allAgents.find((a) => a.id === id)) !== undefined}
+              onBlockGuest={isOwner ? async (bindingId, guestId, label) => { await api.blockChannelSender(bindingId, guestId, label); } : undefined}
+              onViewBinding={isOwner ? () => openPage("settings", "connectors") : undefined}
               emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : headerMembers && headerMembers.length === 0)
                 ? (selected.mirror ? tr("app.empty.mirror") : !isOwner ? tr("app.empty.member", { title: selected.title }) : tr("app.empty.owner", { title: selected.title }))
                 : tr("app.empty.room", { title: selected.title })) : tr("app.empty.dm", { name: openAgent?.name ?? selected.title })} />

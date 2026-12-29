@@ -1,0 +1,125 @@
+// #1662 slice 5 [automapal-orcie-fe-3] (docs/design/d1662-chat-channels.md §9, §11): Settings → Plugins → plugin → Channels, and the
+// room header's channel badge, at 1280 and 390 px in en and zh-CN, by keyboard. The plugin and channel routes are mocked as the design
+// proposes them (slice 2 isn't merged); the room and its agent are real. Add a binding: focus starts on the room, an empty submit says
+// the first problem, a good one shows the pairing code once and clears the secret, Done puts focus back on Add. Revoke asks in place.
+// The room badge names the group. Nothing scrolls sideways and axe (ORCIE_AXE) finds nothing at each step.
+import { readFileSync } from "node:fs";
+import { expect, test, type Page, type Route } from "@playwright/test";
+import { ownServer } from "./own-server";
+test.use({ bypassCSP: true });
+const AXE = process.env.ORCIE_AXE ? readFileSync(process.env.ORCIE_AXE, "utf8") : "";
+const CANARY = "canary-fe3-1662-bot-token";
+const B1 = "1".repeat(32), B2 = "2".repeat(32);
+const focusedId = (page: Page) => page.evaluate(() => { const e = document.activeElement as HTMLElement | null; return !e || e === document.body ? "BODY" : e.dataset.testid ?? e.tagName; });
+async function check(page: Page, label: string, scope: string, focus?: string) {
+  if (focus) await expect.poll(() => focusedId(page), { message: `${label}: focus` }).toBe(focus);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label}: overflow`).toBeLessThanOrEqual(0);
+  const leaked = await page.evaluate((c) => [document.documentElement.outerHTML, JSON.stringify(localStorage), JSON.stringify(sessionStorage)]
+    .concat([...document.querySelectorAll("input")].map((i) => i.value)).some((s) => s.includes(c)), CANARY);
+  expect(leaked, `${label}: secret value in the page`).toBe(false);
+  if (!AXE) return;
+  await page.addScriptTag({ content: AXE });
+  const v = await page.evaluate(async (sel) => {
+    const w = window as unknown as { axe: { run: (c: object, o: object) => Promise<{ violations: { id: string; nodes: { target: string[]; html: string }[] }[] }> } };
+    const r = await w.axe.run({ include: [[sel]] }, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] } });
+    return r.violations.map((x) => `${x.id}: ${x.nodes.map((n) => n.target.join(" ") + " " + n.html.slice(0, 120)).join(" | ")}`);
+  }, scope);
+  expect(v, `${label}: axe`).toEqual([]);
+}
+const srv = ownServer("fe3-1662c");
+test.beforeAll(async () => { await srv.setup(); });
+test.afterAll(async () => { await srv.teardown(); });
+
+for (const lang of ["en", "zh-CN"]) for (const width of [1280, 390]) test(`channels by keyboard at ${width} px, ${lang}`, async ({ page }) => {
+  test.setTimeout(45_000);
+  const tag = `${lang} ${width}`;
+  const { request, csrf, cookies } = await srv.owner();
+  const h = { "x-csrf-token": csrf };
+  const made = await request.post(`${srv.base()}/api/rooms`, { data: { title: `Support ${tag}`, agentIds: ["echo"] }, headers: h });
+  expect(made.ok(), "room made").toBe(true);
+  const roomId = ((await made.json()) as { id: string }).id;
+  const plugin = { id: "bridge", name: "Chat bridge", version: "1.0.0", author: "Example", badge: "verified", state: "running", signInOnly: 0,
+    grants: { ports: { channels: [{ id: "team", label: "Team chat", secrets: [{ name: "BOT", label: "Bot token", hosts: ["chat.example"] }] }] },
+      net: ["chat.example"], secrets: [], people: [] }, slots: [] };
+  const bind = (bindingId: string, groupLabel: string, state: string) => ({ bindingId, channelId: "team", groupLabel, conversationId: roomId,
+    agentId: "echo", grant: "discuss", senders: "all", state, deliveredToday: 2, refusedToday: 0, rules: [], createdAt: "2026-12-01T00:00:00.000Z",
+    ...(state === "pairing" ? { pairExpiresAt: new Date(Date.now() + 600_000).toISOString() } : {}) });
+  let bindings = [bind(B1, "G1 sales", "on")];
+  const adds: Record<string, unknown>[] = [], revokes: string[] = [];
+  await page.route("**/api/plugins", (r: Route) => r.fulfill({ json: { docker: true, plugins: [plugin] } }));
+  await page.route(/\/api\/plugins\/bridge\/channels.*$/, (r: Route) => {
+    const q = r.request(), path = new URL(q.url()).pathname, m = q.method();
+    if (path.endsWith("/channels") && m === "GET") return r.fulfill({ json: { tenants: ["T1"], bindings, audit: [], refusesGuests: [] } });
+    if (path.endsWith("/channels/bindings") && m === "POST") {
+      const body = q.postDataJSON() as Record<string, unknown>; adds.push(body);
+      const b = bind(B2, String(body.groupLabel), "pairing"); bindings = [...bindings, b];
+      return r.fulfill({ json: { binding: b, code: "orcie-ABCDEFGH", expiresAt: b.pairExpiresAt } });
+    }
+    const del = path.match(/\/channels\/bindings\/([0-9a-f]{32})$/);
+    if (del && m === "DELETE") { revokes.push(del[1]!); bindings = bindings.filter((b) => b.bindingId !== del[1]); return r.fulfill({ status: 204, body: "" }); }
+    return r.fulfill({ status: 404, json: { error: "unmocked" } });
+  });
+  await page.route(/\/api\/conversations\/[^/]+\/channels$/, (r: Route) => r.fulfill({ json: { channels: bindings.map((b) =>
+    ({ bindingId: b.bindingId, pluginId: "bridge", pluginName: "Chat bridge", groupLabel: b.groupLabel, state: b.state })) } }));
+  await page.addInitScript((l) => localStorage.setItem("orcie.locale", l), lang);
+  await page.context().addCookies(cookies);
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+  await page.goto(`${srv.base()}/settings/connectors`);
+  await expect(page.locator("html")).toHaveAttribute("lang", lang);
+  const row = page.locator('[data-testid="plugins-row"][data-plugin="bridge"]');
+  await row.getByTestId("plugins-settings").focus();
+  await page.keyboard.press("Enter");
+  const ch = row.getByTestId("plugins-channels");
+  const tr = ch.getByTestId("plugins-channel-binding");
+  await expect(tr).toHaveCount(1);
+  await expect(tr.getByTestId("plugins-channel-state")).toHaveAttribute("data-state", "on");
+  await check(page, `${tag} list`, '[data-testid="plugins-channels"]');
+
+  // Add a binding by keyboard.
+  await ch.getByTestId("plugins-channel-add").focus();
+  await page.keyboard.press("Enter");
+  await check(page, `${tag} add form`, '[data-testid="plugins-channels"]', "plugins-channel-room");
+  await ch.getByTestId("plugins-channel-add-submit").focus();
+  await page.keyboard.press("Enter");
+  await expect(ch.getByTestId("plugins-channel-add-problem")).toBeVisible();
+  await expect(ch.getByTestId("plugins-channel-room")).toHaveAttribute("aria-invalid", "true");
+  await check(page, `${tag} add problem`, '[data-testid="plugins-channels"]');
+  expect(adds).toEqual([]);
+  await ch.getByTestId("plugins-channel-room").selectOption(roomId);
+  await ch.getByTestId("plugins-channel-agent").selectOption("echo");
+  await ch.getByTestId("plugins-channel-label").fill("G2 support");
+  await ch.getByTestId("plugins-channel-secret").fill(CANARY);
+  await ch.getByTestId("plugins-channel-add-submit").focus();
+  await page.keyboard.press("Enter");
+  await expect(ch.getByTestId("plugins-channel-code")).toHaveText("orcie-ABCDEFGH");
+  expect(adds).toHaveLength(1);
+  expect(adds[0]).toMatchObject({ channelId: "team", conversationId: roomId, agentId: "echo", groupLabel: "G2 support", secrets: { BOT: CANARY } });
+  await expect(tr).toHaveCount(2);
+  await check(page, `${tag} code`, '[data-testid="plugins-channels"]', "plugins-channel-made-done");
+  await page.keyboard.press("Enter");
+  await expect(ch.getByTestId("plugins-channel-made")).toHaveCount(0);
+  await check(page, `${tag} done`, '[data-testid="plugins-channels"]', "plugins-channel-add");
+
+  // Revoke asks in place: Esc keeps it, Revoke drops it.
+  const first = tr.filter({ hasText: "G1 sales" });
+  await first.getByTestId("plugins-channel-revoke").focus();
+  await page.keyboard.press("Enter");
+  await check(page, `${tag} revoke ask`, '[data-testid="plugins-channels"]', "plugins-channel-revoke-no");
+  await page.keyboard.press("Escape");
+  await expect(ch.getByTestId("plugins-channel-revoke-confirm")).toHaveCount(0);
+  await expect.poll(() => focusedId(page)).toBe("plugins-channel-revoke");
+  await page.keyboard.press("Enter");
+  await ch.getByTestId("plugins-channel-revoke-yes").focus();
+  await page.keyboard.press("Enter");
+  await expect(tr).toHaveCount(1);
+  expect(revokes).toEqual([B1]);
+
+  // The room header names the group that's left.
+  await page.goto(`${srv.base()}/c/${roomId}`);
+  const badge = page.getByTestId("room-channel-badge");
+  await expect(badge).toContainText("G2 support");
+  await badge.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("room-channels-panel")).toBeVisible();
+  await check(page, `${tag} room badge`, '[data-testid="room-channels"]');
+});

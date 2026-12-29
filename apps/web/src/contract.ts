@@ -92,3 +92,5 @@ export { PLUGIN_AGENT_LIMITS, PLUGIN_ID_MAX, PLUGIN_MESSAGE_AS, PLUGIN_TOOL_LABE
 // #1660 slice 2 [automapal-orcie-fe-3]: the session policy (d1660 §2).
 export { SESSION_BUILTIN_SOURCES, SESSION_POLICY_DEFAULTS, SESSION_POLICY_LIMITS, validateSessionPolicy, effectiveSessionPolicy, isPluginSessionSource, isSessionOverrideSource } from "@orcie/contract";
 export type { SessionPolicy, SessionPolicyWorkspace, SessionPolicyOverride, SessionPolicySettings } from "@orcie/contract";
+// #1662 slice 5 [automapal-orcie-fe-3]: slice 1's `ports.channels` (docs/design/d1662-chat-channels.md §2, §3, §11).
+export { PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_CHANNEL_PAIR_ERRORS, PLUGIN_HOOK_KEY, type PluginChannelPairError, type PluginChatChannelEntry } from "@orcie/contract";

@@ -22,6 +22,8 @@ import { UntrustedReplyMark } from "./ConnectedAgents";
 import { TrustMark } from "./TrustMark";
 import { useFocusAfter } from "./focusAfter";
 import { useBusy } from "./busy";
+import { GuestBadge } from "./GuestBadge";
+import { channelOf, channelReplyOf, cutText, guestOf } from "./pluginChannels";
 
 // As the earlier Orcie: agents need no tag (their colour and avatar say who they are); people other than the owner are marked.
 const roleWord = (r: MessageView["senderRole"]): string => (r === "member" ? t("msg.role.member") : "");
@@ -55,7 +57,7 @@ async function toClipboard(text: string): Promise<boolean> {
 }
 
 /** One message in the conversation (spec 08 section 1.1). `showHeader` is false for a follow-on in a run. */
-export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, ownOrg, hostOrg, onNoticeAction, agentName, agentAccount, onDeliveryRetry, onDeliveryDelete, connectedSender }: {
+export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, ownOrg, hostOrg, onNoticeAction, agentName, agentAccount, onDeliveryRetry, onDeliveryDelete, connectedSender, onBlockGuest, onViewBinding }: {
   message: MessageView; showHeader: boolean; isOwner: boolean; focused: boolean; onOpenThread?: ((seq: number) => void) | undefined;
   /** D111: this Orcie's own label, beside one of our agents' posts in a room where another Orcie's agent has the same name. */
   ownOrg?: string | undefined;
@@ -73,6 +75,9 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   /** D128, owner only: Retry and Delete on the owner's own failed post to a shared room. */
   onDeliveryRetry?: ((m: MessageView) => Promise<void>) | undefined;
   onDeliveryDelete?: ((m: MessageView) => Promise<void>) | undefined;
+  /** #1662 §6.1, owner only: the guest badge's "Block this sender in this group" and "View binding". */
+  onBlockGuest?: ((bindingId: string, guestId: string, label: string) => Promise<void>) | undefined;
+  onViewBinding?: ((bindingId: string) => void) | undefined;
 }) {
   const tr = useT();
   const relaxed = useContext(RelaxedHere);
@@ -107,12 +112,27 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   // for a person, an agent or the owner (it is stored as a member's line and never carries owner authority).
   const pluginSelf = !system && fromPluginSelf(m);
   const viaName = !system && !pluginSelf && m.viaPlugin ? pluginName(m.viaPluginName || m.viaPlugin) : undefined;
-  const author = pluginSelf ? pluginName(m.senderName) : m.senderName;
-  const who = system ? "" : pluginSelf ? tr("msg.who.plugin", { name: author, time })
+  // #1662 §6.1 [automapal-orcie-fe-3]: a line a chat group sent in. Its name is the vendor's, so it is cut, and core's label and
+  // badge say it is a guest, for everyone. Its taint mark is the badge, so the usual one isn't added.
+  const guest = system ? undefined : guestOf(m);
+  const channel = guest ? channelOf(m) : undefined;
+  const reply = system || guest ? undefined : channelReplyOf(m);
+  const guestPlugin = guest ? pluginName(m.viaPluginName || m.viaPlugin || "") : "";
+  const guestGroup = channel?.groupLabel ?? tr("msg.guest.groupUnknown");
+  const author = pluginSelf ? pluginName(m.senderName) : guest ? cutText(m.senderName, 64) : m.senderName;
+  const who = system ? "" : guest ? tr("msg.who.guest", { name: author, plugin: guestPlugin, group: guestGroup, time })
+    : pluginSelf ? tr("msg.who.plugin", { name: author, time })
     : viaName ? tr("msg.who.via", { name: author, plugin: viaName, time }) : tr("msg.who", { name: author, time });
   const marks = <>
-    {showTainted ? <TrustMark testId="post-tainted" label={tr("msg.tainted")} note={tr("msg.tainted.title")} /> : null}
+    {guest ? <GuestBadge guestId={m.senderId} bindingId={guest.bindingId} senderLabel={author} entryLabel={channel?.entryLabel}
+      groupLabel={channel?.groupLabel} onBlock={isOwner ? onBlockGuest : undefined} onView={isOwner ? onViewBinding : undefined} /> : null}
+    {guest && channel?.removed ? <span className="post-via" data-testid="post-channel-removed">{tr("msg.channel.removed")}</span> : null}
+    {showTainted && !guest ? <TrustMark testId="post-tainted" label={tr("msg.tainted")} note={tr("msg.tainted.title")} /> : null}
     {fromService ? <UntrustedReplyMark /> : null}
+    {reply ? <span className="post-channel-reply" data-testid="post-channel-reply-state" data-state={reply.state}>
+      <TrustMark testId="post-channel-reply"
+        label={reply.state === "limited" ? tr("msg.channelReply.limited") : reply.groupLabel ? tr("msg.channelReply.failed", { group: reply.groupLabel }) : tr("msg.channelReply.failedAnon")}
+        note={reply.state === "limited" ? tr("msg.channelReply.limited.title") : tr("msg.channelReply.failed.title")} /></span> : null}
   </>;
 
   async function copy(what: "text" | "link") {
@@ -137,7 +157,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   }, [touchOpen]);
   useEffect(() => () => { if (press.current) clearTimeout(press.current); if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
 
-  const classes = ["post", showHeader ? "post-lead" : "post-follow", `from-${m.senderRole}`, focused ? "post-focused" : "", touchOpen ? "post-actions-open" : ""].filter(Boolean).join(" ");
+  const classes = ["post", showHeader ? "post-lead" : "post-follow", guest ? "from-guest" : `from-${m.senderRole}`, focused ? "post-focused" : "", touchOpen ? "post-actions-open" : ""].filter(Boolean).join(" ");
   return (
     <li ref={row} className={classes} data-testid="message" data-seq={m.seq} tabIndex={-1} {...(focused ? { "data-highlighted": "true" } : {})}
       onTouchStart={startPress} onTouchEnd={endPress} onTouchMove={endPress} onBlur={() => setTouchOpen(false)}>
@@ -150,7 +170,8 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
           <div className="post-head">
             <span className={pluginSelf ? "post-author post-author-plugin" : `post-author name-hue-${hueOf(m.senderName)}`}>{author}</span>
             {pluginSelf ? <span className="post-role post-plugin" data-testid="post-plugin">{tr("msg.plugin.tag")}</span> : null}
-            {viaName ? <span className="post-via" data-testid="post-via">{tr("msg.via", { plugin: viaName })}</span> : null}
+            {guest ? <span className="post-via post-guest-label" data-testid="post-guest-label">{tr("msg.guest.label", { plugin: guestPlugin, group: guestGroup })}</span> : null}
+            {viaName && !guest ? <span className="post-via" data-testid="post-via">{tr("msg.via", { plugin: viaName })}</span> : null}
             {m.senderOrg ? <span className="post-org" data-testid="post-org"> · {m.senderOrg}</span> : ownOrg ? <span className="post-org" data-testid="post-own-org"> · {ownOrg}</span> : null}
             {/* D105: a person from another Orcie holds no role in this org, so the org label stands alone. */}
             {roleWord(m.senderRole) && !m.senderOrg && !pluginSelf ? <span className="post-role" data-testid="post-role">{roleWord(m.senderRole)}</span> : null}
