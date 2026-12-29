@@ -3,7 +3,9 @@
 // caps its stderr, computes personRefs, sends `person.forget` (queued when the plugin can't take it), and owns the session-bound
 // "Link my account" state. A plugin never sees a person id, a session or a cookie.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_LIMITS, type PluginGrants, type PluginNotifyEntry, type PluginToolDecl } from "@orcie/contract";
+import {
+  PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_LIMITS, PLUGIN_SIGNIN_CHECK_REASONS, PLUGIN_SIGNIN_CHECK_TIMEOUT_MS, pluginApiHasSigninCheck,
+  type PluginSigninCheckReason, type PluginGrants, type PluginNotifyEntry, type PluginToolDecl } from "@orcie/contract";
 import type { AuditLog, MemberNotification, NotificationPrefs, PluginProcess, PluginProcessFactory, PluginStore } from "../ports.js";
 import type { Notifier } from "./notifications.js";
 import { buildPluginChannel, pluginChannelId } from "./plugin-channel.js";
@@ -149,7 +151,19 @@ export interface PluginHost {
    * The result is the plugin's answer as it came (the caller checks its shape and size); a refusal is a PluginRpcError.
    */
   callTool(pluginId: string, name: string, input: Record<string, unknown>, ctx: PluginToolCallCtx): Promise<unknown>;
+  /**
+   * #1660 §3 [automapal-orcie-be-4]: asks the current run `signin.check {id, personRef, sub}` (3 s). `unsupported` when the run's
+   * `initialize` answered an api below 1.1 (it is never called); `unavailable` when no run is live, the entry isn't registered,
+   * the call fails or times out, or the answer isn't one the contract names. Never throws.
+   */
+  signinCheck(o: { pluginId: string; signinId: string; personId: string; sub: string; timeoutMs?: number }): Promise<PluginSigninCheck>;
 }
+
+export type PluginSigninCheck =
+  | { readonly state: "valid" }
+  | { readonly state: "invalid"; readonly reason?: PluginSigninCheckReason }
+  | { readonly state: "unsupported" }
+  | { readonly state: "unavailable" };
 
 export interface PluginSigninSource { readonly pluginId: string; readonly signinId: string; readonly label: string; readonly state: "ok" | "unavailable" }
 
@@ -186,6 +200,8 @@ interface Running {
   readonly tools: Set<string>;
   /** #1662 §2 [automapal-orcie-be-3]: the granted `ports.channels` ids the plugin registered. */
   readonly chatChannels: Set<string>;
+  /** #1660 slice 5: the api this run's `initialize` answered; unset for a 1.0 plugin (which answers `{}`). */
+  api?: string;
 }
 interface Slot {
   plugin: InstalledPlugin;
@@ -539,6 +555,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     });
     r.readyTimer = setTimeout(() => { if (!r.ready) { r.crashReason = "ready_timeout"; proc.kill(); } }, PLUGIN_LIMITS.readyTimeoutMs);
     rpc.call("initialize", { api: PLUGIN_API_VERSION, pluginId, grants: s.plugin.grants })
+      .then((res) => { const api = res !== null && typeof res === "object" ? (res as { api?: unknown }).api : undefined; if (typeof api === "string") r.api = api; })
       .catch((e) => { if (!rpc.closed) { r.crashReason = `initialize_${errCode(e)}`; proc.kill(); } });
   };
 
@@ -737,6 +754,23 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         // The run ended or restarted mid-call: `stopped`, like one that wasn't live (§5).
         throw e instanceof PluginRpcError && e.code !== "closed" && s.run === r && !r.rpc.closed ? e : new PluginRpcError("stopped");
       }
+    },
+    async signinCheck({ pluginId, signinId, personId, sub, timeoutMs = PLUGIN_SIGNIN_CHECK_TIMEOUT_MS }) {
+      const s = slots.get(pluginId);
+      const r = s?.run;
+      if (!s || !r || !r.ready || r.rpc.closed || s.status !== "running" || !r.signin.has(signinId)) return { state: "unavailable" };
+      if (!pluginApiHasSigninCheck(r.api)) return { state: "unsupported" };
+      let res: unknown;
+      try {
+        res = await r.rpc.call("signin.check", { id: signinId, personRef: personRef(pluginId, personId), sub }, timeoutMs);
+      } catch {
+        return { state: "unavailable" };
+      }
+      if (res === null || typeof res !== "object") return { state: "unavailable" };
+      const { valid, reason } = res as { valid?: unknown; reason?: unknown };
+      if (valid === true) return { state: "valid" };
+      if (valid !== false) return { state: "unavailable" };
+      return (PLUGIN_SIGNIN_CHECK_REASONS as readonly unknown[]).includes(reason) ? { state: "invalid", reason: reason as PluginSigninCheckReason } : { state: "invalid" };
     },
     mounted() {
       const out: MountedRun[] = [];

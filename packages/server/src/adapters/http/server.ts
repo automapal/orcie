@@ -62,7 +62,7 @@ import { googleSigninSource, LEGACY_SOURCES, pluginLinkKey } from "../signin-sou
 import { openSqliteSigninSources } from "../sqlite-signin-sources.js";
 import { openSqliteSessionPolicy } from "../sqlite-session-policy.js";
 import { sessionIpDisplay, sessionNetwork, type MySession, type MySessions } from "@orcie/contract";
-import { SESSION_LEGACY_SOURCE, SESSION_POLICY_DEFAULTS, validateSessionPolicy, type SessionPolicy, type SessionPolicyOverride, type SessionPolicySettings } from "@orcie/contract";
+import { SESSION_LEGACY_SOURCE, SESSION_POLICY_DEFAULTS, SIGNIN_UNAVAILABLE_HEADER, validateSessionPolicy, type SessionPolicy, type SessionPolicyOverride, type SessionPolicySettings } from "@orcie/contract";
 import { AUTO_JOINS_PER_DAY, createSigninSources, GOOGLE_SOURCE, parseJoinSetting, PASSWORD_SOURCE, pluginSourceId, type SigninSourceRow } from "../../domain/signin-sources.js";
 import { groupRoleDecision, parseGroupMap } from "../../domain/group-roles.js";
 import { lanRefusal } from "../../domain/lan-routes.js";
@@ -200,7 +200,7 @@ import { openSqliteRolePerms } from "../sqlite-role-perms.js";
 import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
 import { MEMBER_AGENT_ROUTES, MEMBER_BROWSER_ROUTES, memberOpenRoute } from "../../domain/member-reach.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
-import { createPluginHost as createPluginRuntime, type InstalledPlugin } from "../../domain/plugin-host.js";
+import { createPluginHost as createPluginRuntime, type InstalledPlugin, type PluginSigninCheck } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
 import { pluginFetcher } from "../plugin-fetch.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
@@ -3077,6 +3077,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const sessionPolicy = openSqliteSessionPolicy(opts.dataDir, workspaceId);
   const policyOf = (source: string | undefined): SessionPolicy => sessionPolicy.effective(source ?? SESSION_LEGACY_SOURCE, policyDefaults);
   sessions.purge(clock.now().getTime(), policyOf);
+  // D1660 §3 [automapal-orcie-be-4]: a session last checked before this start is re-checked on its next request.
+  const bootAt = clock.now().getTime();
   const hash = (t: string) => createHash("sha256").update(t).digest("hex");
   // The operator's CLI token (spec 04 section 4): a file in the data folder, mode 600, new at every start.
   mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
@@ -3312,6 +3314,46 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const touched = now - s.last >= Math.min(60_000, Math.floor(p.idleMs / 100)); // "last used" is written at most this often
     if (touched) { sessions.touch(key, now, clientAddress(req)); people.seen(person.id, clock.now()); }
     return { ...s, key, person, touched };
+  };
+  type LiveSession = NonNullable<ReturnType<typeof sessionOf>>;
+  /** D1660 §3: while a plugin can't answer, it is asked again at most this often. */
+  const SIGNIN_RETRY_MS = 60_000;
+  const checksInFlight = new Map<string, Promise<PluginSigninCheck>>();
+  /**
+   * D1660 §3 [automapal-orcie-be-4]: the identity re-check, when due (never checked, checked before this start, older than the
+   * source's `recheckMs`, or in grace). A plugin source asks its plugin `signin.check` (only a 1.1 plugin; a 1.0 one is never
+   * asked). `invalid`: the session ends here (row, streams, audit) and the caller answers 401 `signed_out`. The plugin can't
+   * answer: grace, the request goes on with `Orcie-Signin-Unavailable`, `checked_at` stays, and the next ask is a minute later.
+   * Never a sign-out on a plugin error, even after `graceMs` (open choice 2). Other sources only record the check: what core
+   * re-checks (the person exists and isn't disabled) `sessionOf` already does on every request.
+   */
+  const recheckSession = async (res: ServerResponse, s: LiveSession): Promise<LiveSession | undefined> => {
+    const now = clock.now().getTime();
+    const source = s.source ?? SESSION_LEGACY_SOURCE;
+    const failing = s.checkFailedAt !== undefined;
+    if (!failing && s.checkedAt !== undefined && s.checkedAt >= bootAt && now - s.checkedAt <= policyOf(source).recheckMs) return s;
+    const cut = source.indexOf("--");
+    if (cut <= 0 || s.sub === undefined) { sessions.checked(s.key, now, true); return s; }
+    if (failing && s.checkTriedAt !== undefined && now - s.checkTriedAt < SIGNIN_RETRY_MS) { res.setHeader(SIGNIN_UNAVAILABLE_HEADER, source); return s; }
+    // Parallel requests of one session share one ask.
+    let ask = checksInFlight.get(s.key);
+    if (!ask) {
+      ask = pluginHost.signinCheck({ pluginId: source.slice(0, cut), signinId: source.slice(cut + 2), personId: s.person.id, sub: s.sub })
+        .finally(() => checksInFlight.delete(s.key));
+      checksInFlight.set(s.key, ask);
+    }
+    const r = await ask;
+    if (r.state === "invalid") {
+      if (sessions.get(s.key)) {
+        sessions.delete(s.key);
+        cutStreams([s.key]);
+        audit.record({ kind: "session.ended", detail: `${s.publicId} plugin_check${r.reason ? ` ${r.reason}` : ""}` }, clock.now());
+      }
+      return undefined;
+    }
+    if (r.state === "unavailable") { sessions.checked(s.key, now, false); res.setHeader(SIGNIN_UNAVAILABLE_HEADER, source); return s; }
+    sessions.checked(s.key, now, true);
+    return s;
   };
   /** The client address for the 2FA lockout: the socket's, or the trusted tunnel's header when one is configured. */
   /** The relay's client address on a public request, when it sent a well-formed one. */
@@ -4009,7 +4051,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? lanTlsSessionHost(lanPort) : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true,
       // D1660 §1, §4 [automapal-orcie-be-4]: how it signed in (a carried session keeps the first one's) and from where.
       source: carry?.source ?? who?.source ?? SESSION_LEGACY_SOURCE, ...((carry ? carry.sub : who?.sub) !== undefined ? { sub: (carry ? carry.sub : who?.sub)! } : {}),
-      firstIp: clientAddress(req), lastIp: clientAddress(req) }, MAX_SESSIONS);
+      firstIp: clientAddress(req), lastIp: clientAddress(req),
+      // D1660 §3: a sign-in has just checked who this is, so the first re-check is one `recheckMs` (or a restart) away.
+      checkedAt: now }, MAX_SESSIONS);
     return devCookie;
   };
   /** The owner's open live browser views (B3), by session key and agent id. */
@@ -4204,7 +4248,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (origin !== undefined && origin !== (pub ? `https://${publicHost}` : ts ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${hostHeader}`)) return send(res, 403, { error: "bad_origin" });
 
       const hit = registry.lookup(method, path);
-      const session = sessionOf(req);
+      // D1660 §3: the identity re-check when due; a plugin that says the person is no longer valid ends the session here.
+      const seen = sessionOf(req);
+      const session = seen && await recheckSession(res, seen);
+      if (seen && !session) return send(res, 401, { error: "signed_out", code: "signed_out" });
       // D149 PR 2: the https home-network cookie renews on use, so 30 days count from the last visit in the browser as well.
       if (session?.touched && isLanTls(req)) res.setHeader("Set-Cookie", `${LAN_TLS_COOKIE}=${cookieToken(req)}; ${lanTlsCookieAttrs}`);
       if (session && isCoOwner(session.person)) auditActor.enterWith({ id: session.person.id }); // D115: their actions are audited under their id

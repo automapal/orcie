@@ -94,8 +94,10 @@ describe("validateManifest", () => {
   it("checks orcieApi against the host's API", () => {
     expect(codes(goodManifest({ orcieApi: ">=1" }))).toContain("orcieApi:api_invalid");
     expect(codes(goodManifest({ orcieApi: "^2" }))).toContain("orcieApi:api_unsupported");
-    expect(codes(goodManifest({ orcieApi: "^1.1" }))).toContain("orcieApi:api_unsupported");
-    expect(codes(goodManifest({ orcieApi: "^1.1" }), "1.2.0")).toEqual([]);
+    // #1660 slice 5: the host speaks 1.1 (signin.check), so "^1.1" fits and "^1.2" doesn't yet.
+    expect(codes(goodManifest({ orcieApi: "^1.1" }))).toEqual([]);
+    expect(codes(goodManifest({ orcieApi: "^1.2" }))).toContain("orcieApi:api_unsupported");
+    expect(codes(goodManifest({ orcieApi: "^1.2" }), "1.2.0")).toEqual([]);
   });
 
   // #1601 slice 1 [automapal-orcie-be-2]: plugin-agent-ports.md §2 and §4.2.
