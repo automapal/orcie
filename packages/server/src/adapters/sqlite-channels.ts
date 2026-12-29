@@ -136,6 +136,7 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
       } catch (e) { if (unique(e)) return "group_bound"; throw e; }
     },
     get: (pid, bid) => one(q.get.get(workspaceId, pid, bid)),
+    byId: (bid) => one(q.byId.get(workspaceId, bid)),
     list: (pid) => (q.list.all(workspaceId, pid) as BRow[]).map(row),
     inConversation: (cid) => (q.inConv.all(workspaceId, cid) as BRow[]).map(row),
     withAgent: (aid) => (q.withAgent.all(workspaceId, aid) as BRow[]).map(row),

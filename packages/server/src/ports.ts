@@ -1119,6 +1119,8 @@ export interface ChannelStore {
   /** A new row; `group_bound` when the (channel, tenant, group) is already pairing or on. */
   create(row: ChannelBindingRow): "ok" | "group_bound";
   get(pluginId: string, bindingId: string): ChannelBindingRow | undefined;
+  /** The room badge and a guest line know only the binding id (§6.1, §9). */
+  byId(bindingId: string): ChannelBindingRow | undefined;
   list(pluginId: string): ChannelBindingRow[];
   /** Every binding (any plugin) into the room. */
   inConversation(conversationId: string): ChannelBindingRow[];
