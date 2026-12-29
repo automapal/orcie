@@ -6,6 +6,7 @@ import { isEndedRoom, unarchived } from "./archived";
 import { parseAccount, type AccountView } from "./account";
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { setLiveSignedOut } from "./browser/live";
 import { usePins } from "./pins";
 import { Api, ApiError, SignedOutError, classify, relaxedChatOf, type AppVersion, type ManagedOrgAgent, type ProviderSwitchView } from "./api";
 import type { SessionBody, ProviderAccount, AutonomyLevel } from "./contract";
@@ -475,6 +476,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const refusedToPost = useRef(false); // the server said this member may not post; cleared by Try again or when the session says canSend again
   useEffect(() => { if (canSend === true || isOwner) refusedToPost.current = false; }, [canSend, isOwner]);
   const goSignedOut = useCallback(() => { outbox.current.freeze(); dispatch({ type: "reset" }); setConversations([]); setSignedOut(true); }, []);
+  // #1660 §5 [automapal-orcie-fe-2]: a live view closed 1008 "signed_out" goes to the sign-in page, like a session-ended 401.
+  useEffect(() => setLiveSignedOut(goSignedOut), [goSignedOut]);
 
   // #474 slice 2: the account label of each agent that has one, so a signed-out-account notice can name the account.
   // Parameters are the #474 accounts route (ProviderAccounts) and the agent's providerAccountId; a missing route or a
