@@ -126,6 +126,8 @@ describe("byo-agents §9.6: a bring-your-own agent in a room another Orcie hosts
     const ask = ((await a.get(`/api/rooms/${rid}/external-agents`)).pending as any[])[0];
     expect((await a.call("POST", `/api/rooms/${rid}/external-agents/answer`, { peerId: ask.peerId, agentRef: ask.agentRef, accept: true })).status).toBe(200);
     await until(async () => (await a.audit("room.agent_joined")).length === 1);
+    // Same race as below: wait until the guest's mirror has the agent before reading its grant (#595 [automapal-orcie-be-2]).
+    await until(async () => (await b.call("GET", grant)).status === 200);
     const put = await b.call("PUT", grant, { grant: "execute" });
     expect(put.status).toBe(403);
     expect((await j(put)).code).toBe("2fa_setup_required");
