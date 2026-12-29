@@ -11,6 +11,7 @@ import type { InstalledPlugin } from "../../src/domain/plugin-host.js";
 import type { PluginProcess, PluginProcessSpec } from "../../src/ports.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
 import { openSqliteSigninSources } from "../../src/adapters/sqlite-signin-sources.js";
+import { openSqlitePeople } from "../../src/adapters/sqlite-people.js";
 import { AUTO_JOINS_PER_DAY } from "../../src/domain/signin-sources.js";
 
 let root = "";
@@ -224,6 +225,22 @@ describe("#1632 slice 3: join policy per sign-in source", { timeout: 60_000 }, (
     const token = String(made.body.url).split("/join/")[1]!;
     expect(await w.signIn({ sub: "u-9", email: "cat@acme.example" }, token)).toEqual({ location: "/?signin=rate_limited", sid: undefined });
     expect((await w.people()).some((p) => p.email === "cat@acme.example")).toBe(false);
+    expect(((await w.json(w.owner, "GET", "/api/invite-links")).body.links as any[]).find((l) => l.id === made.body.id)).toMatchObject({ uses: 2, used: 0 });
+  });
+
+  it("an invite link that asks while the request list is full: requests_full, and the use is given back [automapal-orcie-be-4]", async () => {
+    const w = await boot((dir) => {
+      const p0 = openSqlitePeople(dir, "default", new Date());
+      for (let i = 0; i < 20; i++) p0.markRequested(p0.create({ displayName: `w${i}`, email: `w${i}@example.com`, googleSub: null }, new Date()).id, new Date()); // REQUEST_CAP waiting
+      p0.close();
+    });
+    expect(await w.requests()).toHaveLength(20);
+    const made = await w.json(w.owner, "POST", "/api/invite-links", { uses: 2 }); // more than one use and not letInWithoutAsking: the person asks
+    expect(made.status).toBe(201);
+    const token = String(made.body.url).split("/join/")[1]!;
+    expect(await w.signIn({ sub: "u-9", email: "cat@acme.example" }, token)).toEqual({ location: "/?signin=requests_full", sid: undefined });
+    expect((await w.people()).some((p) => p.email === "cat@acme.example")).toBe(false);
+    expect((await w.audit()).some((e) => e.kind === "access.requests_full")).toBe(true);
     expect(((await w.json(w.owner, "GET", "/api/invite-links")).body.links as any[]).find((l) => l.id === made.body.id)).toMatchObject({ uses: 2, used: 0 });
   });
 
