@@ -52,14 +52,22 @@ verbs:
 |---|---|---|---|
 | `rooms.read` | `room.read` | room | GET conversations, messages, threads, files, search, events |
 | `rooms.post` | `room.post` | room | POST /api/conversations/:id/messages |
-| (new) | `room.manage` | room | POST /api/rooms/:id/agents (today under `agents.manage`), room name and members |
+| `agents.manage` | `room.manage` | room | POST /api/rooms/:id/agents (today under `agents.manage`), room name and members |
 | `agents.view` | `agent.view` | agent | GET /api/org, /api/agents/:id/{limits,runbooks,proposals,profile/history,browser*}, list routes |
 | `agents.manage` | `agent.configure` | agent | PUT limits and autonomy, PATCH /api/org/agents/:id, POST /api/org/agents, proposal reject |
 | `agents.manage` | `agent.run` | agent | stop, pause, resume, browser take/type/release/decline/restart/downloads clear, request answer/snooze/dismiss, task cancel |
 | `people.view`, `people.manage`, `vault.use`, `settings.signin`, `settings.plugins`, `settings.billing`, `audit.view` | unchanged | `*` only | owner areas, see §5 |
 
 - `permissions.ts` gains `PERMISSIONS: Record<Permission, {label, area, resourceKinds}>` and `LEGACY_KEY:
-  Record<PermissionKey, Permission[]>` (`agents.manage` → `agent.configure` + `agent.run`, the others 1:1).
+  Record<PermissionKey, Permission[]>` (`agents.manage` → `agent.configure` + `agent.run` + `room.manage`, the others
+  1:1). `room.manage` is in the list because `POST /api/rooms/:id/agents` is under `agents.manage` today: a workspace
+  that turned `(member, agents.manage)` off must not get that route back on upgrade.
+- `POST /api/rooms/:id/agents` needs **both** `room.manage` on `room:<id>` and `agent.configure` on
+  `agent:<body.agentId>` (today: the room is visible and the member manages the agent). Its other checks stay in the
+  handler, unchanged: `canSend`, `consent_required`, archived 409, `room_shared` 409, and 403 `room_members_not_granted`
+  unless every reader of the room already has that agent in their grant.
+- `todos/:id/complete|rework|reject` (#1669) keep perm `room.read` on the to-do's room, plus a fixed rule: only the
+  to-do's recipient may call them. Policies cannot grant another person a to-do (§4 `todo:id`).
 - The full route→permission list moves into `docs/design/d1633-perm-inventory.md` when d1632 slice 6 lands; this note's
   slice 1 rewrites its `perm` column to the new verbs and adds a `resource` column.
 
@@ -76,8 +84,20 @@ verbs:
 
 - The scopes are the "ones I own or manage" resources. They are resolved at check time from the existing tables, so a
   change of grant or manager applies on the next request, with no policy rewrite.
-- A route's `RoutePolicy` gains `resource?: "agent:id" | "room:id" | "conv:id"`, which tells the router which path
-  param names the resource. `conv:id` resolves to `room:<id>` for a room. For a DM, the ceiling in §5 applies.
+- A route's `RoutePolicy` gains `resource?: "agent:id" | "room:id" | "conv:id" | "request:id" | "task:id" | "todo:id"`,
+  which tells the router which path param names the resource. `conv:id` resolves to `room:<id>` for a room. For a DM,
+  the ceiling in §5 applies.
+- Some member routes have a `:id` that is neither an agent nor a room. The router resolves them before the check, and an
+  unknown id answers 404, as today:
+  - `request:id` (`POST /api/requests/:id/answer|snooze|dismiss`) → `agent:<request.agentId>`, checked with
+    `agent.run`. Requests of kind `approval` or `password` stay owner-only (403 `owner_only_request`, as today); this
+    acts as a ceiling, and no policy opens it.
+  - `task:id` (`POST /api/tasks/:id/cancel`) → `agent:<task.agentId>`, checked with `agent.run`.
+  - `todo:id` (`POST /api/todos/:id/complete|rework|reject`) → `room:<todo.conversationId>`, checked with `room.read`,
+    and then the fixed recipient rule (§3): anyone else gets 404. It is not a policy resource: `todo:<id>` cannot be
+    written in a policy (400 `bad_request`).
+- These ids are **route** resources only. A policy names the agent or room they resolve to, so `allow agent.run agent:B`
+  covers B's requests and tasks with no extra rows.
 - A route with a `perm` and no `resource` (lists, the org chart, search, events) passes when the session **holds** the
   permission: some allow policy for it applies to the session, and no deny on `*` applies. The handler then filters
   rows with `scope()` (§6), as it filters by grant today.
@@ -130,7 +150,9 @@ The order for a non-owner session:
 - **The event stream** filters each event with `allowed`/`scope` at send time (stream-filter.ts). A revoke stops a
   room's events on the next event, not on the next reconnect.
 - The router replaces `MEMBER_AGENT_ROUTES`, `MEMBER_BROWSER_ROUTES` and the managed check with one call:
-  `allowed(session, route.perm, param(route.resource))`. `memberOpenRoute` becomes "has a `perm`". `browserAllowed`'s
+  `allowed(session, route.perm, resolve(route.resource, params))`, where `resolve` maps `request:id`, `task:id` and
+  `todo:id` to their agent or room (§4). A route with two resources (`POST /api/rooms/:id/agents`, §3) makes two calls,
+  and both must pass. `memberOpenRoute` becomes "has a `perm`". `browserAllowed`'s
   extra rule (only one person at the wheel) stays in the browser handler, since it is a lock and not access.
 
 ## 7. Storage and migration
@@ -162,7 +184,7 @@ The `holds` rule (§4) keeps the org chart, the events stream and search open to
 
 **Migration (one transaction, idempotent):** each `role_perms_off (role, key)` row becomes a role **deny** on `*` for
 each permission in `LEGACY_KEY[key]`. For example, `(member, agents.manage)` becomes `deny agent.configure *` and
-`deny agent.run *`. `role_perms_off` is then left unread, and dropped one release later. An empty table means no rows,
+`deny agent.run *` and `deny room.manage *`, so `POST /api/rooms/:id/agents` stays 403 as it is today. `role_perms_off` is then left unread, and dropped one release later. An empty table means no rows,
 and today's behaviour.
 
 The owner's note says "the role table maps 1:1 to `resource:*` policies". That holds for the workspace keys and for the
@@ -240,11 +262,19 @@ All are owner-only, need two-step (403 `2fa_setup_required`), and are rate-limit
 - Revoke: delete the allow, then the next request for B answers 403; an open stream stops getting B's events.
 - A ceiling: `POST /api/policies {perm: "room.read", resource: "*"}` never reaches someone else's DM (404), and
   `{perm: "vault.use"}` is 400 `outside_ceiling`. A policy naming `role:owner` or an owner person is 400 `fixed_role`.
-- Migration: `role_perms_off (member, agents.manage)` → two `*` denies; the member's managed agent then answers 403 on
-  limits, as it does today.
+- Migration: `role_perms_off (member, agents.manage)` → three `*` denies (`agent.configure`, `agent.run`,
+  `room.manage`); the member's managed agent then answers 403 on limits, and `POST /api/rooms/:id/agents` answers 403,
+  as both do today.
+- `POST /api/rooms/:id/agents`: a member with `room.manage` on the room but no `agent.configure` on the agent is refused,
+  and so is the reverse; with both, today's handler checks (`room_members_not_granted`, `room_shared`, archived) still apply.
+- Indirect resources: a member with `allow agent.run agent:B` (no D125 link) can answer, snooze and dismiss B's input
+  request and cancel B's task. The same actions on C's request or task answer 403 `forbidden_perm`; an unknown id answers
+  404; B's `approval` or `password` request stays 403 `owner_only_request`.
+- To-dos: the recipient completes their to-do; another member with `room.read` on that room gets 404, and a policy with
+  resource `todo:<id>` is 400.
 - `canSend` off beats an `agent.run` allow.
-- The route-table test: every route with a `:id` and a `perm` declares `resource`, and every member-reachable route has
-  a `perm`.
+- The route-table test: every route with a `:id` and a `perm` declares `resource` (one of the six kinds in §4, so a
+  request, task or to-do id is never read as an agent or room id), and every member-reachable route has a `perm`.
 - Plugin surface: no plugin method writes `policies`, `custom_roles` or `policy_version`.
 - Policy writes without two-step → 403 `2fa_setup_required`. Each write leaves its audit line.
 - Web: "Who can do what here" lists the owner, the role defaults and a person policy. Adding a cell at 390 and 1280 px
