@@ -81,6 +81,11 @@ export const PERMISSION_VERBS = [
   "agent.view",
   "agent.configure",
   "agent.run",
+  // #1659 slice 1 [automapal-orcie-be-4] (docs/design/d1659-agent-sharing.md §3): see is agent.view; talk and execute each
+  // need the one before (GRANT_NEEDS); agent.share is held implicitly by sharers and no policy grants it in v1.
+  "agent.talk",
+  "agent.execute",
+  "agent.share",
   "people.view",
   "people.manage",
   "people.signout",
@@ -112,6 +117,9 @@ export const PERMISSIONS: Readonly<Record<Permission, PermissionInfo>> = {
   "agent.view": { label: "See the agent", area: "agents", resourceKinds: ["agent"] },
   "agent.configure": { label: "Configure the agent", area: "agents", resourceKinds: ["agent"] },
   "agent.run": { label: "Run, stop and answer the agent", area: "agents", resourceKinds: ["agent"] },
+  "agent.talk": { label: "Talk to the agent", area: "agents", resourceKinds: ["agent"] },
+  "agent.execute": { label: "Let the agent run its local tools", area: "agents", resourceKinds: ["agent"] },
+  "agent.share": { label: "Share the agent", area: "agents", resourceKinds: ["agent"] },
   "people.view": { label: "See people", area: "people", resourceKinds: ["workspace"] },
   "people.manage": { label: "Manage people", area: "people", resourceKinds: ["workspace"] },
   "people.signout": { label: "Sign people out", area: "people", resourceKinds: ["workspace"] },
@@ -126,12 +134,14 @@ export const PERMISSIONS: Readonly<Record<Permission, PermissionInfo>> = {
  * §3/§7: each stored key and the permissions it becomes. The migration turns a `role_perms_off (role, key)` row into a
  * role deny on `*` for each of these. `agents.manage` includes `room.manage` because `POST /api/rooms/:id/agents` is
  * under `agents.manage` today, so a workspace that turned it off keeps that route off.
+ * #1659 slice 1 [automapal-orcie-be-4]: `agents.manage` also covers `agent.share` (the sharing routes sit under it), so a
+ * workspace that turned it off keeps members from sharing. `agent.talk` and `agent.execute` come from no key (NEW_VERBS).
  */
 export const LEGACY_KEY: Readonly<Record<PermissionKey, readonly Permission[]>> = {
   "rooms.read": ["room.read"],
   "rooms.post": ["room.post"],
   "agents.view": ["agent.view"],
-  "agents.manage": ["agent.configure", "agent.run", "room.manage"],
+  "agents.manage": ["agent.configure", "agent.run", "room.manage", "agent.share"],
   "people.view": ["people.view"],
   "people.manage": ["people.manage"],
   "people.signout": ["people.signout"],
@@ -145,12 +155,25 @@ export const LEGACY_KEY: Readonly<Record<PermissionKey, readonly Permission[]>> 
 /** §5 ceiling 4: the owner-only keys in the new names. No policy for these may be written in v1 (400 `outside_ceiling`). */
 export const OWNER_ONLY_VERBS: readonly Permission[] = OWNER_ONLY_PERMISSIONS.flatMap((k) => LEGACY_KEY[k]);
 
+/** #1659 slice 1 (d1659 §3): permissions no stored key becomes; the migration writes nothing for them. */
+export const NEW_VERBS: readonly Permission[] = ["agent.talk", "agent.execute"];
+
+/** d1659 §3: held implicitly (owners, sharers); a policy naming one is 400 `outside_ceiling` in v1. */
+export const IMPLICIT_ONLY_VERBS: readonly Permission[] = ["agent.share"];
+
+/** d1659 §5.1: the only permissions a sharer may write, always `allow` on `agent:<their agent>`. */
+export const SHARER_WRITABLE_VERBS = ["agent.view", "agent.talk", "agent.execute"] as const;
+export type SharerWritableVerb = (typeof SHARER_WRITABLE_VERBS)[number];
+
+/** d1659 §3: a talk allow with no view allow has no effect; execute without talk likewise. */
+export const GRANT_NEEDS: Readonly<Partial<Record<Permission, Permission>>> = { "agent.talk": "agent.view", "agent.execute": "agent.talk" };
+
 export function isPermission(v: unknown): v is Permission {
   return typeof v === "string" && Object.prototype.hasOwnProperty.call(PERMISSIONS, v);
 }
 
 /** §4: the "ones I own or manage" scopes, resolved at check time from grants and D125 managers. */
-export const RESOURCE_SCOPES = ["room:granted", "agent:granted", "agent:managed"] as const;
+export const RESOURCE_SCOPES = ["room:granted", "agent:granted", "agent:managed", "agent:in-room"] as const;
 export type ResourceScope = (typeof RESOURCE_SCOPES)[number];
 
 /** §4: a policy resource. `room:<id>`, `agent:<id>`, a scope, or `*`. */
@@ -158,7 +181,7 @@ export type Resource = "*" | ResourceScope | `room:${string}` | `agent:${string}
 
 export type ParsedResource =
   | { readonly kind: "all" }
-  | { readonly kind: "room" | "agent"; readonly scope: "granted" | "managed" }
+  | { readonly kind: "room" | "agent"; readonly scope: "granted" | "managed" | "in-room" }
   | { readonly kind: "room" | "agent"; readonly id: string };
 
 /** Same id rule as ids.ts (kept local so this file has no imports). */
@@ -174,8 +197,10 @@ export function parseResource(v: unknown): ParsedResource | null {
   if (typeof v !== "string") return null;
   if (v === "room:granted" || v === "agent:granted") return { kind: v === "room:granted" ? "room" : "agent", scope: "granted" };
   if (v === "agent:managed") return { kind: "agent", scope: "managed" };
+  // #1659 slice 1 (d1659 §4): the built-in agents that are members of the check's context room; nothing without one.
+  if (v === "agent:in-room") return { kind: "agent", scope: "in-room" };
   const m = /^(room|agent):(.+)$/.exec(v);
-  if (!m || !RESOURCE_ID.test(m[2]!) || m[2] === "managed") return null;
+  if (!m || !RESOURCE_ID.test(m[2]!) || m[2] === "managed" || m[2] === "in-room") return null;
   return { kind: m[1] as "room" | "agent", id: m[2]! };
 }
 
@@ -187,10 +212,14 @@ export function resourceFits(perm: Permission, resource: string): resource is Re
   return PERMISSIONS[perm].resourceKinds.includes(r.kind);
 }
 
-/** §2. `group` is later (#1632); the grammar has it so no migration is needed. */
-export type PrincipalKind = "person" | "role" | "group";
-/** `person:<id>`, `role:<name>` or `group:<sourceId>:<group>`. */
-export type Principal = `person:${string}` | `role:${string}` | `group:${string}`;
+/**
+ * §2. `group` is later (#1632); the grammar has it so no migration is needed.
+ * #1659 slice 1 [automapal-orcie-be-4] (d1659 §4): `room:<roomId>` applies only when the check's context conversation is
+ * that room (never in a DM); `workspace:*` applies to every approved member or viewer, anywhere.
+ */
+export type PrincipalKind = "person" | "role" | "group" | "room" | "workspace";
+/** `person:<id>`, `role:<name>`, `group:<sourceId>:<group>`, `room:<roomId>` or `workspace:*`. */
+export type Principal = `person:${string}` | `role:${string}` | `group:${string}` | `room:${string}` | "workspace:*";
 
 /** Built-in role names. `owner` is fixed: a policy naming it is 400 `fixed_role`. */
 export const BUILTIN_ROLES = ["owner", "member", "viewer"] as const;
@@ -205,13 +234,34 @@ export function isCustomRoleName(v: unknown): v is string {
 
 export function parsePrincipal(v: unknown): { readonly kind: PrincipalKind; readonly id: string } | null {
   if (typeof v !== "string") return null;
-  const m = /^(person|role|group):(.+)$/.exec(v);
+  const m = /^(person|role|group|room|workspace):(.+)$/.exec(v);
   if (!m) return null;
   const kind = m[1] as PrincipalKind, id = m[2]!;
-  if (kind === "person" && !RESOURCE_ID.test(id)) return null;
+  if ((kind === "person" || kind === "room") && !RESOURCE_ID.test(id)) return null;
+  if (kind === "workspace" && id !== "*") return null;
   if (kind === "role" && !(BUILTIN_ROLES as readonly string[]).includes(id) && !CUSTOM_ROLE_NAME.test(id)) return null;
   if (kind === "group" && !/^[A-Za-z0-9_-]{1,64}:[^\s:][^\s]{0,127}$/.test(id)) return null;
   return { kind, id };
+}
+
+/**
+ * #1659 slice 1 (d1659 §4): the optional third argument of `allowed(session, perm, resource, context)`. `conversation`
+ * is the room or DM the request happens in; with none, `room:` principals and the `agent:in-room` scope match nothing.
+ */
+export interface CheckContext {
+  readonly conversation?: { readonly id: string; readonly kind: "room" | "dm" };
+}
+
+/**
+ * d1659 §4: whether a principal of the context kinds can match at all in this context. `person`, `role`, `group` and
+ * `workspace` rows don't depend on it (their own tests still apply); a `room:<id>` row needs the context to be that room.
+ */
+export function principalInContext(principal: string, context?: CheckContext): boolean {
+  const p = parsePrincipal(principal);
+  if (!p) return false;
+  if (p.kind !== "room") return true;
+  const c = context?.conversation;
+  return c !== undefined && c.kind === "room" && c.id === p.id;
 }
 
 export type PolicyEffect = "allow" | "deny";
@@ -251,7 +301,7 @@ export interface AccessRow {
   readonly name: string;
   readonly perm: Permission;
   readonly effect: PolicyEffect;
-  readonly via: "owner" | "role" | "person" | "scope";
+  readonly via: "owner" | "role" | "person" | "scope" | "room" | "workspace" | "sharer";
   readonly policyId?: string;
 }
 

@@ -5,6 +5,7 @@ import {
   BUILTIN_ROLES,
   LEGACY_KEY,
   M1_ROUTES,
+  NEW_VERBS,
   OWNER_ONLY_PERMISSIONS,
   OWNER_ONLY_VERBS,
   PERMISSIONS,
@@ -43,12 +44,12 @@ describe("#1672 permissions and LEGACY_KEY", () => {
     expect(new Set(PERMISSION_VERBS).size).toBe(PERMISSION_VERBS.length);
     expect(Object.keys(PERMISSIONS).sort()).toEqual([...PERMISSION_VERBS].sort());
     for (const p of ["room.read", "room.post", "room.manage"] as const) expect(PERMISSIONS[p].resourceKinds).toEqual(["room"]);
-    for (const p of ["agent.view", "agent.configure", "agent.run"] as const) expect(PERMISSIONS[p].resourceKinds).toEqual(["agent"]);
+    for (const p of ["agent.view", "agent.configure", "agent.run", "agent.talk", "agent.execute", "agent.share"] as const) expect(PERMISSIONS[p].resourceKinds).toEqual(["agent"]);
     for (const p of PERMISSION_VERBS.filter((p) => !p.startsWith("room.") && !p.startsWith("agent."))) {
       expect(PERMISSIONS[p].resourceKinds, p).toEqual(["workspace"]);
     }
     expect(isPermission("agent.run")).toBe(true);
-    for (const v of ["agents.manage", "rooms.read", "agent.talk", "", null, "toString"]) expect(isPermission(v)).toBe(false);
+    for (const v of ["agents.manage", "rooms.read", "agent.chat", "", null, "toString"]) expect(isPermission(v)).toBe(false);
   });
 
   it("maps every stored key to known permissions; agents.manage splits into configure, run and room.manage", () => {
@@ -60,10 +61,11 @@ describe("#1672 permissions and LEGACY_KEY", () => {
     expect(LEGACY_KEY["rooms.read"]).toEqual(["room.read"]);
     expect(LEGACY_KEY["rooms.post"]).toEqual(["room.post"]);
     expect(LEGACY_KEY["agents.view"]).toEqual(["agent.view"]);
-    expect([...LEGACY_KEY["agents.manage"]].sort()).toEqual(["agent.configure", "agent.run", "room.manage"]);
-    // Every permission comes from exactly one key, so a role_perms_off row migrates without overlap.
+    expect([...LEGACY_KEY["agents.manage"]].sort()).toEqual(["agent.configure", "agent.run", "agent.share", "room.manage"]);
+    // Every permission comes from exactly one key, so a role_perms_off row migrates without overlap. #1659 slice 1
+    // [automapal-orcie-be-4]: agent.talk and agent.execute (NEW_VERBS) come from no key.
     const all = PERMISSION_KEYS.flatMap((k) => LEGACY_KEY[k]);
-    expect([...all].sort()).toEqual([...PERMISSION_VERBS].sort());
+    expect([...all].sort()).toEqual(PERMISSION_VERBS.filter((p) => !NEW_VERBS.includes(p)).sort());
   });
 
   it("owner-only keys stay owner-only and take `*` only (§13 item 4)", () => {

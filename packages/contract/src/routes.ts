@@ -286,6 +286,17 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** byo-agents §9.6: the agent owner's grant for one of its bring-your-own agents in one room: "discuss" (default) or "execute". Never sent to the other Orcie. */
   { method: "GET", pattern: "/api/agents/:id/rooms/:roomId/grant", access: "owner" },
   { method: "PUT", pattern: "/api/agents/:id/rooms/:roomId/grant", access: "owner" },
+  /**
+   * #1659 slice 1 [automapal-orcie-be-4] (docs/design/d1659-agent-sharing.md §10): agent sharing and room admins. Entries
+   * only: the handlers come in slice 2, so until then a member gets 404 (not member-reachable) and the owner 501.
+   * Bodies are in sharing.ts. shared-with-me is `viewer` because a viewer can be shared see-only.
+   */
+  { method: "GET", pattern: "/api/agents/:id/sharing", access: "viewer", perm: "agents.view", resource: "agent:id" },
+  { method: "PUT", pattern: "/api/agents/:id/sharing", access: "member", perm: "agents.manage", verb: "agent.share", resource: "agent:id" },
+  { method: "GET", pattern: "/api/agents/shared-with-me", access: "viewer", perm: "agents.view" },
+  { method: "GET", pattern: "/api/rooms/:id/admins", access: "viewer", perm: "rooms.read", resource: "room:id" },
+  { method: "PUT", pattern: "/api/rooms/:id/admins/:personId", access: "member", perm: "agents.manage", verb: "room.manage", resource: "room:id" },
+  { method: "DELETE", pattern: "/api/rooms/:id/admins/:personId", access: "member", perm: "agents.manage", verb: "room.manage", resource: "room:id" },
   { method: "GET", pattern: "/api/peers", access: "owner" },
   { method: "GET", pattern: "/api/peers/listener", access: "owner" },
   { method: "POST", pattern: "/api/peers/rooms/apply", access: "owner" },
