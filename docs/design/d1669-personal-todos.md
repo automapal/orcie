@@ -81,8 +81,8 @@ with the result; do not poll."
    today or after today + `maxAgeDays` is 400 `bad_due`, so no to-do can be due after it expires.
 
 **Never an approval, never access.** To-dos live in their own `todos` table, not in `requests`, and have their own ids
-(`td_…`). `use_approval` looks ids up only in `requests` with `kind: "approval"`, so a to-do id is `not_found` there, and
-a test pins it. Completing a to-do changes no grant, no role, no `role_perms_off` row, no vault entry and no share; the
+(`td_…`). `use_approval` takes only a request number and looks it up only in `requests` with `kind: "approval"`, so a to-do id is
+refused before any lookup ("id must be a request number"), and a test pins it. Completing a to-do changes no grant, no role, no `role_perms_off` row, no vault entry and no share; the
 server code path for an action writes only the `todos` row, its audit row and the result message. The card says so:
 "Completing this tells the agent; it does not give it any access."
 
@@ -161,7 +161,7 @@ The table is new, so the migration is `CREATE … IF NOT EXISTS` only. Export/im
   past `maxAgeDays` is `bad_due`.
 - **Requester changes:** removing A withdraws A's open to-dos and wakes the agent; A losing `rooms.post` leaves them open
   and refuses a new assign on A's behalf.
-- **Not an approval:** `use_approval` with a to-do id is `not_found`; completing a to-do leaves grants, roles,
+- **Not an approval:** `use_approval` with a to-do id is refused (ids are request numbers); completing a to-do leaves grants, roles,
   `role_perms_off` and shares byte-for-byte unchanged.
 - **Dedupe:** the same key twice is one row and one card; the header and the argument are the same key; a double complete
   is one result and one wake.

@@ -67,6 +67,8 @@ export function canSend(viewer: Viewer, event: Record<string, unknown>): boolean
   if (type === undefined) return false;
   // #1444: the in-app channel's notice is one person's own, owner or member, scoped or not
   if (type === "notify") return viewer.personId !== undefined && event["personId"] === viewer.personId;
+  // #1669 [automapal-orcie-be]: a to-do queue is its recipient's own, as notify
+  if (type === "todos.changed") return viewer.personId !== undefined && event["personId"] === viewer.personId;
   // #1633: a role's new keys go to the people who hold that role, never to an owner (whose keys are fixed)
   if (type === "perms.changed") return viewer.role === "member" && viewer.roleNow !== undefined && str(event["role"]) !== undefined && viewer.roleNow() === event["role"];
   if (viewer.role === "owner") {

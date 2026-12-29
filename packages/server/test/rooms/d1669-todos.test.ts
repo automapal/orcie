@@ -1,6 +1,5 @@
-// #1669 slice 1 [automapal-orcie-be]: the §9 tests of docs/design/d1669-personal-todos.md, landed failing. Each behaviour test is
-// `it.fails` (the routing.test.ts convention): it passes today because the to-do routes do not exist yet, and slice 2 must turn
-// every one into `it`. The harness itself is checked by plain `it` tests, so a broken setup cannot hide behind `it.fails`.
+// #1669 [automapal-orcie-be]: the §9 tests of docs/design/d1669-personal-todos.md. Slice 1 landed them as `it.fails`; slice 2
+// (the checks, idempotency, actions, withdrawal, expiry sweep and the result message) turns every one into `it`.
 // Driven through the external listener (/x/v1/todos), which has the same checks as the agent tools (slice 3). On-behalf-of (A) for an
 // external agent is the sender of the latest human message in its open claim; with no open claim, A is the person who registered the
 // agent (its owner). Check 2 always runs on A, so not claiming cannot skip it (the lead's decision on #1677).
@@ -11,6 +10,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TODO_LIMITS } from "@orcie/contract";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteTodos } from "../../src/adapters/sqlite-todos.js";
 import { base32Decode, codeAt } from "../../src/domain/totp.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -59,7 +59,9 @@ async function owner2fa(): Promise<S> {
  */
 async function world() {
   dir = mkdtempSync(join(tmpdir(), "orcie-1669-"));
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, external: { host: "127.0.0.1", port: 0 } });
+  // Sessions outlive the expiry tests' clock advance (maxAgeDays plus a day), so a 401 cannot stand in for the 409.
+  const life = (TODO_LIMITS.maxAgeDays + 30) * DAY;
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, external: { host: "127.0.0.1", port: 0 }, sessionIdleMs: life, sessionMaxMs: life });
   const owner = await owner2fa();
   const room = (await json(await call(owner, "POST", "/api/rooms", { title: "Plans", agentIds: ["echo"] }))).id as string;
   const other = (await json(await call(owner, "POST", "/api/rooms", { title: "Other", agentIds: ["echo"] }))).id as string;
@@ -107,11 +109,13 @@ async function refused(w: W, r: Response, status: number, code: string) {
 }
 /** Mia asks; the agent assigns her a to-do on her behalf. */
 async function assigned(w: W, extra: object = {}) {
-  await turnOf(w, w.mia, "please ask me to review the MR");
+  const claimId = await turnOf(w, w.mia, "please ask me to review the MR");
   const r = await assign(w, { recipientId: w.mia.id, title: "Review the MR", action: "Review and merge the MR", links: [{ label: "MR", url: "https://git.example.test/mr/1" }], ...extra });
   expect(r.status).toBe(200);
   const b = await json(r);
   expect(b).toMatchObject({ todoId: expect.stringMatching(/^td_/), state: "open" });
+  // The turn ends, so the next turnOf can claim again.
+  expect((await x(w.tok, "POST", "/ack", { conversationId: w.room, claimId })).status).toBe(200);
   return b.todoId as string;
 }
 const act = (s: S, id: string, action: "complete" | "rework" | "reject", note?: string) => call(s, "POST", `/api/todos/${id}/${action}`, note !== undefined ? { note } : {});
@@ -142,35 +146,35 @@ describe("#1669 harness (passes today)", () => {
 });
 
 describe("#1669 §9 permissions", () => {
-  it.fails("an agent not in the room is refused (not_in_room) and nothing is stored", async () => {
+  it("an agent not in the room is refused (not_in_room) and nothing is stored", async () => {
     const w = await world();
     const other = await json(await call(w.owner, "POST", "/api/agents/external", { name: "out" }));
     await refused(w, await x(other.token, "POST", "/todos", { conversationId: w.room, recipientId: w.mia.id, title: "t" }), 403, "not_in_room");
   });
-  it.fails("a viewer's turn cannot assign (forbidden_perm)", async () => {
+  it("a viewer's turn cannot assign (forbidden_perm)", async () => {
     const w = await world();
     srv!.store.append({ conversationId: w.room, senderId: w.vic.id, senderName: "Vic", senderRole: "member", text: "make mia do it", tainted: true });
     expect((await json(await x(w.tok, "POST", "/claim", { conversationId: w.room }))).claimId).toEqual(expect.any(String));
     await refused(w, await assign(w, { recipientId: w.mia.id, title: "t" }), 403, "forbidden_perm");
   });
-  it.fails("a recipient without the room grant, pending, or removed is recipient_not_eligible", async () => {
+  it("a recipient without the room grant, pending, or removed is recipient_not_eligible", async () => {
     const w = await world();
     await turnOf(w, w.mia, "assign someone");
     for (const p of [w.ola, w.pen, w.rex]) await refused(w, await assign(w, { recipientId: p.id, title: `t ${p.id}` }), 403, "recipient_not_eligible");
   });
-  it.fails("an archived room is not_a_room", async () => {
+  it("an archived room is not_a_room", async () => {
     const w = await world();
     await turnOf(w, w.mia, "assign me");
     expect((await call(w.owner, "PATCH", `/api/rooms/${w.room}`, { archived: true })).status).toBe(200);
     await refused(w, await assign(w, { recipientId: w.mia.id, title: "t" }), 403, "not_a_room");
   });
   it.todo("a mirror (C4) and a peer DM are not_a_room; an agent-pair conversation is not_a_room (needs the peer harness, slice 2)");
-  it.fails("another room's id is cross_room (400)", async () => {
+  it("another room's id is cross_room (400)", async () => {
     const w = await world();
     await turnOf(w, w.mia, "assign me");
     await refused(w, await assign(w, { recipientId: w.mia.id, title: "t", conversationId: w.other }), 400, "cross_room");
   });
-  it.fails("the recipients list is exactly the set check 3 accepts, and never lists an agent", async () => {
+  it("the recipients list is exactly the set check 3 accepts, and never lists an agent", async () => {
     const w = await world();
     await turnOf(w, w.mia, "who can I ask?");
     const listed = ((await json(await x(w.tok, "GET", `/todos/recipients?conversationId=${w.room}`))).recipients as Array<{ id: string }>).map((r) => r.id).sort();
@@ -185,28 +189,28 @@ describe("#1669 §9 permissions", () => {
     }
     expect(accepted.sort()).toEqual(listed);
   });
-  it.fails("with no open claim, A is the agent's owner (who registered it): check 2 runs on them and the card names them", async () => {
+  it("with no open claim, A is the agent's owner (who registered it): check 2 runs on them and the card names them", async () => {
     const w = await world();
     const r = await assign(w, { recipientId: w.mia.id, title: "Weekly check" });
     expect(r.status).toBe(200);
     const card = (await queue(w.mia))[0];
     expect(card).toMatchObject({ title: "Weekly check", source: { conversationId: w.room, roomTitle: "Plans", agentId: w.ext, onBehalfOf: { id: w.owner.id } } });
   });
-  it.fails("A is the sender of the latest human message in the claim: a viewer's message last is forbidden_perm", async () => {
+  it("A is the sender of the latest human message in the claim: a viewer's message last is forbidden_perm", async () => {
     const w = await world();
     await say(w.mia, w.room, "mia asks first");
     srv!.store.append({ conversationId: w.room, senderId: w.vic.id, senderName: "Vic", senderRole: "member", text: "vic asks last", tainted: true });
     expect((await json(await x(w.tok, "POST", "/claim", { conversationId: w.room }))).claimId).toEqual(expect.any(String));
     await refused(w, await assign(w, { recipientId: w.mia.id, title: "t" }), 403, "forbidden_perm");
   });
-  it.fails("A is the sender of the latest human message in the claim: a member's message last assigns on her behalf", async () => {
+  it("A is the sender of the latest human message in the claim: a member's message last assigns on her behalf", async () => {
     const w = await world();
     srv!.store.append({ conversationId: w.room, senderId: w.vic.id, senderName: "Vic", senderRole: "member", text: "vic asks first", tainted: true });
     await turnOf(w, w.mia, "mia asks last"); // echo's reply after it is not a human message, so A stays mia
     expect((await assign(w, { recipientId: w.mia.id, title: "Review" })).status).toBe(200);
     expect((await queue(w.mia))[0].source.onBehalfOf).toMatchObject({ id: w.mia.id });
   });
-  it.fails("a due date past maxAgeDays is bad_due; today + maxAgeDays is accepted", async () => {
+  it("a due date past maxAgeDays is bad_due; today + maxAgeDays is accepted", async () => {
     const w = await world();
     await turnOf(w, w.mia, "assign me");
     await refused(w, await assign(w, { recipientId: w.mia.id, title: "late", due: day(TODO_LIMITS.maxAgeDays + 1) }), 400, "bad_due");
@@ -215,19 +219,20 @@ describe("#1669 §9 permissions", () => {
 });
 
 describe("#1669 §9 requester changes", () => {
-  it.fails("removing A withdraws A's open to-dos and wakes the agent", async () => {
+  it("removing A withdraws A's open to-dos and wakes the agent", async () => {
     const w = await world();
     const id = await assigned(w);
     // Mia (A) also assigned one to vic, so the queue left behind is not only A's own.
-    await turnOf(w, w.mia, "and ask vic");
+    const c2 = await turnOf(w, w.mia, "and ask vic");
     const forVic = (await json(await assign(w, { recipientId: w.vic.id, title: "Read the notes" }))).todoId as string;
+    expect((await x(w.tok, "POST", "/ack", { conversationId: w.room, claimId: c2 })).status).toBe(200);
     expect((await call(w.owner, "PATCH", `/api/people/${w.mia.id}`, { state: "disabled" })).status).toBe(200);
     await srv!.idle();
     for (const t of [id, forVic]) expect(await check(w, t)).toMatchObject({ state: "withdrawn", handledBy: "system" });
     expect(await queue(w.vic)).toEqual([]);
     expect((await inboxResults(w, forVic)).length).toBe(1);
   });
-  it.fails("A losing rooms.post leaves the to-do open and refuses a new assign on A's behalf (forbidden_perm)", async () => {
+  it("A losing rooms.post leaves the to-do open and refuses a new assign on A's behalf (forbidden_perm)", async () => {
     const w = await world();
     const id = await assigned(w, { recipientId: w.vic.id });
     await turnOf(w, w.mia, "one more for vic");
@@ -241,16 +246,20 @@ describe("#1669 §9 requester changes", () => {
 });
 
 describe("#1669 §9 not an approval", () => {
-  it.fails("use_approval with a to-do id is not_found", async () => {
+  it("use_approval with a to-do id is refused: ids are request numbers", async () => {
     const w = await world();
-    const id = await assigned(w);
+    // Assigned with no claim (A is the owner), so echo never answers a member's turn and is not tainted: the refusal below is
+    // the id check, not the taint gate.
+    const r = await assign(w, { recipientId: w.mia.id, title: "Review the MR", action: "Review and merge the MR" });
+    expect(r.status).toBe(200);
+    const id = (await json(r)).todoId as string;
     await ctl("POST", "/api/test/script", { replies: [{ text: "ok", tools: [{ name: "use_approval", args: { id, action: "Review and merge the MR" } }] }] });
     await say(w.owner, "dm-echo", "go");
     const [res] = (await json(await ctl("GET", "/api/test/turns"))).turns.at(-1).toolResults as Array<{ ok: boolean; out: string }>;
     expect(res).toMatchObject({ ok: false });
-    expect(res!.out).toMatch(/not_found/);
+    expect(res!.out).toBe("id must be a request number");
   });
-  it.fails("completing a to-do leaves grants, roles, role_perms_off and shares byte-for-byte unchanged", async () => {
+  it("completing a to-do leaves grants, roles, role_perms_off and shares byte-for-byte unchanged", async () => {
     const w = await world();
     const id = await assigned(w);
     const snapshot = () => {
@@ -269,7 +278,7 @@ describe("#1669 §9 not an approval", () => {
 });
 
 describe("#1669 §9 dedupe", () => {
-  it.fails("the same key twice is one row and one card; the Idempotency-Key header and the key argument are one key", async () => {
+  it("the same key twice is one row and one card; the Idempotency-Key header and the key argument are one key", async () => {
     const w = await world();
     await turnOf(w, w.mia, "assign me");
     const a = await json(await assign(w, { recipientId: w.mia.id, title: "First", key: "k1" }));
@@ -280,7 +289,7 @@ describe("#1669 §9 dedupe", () => {
     expect((await queue(w.mia)).map((t) => t.title)).toEqual(["First"]);
     expect((await audit(w, "todo.open")).length).toBe(1);
   });
-  it.fails("a double complete is one result and one wake; the second answers 409 todo_closed with the card", async () => {
+  it("a double complete is one result and one wake; the second answers 409 todo_closed with the card", async () => {
     const w = await world();
     const id = await assigned(w);
     expect((await act(w.mia, id, "complete")).status).toBe(200);
@@ -294,7 +303,7 @@ describe("#1669 §9 dedupe", () => {
 });
 
 describe("#1669 §9 revocation", () => {
-  it.fails("removing B's room grant withdraws the to-do, empties B's queue, wakes the agent, and B's complete answers 403", async () => {
+  it("removing B's room grant withdraws the to-do, empties B's queue, wakes the agent, and B's complete answers 403", async () => {
     const w = await world();
     const id = await assigned(w);
     expect((await queue(w.mia)).map((t) => t.id)).toEqual([id]);
@@ -307,7 +316,7 @@ describe("#1669 §9 revocation", () => {
     expect(r.status).toBe(403);
     expect((await json(r)).code).toBe("recipient_not_eligible");
   });
-  it.fails("a perms.changed that turns off rooms.read for B's role does the same", async () => {
+  it("a perms.changed that turns off rooms.read for B's role does the same", async () => {
     const w = await world();
     const id = await assigned(w, { recipientId: w.vic.id });
     expect((await queue(w.vic)).map((t) => t.id)).toEqual([id]);
@@ -320,7 +329,7 @@ describe("#1669 §9 revocation", () => {
 });
 
 describe("#1669 §9 expiry", () => {
-  it.fails("past maxAgeDays: 409 before the sweep, then expired by system, out of the queue, audited, the assigner woken once", async () => {
+  it("past maxAgeDays: 409 before the sweep, then expired by system, out of the queue, audited, the assigner woken once", async () => {
     const w = await world();
     const id = await assigned(w);
     const echoBefore = (await roomMsgs(w)).filter((m) => m.senderId === "echo").length;
@@ -339,7 +348,7 @@ describe("#1669 §9 expiry", () => {
     expect((await resultMsgs(w, id)).length).toBe(1);
     expect((await roomMsgs(w)).filter((m) => m.senderId === "echo").length).toBe(echoBefore);
   });
-  it.fails("a to-do one minute short of maxAgeDays stays open", async () => {
+  it("a to-do one minute short of maxAgeDays stays open", async () => {
     const w = await world();
     const id = await assigned(w);
     expect((await ctl("POST", "/api/test/clock", { advanceMs: TODO_LIMITS.maxAgeDays * DAY - 60_000 })).status).toBe(200);
@@ -350,7 +359,7 @@ describe("#1669 §9 expiry", () => {
 });
 
 describe("#1669 §9 delivery", () => {
-  it.fails("complete posts one tainted system result in the room; the external agent finds it in its inbox; echo is not woken", async () => {
+  it("complete posts one tainted system result in the room; the external agent finds it in its inbox; echo is not woken", async () => {
     const w = await world();
     const id = await assigned(w);
     const echoBefore = (await roomMsgs(w)).filter((m) => m.senderId === "echo").length;
@@ -363,7 +372,7 @@ describe("#1669 §9 delivery", () => {
     expect(seen).toEqual([expect.objectContaining({ senderRole: "system", tainted: true })]);
     expect((await roomMsgs(w)).filter((m) => m.senderId === "echo").length).toBe(echoBefore);
   });
-  it.fails("a result with no note is not tainted, and rework and reject are delivered with their state", async () => {
+  it("a result with no note is not tainted, and rework and reject are delivered with their state", async () => {
     const w = await world();
     const a = await assigned(w, { key: "a" });
     const b = await assigned(w, { key: "b", title: "Second" });
@@ -379,10 +388,14 @@ describe("#1669 §9 delivery", () => {
 // #1669 (#7458) [automapal-orcie-be]: a scoped owner (D153) gets their own to-dos like their notifications: the four routes are in
 // SCOPED_OPEN_ROUTES, and the handler only ever reads and acts on the caller's own to-dos.
 const PW = "correct horse battery";
-/** A scoped co-owner "max" whose scope lists the external agent; room "Far" holds only that agent, so max sees it. */
+/**
+ * A scoped co-owner "max" whose scope lists echo; room "Near" holds only echo, so max sees it. An external agent is never in a
+ * scope (D153), so max can never read a room it is in: slice 2's only assigner (/x/v1). Max's row is seeded in the table, as
+ * slice 3's assign_todo by echo would make it.
+ */
 async function scopedWorld() {
   const w = await world();
-  const ask = { role: "owner", ownerScope: { agents: [w.ext], orgNodes: [], vault: [] } };
+  const ask = { role: "owner", ownerScope: { agents: ["echo"], orgNodes: [], vault: [] } };
   let made = await call(w.owner, "POST", "/api/invite-links", ask);
   if (made.status === 409) made = await call(w.owner, "POST", "/api/invite-links", { ...ask, confirmScope: ((await json(made)).agents as Array<{ id: string }>).map((a) => a.id) });
   expect(made.status).toBe(201);
@@ -396,9 +409,8 @@ async function scopedWorld() {
   expect(conf.status).toBe(200);
   const me = await sessionOf(sid(conf));
   const max: S = { cookie: sid(conf), csrf: me.csrfToken, id: me.personId };
-  const far = (await json(await call(w.owner, "POST", "/api/rooms", { title: "Far", agentIds: [w.ext] }))).id as string;
-  expect((await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms: [w.room, far], agents: ["echo"] })).status).toBe(200);
-  return { ...w, max, far };
+  const near = (await json(await call(w.owner, "POST", "/api/rooms", { title: "Near", agentIds: ["echo"] }))).id as string;
+  return { ...w, max, near };
 }
 
 describe("#1669 a scoped owner's to-dos (D153)", () => {
@@ -412,11 +424,17 @@ describe("#1669 a scoped owner's to-dos (D153)", () => {
     expect(owned.status).toBe(403);
     expect((await json(owned)).code).toBe("full_owner_only");
   });
-  it.fails("a scoped owner lists and acts on only their own to-dos; another person's is not listed and is 404", async () => {
+  it("a scoped owner lists and acts on only their own to-dos; another person's is not listed and is 404", async () => {
     const w = await scopedWorld();
-    await turnOf(w, w.mia, "please ask max and me to review", w.far);
-    const own = await json(await x(w.tok, "POST", "/todos", { conversationId: w.far, recipientId: w.max.id, title: "Max reviews", action: "Review it", key: "m" }));
-    const hers = await json(await x(w.tok, "POST", "/todos", { conversationId: w.far, recipientId: w.mia.id, title: "Mia reviews", action: "Review it", key: "h" }));
+    const todos = openSqliteTodos(dir, "default");
+    const own = { todoId: "td_maxreview" };
+    todos.insert({ workspace_id: "default", id: own.todoId, conversation_id: w.near, agent_id: "echo", on_behalf_of: w.owner.id, recipient_id: w.max.id,
+      state: "open", title: "Max reviews", body: null, action: "Review it", links: null, due: null, idem_key: null, tainted: 0,
+      created_at: new Date().toISOString(), handled_by: null, handled_at: null, note: null });
+    todos.close();
+    await turnOf(w, w.mia, "please ask me to review");
+    const hers = await json(await x(w.tok, "POST", "/todos", { conversationId: w.room, recipientId: w.mia.id, title: "Mia reviews", action: "Review it", key: "h" }));
+    expect(hers.todoId).toMatch(/^td_/);
     expect((await queue(w.max)).map((t) => t.id)).toEqual([own.todoId]);
     for (const a of ["complete", "rework", "reject"] as const) expect((await act(w.max, hers.todoId, a)).status).toBe(404);
     expect((await queue(w.mia)).map((t) => t.id)).toEqual([hers.todoId]);
