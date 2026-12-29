@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TODO_LIMITS } from "@orcie/contract";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteTodos } from "../../src/adapters/sqlite-todos.js";
 import { base32Decode, codeAt } from "../../src/domain/totp.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -387,10 +388,14 @@ describe("#1669 §9 delivery", () => {
 // #1669 (#7458) [automapal-orcie-be]: a scoped owner (D153) gets their own to-dos like their notifications: the four routes are in
 // SCOPED_OPEN_ROUTES, and the handler only ever reads and acts on the caller's own to-dos.
 const PW = "correct horse battery";
-/** A scoped co-owner "max" whose scope lists the external agent; room "Far" holds only that agent, so max sees it. */
+/**
+ * A scoped co-owner "max" whose scope lists echo; room "Near" holds only echo, so max sees it. An external agent is never in a
+ * scope (D153), so max can never read a room it is in: slice 2's only assigner (/x/v1). Max's row is seeded in the table, as
+ * slice 3's assign_todo by echo would make it.
+ */
 async function scopedWorld() {
   const w = await world();
-  const ask = { role: "owner", ownerScope: { agents: [w.ext], orgNodes: [], vault: [] } };
+  const ask = { role: "owner", ownerScope: { agents: ["echo"], orgNodes: [], vault: [] } };
   let made = await call(w.owner, "POST", "/api/invite-links", ask);
   if (made.status === 409) made = await call(w.owner, "POST", "/api/invite-links", { ...ask, confirmScope: ((await json(made)).agents as Array<{ id: string }>).map((a) => a.id) });
   expect(made.status).toBe(201);
@@ -404,9 +409,8 @@ async function scopedWorld() {
   expect(conf.status).toBe(200);
   const me = await sessionOf(sid(conf));
   const max: S = { cookie: sid(conf), csrf: me.csrfToken, id: me.personId };
-  const far = (await json(await call(w.owner, "POST", "/api/rooms", { title: "Far", agentIds: [w.ext] }))).id as string;
-  expect((await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms: [w.room, far], agents: ["echo"] })).status).toBe(200);
-  return { ...w, max, far };
+  const near = (await json(await call(w.owner, "POST", "/api/rooms", { title: "Near", agentIds: ["echo"] }))).id as string;
+  return { ...w, max, near };
 }
 
 describe("#1669 a scoped owner's to-dos (D153)", () => {
@@ -420,11 +424,17 @@ describe("#1669 a scoped owner's to-dos (D153)", () => {
     expect(owned.status).toBe(403);
     expect((await json(owned)).code).toBe("full_owner_only");
   });
-  it.fails("a scoped owner lists and acts on only their own to-dos; another person's is not listed and is 404", async () => {
+  it("a scoped owner lists and acts on only their own to-dos; another person's is not listed and is 404", async () => {
     const w = await scopedWorld();
-    await turnOf(w, w.mia, "please ask max and me to review", w.far);
-    const own = await json(await x(w.tok, "POST", "/todos", { conversationId: w.far, recipientId: w.max.id, title: "Max reviews", action: "Review it", key: "m" }));
-    const hers = await json(await x(w.tok, "POST", "/todos", { conversationId: w.far, recipientId: w.mia.id, title: "Mia reviews", action: "Review it", key: "h" }));
+    const todos = openSqliteTodos(dir, "default");
+    const own = { todoId: "td_maxreview" };
+    todos.insert({ workspace_id: "default", id: own.todoId, conversation_id: w.near, agent_id: "echo", on_behalf_of: w.owner.id, recipient_id: w.max.id,
+      state: "open", title: "Max reviews", body: null, action: "Review it", links: null, due: null, idem_key: null, tainted: 0,
+      created_at: new Date().toISOString(), handled_by: null, handled_at: null, note: null });
+    todos.close();
+    await turnOf(w, w.mia, "please ask me to review");
+    const hers = await json(await x(w.tok, "POST", "/todos", { conversationId: w.room, recipientId: w.mia.id, title: "Mia reviews", action: "Review it", key: "h" }));
+    expect(hers.todoId).toMatch(/^td_/);
     expect((await queue(w.max)).map((t) => t.id)).toEqual([own.todoId]);
     for (const a of ["complete", "rework", "reject"] as const) expect((await act(w.max, hers.todoId, a)).status).toBe(404);
     expect((await queue(w.mia)).map((t) => t.id)).toEqual([hers.todoId]);
