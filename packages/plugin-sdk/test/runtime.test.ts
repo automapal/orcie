@@ -3,7 +3,7 @@
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
 import { describe, expect, it } from "vitest";
-import { PLUGIN_AGENT_LIMITS, PluginError, checkInput, definePlugin, pluginHarness, type PluginDefinition } from "../src/index.js";
+import { PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PluginError, checkInput, definePlugin, pluginHarness, type PluginDefinition } from "../src/index.js";
 
 const sendReply = {
   label: "write",
@@ -226,7 +226,7 @@ describe("tool.call through the harness", () => {
     });
     toPlugin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { api: "1.0.0", pluginId: "p1", grants: { ports: {}, net: [], secrets: [], people: [] } } })}\n`);
     await got;
-    expect(lines[0]).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
+    expect(lines[0]).toEqual({ jsonrpc: "2.0", id: 1, result: { api: PLUGIN_API_VERSION } });
     expect(lines.map((l) => l.method).filter(Boolean)).toEqual(["register", "ready"]);
     expect(lines.at(-1)).toEqual({ jsonrpc: "2.0", id: 2, result: { text: "hi" } });
   });
