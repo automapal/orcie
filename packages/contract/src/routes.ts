@@ -155,30 +155,31 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/cloud/device/disconnect", access: "local" },
   /** `orcie lan on`: whether two-step is set up (read-only, service token), so the CLI can say what the home network will ask. */
   { method: "POST", pattern: "/api/2fa/local-status", access: "local" },
+  // #1672 slice 1 [automapal-orcie-be-3]: `verb` and `resource` are the d1672 policy-check columns; the server still checks `perm` only (slice 2 reads them).
   { method: "GET", pattern: "/api/events", access: "viewer", perm: "rooms.read" },
   { method: "GET", pattern: "/api/conversations", access: "viewer", perm: "rooms.read" },
   /** D125: the caller's managed agents (org-managers.ts OrgBody); any approved person, filtered: a non-manager gets an empty list. */
   { method: "GET", pattern: "/api/org", access: "viewer", perm: "agents.view" },
   /** D125: a manager edits a managed agent's profile (org-managers.ts ManagerProfilePatch); 404 for any other agent. */
-  { method: "PATCH", pattern: "/api/org/agents/:id", access: "member", perm: "agents.manage" },
+  { method: "PATCH", pattern: "/api/org/agents/:id", access: "member", perm: "agents.manage", verb: "agent.configure", resource: "agent:id" },
   /** D125: a manager hires into their own chain (org-managers.ts ManagerHireBody); counts against the owner's hire limits. */
-  { method: "POST", pattern: "/api/org/agents", access: "member", perm: "agents.manage" },
-  { method: "GET", pattern: "/api/conversations/:id", access: "viewer", perm: "rooms.read" },
-  { method: "GET", pattern: "/api/conversations/:id/messages", access: "viewer", perm: "rooms.read" },
-  { method: "POST", pattern: "/api/conversations/:id/messages", access: "member", perm: "rooms.post" },
+  { method: "POST", pattern: "/api/org/agents", access: "member", perm: "agents.manage", verb: "agent.configure" },
+  { method: "GET", pattern: "/api/conversations/:id", access: "viewer", perm: "rooms.read", resource: "conv:id" },
+  { method: "GET", pattern: "/api/conversations/:id/messages", access: "viewer", perm: "rooms.read", resource: "conv:id" },
+  { method: "POST", pattern: "/api/conversations/:id/messages", access: "member", perm: "rooms.post", resource: "conv:id" },
   /** D128: the owner deletes their own failed post in a shared room (this Orcie's copy only). */
   { method: "DELETE", pattern: "/api/conversations/:id/messages/:seq", access: "owner" },
   /** Parent and its replies. No grant on the conversation means 404, same as the conversation. */
-  { method: "GET", pattern: "/api/conversations/:id/threads/:seq", access: "viewer", perm: "rooms.read" },
+  { method: "GET", pattern: "/api/conversations/:id/threads/:seq", access: "viewer", perm: "rooms.read", resource: "conv:id" },
   /** The latest plan HR proposed in its DM (agents.ts HirePlanView), 404 when none. */
   { method: "GET", pattern: "/api/conversations/:id/hire-plan", access: "owner" },
   { method: "GET", pattern: "/api/search", access: "viewer", perm: "rooms.read" },
   /** #1669 [automapal-orcie-be] (d1669-personal-todos.md §2): the caller's open to-dos (todos.ts TodoListBody). */
   { method: "GET", pattern: "/api/todos", access: "viewer", perm: "rooms.read" },
   /** #1669: the recipient acts on an open to-do (body todos.ts TodoActionBody, answers TodoBody); 409 todo_closed when not open. */
-  { method: "POST", pattern: "/api/todos/:id/complete", access: "viewer", perm: "rooms.read" },
-  { method: "POST", pattern: "/api/todos/:id/rework", access: "viewer", perm: "rooms.read" },
-  { method: "POST", pattern: "/api/todos/:id/reject", access: "viewer", perm: "rooms.read" },
+  { method: "POST", pattern: "/api/todos/:id/complete", access: "viewer", perm: "rooms.read", resource: "todo:id" },
+  { method: "POST", pattern: "/api/todos/:id/rework", access: "viewer", perm: "rooms.read", resource: "todo:id" },
+  { method: "POST", pattern: "/api/todos/:id/reject", access: "viewer", perm: "rooms.read", resource: "todo:id" },
   { method: "GET", pattern: "/api/providers", access: "owner" },
   /** P1: save or delete a provider's API key (providers.ts). Never returns the key. */
   { method: "PUT", pattern: "/api/providers/:id", access: "owner" },
@@ -200,12 +201,12 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/agents", access: "owner" },
   { method: "POST", pattern: "/api/agents", access: "owner" },
   /** Stop: cancels the running turn of the agent and clears its queue; nothing from the cancelled turn is posted (spec 01.9). */
-  { method: "POST", pattern: "/api/agents/:id/stop", access: "owner", perm: "agents.manage" },
+  { method: "POST", pattern: "/api/agents/:id/stop", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "agent:id" },
   { method: "PATCH", pattern: "/api/agents/:id", access: "owner" },
   { method: "POST", pattern: "/api/rooms", access: "owner" },
   { method: "POST", pattern: "/api/rooms/:id/members", access: "owner" },
   /** D125: a manager adds a managed agent to a room they are granted with "can send" (org-managers.ts ManagerAddAgentBody). */
-  { method: "POST", pattern: "/api/rooms/:id/agents", access: "member", perm: "agents.manage" },
+  { method: "POST", pattern: "/api/rooms/:id/agents", access: "member", perm: "agents.manage", verb: "room.manage", resource: "room:id" },
   { method: "DELETE", pattern: "/api/rooms/:id/members/:agentId", access: "owner" },
   { method: "PATCH", pattern: "/api/rooms/:id", access: "owner" },
   { method: "DELETE", pattern: "/api/rooms/:id", access: "owner" },
@@ -223,21 +224,21 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "DELETE", pattern: "/api/reminders/:id", access: "owner" },
   { method: "GET", pattern: "/api/promises", access: "owner", perm: "agents.view" },
   /** Autonomy and Pause all (U8, spec 06). */
-  { method: "PUT", pattern: "/api/agents/:id/autonomy", access: "owner", perm: "agents.manage" },
+  { method: "PUT", pattern: "/api/agents/:id/autonomy", access: "owner", perm: "agents.manage", verb: "agent.configure", resource: "agent:id" },
   /** Autonomous mode (#576, self-edit.ts): history, revert, runbooks and held proposals; owner only, 2FA session. */
-  { method: "GET", pattern: "/api/agents/:id/profile/history", access: "owner", perm: "agents.view" },
+  { method: "GET", pattern: "/api/agents/:id/profile/history", access: "owner", perm: "agents.view", resource: "agent:id" },
   { method: "POST", pattern: "/api/agents/:id/profile/revert", access: "owner" },
-  { method: "GET", pattern: "/api/agents/:id/runbooks", access: "owner", perm: "agents.view" },
-  { method: "GET", pattern: "/api/agents/:id/runbooks/:name", access: "owner", perm: "agents.view" },
+  { method: "GET", pattern: "/api/agents/:id/runbooks", access: "owner", perm: "agents.view", resource: "agent:id" },
+  { method: "GET", pattern: "/api/agents/:id/runbooks/:name", access: "owner", perm: "agents.view", resource: "agent:id" },
   { method: "PUT", pattern: "/api/agents/:id/runbooks/:name", access: "owner" },
   { method: "DELETE", pattern: "/api/agents/:id/runbooks/:name", access: "owner" },
-  { method: "GET", pattern: "/api/agents/:id/proposals", access: "owner", perm: "agents.view" },
+  { method: "GET", pattern: "/api/agents/:id/proposals", access: "owner", perm: "agents.view", resource: "agent:id" },
   { method: "POST", pattern: "/api/agents/:id/proposals/:pid/approve", access: "owner" },
-  { method: "POST", pattern: "/api/agents/:id/proposals/:pid/reject", access: "owner", perm: "agents.manage" },
+  { method: "POST", pattern: "/api/agents/:id/proposals/:pid/reject", access: "owner", perm: "agents.manage", verb: "agent.configure", resource: "agent:id" },
   /** The task queue (spec 06.3, tasks.ts): owner only, 2FA session; a member gets the same 404 as an unknown route. */
   { method: "GET", pattern: "/api/tasks", access: "owner", perm: "agents.view" },
   { method: "POST", pattern: "/api/tasks", access: "owner" },
-  { method: "POST", pattern: "/api/tasks/:id/cancel", access: "owner", perm: "agents.manage" },
+  { method: "POST", pattern: "/api/tasks/:id/cancel", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "task:id" },
   { method: "POST", pattern: "/api/tasks/:id/approve", access: "owner" },
   { method: "POST", pattern: "/api/tasks/:id/retry", access: "owner" },
   /** Per-agent CPU and memory after hire (D33). */
@@ -290,16 +291,16 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/peers/rooms/apply", access: "owner" },
   { method: "GET", pattern: "/api/peers/rooms/pending", access: "owner" },
   { method: "POST", pattern: "/api/peers/rooms/pending/:id/answer", access: "owner" },
-  { method: "GET", pattern: "/api/agents/:id/browser", access: "owner", perm: "agents.view" },
-  { method: "POST", pattern: "/api/agents/:id/browser/take", access: "owner", perm: "agents.manage" },
-  { method: "POST", pattern: "/api/agents/:id/browser/release", access: "owner", perm: "agents.manage" },
-  { method: "POST", pattern: "/api/agents/:id/browser/decline", access: "owner", perm: "agents.manage" },
-  { method: "POST", pattern: "/api/agents/:id/browser/type", access: "owner", perm: "agents.manage" },
-  { method: "POST", pattern: "/api/agents/:id/browser/restart", access: "owner", perm: "agents.manage" },
-  { method: "GET", pattern: "/api/agents/:id/browser/screenshot", access: "owner", perm: "agents.view" },
-  { method: "GET", pattern: "/api/agents/:id/browser/live", access: "owner", perm: "agents.view" },
-  { method: "GET", pattern: "/api/agents/:id/browser/downloads", access: "owner", perm: "agents.view" },
-  { method: "POST", pattern: "/api/agents/:id/browser/downloads/clear", access: "owner", perm: "agents.manage" },
+  { method: "GET", pattern: "/api/agents/:id/browser", access: "owner", perm: "agents.view", resource: "agent:id" },
+  { method: "POST", pattern: "/api/agents/:id/browser/take", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "agent:id" },
+  { method: "POST", pattern: "/api/agents/:id/browser/release", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "agent:id" },
+  { method: "POST", pattern: "/api/agents/:id/browser/decline", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "agent:id" },
+  { method: "POST", pattern: "/api/agents/:id/browser/type", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "agent:id" },
+  { method: "POST", pattern: "/api/agents/:id/browser/restart", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "agent:id" },
+  { method: "GET", pattern: "/api/agents/:id/browser/screenshot", access: "owner", perm: "agents.view", resource: "agent:id" },
+  { method: "GET", pattern: "/api/agents/:id/browser/live", access: "owner", perm: "agents.view", resource: "agent:id" },
+  { method: "GET", pattern: "/api/agents/:id/browser/downloads", access: "owner", perm: "agents.view", resource: "agent:id" },
+  { method: "POST", pattern: "/api/agents/:id/browser/downloads/clear", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "agent:id" },
   { method: "GET", pattern: "/api/browser/download-cap", access: "owner" },
   { method: "PUT", pattern: "/api/browser/download-cap", access: "owner" },
   /** External agents (spec 07.5, milestone X). */
@@ -317,10 +318,10 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/external", access: "owner" },
   { method: "GET", pattern: "/api/external/devices", access: "owner" },
   /** Per-agent pause and daily limits (spec 06.2). */
-  { method: "GET", pattern: "/api/agents/:id/limits", access: "owner", perm: "agents.view" },
+  { method: "GET", pattern: "/api/agents/:id/limits", access: "owner", perm: "agents.view", resource: "agent:id" },
   { method: "GET", pattern: "/api/usage", access: "owner", perm: "agents.view" }, // D120
   { method: "GET", pattern: "/api/agents/activity", access: "owner" }, // #393
-  { method: "PUT", pattern: "/api/agents/:id/limits", access: "owner", perm: "agents.manage" },
+  { method: "PUT", pattern: "/api/agents/:id/limits", access: "owner", perm: "agents.manage", verb: "agent.configure", resource: "agent:id" },
   { method: "PUT", pattern: "/api/agents/:id/sudo", access: "owner" },
   { method: "GET", pattern: "/api/local/skills", access: "owner" },
   { method: "PUT", pattern: "/api/agents/:id/skills", access: "owner" },
@@ -339,8 +340,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/mcp-oauth/callback", access: "public" }, // the authorization server's redirect: parks the code, 302
   { method: "POST", pattern: "/api/mcp-oauth/complete", access: "owner" }, // {state}: the owner's session finishes the sign-in
   { method: "DELETE", pattern: "/api/agents/:id/report", access: "owner" }, // D124: clear the agent's report; 204, audited
-  { method: "POST", pattern: "/api/agents/:id/pause", access: "owner", perm: "agents.manage" },
-  { method: "POST", pattern: "/api/agents/:id/resume", access: "owner", perm: "agents.manage" },
+  { method: "POST", pattern: "/api/agents/:id/pause", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "agent:id" },
+  { method: "POST", pattern: "/api/agents/:id/resume", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "agent:id" },
   { method: "GET", pattern: "/api/pause", access: "owner" },
   /** D102 relaxed mode: GET the state; PUT {on}. Turning it on needs two-step sign-in enrolled and passed (403 2fa_setup_required). Answers {relaxed: false} or {relaxed: true, since}. */
   { method: "GET", pattern: "/api/safety/relaxed", access: "owner" },
@@ -356,9 +357,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/audit", access: "owner" },
   /** Requests and approvals, Needs you (spec 05, U6): owner only. */
   { method: "GET", pattern: "/api/requests", access: "owner", perm: "agents.view" },
-  { method: "POST", pattern: "/api/requests/:id/answer", access: "owner", perm: "agents.manage" },
-  { method: "POST", pattern: "/api/requests/:id/snooze", access: "owner", perm: "agents.manage" },
-  { method: "POST", pattern: "/api/requests/:id/dismiss", access: "owner", perm: "agents.manage" },
+  { method: "POST", pattern: "/api/requests/:id/answer", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "request:id" },
+  { method: "POST", pattern: "/api/requests/:id/snooze", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "request:id" },
+  { method: "POST", pattern: "/api/requests/:id/dismiss", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "request:id" },
   /** The activity feed (U11): agents' tool calls, newest first. */
   { method: "GET", pattern: "/api/activity", access: "owner", perm: "agents.view" },
   /** One tool call's redacted input and output, on demand, owner only (D77). */
@@ -377,7 +378,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/imports/:id/preview", access: "owner" },
   { method: "POST", pattern: "/api/imports/:id/apply", access: "owner" },
   { method: "DELETE", pattern: "/api/imports/:id", access: "owner" },
-  { method: "GET", pattern: "/api/files/:id", access: "viewer", perm: "rooms.read" },
+  { method: "GET", pattern: "/api/files/:id", access: "viewer", perm: "rooms.read", resource: "file:id" },
   // #1440 slice 5: the plugin host's owner actions (docs/design/plugin-host.md §7); a co-owner may; a member gets the unknown-route 404 and a scoped owner 403 full_owner_only, both audited owner.refused (lead #6439).
   // The routes as plugins-settings-ui.md §8 lists them (lead #6501). Every change but disable needs two-step passed (403 needs_2fa).
   { method: "GET", pattern: "/api/plugins", access: "owner" },
