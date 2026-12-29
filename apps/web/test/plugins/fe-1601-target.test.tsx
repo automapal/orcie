@@ -137,7 +137,7 @@ describe.each(["en", "zh-CN"] as const)("#1601 §3.1 changing a messages target 
 
   it.each([
     ["bad_target", 400, "plugins.target.badTarget"], ["grant_not_requested", 400, "plugins.target.notGranted"],
-    ["not_found", 404, "plugins.target.gone"], ["boom", 500, "plugins.target.failed"],
+    ["boom", 500, "plugins.target.failed"],
   ] as const)("says why a %s refusal failed", async (code, status, key) => {
     act(() => setLocale(locale));
     const { group } = await setup({ put: () => json({ code, error: code }, status) });

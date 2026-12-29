@@ -559,7 +559,7 @@ function SecretSlot({ api, row, slot, rowId, blocked, noteFor, onNote, onRow, si
 
 /** Why a target change was refused, by the server's code; anything else says `plugins.target.failed`. */
 const TARGET_REFUSALS: Readonly<Record<string, TKey>> = {
-  bad_target: "plugins.target.badTarget", grant_not_requested: "plugins.target.notGranted", not_found: "plugins.target.gone",
+  bad_target: "plugins.target.badTarget", grant_not_requested: "plugins.target.notGranted",
 };
 
 /**
@@ -604,6 +604,17 @@ function MessagesTarget({ api, row, entry, rowId, blocked, noteFor, onNote, onRo
   };
   // Change is not mounted while the editor is open, so focus goes back to it once it is.
   const close = () => { refocus.current = true; setDraft(undefined); };
+  // #1680 [automapal-orcie-frontend]: the server says not_found both for an uninstalled plugin and for an entry an update dropped, so
+  // the installed list tells them apart. A row without the entry is shown as it now is. If the list can't be read, or still has the
+  // entry, the page says only that it failed.
+  const whyNotFound = async (): Promise<TKey> => {
+    let fresh: PluginRow | undefined;
+    try { fresh = (await api.plugins()).plugins.find((p) => p.id === row.id); } catch { return "plugins.target.failed"; }
+    if (!fresh) return "plugins.target.gone";
+    if (fresh.grants.ports.messages?.some((m) => m.id === entry.id)) return "plugins.target.failed";
+    onRow(fresh);
+    return "plugins.target.entryGone";
+  };
   const save = async () => {
     if (blocked || !draft || !markBusy(key, true)) return;
     onNote(undefined);
@@ -618,7 +629,8 @@ function MessagesTarget({ api, row, entry, rowId, blocked, noteFor, onNote, onRo
       if (signedOut(e)) return;
       fail2fa(e);
       const code = e instanceof ApiError ? e.code : undefined;
-      onNote({ id: key, text: tr((code && TARGET_REFUSALS[code]) || "plugins.target.failed", { label: entry.label }), alert: true });
+      const why = code === "not_found" ? await whyNotFound() : (code && TARGET_REFUSALS[code]) || "plugins.target.failed";
+      onNote({ id: key, text: tr(why, { label: entry.label }), alert: true });
     }
   };
   const title = room?.title ?? "";

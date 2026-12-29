@@ -45,7 +45,7 @@ function containers() {
 }
 
 type Who = { cookie: string; csrf: string };
-type Ws = { status: number; sock?: Duplex; openedAt?: number; closeCode?: number; closeReason?: string; closedAt?: number };
+type Ws = { status: number; sock?: Duplex; closeCode?: number; closeReason?: string; closedAt?: number };
 /** A WebSocket client that records the close frame's code and reason. */
 function openWs(url: string, headers: Record<string, string>): Promise<Ws> {
   return new Promise((resolve) => {
@@ -53,7 +53,7 @@ function openWs(url: string, headers: Record<string, string>): Promise<Ws> {
     const req = request(url, { setHost: false, headers: { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", "sec-websocket-protocol": "binary", ...headers } });
     req.on("response", (r) => { c.status = r.statusCode ?? 0; r.resume(); resolve(c); });
     req.on("upgrade", (r, sock, head: Buffer) => {
-      c.status = r.statusCode ?? 0; c.sock = sock; c.openedAt = Date.now();
+      c.status = r.statusCode ?? 0; c.sock = sock;
       let buf = Buffer.alloc(0);
       const feed = (d: Buffer) => {
         buf = Buffer.concat([buf, d]);
@@ -84,11 +84,10 @@ async function sse(url: string, w: Who) {
   return s;
 }
 /**
- * The live view also re-checks its sign-in every 1.5 s (LIVE_CHECK_MS) and would close it too, later. A close sooner than that
- * after the view opened can only come from cutStreams walking connsByKey, so this proves "right away" (lead on PR 1700).
+ * The live view also re-checks its sign-in every 1.5 s and would close it too, later. Closing by the time the sign-out (or
+ * revoke) response is back, give or take 100 ms, is cutStreams walking connsByKey: "right away" (lead on PR 1700).
  */
-const LIVE_CHECK_MS = 1500;
-const closedRightAway = (v: Ws) => v.closedAt! - v.openedAt! < LIVE_CHECK_MS - 200;
+const closedBy = (v: Ws, tResp: number) => v.closedAt! <= tResp + 100;
 const until = async (ok: () => boolean, ms = 5000) => { const t = Date.now(); while (!ok() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 20)); return ok(); };
 
 async function boot(extra: Record<string, unknown> = {}, enroll = false) {
@@ -134,11 +133,12 @@ describe("#1660 §5 force sign-out", { timeout: 60_000 }, () => {
     expect(w.rows().filter((r) => r.personId === "owner")).toHaveLength(2);
     const t0 = Date.now();
     const r = await w.api(w.owner, "POST", "/api/people/owner/signout");
+    const tResp = Date.now();
     expect(r.status).toBe(204);
     expect(r.headers.getSetCookie().join("\n")).toMatch(/sid=;.*Max-Age=0/);
     expect(await until(() => streams.every((s) => s.ended) && views.every((v) => v.closeCode !== undefined))).toBe(true);
     for (const v of views) expect([v.closeCode, v.closeReason]).toEqual([1008, "signed_out"]);
-    for (const v of views) expect(closedRightAway(v), `closed ${v.closedAt! - v.openedAt!} ms after it opened`).toBe(true);
+    for (const v of views) expect(closedBy(v, tResp), `closed ${v.closedAt! - tResp} ms after the response`).toBe(true);
     expect(Math.max(...streams.map((s) => s.endedAt), ...views.map((v) => v.closedAt!)) - t0).toBeLessThan(5000);
     expect(w.rows().filter((r) => r.personId === "owner")).toEqual([]);
     expect(await w.alive(w.owner)).toBe(401);
@@ -201,10 +201,11 @@ describe("#1660 §5 force sign-out", { timeout: 60_000 }, () => {
     const target = list.find((s) => s.current !== true)!; // listed with the owner's cookie: the other one is `second`
     const t0 = Date.now();
     expect((await w.api(w.owner, "POST", `/api/sessions/${target.id}/revoke`)).status).toBeLessThan(300);
+    const tResp = Date.now();
     expect(await until(() => gone.closeCode !== undefined)).toBe(true);
     expect([gone.closeCode, gone.closeReason]).toEqual([1008, "signed_out"]);
     expect(gone.closedAt! - t0).toBeLessThan(5000);
-    expect(closedRightAway(gone), `closed ${gone.closedAt! - gone.openedAt!} ms after it opened`).toBe(true);
+    expect(closedBy(gone, tResp), `closed ${gone.closedAt! - tResp} ms after the response`).toBe(true);
     await new Promise((r) => setTimeout(r, 200));
     expect(keep.closeCode).toBeUndefined();
     expect(await w.alive(w.owner)).toBe(200);

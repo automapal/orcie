@@ -49,6 +49,8 @@ export interface AgentConnector {
   readonly server: string; readonly tools: readonly string[]; readonly who?: Readonly<Record<string, McpToolWho>>;
   /** #1604 [automapal-orcie-be]: the ticks the owner set an approval for; a tool without one takes its label's default at call time. */
   readonly approval?: Readonly<Record<string, McpToolApproval>>;
+  /** #1601 §4.5 [automapal-orcie-be-3]: a plugin's tools the owner let answer the plugin's own posts; read back only when exactly `true`. */
+  readonly ownReplies?: Readonly<Record<string, true>>;
 }
 /** The spec's hash at import, the base URL picked from its `servers[]`, and the picked operations. */
 export interface OpenApiImport { readonly specHash: string; readonly baseUrl: string; readonly ops: readonly OpenApiStoredOp[] }
@@ -176,7 +178,7 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
     },
     agent: (a) => (agentQ.all(a) as { server: string; tools: string }[]).map((r): AgentConnector => {
       const t = json<unknown>(r.tools, []);
-      const names = new Set<string>(); const who: Record<string, McpToolWho> = {}; const approval: Record<string, McpToolApproval> = {};
+      const names = new Set<string>(); const who: Record<string, McpToolWho> = {}; const approval: Record<string, McpToolApproval> = {}; const own: Record<string, true> = {};
       for (const x of Array.isArray(t) ? t : []) {
         if (typeof x === "string") { names.add(x); continue; }
         // #1364 slice 1: a new-shape tick, `{ name, who }`.
@@ -185,11 +187,16 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
         names.add(n);
         // #1604 [automapal-orcie-be]: a tick may carry only an approval, so who is read only when it was stored.
         const o = x as Record<string, unknown>;
-        if (!("approval" in o) || "who" in o) who[n] = parseWho(o["who"]) ?? "owners";
+        if ((!("approval" in o) && !("ownReplies" in o)) || "who" in o) who[n] = parseWho(o["who"]) ?? "owners";
         // A stored approval that no longer parses reads as always (fail closed).
         if ("approval" in o) approval[n] = o["approval"] === "never" ? "never" : "always";
+        // #1601 §4.5 [automapal-orcie-be-3]: anything but `true` (a string, 1, a nested object) reads as off.
+        if (o["ownReplies"] === true) own[n] = true;
       }
-      return { server: r.server, tools: [...names].sort(), ...(Object.keys(who).length > 0 ? { who } : {}), ...(Object.keys(approval).length > 0 ? { approval } : {}) };
+      return {
+        server: r.server, tools: [...names].sort(), ...(Object.keys(who).length > 0 ? { who } : {}), ...(Object.keys(approval).length > 0 ? { approval } : {}),
+        ...(Object.keys(own).length > 0 ? { ownReplies: own } : {}),
+      };
     }).filter((c) => c.tools.length > 0),
     setAgent: (a, pick) => {
       db.exec("BEGIN");
@@ -200,8 +207,12 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
           if (c.tools.length === 0) continue;
           // An old-shape tick stays a bare name; one with a who is `{ name, who }`.
           // #1604 [automapal-orcie-be]: and an approval the owner chose is stored on it too.
-          const ticks = [...new Set(c.tools)].sort().map((n) => (c.who?.[n] !== undefined || c.approval?.[n] !== undefined
-            ? { name: n, ...(c.who?.[n] !== undefined ? { who: c.who[n] } : {}), ...(c.approval?.[n] !== undefined ? { approval: c.approval[n] } : {}) } : n));
+          const own = (n: string) => c.ownReplies?.[n] === true;
+          const ticks = [...new Set(c.tools)].sort().map((n) => (c.who?.[n] !== undefined || c.approval?.[n] !== undefined || own(n)
+            ? {
+              name: n, ...(c.who?.[n] !== undefined ? { who: c.who[n] } : {}), ...(c.approval?.[n] !== undefined ? { approval: c.approval[n] } : {}),
+              ...(own(n) ? { ownReplies: true as const } : {}),
+            } : n));
           ins.run(a, c.server, JSON.stringify(ticks));
         }
         db.exec("COMMIT");

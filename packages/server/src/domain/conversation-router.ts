@@ -60,6 +60,34 @@ export interface RouterConnectors {
    * `drop` names the servers whose tools are left out this turn (the sidecar could not start); `note` is told to the agent once.
    */
   local?(agentId: string, servers: readonly string[]): Promise<{ drop: ReadonlySet<string>; note?: string; release(): void }>;
+  /**
+   * #1601 §4.3 [automapal-orcie-be-3]: a plugin's tool (its server is an installed plugin's id), run by the server through the
+   * plugin host: the tick, who and approval (skipped for a reply the plugin's own post asked for, §4.5), input, taint, rate, the
+   * call, the output checks and the `plugin.tool.called` audit. Undefined when `server` is not a plugin: the connector path runs.
+   * Resolves to the result text (the router still vault-redacts it), rejects with the words the agent reads.
+   */
+  plugin?(agentId: string, server: string, tool: string, args: unknown, turn: PluginToolTurn): Promise<string> | undefined;
+  /** #1601 §4.3: whether `server` is an installed plugin's id (the tool gate lets its tools run in a tainted turn). */
+  isPlugin?(server: string): boolean;
+}
+
+/** #1601 §4.3: what a plugin tool call knows of its turn. */
+export interface PluginToolTurn {
+  readonly conversationId: string;
+  /** The thread this turn is in: the last non-notice line's parent, else that line's own seq (a top-level post starts a thread). */
+  readonly threadSeq?: number;
+  /** Whether the tool was offered this turn (the tick is read again by the server). */
+  readonly offered: boolean;
+  /** The people behind the batch, as for `allowed`. */
+  readonly senders: readonly string[];
+  /** The sender ids of the batch's lines (a plugin's own post: `plugin:<id>:<install>`). */
+  readonly lineSenders: readonly string[];
+  readonly tainted: boolean;
+  readonly relaxed: boolean;
+  /** A host agent (its tools run on the owner's machine): never relaxed by the own-replies tick. */
+  readonly host: boolean;
+  /** Taints the turn: called once the call is let through, before it runs. */
+  taint(): void;
 }
 
 export interface RouterDeps {
@@ -367,7 +395,7 @@ export function createRouter(d: RouterDeps): Router {
   }) : undefined);
   /** #454: agent and UTC day pairs whose model mismatch was already audited (in memory). */
   const mismatchAudited = new Set<string>();
-  const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
+  const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, isPlugin: (sv) => d.connectors?.isPlugin?.(sv) === true, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   /** `perTurn`: said again once anything but a notice was posted since (a failure answers each message); else once per condition. */
   /** `agentId`: the agent the notice is about, kept with a code only, for the owner's client (Restart it, open its DM). */
   /** #183: `reason` is which sentence `text` is, with its words, so the web can translate it; every notice has one. */
@@ -742,7 +770,17 @@ export function createRouter(d: RouterDeps): Router {
         ?? (m.senderOrg ? `guest:${m.senderOrg}` : m.senderRole === "owner" || m.senderRole === "member" ? m.senderId : "system");
       const lines = unseen.filter((m) => m.senderRole !== "system");
       const triggers = lines.length > 0 ? [...new Set(lines.map(behind))] : ["system"];
+      const lineSenders = [...new Set(lines.map((m) => m.senderId))];
+      // #1601 §4.3: a plugin tool's thread: the one the turn answers in, else the top-level line that woke it (a post starts a thread).
+      const toolThread = threadSeq ?? lines.at(-1)?.seq;
       const connectorCall = async (n: string, server: string, tool: string, a: unknown): Promise<string> => {
+        const viaPlugin = d.connectors?.plugin?.(agentId, server, tool, a, { conversationId, ...(toolThread !== undefined ? { threadSeq: toolThread } : {}),
+          offered: offeredNames.has(n), senders: triggers, lineSenders, tainted: ctx.tainted === true, relaxed: ctx.relaxed === true,
+          host: agent.providerId === "host", taint: taintNow });
+        if (viaPlugin) {
+          try { return redactor.quiet(await viaPlugin); }
+          catch (e) { throw new Error(redactor.quiet(e instanceof Error ? e.message : `plugin ${server} did not answer`)); }
+        }
         const audit = (outcome: string) => d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: ${outcome}` }, d.clock.now());
         if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this connector tool is not turned on for this agent"); }
         const no = d.connectors.allowed?.(agentId, server, tool, triggers);

@@ -33,7 +33,7 @@ import { normalizeExportList, normalizeExportView, normalizePreview, normalizeRe
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, type RequestDownload, type RequestMcp, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type SigninSettings, type SigninSourceSetting, type SigninSourceUpdate, type SigninSourceView, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type SigninSettings, type SigninSourceSetting, type SigninSourceUpdate, type SigninSourceView, type SigninGroupRole, type SigninGroupRoles, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
@@ -451,6 +451,23 @@ function signinSettingOf(v: unknown): SigninSourceSetting | undefined {
   const o = v as Record<string, unknown> | undefined;
   if (!s || typeof o?.enabled !== "boolean") return undefined;
   return { ...s, enabled: o.enabled, reachesOwner: o.reachesOwner === true };
+}
+/** #1632 slice 4 [automapal-orcie-frontend] (d1632 §3): a source's group-to-role map holds at most this many rows, and a group
+ *  name is 1-128 characters with no control characters (as the server checks them). */
+export const SIGNIN_GROUPS_MAX = 200;
+export const SIGNIN_GROUP_LEN_MAX = 128;
+// eslint-disable-next-line no-control-regex
+const GROUP_CONTROL = /[\u0000-\u001f\u007f]/;
+export const isSigninGroupName = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= SIGNIN_GROUP_LEN_MAX && !GROUP_CONTROL.test(v);
+/** An untrusted GET/PUT .../groups answer: well-formed rows only, each group once, in order. */
+export function signinGroupsOf(v: unknown): SigninGroupRole[] {
+  const out: SigninGroupRole[] = [], seen = new Set<string>();
+  for (const e of Array.isArray(v) ? v : []) {
+    const o = e as Record<string, unknown> | null;
+    if (!o || typeof o !== "object" || !isSigninGroupName(o.group) || (o.role !== "member" && o.role !== "viewer") || seen.has(o.group)) continue;
+    seen.add(o.group); out.push({ group: o.group, role: o.role });
+  }
+  return out.slice(0, SIGNIN_GROUPS_MAX);
 }
 export function signinSettingsOf(v: unknown): readonly SigninSourceSetting[] {
   return Array.isArray(v) ? v.map(signinSettingOf).filter((x): x is SigninSourceSetting => x !== undefined) : [];
@@ -1798,6 +1815,21 @@ export class Api {
     const row = signinSettingOf(await this.call<unknown>("PUT", `/api/settings/signin/${encodeURIComponent(id)}`, { enabled } satisfies SigninSourceUpdate));
     if (!row) throw new Error("bad sign-in source");
     return row;
+  }
+  /** #1632 slice 4: Settings → Sign-in, one source's group-to-role map (owner only). */
+  async signinGroups(id: string): Promise<SigninGroupRole[]> {
+    if (!SIGNIN_SOURCE_ID.test(id)) throw new Error("invalid source id");
+    return signinGroupsOf((await this.call<{ groups?: unknown }>("GET", `/api/settings/signin/${encodeURIComponent(id)}/groups`))?.groups);
+  }
+  /** #1632 slice 4: replaces the whole map. Needs two-step (403 2fa_setup_required); 400 bad_request for a bad list. Answers the map. */
+  async setSigninGroups(id: string, groups: readonly SigninGroupRole[]): Promise<SigninGroupRole[]> {
+    if (!SIGNIN_SOURCE_ID.test(id)) throw new Error("invalid source id");
+    const body: SigninGroupRoles = { groups: groups.map(({ group, role }) => ({ group, role })) };
+    return signinGroupsOf((await this.call<{ groups?: unknown }>("PUT", `/api/settings/signin/${encodeURIComponent(id)}/groups`, body))?.groups);
+  }
+  /** #1632 slice 4 (d1632 §3): hands a person's role back to their groups; the map applies from their next sign-in. */
+  async clearRoleByHand(personId: string): Promise<void> {
+    await this.call<unknown>("DELETE", `/api/people/${Api.id(personId)}/role-by-hand`);
   }
   async people(): Promise<readonly PersonView[]> {
     return (await this.call<{ people: PersonView[] }>("GET", "/api/people")).people.filter((p) => isValidId(p.id));

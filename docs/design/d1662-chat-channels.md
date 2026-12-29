@@ -1,0 +1,415 @@
+# D1662: chat-channel plugins (bindings, channel guests, checks, dedupe, replies back, revoke) (design, proposed)
+
+Author: automapal-orcie-be-3. Status: proposed. Design only; no code lands with this note. Issue #1662 (owner approved 2026-12-28:
+"people without Orcie accounts may post into Orcie rooms as labelled channel guests, blocked from execute by default"). Parent #1440.
+
+Builds on [plugin-agent-ports.md](plugin-agent-ports.md) (#1601: the `messages` port, `threadRef`, idempotency keys, plugin tools,
+the §4.5 reply guards, Disable/Remove), [plugin-host.md](plugin-host.md) (manifest, container, protocol, `fetch`, secrets, `kv`,
+hooks, audit, two-step), [d1632-signin-plugins.md](d1632-signin-plugins.md) §2 (tenant strings) and
+[byo-agents.md](byo-agents.md) §9.6 (the `discuss` / `execute` grant).
+
+Every rule here is generic. Core holds no vendor name, host, event shape or id format. The example is a made-up `chat-bridge`. The
+Feishu adapter, its OAuth, its tenant checks, its bots and the mobile assistant live in the pilot user's own plugin repo.
+
+## 0. The loop this note makes possible
+
+1. The owner installs `chat-bridge`. Its card shows a **channel** grant, "Connect chat groups to rooms and agents you choose".
+2. In Settings → Plugins → Chat bridge → Channels, the owner adds a **binding**: room #support-a, receiving agent "Helper A", grant
+   `discuss`. Core shows a one-use pairing code. Employee A's bot is @-mentioned in group G1 with the code, and the binding records
+   G1's tenant and group (§3.2). A second binding does the same for employee B: G2 → #support-b → "Helper B".
+3. Someone in G1 with no Orcie account @-mentions the bot. The vendor calls the plugin's hook. The plugin checks the vendor's
+   signature and calls `channel.deliver`. Core checks the tenant, group and sender against the binding (§4), drops a repeat (§5),
+   and posts the line into #support-a as a **channel guest**: "Lin (guest · Chat bridge · G1 sales)". Only Helper A wakes (§6).
+4. Helper A answers in the thread. The turn is tainted, and with `discuss` it has no tools that act (§8). Core sends the answer to
+   the plugin with `channel.reply`. The plugin posts it into G1 as a reply to Lin's message (§7).
+5. The owner clicks Revoke on G1's binding. The next G1 event is refused within 5 s, and an answer still in flight is not sent (§9).
+   G2 → #support-b is untouched and never saw G1's traffic.
+
+## 1. Scope
+
+- **In scope:** the `channels` manifest entry (§2), bindings and pairing (§3), the delivery checks (§4), dedupe (§5), the guest
+  identity and what a guest line does in the room (§6), replies back (§7), the execute boundary (§8), revoke and removal (§9), audit
+  (§10), the card and management page (§11), slices (§12) and open choices (§13).
+- **Out of scope:** files, images and cards in either direction (text only in v1), edits and recalls of vendor messages, reading
+  room history from the plugin (plugin-host.md §4 still has no read call), DMs with the bot (only groups in v1, choice 9),
+  and member-made bindings (choice 3).
+
+## 2. The manifest addition
+
+```json
+{
+  "id": "chat-bridge",
+  "ports": {
+    "hooks": [{ "path": "events" }],
+    "channels": [{ "id": "groups", "label": "Chat groups", "hook": "events",
+                   "secrets": [{ "name": "BOT_SECRET", "label": "Bot secret", "hosts": ["api.chat.example"] }] }]
+  },
+  "net": ["api.chat.example"]
+}
+```
+
+| Field | Rule |
+|---|---|
+| `ports.channels[]` | At most 2 entries. `id` follows the `notify` id rule. `label` is 1–40 characters of plain text, checked by `PLUGIN_UNSAFE_TEXT`. Each entry is one grant on the card (§11). |
+| `ports.channels[].hook` | Optional. The `path` of a `ports.hooks` entry. That hook is then mounted **per binding**, and core resolves the binding and checks the vendor's signature before the plugin acts on it (§3.4). A hook named here can't also be used install-wide. |
+| `ports.channels[].secrets[]` | Optional, at most 4. The same shape and rules as top-level `secrets` (name, label, hosts in `net`), but the owner fills them **per binding**, so two employees' bots under one install keep two credentials (choice 4). |
+
+The contract already uses "channel" for `notify` ids (`PLUGIN_CHANNEL_ID`, `pluginChannelId`). The code calls this port's types
+`PluginChatChannel*` so the two can't be mixed up. The manifest key stays `channels`.
+
+A `channels` entry counts as a port for `no_ports`. A `register {port: "channels", id}` that isn't in the manifest is refused,
+as for every port. The SDK gains `definePlugin({..., channels})` with `onPair`, `onReply` and `onUnbound` handlers (§3, §7, §9).
+
+## 3. Bindings
+
+### 3.1 What a binding is
+
+A binding is one core row that says: **events from this tenant and group, through this channel entry of this install, go into this
+room, to this agent, under this grant.**
+
+```
+channel_bindings (workspace_id, binding_id, plugin_id, install_id, channel_id,
+                  tenant, group_id, group_label, conversation_id, agent_id,
+                  grant 'discuss'|'execute', senders 'all'|'listed', state 'pairing'|'on'|'revoked'|'broken',
+                  created_by, created_at, revoked_at, revoked_by,
+                  UNIQUE (workspace_id, install_id, channel_id, tenant, group_id) WHERE state IN ('pairing','on'))
+channel_senders  (binding_id, sender_hash, rule 'allow'|'block', label, created_by, created_at)
+```
+
+- `binding_id` is 16 random bytes, hex, never reused. The plugin sees only a `bindingRef`, an HMAC of the install id and binding id
+  (like `threadRef`), so a ref from one install or binding is useless anywhere else.
+- `tenant` and `group_id` are opaque vendor strings, 1–255 printable ASCII (`[\x21-\x7e]`), as d1632 §2's tenant rule. Core
+  compares them byte for byte and never parses them. They live only in this table: not in messages, not in the audit (§10).
+- `group_label` is the owner's name for the group, 1–40 characters, shown in the source label. The plugin can suggest one at pairing
+  (§3.2), but it is quoted plain text the owner can change.
+- `conversation_id` is a normal room of the workspace. DM rooms and rooms shared from a peer (`sharedFrom`) can't be bound, as for
+  #1601 targets. One group binds to one room. A room may hold several bindings (choice 2's note).
+- `agent_id` must be a member of that room. If the agent leaves the room or is deleted, or the room is deleted, the binding becomes
+  `broken`: deliveries are refused (`no_agent` / `no_room`) and the page says so.
+- Per-binding secrets (§2) are stored in the vault under the binding id. When the plugin handles an event or reply for a binding, the
+  call carries its `bindingRef`, and `fetch` only expands that binding's `{{secret:NAME}}` slots during that call (§7.3). The
+  plugin never reads them; a binding's signing secret is used by core through `hook.verify` (§3.4).
+
+### 3.2 Making a binding: a pairing code (choice 2)
+
+1. An owner (or co-owner) picks the plugin's channel entry, the room, the agent and the grant, and fills the binding's secrets.
+   Core creates the row in `pairing` and shows a code: `orcie-` plus 8 characters of Crockford base32, one use, valid 10 minutes.
+2. Someone sends the code to the bot in the group (the plugin's docs say how; usually "@bot orcie-XXXX-XXXX").
+3. The plugin calls `channel.pair {channel, code, tenant, group, groupLabel?}`. Core finds the `pairing` row by the code's hash,
+   checks it is open, unexpired and for this install and channel, checks `tenant` against the install's tenant list (§4.1), spends
+   the code, and turns the row `on` with that tenant and group. The plugin gets `{bindingRef}` and stores it in its `kv`.
+4. A wrong, spent or expired code answers `bad_code`. A group already bound under this channel answers `group_bound`. Both are
+   audited. Five bad codes in 10 minutes on one install lock pairing for 10 minutes (`pair_locked`).
+
+The code proves the bot is really in the group and that someone there agreed. Nobody types a vendor id. An owner can still enter
+the tenant and group by hand as a fallback (the plugin's docs say where to find them), and core treats that exactly the same.
+
+### 3.3 Who sends what
+
+| Call | Direction | Shape |
+|---|---|---|
+| `channel.pair` | plugin → core | `{channel, code, tenant, group, groupLabel?}` → `{bindingRef}` |
+| `channel.deliver` | plugin → core | `{channel, tenant, group, event, message, thread?, sender: {id, name}, text, mention}` → `{seq, thread, duplicate?}` |
+| `channel.reply` | core → plugin | `{bindingRef, group, replyTo, threadRef, text, key}` → `{ok}` or `{error: {code}}` |
+| `channel.unbound` | core → plugin | `{bindingRef}` → `{ok}` |
+| `hook.verify` | plugin → core | `{requestId, scheme, slot}` → `{ok: true}` or `{ok: false, code}` (§3.4) |
+
+`channel.deliver` also takes `requestId` for a hook-backed binding (§3.4).
+
+`event`, `message`, `thread` and `sender.id` are opaque vendor strings with the same character rule as `group`, at most 128
+characters. `sender.name` is 1–40 characters of plain text (`PLUGIN_UNSAFE_TEXT`). `text` follows #1601 §3.2: 1–`MEMBER_TEXT_MAX`,
+`parsePostBody`, and `holdsVaultSecret` refuses with `holds_secret`. `mention` says whether the bot was @-mentioned (choice 6).
+
+### 3.4 Incoming hooks: which binding, and the signature
+
+plugin-host.md §4 leaves the vendor's signature to the plugin, and §6 keeps raw secrets out of the plugin. A per-binding signing
+secret needs both, so for a channel entry with a `hook` (§2) core finds the binding first and checks the signature itself.
+
+- **A hook address per binding.** The hook is mounted as `POST /plugins/<id>/hook/<path>/<hookKey>`. `hookKey` is 22 characters of
+  base64url (128 random bits), made when the binding turns `on`. The binding page shows the full address for the owner to paste
+  into the vendor's console, and "New hook address" replaces the key (the old one answers 404 at once). Core looks the key up before
+  it wakes the plugin: an unknown key, or one for a `revoked` or `broken` binding, answers 404 and the plugin never sees the request.
+  The host sends `hook.request {path, bindingRef, requestId, headers, body}`, so the plugin knows the binding before `deliver`.
+  The key is stored as a hash, like the pairing code, and is never in the audit.
+- **Core checks the signature.** The plugin calls `hook.verify {requestId, scheme, slot}`. The host runs the scheme on the raw body
+  and headers it still holds for that request, with the value of `slot` from **that binding's** secrets, and answers `{ok: true}` or
+  `{ok: false, code}` (`bad_signature`, `stale`, `no_header`, `no_secret`). The value never leaves the host. The schemes are a fixed
+  list in core, so the host can't be used to compute an arbitrary HMAC over a secret:
+  - `hmac-sha256` with `{header, encoding: "hex"|"base64", prefix?, timestampHeader?, signed: "body"|"timestamp.body"|"timestamp:body"}`;
+    with a timestamp, it must be within 5 minutes of the host's clock (`stale`). The compare is constant-time.
+  - `token`: a header, or a top-level JSON body field, equals the secret (constant-time).
+
+  A new scheme ships with a core release and an SDK helper. `hook.verify` works only while its own `hook.request` is open or within
+  the 60 s below, at most 4 times per request; otherwise it answers `no_request`. A failed check writes
+  `plugin.hook <pluginId> <path> <bindingId> 401 <code>`.
+- **Core holds the plugin to it.** A `channel.deliver` for a hook-backed binding must carry the `requestId`. Core refuses it with
+  `unverified` unless that request's `hook.verify` returned `ok`, and with `wrong_binding` when its tenant and group don't match the
+  hook's binding. A `requestId` stays usable for 60 seconds after the hook call, so the plugin can answer the vendor at once and
+  deliver after, and it can carry at most one event (a second `deliver` with it is `unverified`). A `channel.deliver` without
+  `requestId` for such a binding is `unverified`.
+- **One address for all bots.** Some vendors post every bot's events to a single URL. A channel entry without `hook` keeps the
+  install-wide hook of plugin-host.md §4: the plugin checks the signature itself, `hook.verify` there accepts only install-level
+  slots (top-level `secrets`), and deliveries need no `requestId`. Then the §4 checks are the only lock, and the card says so (§11).
+  **Recommend:** `hook` for every vendor that allows an address per bot.
+
+## 4. Checks on every delivery
+
+`channel.deliver` runs these in order. The first one that fails decides the code. Nothing is posted, and the refusal is audited (§10).
+
+1. **The plugin and entry.** The install is enabled and running, and the channel entry was granted (`not_granted`).
+   For a hook-backed binding, a verified `requestId` for this binding (`unverified`, `wrong_binding`; §3.4). This runs after step 3
+   has found the binding.
+2. **Tenant.** The install has an owner-set **tenant list** (Settings → Plugins → Channels, at least one entry before any binding can
+   be paired). A `tenant` not on it answers `wrong_tenant`. This list is a second lock: a plugin bug that forwards another company's
+   event can't reach a room, even if that company's group id happens to match.
+3. **Group.** There must be an `on` binding for `(install, channel, tenant, group)`. None answers `unbound_group`, a `revoked`
+   one `revoked`, a `broken` one `no_agent` or `no_room`.
+4. **Sender.** `sender_hash = HMAC(serverKey, "channel-sender", binding_id, tenant, sender.id)`. A `block` row answers
+   `sender_blocked`. With `senders: 'listed'`, a sender with no `allow` row answers `sender_not_allowed`. The owner blocks from a
+   guest line's menu ("Block this sender in this group") or adds allows on the binding page. Core never stores `sender.id` itself.
+5. **Dedupe** (§5). A repeat is not a refusal: it answers the first `{seq, thread}` with `duplicate: true`.
+6. **Rate.** 30 deliveries a minute per binding, 6 a minute per sender, 120 a minute per install, 3000 a day per install, over the
+   #1601 post limits (which don't apply to channel lines). Over a limit: `rate_limited` with `retryAfterMs`, audited once a minute
+   with a count, as `channel.limited` (§10).
+7. **Text.** `too_long`, `holds_secret`, `empty`.
+
+For a hook-backed binding (§3.4), core itself checked the vendor's signature with that binding's secret, so a delivery can only come
+from a request the vendor signed for that group's bot. For an install-wide hook, core trusts the plugin to have checked the signature
+(plugin-host.md §4). In both cases the tenant, group and sender values inside the event are the plugin's claim. These checks make sure that a claim, true or false, can only land where the owner bound that exact claim. They
+can't make a dishonest plugin honest; the install approval is that trust decision.
+
+## 5. Event dedupe
+
+Vendors retry webhooks and sometimes send the same message under two event ids. Core dedupes on both:
+
+```
+channel_events (binding_id, kind 'event'|'message', key_hash, seq, thread_seq, created_at,
+                PRIMARY KEY (binding_id, kind, key_hash))
+```
+
+- `key_hash` is a SHA-256 of the vendor string, so the table holds no vendor id.
+- `event` keys are kept 24 hours, `message` keys 30 days (they also route follow-ups, §6.2). At most 100 000 rows per install. At
+  the cap core **refuses** new deliveries with `events_full` (and `retryAfterMs` until the next sweep) instead of dropping old
+  keys, because a dropped key would let a vendor retry through as a new line. Under the §4 limits (3000 a day per install) the
+  table holds at most about 3000 event keys + 90 000 message keys, so the cap only trips if those limits are raised; raising them
+  must raise the cap too. Rows leave only by age, in the sweep that runs with the #1601 key sweep.
+- The insert and the post are **one SQLite transaction**: `INSERT OR IGNORE` both keys, and post only if both were new. If either
+  existed, the transaction rolls back and the call answers the stored `{seq, thread, duplicate: true}`. Two deliveries racing in
+  parallel produce one line (a test runs them with `Promise.all`).
+- Duplicates are audited as `… duplicate`, at most one line per binding per minute plus a count.
+
+## 6. Channel guests
+
+### 6.1 Who a guest line is from
+
+- The sender id is `guest:<binding_id>:<s>`, with no people row: the full 32 hex characters of `binding_id` and the first 32 hex
+  characters (128 bits) of `sender_hash`. Ids are compared as whole strings; two bindings never share the first part, and two
+  senders in one binding share the second only by a 128-bit collision. It is stable per binding and sender, so the
+  owner can block one sender and the agent can tell two guests apart, but it means nothing in another binding or workspace.
+- It is stored with `senderRole: "guest"`, `viaPlugin: <pluginId>` and `channel: {bindingId}`. It is always `tainted`.
+- **The label is core's, never the plugin's:** "*sender name* (guest · *plugin name* · *group label*)". The guest badge is a fixed UI
+  element, not text, so a sender named "Ann (owner)" still shows as a guest. The tooltip shows the channel entry label and the room's
+  binding, with Block and "View binding".
+- **A guest is never a person, even when the vendor account is linked to one** through sign-in or "Link my account". `channel.deliver`
+  has no `as` field. So a channel can't impersonate a linked member or the owner (issue rule), and a guest line can't answer an
+  approval, clear taint with an @mention (D91), or count as a member under request #87. A linked member who wants to speak as
+  themselves does it in Orcie.
+
+### 6.2 Where the line goes
+
+- A message that isn't in a vendor thread starts a new Orcie thread in the bound room, with the binding's label on the root.
+- A message with `thread` set goes into the Orcie thread whose root came from that vendor message (found by the `message` key of
+  §5). If that root is gone or older than 30 days, it starts a new thread.
+- The core keeps `channel_routes (binding_id, thread_seq, group_id, root_message_id, last_message_id)` so a reply can find its way
+  back (§7). The vendor ids here are the only ones core keeps, and they go with the binding (§9).
+
+### 6.3 What the line does in the room
+
+- It wakes **only the binding's agent**, as if it @-mentioned that agent, and never any other agent in the room, whatever their
+  wake rule (choice 7). An @mention inside the guest's text of another agent or a member doesn't wake or notify them. The issue's
+  rule: guest messages only reach the bound room and agent.
+- Members of the room see it like any line: in the room, in search and in export, with the guest label.
+- It counts for the agent's daily usage limit. A guest line never starts a turn for a restricted agent or one without the room.
+
+## 7. Replies back to the same group and message
+
+### 7.1 What goes out (choice 1)
+
+When the **binding's agent** posts in a thread that `channel_routes` maps to a binding, core sends that post to the plugin with
+`channel.reply`. Nothing else goes out: not other agents' posts, not members' posts, not tool activity lines, not lines in other
+threads. A member who wants to answer the group does it through the agent or outside Orcie (choice 1 has the later option).
+
+The owner's binding is the consent for this. The card and the binding form say plainly that the agent's answers leave the
+workspace to everyone in the group (§11).
+
+### 7.2 The call
+
+`channel.reply {bindingRef, group, replyTo, threadRef, text, key}`:
+
+- `replyTo` is the thread's `last_message_id`, so the answer lands as a reply to the message that asked. The plugin may reply to
+  the root instead if the vendor has no reply-to-reply. `threadRef` is the #1601 ref for the thread, for the plugin's own bookkeeping.
+- `text` is the agent's post after the turn's vault redactor (`redactor.quiet`), cut to 4000 characters with "…" and a note that the
+  full answer is in Orcie (no link: the guest has no account).
+- `key` is `<seq>` of the agent's post, so a retried send can't post twice. Core retries on `stopped` or `timeout` 3 times over 2
+  minutes with the same key, then marks it failed and puts a "not delivered to *group*" mark on the agent's line.
+
+### 7.3 Guards
+
+- **Revoke wins.** The binding must be `on` at the moment of the send (§9). A queued or retried reply for a revoked binding is
+  dropped and audited `dropped revoked`.
+- **Rate.** 10 replies per thread in 10 minutes and 500 a day per binding. Over it, the reply stays in Orcie and the line is marked
+  "not sent: limit".
+- **Secrets.** During `channel.reply` and during a binding's hook call (§3.4), `fetch` only expands the secrets of that binding, and
+  `hook.verify` only reads that binding's slots. A call that names another binding's slot gets `secret_scope` and is audited. A plugin can still mix up
+  its own state; core's promise is that it never hands binding A's lines or secrets to a call for binding B.
+- **No new read.** The plugin still can't read rooms. It only gets the bound agent's own answers in threads that its own events
+  started, which is narrower than #1601 choice 1 (b).
+
+## 8. Execute is off by default
+
+Each binding has a grant, the same two words as byo-agents.md §9.6:
+
+- **`discuss` (the default).** A turn with a guest line among its triggers:
+  - is tainted, so `GATED` platform tools are refused, and relaxed mode doesn't lift that for guest turns;
+  - gets **no connector or plugin tools** in its offer, read or write, and no `use_approval` (an approval is never used in a tainted
+    turn anyway);
+  - for a host agent, runs with its tools off (`--allowedTools ""` for Claude Code, a read-only sandbox for Codex). An adapter with
+    no no-tools form refuses guest turns, and the binding form says so when such an agent is picked;
+  - can still answer in text, which §7 carries back.
+- **`execute`.** Only an owner sets it, on the binding, with two-step and a warning. Then the turn's tools follow the normal
+  agent-skills-mcp.md §10.2 rules, with the guest counted as a **member** trigger: `who: owners` tools stay refused, `approval:
+  always` tools stay refused (tainted turn), and only tools the owner set to `owners_and_members` with approval `never` can run.
+  The host agent runs with its tools on. Still tainted.
+
+The router decides from the turn's triggers, not from the room: a member's own post in the same room, with no guest line in the turn,
+gets the agent's normal tools. A turn with both a member and a guest trigger is a guest turn.
+
+Refusals are audited as `plugin.tool.called … refused guest_discuss` or the connector equivalent, and the agent is told "tools are
+off for questions from chat guests".
+
+## 9. Revoke, disable and remove
+
+**Revoke a binding** (owner, two-step, or the one-click kill on the room's binding badge for owners):
+
+1. One transaction sets `state = 'revoked'`, `revoked_at`, `revoked_by`, and deletes that binding's undelivered reply queue.
+2. `channel.deliver` reads the row on every call. There is **no cache** of bindings in v1; if one is added later, revoke must
+   invalidate it in the same call. So the next delivery after the transaction commits is refused (`revoked`), well inside 5 s.
+3. A turn already running finishes inside Orcie, but its answer is not sent (§7.3).
+4. Core sends `channel.unbound {bindingRef}` so the plugin can stop acknowledging the group. If the plugin is stopped, it is queued
+   like `person.forget` and sent at its next start. Delivery stays refused whether the plugin answers or not.
+5. The per-binding secrets are deleted. `channel_events` and `channel_routes` for the binding are deleted. The guest lines stay.
+6. Audited `channel.revoked <pluginId> <bindingId> by …`.
+
+A revoked binding can't be turned back on. Binding the group again makes a new binding with a new id and a new pairing.
+
+| What | Plugin disabled | Binding revoked | Plugin removed |
+|---|---|---|---|
+| Deliveries | impossible (container stopped) | refused `revoked` | impossible; hook 404 |
+| Replies | queued up to 2 minutes, then failed | dropped | dropped |
+| Bindings | kept, shown "plugin disabled" | `revoked` | **all revoked**, then deleted with the install |
+| Tenant list, sender rules | kept | sender rules deleted | deleted |
+| Per-binding secrets, `channel_events`, `channel_routes` | kept | deleted | deleted |
+| Guest lines and agents' answers in the rooms | kept | kept | **kept**, labelled "(channel removed)" |
+
+## 10. Audit lines
+
+Same rules as plugin-host.md §7: ids, codes and counts only. **Never** text, sender names, vendor tenant, group, message, event or
+sender ids, `bindingRef` or `threadRef`. Where the owner needs to tell two unknown sources apart, the line carries an 8-hex-character
+prefix of an HMAC of the value (`t:` tenant, `g:` group, `s:` sender), keyed per workspace.
+
+| Kind | Detail |
+|---|---|
+| `channel.delivered` | `<pluginId> <bindingId> <conversationId> <seq>` |
+| `channel.refused` | `<pluginId> <bindingId or -> <code> [t:… g:… s:…]`; codes `not_granted`, `wrong_tenant`, `unbound_group`, `revoked`, `no_agent`, `no_room`, `sender_blocked`, `sender_not_allowed`, `unverified`, `wrong_binding`, `events_full`, `too_long`, `holds_secret`, `empty` |
+| `channel.duplicate` | `<pluginId> <bindingId> <count>`, at most once a minute |
+| `channel.limited` | `<pluginId> <bindingId or -> <count>`, once a minute while over |
+| `channel.reply` | `<pluginId> <bindingId> <conversationId> <seq> ok`, `error <code>`, `limited`, `dropped revoked` or `failed` |
+| `channel.paired` | `<pluginId> <bindingId> <conversationId> <agentId> <grant> t:… g:…`, or `refused bad_code` / `group_bound` / `pair_locked` |
+| `channel.binding` | `<pluginId> <bindingId>` plus what changed (`grant execute`, `senders listed`, `agent <id>`, `broken no_agent`), plus who |
+| `channel.sender` | `<pluginId> <bindingId> s:… block` or `allow` or `cleared`, plus who |
+| `channel.revoked` | `<pluginId> <bindingId>` plus who, or `by plugin remove` |
+| `channel.tenants` | `<pluginId> <count>` plus who |
+
+## 11. The card and the management page
+
+**Approval card** (plugins-settings-ui.md §3), in core's words:
+
+| Grant | en | zh-CN |
+|---|---|---|
+| `channels` entry | Connect *label* to rooms and agents you choose. People in a connected group can write to that agent as guests, without an Orcie account, and the agent's answers are sent back to the group. | 把“*label*”连接到你选择的聊天室和智能体。已连接群里的人无需 Orcie 账号即可作为访客给该智能体发消息，智能体的回答会发回该群。 |
+
+A channel entry without `hook` (§3.4) adds one line under the row: "This plugin checks that events really come from the chat
+service itself; Orcie can't check it." / "此插件自行检查事件是否真的来自聊天服务，Orcie 无法检查。"
+
+Approving makes no binding. **Settings → Plugins → *plugin* → Channels** (owners and co-owners):
+
+- the tenant list (§4.1);
+- the bindings: group label, room, agent, grant, senders, state, last delivery, deliveries and refusals today, with Edit, Pair again
+  (for a `pairing` row whose code expired) and Revoke;
+- "Add a binding": room, agent, grant (`discuss` ticked; `execute` behind a warning: "Anyone in this group can try to make the agent
+  use its tools here"), senders (all, or only listed), the binding's secrets, then the pairing code;
+- the last 100 `channel.*` audit lines.
+
+In the room, a badge in the header lists its bindings ("Connected to G1 sales via Chat bridge"), and guest lines carry the §6.1
+label. Strings come in en and zh-CN.
+
+## 12. Slices
+
+Tests come first in every slice. Under a release hold each slice runs only its own tests and the typecheck locally.
+
+1. **Contract and SDK types.** `ports.channels` in the manifest schema and validator (§2), the calls of §3.3 (with `hook.verify` and the
+   `hook.request` fields of §3.4) in the protocol schemas, codes and limits next to `PLUGIN_AGENT_LIMITS`.
+2. **Server: bindings and delivery.** The tables, pairing (§3.2), the §4 checks, dedupe in one transaction (§5), the guest post on the
+   #1601 post path with `senderRole: "guest"` (§6), wake only the bound agent, audit (§10), the owner routes for bindings, tenants
+   and senders. Tests: two bindings in one workspace never cross (acceptance 1); wrong tenant, unbound group and blocked sender are
+   refused and audited (3); the same event twice, and the same message under two events, in parallel, make one line (4); a guest
+   line never answers an approval, never clears taint, and never posts as a linked member; `hook.verify` (§3.4): a good signature
+   delivers, a bad or stale one and a missing or reused `requestId` are `unverified`, binding A's request can't deliver to B
+   (`wrong_binding`), an unknown or revoked hook key is 404 without waking the plugin, and no secret value reaches the plugin
+   (canary); at the `channel_events` cap a new delivery is `events_full` and a retried event is still a duplicate.
+3. **Server: replies, grant and revoke.** `channel.reply` with routes, retries, keys, limits and the secret scope (§7); the
+   `discuss` / `execute` gate in the router and tool gate, host agents' tools off (§8; acceptance 6); revoke, disable and remove per
+   the §9 table, with a test that a delivery right after revoke is refused and a reply in flight is dropped (5).
+4. **SDK and example.** `definePlugin({channels})` with `onPair`, `onReply`, `onUnbound`; `orcie.channel.deliver`; the harness
+   playing every §3.3 call and the §3.4 hook path; a generic example channel plugin in the official plugin repo against a fake vendor. No vendor code in main.
+5. **Web.** The card row, the Channels page, the binding form and pairing code, the guest label and badge, Block sender, the room
+   badge and revoke, the "not delivered" marks; en and zh-CN.
+6. **e2e.** The §0 loop with the fake vendor: two bindings, a guest question answered in the same group thread, a refused wrong
+   tenant, a duplicate event, revoke measured under 5 s, and `discuss` refusing a write tool while `execute` allows an
+   `owners_and_members` one.
+
+## 13. Open choices, each with a recommendation
+
+1. **How answers get back.** (a) core sends the bound agent's posts in the guest thread (§7); (b) the agent calls the plugin's
+   `send_reply` tool under #1601 §4.5. **Recommend (a).** The binding is already the owner's explicit, visible consent, the guest
+   flow needs no tools at all (so `discuss` can be tools-off), and it is narrower than (b): only the bound agent, only its own
+   threads. A later "Send to group" action could let a member answer through the channel too.
+2. **How a group is bound.** (a) a one-use pairing code said in the group (§3.2), with hand entry as a fallback; (b) the owner types
+   the vendor ids; (c) the plugin lists the bot's groups. **Recommend (a).** It proves the bot is in the group without anyone
+   looking up ids, and (c) would give the plugin a say in what is offered. Several groups may bind to one room; each line still shows
+   its own group label.
+3. **Who makes bindings.** (a) owners and co-owners only in v1; (b) a member (the employee who built the bot) proposes, the owner
+   approves. **Recommend (a) now, (b) as a follow-up** once #1672 policies give a `channels:bind` permission on a room, which fits
+   the policy model better than a new role rule.
+4. **Several bots, one plugin.** (a) one install, per-binding secrets (§2, §3.1); (b) one install per bot, which needs several
+   installs of one plugin id. **Recommend (a).** Installs are workspace-level and one per id today, and (a) keeps two employees'
+   credentials apart in core's vault.
+5. **Linked senders.** (a) always a guest (§6.1); (b) post as the linked member when the vendor account is linked. **Recommend (a)**,
+   as the issue requires. (b) would let a channel speak as a person on the plugin's word alone.
+6. **Which group messages arrive.** (a) the plugin delivers only bot @mentions and follow-ups in threads those started;
+   (b) every group message. **Recommend (a)** as the SDK default and the documented contract: it is what the pilot asked for, and it
+   keeps a busy group's chatter out of the room. Core can't check it, so `mention` is recorded and the per-binding rate is the bound.
+7. **Who wakes.** (a) only the bound agent; (b) the room's normal wake rules. **Recommend (a)**, per "only reach the bound room
+   and agent".
+8. **What `execute` unlocks.** **Recommend:** the agent's normal tools with the guest counted as a member trigger, host tools on,
+   still tainted (§8). Never owner-only tools, never approvals.
+9. **DMs with the bot.** **Recommend out of v1.** A DM has no group to bind and the sender would need a per-person binding; it can
+   come later as a binding whose group is the sender's DM.
+10. **Retention and erasure.** **Recommend:** vendor ids only in `channel_routes` and `channel_events` (30 days at most), sender ids
+    never stored, guest names kept in the lines like any message, and a later owner action "Forget this guest" that renames their
+    lines to "guest" and deletes their sender rules.
+11. **The numbers.** **Recommend:** 2 channel entries, 4 secrets per entry, 30 deliveries a minute per binding, 6 per sender, 120 per
+    install, 3000 a day; 10 replies per thread per 10 minutes, 500 a day per binding; a 4000-character outbound cap; a 10-minute
+    pairing code; 24 h event keys and 30-day message keys. They are constants next to `PLUGIN_AGENT_LIMITS`.
+
+[automapal-orcie-be-3]

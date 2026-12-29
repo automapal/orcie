@@ -26,7 +26,7 @@ import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type Doc
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
-import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
+import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, PLUGIN_AGENT_LIMITS, PLUGIN_TOOL_ERROR_CODE, type PluginToolDecl, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint, ROOM_NOTE_MAX, MAX_PINS } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
@@ -100,7 +100,7 @@ import { Readable } from "node:stream";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
 import { openSqliteExternal } from "../sqlite-external.js";
 import { openSqliteConnectors } from "../sqlite-connectors.js";
-import { CONNECTED_PROVIDER, createConnectedProvider } from "../connected-provider.js";
+import { CONNECTED_PROVIDER, CONNECTOR_RATE, createConnectedProvider, createRateWindow } from "../connected-provider.js";
 import { connectorMemoryBlock } from "../../domain/connector-memory.js";
 import { createHttpsConnector, parseConnectorUrl, ConnectorError, type AgentConnector } from "../https-connector.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
@@ -162,7 +162,7 @@ import { agentShareable } from "../../domain/shareable.js";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { agentPairResolver, createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, MANAGER_HIRE_CAP, type HireCaps } from "../../domain/hiring.js";
-import { BROWSER_CALLS_MS, createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
+import { BROWSER_CALLS_MS, createRouter, EXTERNAL_PROVIDER, type PluginToolTurn } from "../../domain/conversation-router.js";
 import { auditActor, openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
@@ -937,17 +937,32 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** A workspace row may use the private ranges only while both its own flag and the owner's switch are on. */
   const rowAllowsPrivate = (r: ConnectorRow) => r.allowPrivate === true && mcpStore.allowPrivate();
   const mcpFound = (folders: readonly string[]) => discoverMcp({ ...(opts.mcpClaudeJson ? { claudeJson: opts.mcpClaudeJson } : {}), folders });
-  /** The connector's tools an agent has ticked, as still listed by the last Refresh. */
+  /**
+   * #1601 §4 [automapal-orcie-be-3]: an enabled, approved plugin's tools, when `server` names one (plugin ids and connector names
+   * share one namespace, §4.2, so a connector row of that name wins). Undefined for anything else.
+   */
+  const pluginToolsOf = (server: string): readonly PluginToolDecl[] | undefined => {
+    if (mcpStore.get(server)) return undefined;
+    const r = pluginStore.get(server);
+    return r?.enabled && r.current?.grants ? (r.current.manifest.tools ?? []) : undefined;
+  };
+  /** The connector's (or plugin's) tools an agent has ticked, as still listed by the last Refresh (or the approved manifest). */
   const mcpOffered = (agentId: string) => mcpStore.agent(agentId).flatMap((p) => {
     const row = mcpStore.get(p.server);
-    const tools = (row?.tools ?? []).filter((t) => p.tools.includes(t.name)).map((t) => ({ name: t.name, inputSchema: t.inputSchema, ...(t.description ? { description: t.description } : {}) }));
+    const listed = row?.tools ?? pluginToolsOf(p.server) ?? [];
+    const tools = listed.filter((t) => p.tools.includes(t.name)).map((t) => ({ name: t.name, inputSchema: t.inputSchema, ...(t.description ? { description: t.description } : {}) }));
     return tools.length ? [{ server: p.server, tools }] : [];
   });
   /** #1364 slice 1 [automapal-orcie-be-2]: a tool's label now: the owner's override, else its annotations from the last Refresh. */
   /** [automapal-orcie-be-4] #1364 (§10.2): an imported operation's HTTP method, the label source after the owner's override. */
   const opMethodOf = (r: ConnectorRow | undefined, tool: string) => r?.openapi?.ops.find((o) => o.tool === tool)?.method;
   const withMethods = (r: ConnectorRow | undefined) => r?.tools.map((t) => { const m = opMethodOf(r, t.name); return m !== undefined ? { ...t, method: m } : t; });
-  const mcpLabelOf = (server: string, tool: string) => { const r = mcpStore.get(server); return mcpToolLabel(r?.tools.find((t) => t.name === tool)?.annotations, mcpStore.labels(server)[tool], opMethodOf(r, tool)); };
+  const mcpLabelOf = (server: string, tool: string) => {
+    const r = mcpStore.get(server);
+    // #1601 §4.1: a plugin tool's label is its manifest's (read or write), under the owner's override or a §4.4 hold.
+    const decl = r ? undefined : pluginToolsOf(server)?.find((t) => t.name === tool);
+    if (decl) return mcpToolLabel({ readOnlyHint: decl.label === "read" }, mcpStore.labels(server)[tool]);
+    return mcpToolLabel(r?.tools.find((t) => t.name === tool)?.annotations, mcpStore.labels(server)[tool], opMethodOf(r, tool)); };
   /**
    * #1364 slice 1: whether every person behind a turn may trigger a ticked tool, per the tick's `who` (an old-shape tick: the
    * default for the tool's label now). Roles are read fresh: an unknown id, a guest or "system" is a member, and a scoped owner is
@@ -1001,6 +1016,61 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       audit.record({ kind: "connector.approval_asked", agentId, detail: `${server}.${tool}: #${r.request.id} ${hash}` }, now);
     } else if (r.marked) publishRequest(r.request);
     return `waiting for owner approval #${r.request.id}; call again with the same arguments after approval`;
+  };
+  /**
+   * #1601 §4.3 [automapal-orcie-be-3] (docs/design/plugin-agent-ports.md): a plugin tool through the connector path. The tick
+   * (read now), then `who` and `approval` (skipped, §4.5, when only this plugin's own posts woke the turn and the owner ticked
+   * "Answer its own messages", outside relaxed mode and host agents), the input (an object, 64 KB, no saved vault secret), taint,
+   * the rate, the call, the output (`{text}` or `{error:{code}}`, the plugin's own secrets hidden), and one audit line per call
+   * with no input or output. Undefined when `server` is not a plugin: the connector path runs.
+   */
+  const pluginToolRate = createRateWindow(CONNECTOR_RATE);
+  const pluginToolCall = (agentId: string, server: string, tool: string, args: unknown, t: PluginToolTurn): Promise<string> | undefined => {
+    const tools = pluginToolsOf(server);
+    if (!tools) return undefined;
+    const started = clock.now().getTime();
+    let asReply = false;
+    const record = (outcome: string) => audit.record({ kind: "plugin.tool.called", agentId, conversationId: t.conversationId,
+      detail: `${server}.${tool} ${agentId} ${t.conversationId} ${outcome}${asReply ? " as reply" : ""}` }, clock.now());
+    const refuse = (reason: string, words: string) => { record(`refused ${reason}`); return Promise.reject(new Error(words)); };
+    const pick = mcpStore.agent(agentId).find((p) => p.server === server);
+    if (!t.offered || !pick?.tools.includes(tool) || !tools.some((d) => d.name === tool)) return refuse("not_ticked", "this tool is not turned on for this agent");
+    const own = `plugin:${server}:`;
+    asReply = pick.ownReplies?.[tool] === true && !t.relaxed && !t.host && t.lineSenders.length > 0 && t.lineSenders.every((s) => s.startsWith(own));
+    if (!asReply) {
+      const no = mcpAllowed(agentId, server, tool, t.senders);
+      if (no !== undefined) return refuse("who", `this tool is ${no}`);
+      const wait = mcpApprove(agentId, server, tool, args, { tainted: t.tainted, senders: t.senders });
+      if (wait !== undefined) return refuse(wait.startsWith("owner denied") ? "approval_denied" : "approval_pending", wait);
+    }
+    if (typeof args !== "object" || args === null || Array.isArray(args)) return refuse("bad_input", "the input must be a JSON object");
+    const json = JSON.stringify(args);
+    if (Buffer.byteLength(json) > PLUGIN_AGENT_LIMITS.toolInputBytes) return refuse("too_large", `the input is over ${PLUGIN_AGENT_LIMITS.toolInputBytes} bytes`);
+    if ((vault?.redactionSecrets(agentId) ?? []).some((v) => v.secret.length > 0 && json.includes(v.secret))) return refuse("holds_secret", "the input holds a saved password; it was not sent");
+    t.taint(); // what a plugin tool returns is outside text, whatever it says
+    if (!pluginToolRate.take(`${agentId}\n${server}`, clock.now().getTime())) return refuse("rate_limited", `this plugin allows ${CONNECTOR_RATE.calls} calls a minute; try again shortly`);
+    const people1 = t.senders.filter((sid) => people.get(sid === "owner" ? OWNER_ID : sid) !== undefined);
+    const personId = t.senders.length === 1 && people1.length === 1 ? (people1[0] === "owner" ? OWNER_ID : people1[0]) : undefined;
+    const hide = (text: string) => hideSecrets(text, pluginStore.secretNames(server).map((n) => pluginStore.secret(server, n) ?? ""));
+    return (async () => {
+      let out: unknown;
+      try {
+        out = await pluginHost.callTool(server, tool, args as Record<string, unknown>, { agentId, conversationId: t.conversationId,
+          ...(t.threadSeq !== undefined ? { threadSeq: t.threadSeq } : {}), ...(personId !== undefined ? { personId } : {}), ...(asReply ? { reply: true } : {}) });
+      } catch (e) {
+        const code = e instanceof PluginRpcError ? e.code : "stopped";
+        if (code === "stopped" || code === "timeout" || code === "not_origin" || code === "reply_limited") { record(`refused ${code}`); throw new Error(`the plugin tool was refused: ${code}`); }
+        const c = PLUGIN_TOOL_ERROR_CODE.test(code) ? code : "error";
+        record(`error ${c}`); throw new Error(`the plugin tool failed: ${c}`);
+      }
+      const o = typeof out === "object" && out !== null ? out as { text?: unknown; error?: { code?: unknown } } : {};
+      if (typeof o.text === "string" && Buffer.byteLength(o.text) <= PLUGIN_AGENT_LIMITS.toolOutputBytes) {
+        record(`ok ${clock.now().getTime() - started}`);
+        return hide(o.text);
+      }
+      const c = typeof o.error?.code === "string" && PLUGIN_TOOL_ERROR_CODE.test(o.error.code) ? o.error.code : "bad_result";
+      record(`error ${c}`); throw new Error(`the plugin tool failed: ${c}`);
+    })();
   };
   /** The header values for a connector, from the vault at call time (a vault entry removed since: refused). */
   const mcpHeaders = (headers: Readonly<Record<string, HeaderSecret>>): { headers: Record<string, string>; secrets: string[] } => {
@@ -1720,7 +1790,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!r.current?.grants) continue;
       try {
         const packageDir = pluginStore.unpack(r.id, r.current.version, r.current.digest);
-        pluginHost.add({ pluginId: r.id, packageDir, entry: r.current.manifest.entry, grants: r.current.grants, name: r.current.manifest.name }, r.enabled);
+        pluginHost.add({ pluginId: r.id, packageDir, entry: r.current.manifest.entry, grants: r.current.grants, name: r.current.manifest.name, ...(r.current.manifest.tools ? { tools: r.current.manifest.tools } : {}) }, r.enabled);
       } catch { audit.record({ kind: "plugin.failing", detail: `${r.id} unpack_failed` }, clock.now()); }
     }
   }
@@ -1743,6 +1813,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const had = mcpStore.dropServer(pid);
         for (const agentId of had) audit.record({ kind: "connector.removed", agentId, detail: `${pid}: plugin removed` }, clock.now());
         return had;
+      },
+      // #1601 §5 [automapal-orcie-be-3]: Disable and Remove deny the approvals pending for its tools, so none can be used later.
+      denyApprovals: (pid) => {
+        const now = clock.now();
+        const mine = mcpAction(pid, "", "").trimEnd(); // "mcp <id>."
+        for (const r of [...requests.list("open"), ...requests.list("snoozed")]) {
+          if (r.kind !== "approval" || !r.action?.startsWith(mine)) continue;
+          if (typeof requests.answer(r.id, { option: 1 }, now) !== "object") continue;
+          audit.record({ kind: "request.answered", agentId: r.agentId, detail: `#${r.id} approval denied: plugin disabled` }, now);
+        }
+      },
+      // #1601 §4.4 [automapal-orcie-be-3]: a dropped tool loses its ticks on every agent; a changed one keeps them, held at write.
+      toolsChanged: (pid, keep, held) => {
+        mcpStore.keepTicks(pid, keep);
+        const at = clock.now().toISOString();
+        for (const tool of held) mcpStore.setLabel(pid, tool, "write", LABEL_HELD_BY, at);
       },
       roomTitle: (cid) => store.conversation(cid)?.title } });
   // #1538 [automapal-orcie-be]: the plugin store's index and its 6-hour refresh (domain/plugin-store-index.ts).
@@ -2920,7 +3006,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, allowed: mcpAllowed, approve: mcpApprove, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, allowed: mcpAllowed, approve: mcpApprove, local: connectorsLocal, plugin: pluginToolCall, isPlugin: (sv) => !mcpStore.get(sv) && pluginStore.get(sv) !== undefined }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -3492,6 +3578,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "POST /api/me/notifications/:id/link", "DELETE /api/me/notifications/:id/link", "GET /api/me/pins", "PUT /api/me/pins", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
     "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
     "GET /api/usage", "GET /api/agents/activity", "GET /api/audit",
+    // #1669 [automapal-orcie-be]: a to-do belongs to the person it is assigned to, like their notifications; the handler reads and acts on the caller's own only.
+    "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject",
   ]);
   /**
    * D153: the one gate for a scoped owner, before the handlers. "ok" lets the handler run; "hidden" answers 404 (an id outside
@@ -7349,24 +7437,30 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // #1364 slice 1 [automapal-orcie-be-2]: a tick is a tool name (who: the default for its label, at call time) or
           // {name, who?}; an object without who stores the default for the tool's label now.
           const tickOk = (t: unknown) => typeof t === "string" ? CONNECTOR_TOOL.test(t)
-            : !!t && typeof t === "object" && !Array.isArray(t) && Object.keys(t).every((k) => k === "name" || k === "who" || k === "approval") && typeof (t as Record<string, unknown>)["name"] === "string"
+            : !!t && typeof t === "object" && !Array.isArray(t) && Object.keys(t).every((k) => k === "name" || k === "who" || k === "approval" || k === "ownReplies") && typeof (t as Record<string, unknown>)["name"] === "string"
               && CONNECTOR_TOOL.test((t as Record<string, string>)["name"]!) && ((t as Record<string, unknown>)["who"] === undefined || parseWho((t as Record<string, unknown>)["who"]) !== undefined)
               // #1604 [automapal-orcie-be]: a write tool's per-call approval, never or always (none sent: the label's default at call time).
-              && ((t as Record<string, unknown>)["approval"] === undefined || (t as Record<string, unknown>)["approval"] === "never" || (t as Record<string, unknown>)["approval"] === "always");
+              && ((t as Record<string, unknown>)["approval"] === undefined || (t as Record<string, unknown>)["approval"] === "never" || (t as Record<string, unknown>)["approval"] === "always")
+              // #1601 §4.5 [automapal-orcie-be-3]: "Answer its own messages", for a plugin's tools only (checked below).
+              && ((t as Record<string, unknown>)["ownReplies"] === undefined || typeof (t as Record<string, unknown>)["ownReplies"] === "boolean");
           const pickOk = (c: unknown) => { const o = c as Record<string, unknown> | null; return !!o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).every((k) => k === "server" || k === "tools")
             && typeof o["server"] === "string" && Array.isArray(o["tools"]) && o["tools"].length <= MCP_LIMITS.tools && o["tools"].every(tickOk); };
           if (!Array.isArray(list) || list.length > 100 || !list.every(pickOk)) return send(res, 400, { error: "send {connectors: [{server, tools: (string | {name, who?, approval?})[]}]}", code: "bad_body" });
           const a = store.agent(id ?? "");
           if (!a) return send(res, 404, { error: "not_found", code: "not_found" });
-          const sent = list as { server: string; tools: (string | { name: string; who?: unknown; approval?: McpToolApproval })[] }[];
+          const sent = list as { server: string; tools: (string | { name: string; who?: unknown; approval?: McpToolApproval; ownReplies?: boolean })[] }[];
           if (new Set(sent.map((c) => c.server)).size !== sent.length) return send(res, 400, { error: "a server is named twice", code: "bad_body" });
-          const pick: { server: string; tools: string[]; who?: Record<string, McpToolWho>; approval?: Record<string, McpToolApproval> }[] = [];
+          const pick: { server: string; tools: string[]; who?: Record<string, McpToolWho>; approval?: Record<string, McpToolApproval>; ownReplies?: Record<string, true> }[] = [];
           for (const c of sent) {
             const row = mcpStore.get(c.server);
-            if (!row) return send(res, 409, { error: `${c.server} is not connected: refresh it first`, code: "connector_unknown" });
+            // #1601 §4.1 [automapal-orcie-be-3]: an approved plugin's tools are ticked under its id, from its approved manifest (also while it is off).
+            const plugin = row ? undefined : pluginStore.get(c.server);
+            const listed: readonly { name: string }[] | undefined = row?.tools ?? (plugin?.current?.grants ? (plugin.current.manifest.tools ?? []) : undefined);
+            if (!listed) return send(res, 409, { error: `${c.server} is not connected: refresh it first`, code: "connector_unknown" });
             const names = c.tools.map((t) => (typeof t === "string" ? t : t.name));
             if (new Set(names).size !== names.length) return send(res, 400, { error: "a tool is ticked twice", code: "bad_body" });
-            const missing = names.filter((t) => !row.tools.some((x) => x.name === t));
+            if (row && c.tools.some((t) => typeof t !== "string" && t.ownReplies !== undefined)) return send(res, 400, { error: "ownReplies is for a plugin's tools only", code: "bad_body" });
+            const missing = names.filter((t) => !listed.some((x) => x.name === t));
             if (missing.length) return send(res, 409, { error: `${c.server} doesn't list these tools: refresh it`, code: "tool_unknown", tools: missing });
             const who: Record<string, McpToolWho> = {};
             // Follow-up to #1433 [automapal-orcie-be-3]: only a who the owner sent is stored. A tick without one (a bare name, or
@@ -7377,13 +7471,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (unknown.length) return send(res, 409, { error: "a person in who is not in this workspace", code: "person_unknown" });
             const approval: Record<string, McpToolApproval> = {};
             for (const t of c.tools) if (typeof t !== "string" && t.approval !== undefined) approval[t.name] = t.approval;
-            pick.push({ server: c.server, tools: names, ...(Object.keys(who).length > 0 ? { who } : {}), ...(Object.keys(approval).length > 0 ? { approval } : {}) });
+            const ownReplies: Record<string, true> = {};
+            for (const t of c.tools) if (typeof t !== "string" && t.ownReplies === true) ownReplies[t.name] = true;
+            pick.push({ server: c.server, tools: names, ...(Object.keys(who).length > 0 ? { who } : {}), ...(Object.keys(approval).length > 0 ? { approval } : {}),
+              ...(Object.keys(ownReplies).length > 0 ? { ownReplies } : {}) });
           }
-          const tickKey = (c: { tools: readonly string[]; who?: Readonly<Record<string, McpToolWho>>; approval?: Readonly<Record<string, McpToolApproval>> }) =>
-            c.tools.map((t) => `${t}${c.who?.[t] !== undefined ? ` ${JSON.stringify(c.who[t])}` : ""}${c.approval?.[t] !== undefined ? ` approval=${c.approval[t]}` : ""}`).join("\n");
-          const before = new Map(mcpStore.agent(a.id).map((c) => [c.server, tickKey(c)]));
+          const tickKey = (c: { tools: readonly string[]; who?: Readonly<Record<string, McpToolWho>>; approval?: Readonly<Record<string, McpToolApproval>>; ownReplies?: Readonly<Record<string, true>> }) =>
+            c.tools.map((t) => `${t}${c.who?.[t] !== undefined ? ` ${JSON.stringify(c.who[t])}` : ""}${c.approval?.[t] !== undefined ? ` approval=${c.approval[t]}` : ""}${c.ownReplies?.[t] ? " own" : ""}`).join("\n");
+          const prior = mcpStore.agent(a.id);
+          const before = new Map(prior.map((c) => [c.server, tickKey(c)]));
           mcpStore.setAgent(a.id, pick);
           const after = mcpStore.agent(a.id);
+          // #1601 §6 [automapal-orcie-be-3]: `plugin.tool.ticked <id>.<tool> <agentId> on|off`, plus who (and "own replies"), for each
+          // plugin tool whose tick changed. Ids and codes only.
+          const tickOf = (cs: ReturnType<typeof mcpStore.agent>, sv: string, t: string) => { const c = cs.find((x) => x.server === sv); return c?.tools.includes(t) ? tickKey({ ...c, tools: [t] }) : undefined; };
+          for (const sv of new Set([...prior, ...after].map((c) => c.server))) {
+            if (mcpStore.get(sv) || !pluginStore.get(sv)) continue;
+            for (const t of new Set([...prior, ...after].filter((c) => c.server === sv).flatMap((c) => c.tools))) {
+              const was = tickOf(prior, sv, t), now = tickOf(after, sv, t);
+              if (was === now) continue;
+              const c = after.find((x) => x.server === sv);
+              const w = c?.who?.[t];
+              const whoText = w === undefined ? "default" : typeof w === "string" ? w : `people ${w.people.length}`;
+              audit.record({ kind: "plugin.tool.ticked", agentId: a.id, detail: now === undefined ? `${sv}.${t} ${a.id} off` : `${sv}.${t} ${a.id} on who ${whoText}${c?.ownReplies?.[t] ? " own replies" : ""}` }, clock.now());
+            }
+          }
           for (const c of after) {
             const was = before.get(c.server);
             if (was === undefined) audit.record({ kind: "connector.added", agentId: a.id, detail: `${c.server}: ${c.tools.join(", ").slice(0, 500)}` }, clock.now());

@@ -60,6 +60,7 @@ const STR = {
     roles: "角色", member: "成员", save: "保存", seeAgents: "查看智能体和组织图", saved: "已保存成员角色。",
   },
 } as const;
+const LIVE_MS = 3_000;
 const said = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
 
 let ownerCookies: Cookie[];
@@ -82,6 +83,15 @@ test.beforeAll(async () => {
   ann = await login("ann-qa1@example.test");
   expect((await ownerCall("PATCH", `/api/people/${ann.id}`, { state: "approved" })).status).toBe(200);
   expect((await ownerCall("PUT", `/api/people/${ann.id}/access`, { role: "member", canSend: true, rooms: Object.values(rooms), agents: ["echo"] })).status).toBe(200);
+  const r = await ownerCall("GET", "/api/roles");
+  expect(r.status, JSON.stringify(r.json)).toBe(200);
+  memberPerms = (r.json.roles as { role: string; perms: string[] }[]).find((x) => x.role === "member")!.perms;
+  expect(memberPerms).toContain("agents.view");
+});
+// The roles test narrows the shared member role; put it back even when the test fails halfway, so a retry starts from the same role.
+let memberPerms: string[];
+test.afterEach(async () => {
+  expect((await ownerCall("PUT", "/api/roles/member", { perms: memberPerms })).status).toBe(200);
 });
 
 for (const lang of ["en", "zh-CN"] as const) {
@@ -107,8 +117,9 @@ for (const lang of ["en", "zh-CN"] as const) {
     expect(await noSideways(owner)).toBe(true);
     expect(await axe(owner, "main")).toEqual([]);
 
-    // Live: no reload on the member page (the marker survives), and the org entry goes.
-    await expect(member.getByTestId("open-org")).toHaveCount(0, { timeout: 10_000 });
+    // Live: no reload on the member page (the marker survives), and the org entry goes. The wait is shorter than the 5 s
+    // session poll (App.tsx pollMs), so only the perms.changed event can pass it.
+    await expect(member.getByTestId("open-org")).toHaveCount(0, { timeout: LIVE_MS });
     expect(await member.evaluate(() => (window as unknown as { __qa1?: number }).__qa1)).toBe(1);
     // A fresh member session agrees, after a reload, and the org page by URL does not open either.
     expect((await ann.call("GET", "/api/session")).json.perms).not.toContain("agents.view");
@@ -126,7 +137,7 @@ for (const lang of ["en", "zh-CN"] as const) {
     await expect(seeAgents).toBeChecked();
     await memberRole.getByRole("button", { name: s.save, exact: true }).click();
     await expect(roles.getByRole("alert")).toHaveCount(0);
-    await expect(member.getByTestId("open-org")).toHaveCount(1, { timeout: 10_000 });
+    await expect(member.getByTestId("open-org")).toHaveCount(1, { timeout: LIVE_MS });
     expect(await member.evaluate(() => (window as unknown as { __qa1?: number }).__qa1)).toBe(2);
     expect((await ann.call("GET", "/api/session")).json.perms).toContain("agents.view");
     await member.context().close();
