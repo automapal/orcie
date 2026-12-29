@@ -57,6 +57,9 @@ describe("session policy helpers", () => {
     const w = SAVED.workspace;
     expect(shortens(SAVED, { ...SAVED, workspace: { ...w, maxMs: 60 * DAY } }, w, ["google"])).toBe(false);
     expect(shortens(SAVED, { ...SAVED, workspace: { ...w, idleMs: 7 * DAY } }, w, ["google"])).toBe(true);
+    // Only the longest time gets shorter (idle and renew unchanged).
+    expect(shortens(SAVED, { ...SAVED, workspace: { ...w, maxMs: 20 * DAY } }, w, ["google"])).toBe(true);
+    expect(shortens(SAVED, { ...SAVED, overrides: [{ source: "google", maxMs: 20 * DAY }] }, w, [])).toBe(true);
     expect(shortens(SAVED, { ...SAVED, overrides: [{ source: "password", idleMs: DAY }] }, w, [])).toBe(true);
     expect(shortens(SAVED, { ...SAVED, workspace: { ...w, renew: false } }, w, ["google"])).toBe(true);
   });
