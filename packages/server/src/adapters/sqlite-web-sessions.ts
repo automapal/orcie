@@ -19,6 +19,10 @@ export interface WebSession {
   source?: string;
   /** D1660 §1: the provider subject at sign-in, for the identity re-check. Never shown in an API. */ sub?: string;
   /** D1660 §4: the client address at sign-in and at the last touch. Never leaves the server. */ firstIp?: string; lastIp?: string;
+  /** D1660 §3 [automapal-orcie-be-4]: when the identity re-check last passed; unset for rows from before it (checked at once). */
+  checkedAt?: number;
+  /** D1660 §3: when a plugin re-check first failed (the grace start), and when one was last tried; unset while checks pass. */
+  checkFailedAt?: number; checkTriedAt?: number;
 }
 /** D1660 §2: the limits one source's sessions run under. With `renew` off, idle is counted from sign-in. */
 export interface SessionLimits { idleMs: number; maxMs: number; renew: boolean }
@@ -30,6 +34,11 @@ export interface WebSessionStore {
   add(keyHash: string, s: WebSession, max: number): void;
   /** Moves `last`; with `ip`, also records the client address (D1660 §4). */
   touch(keyHash: string, last: number, ip?: string): void;
+  /**
+   * D1660 §3 [automapal-orcie-be-4]: records a re-check. `passed`: `checked_at = at` and the grace ends. Otherwise (the plugin
+   * couldn't answer) `checked_at` stays, `check_failed_at` is set if it isn't yet, and `check_tried_at = at`.
+   */
+  checked(keyHash: string, at: number, passed: boolean): void;
   delete(keyHash: string): void;
   /** Ends every sign-in but `keep`; with `unpassedOnly`, only those that have not passed 2FA. */
   deleteOthers(keep: string, unpassedOnly: boolean): void;
@@ -87,9 +96,13 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
   if (!cols.includes("sub")) db.exec("ALTER TABLE web_sessions ADD COLUMN sub TEXT");
   if (!cols.includes("first_ip")) db.exec("ALTER TABLE web_sessions ADD COLUMN first_ip TEXT NOT NULL DEFAULT ''");
   if (!cols.includes("last_ip")) db.exec("ALTER TABLE web_sessions ADD COLUMN last_ip TEXT NOT NULL DEFAULT ''");
+  // D1660 §3 [automapal-orcie-be-4]: rows from before it were never checked, so their first request re-checks.
+  if (!cols.includes("checked_at")) db.exec("ALTER TABLE web_sessions ADD COLUMN checked_at INTEGER");
+  if (!cols.includes("check_failed_at")) db.exec("ALTER TABLE web_sessions ADD COLUMN check_failed_at INTEGER");
+  if (!cols.includes("check_tried_at")) db.exec("ALTER TABLE web_sessions ADD COLUMN check_tried_at INTEGER");
   // D94 (QA): devices are known per person, so a browser that once asked for access as a stranger is still new for the owner.
   db.exec("CREATE TABLE IF NOT EXISTS web_person_devices (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, id_hash TEXT NOT NULL, first_seen INTEGER NOT NULL, PRIMARY KEY (workspace_id, person_id, id_hash))");
-  const row = (r: any): WebSessionRow => ({ keyHash: r.key_hash, csrf: r.csrf, created: Number(r.created), last: Number(r.last), passed: Number(r.passed) === 1, personId: r.person_id, publicId: r.public_id, host: String(r.host ?? ""), device: String(r.device ?? ""), deviceNew: Number(r.device_new) === 1, source: String(r.source ?? "legacy"), ...(r.sub == null ? {} : { sub: String(r.sub) }), firstIp: String(r.first_ip ?? ""), lastIp: String(r.last_ip ?? "") });
+  const row = (r: any): WebSessionRow => ({ keyHash: r.key_hash, csrf: r.csrf, created: Number(r.created), last: Number(r.last), passed: Number(r.passed) === 1, personId: r.person_id, publicId: r.public_id, host: String(r.host ?? ""), device: String(r.device ?? ""), deviceNew: Number(r.device_new) === 1, source: String(r.source ?? "legacy"), ...(r.sub == null ? {} : { sub: String(r.sub) }), firstIp: String(r.first_ip ?? ""), lastIp: String(r.last_ip ?? ""), ...(r.checked_at == null ? {} : { checkedAt: Number(r.checked_at) }), ...(r.check_failed_at == null ? {} : { checkFailedAt: Number(r.check_failed_at) }), ...(r.check_tried_at == null ? {} : { checkTriedAt: Number(r.check_tried_at) }) });
   const q = (sql: string) => db.prepare(sql);
   setupDone();
   return {
@@ -100,8 +113,8 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
       return rest;
     },
     add(keyHash, s, max) {
-      q("INSERT OR REPLACE INTO web_sessions (workspace_id, key_hash, csrf, created, last, passed, person_id, public_id, host, device, device_new, source, sub, first_ip, last_ip) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .run(workspaceId, keyHash, s.csrf, s.created, s.last, s.passed ? 1 : 0, s.personId, s.publicId, s.host ?? "", s.device ?? "", s.deviceNew ? 1 : 0, s.source ?? "legacy", s.sub ?? null, s.firstIp ?? "", s.lastIp ?? s.firstIp ?? "");
+      q("INSERT OR REPLACE INTO web_sessions (workspace_id, key_hash, csrf, created, last, passed, person_id, public_id, host, device, device_new, source, sub, first_ip, last_ip, checked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .run(workspaceId, keyHash, s.csrf, s.created, s.last, s.passed ? 1 : 0, s.personId, s.publicId, s.host ?? "", s.device ?? "", s.deviceNew ? 1 : 0, s.source ?? "legacy", s.sub ?? null, s.firstIp ?? "", s.lastIp ?? s.firstIp ?? "", s.checkedAt ?? null);
       // Oldest first by the order they were added (rowid), not by their clock time: a clock set back must not make the new
       // sign-in look oldest. The one just added is never removed.
       q(`DELETE FROM web_sessions WHERE workspace_id=? AND person_id=? AND key_hash<>? AND key_hash NOT IN
@@ -116,6 +129,10 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
     touch(keyHash, last, ip) {
       if (ip === undefined) q("UPDATE web_sessions SET last=MAX(last, ?) WHERE workspace_id=? AND key_hash=?").run(last, workspaceId, keyHash);
       else q("UPDATE web_sessions SET last=MAX(last, ?), last_ip=? WHERE workspace_id=? AND key_hash=?").run(last, ip, workspaceId, keyHash);
+    },
+    checked(keyHash, at, passed) {
+      if (passed) q("UPDATE web_sessions SET checked_at=?, check_failed_at=NULL, check_tried_at=NULL WHERE workspace_id=? AND key_hash=?").run(at, workspaceId, keyHash);
+      else q("UPDATE web_sessions SET check_failed_at=COALESCE(check_failed_at, ?), check_tried_at=? WHERE workspace_id=? AND key_hash=?").run(at, at, workspaceId, keyHash);
     },
     delete(keyHash) { q("DELETE FROM web_sessions WHERE workspace_id=? AND key_hash=?").run(workspaceId, keyHash); },
     // 2FA is the owner's: passing or enrolling ends only the owner's other sign-ins, never a member's.
