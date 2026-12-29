@@ -59,6 +59,7 @@ import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, Si
 import { RoomSharing, sharingOf, withRemoteActivity, type PendingInvite, type RemoteMember, type SharedOrg } from "./RoomSharing";
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
 import { RoomControls, roomNote, roomPurpose } from "./RoomControls";
+import { ExternalAsks } from "./ExternalAsks";
 import { agentReport } from "./reportStatus";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { ManagedAgentProfile } from "./ManagedAgentProfile";
@@ -1310,6 +1311,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   }
   // C4: the Share panel lists active pairings, fetched each time it opens.
   const loadPaired = useCallback(async () => (await api.peers()).peers.filter((p) => p.state === "active").map((p) => ({ id: p.id, name: p.name, connected: p.connected })), [api]);
+  // byo-agents §9.6 [automapal-orcie-frontend]: another Orcie's agents waiting to join this room (stable per room, so the panel loads once
+  // each time it opens); a room.external_ask notice's button opens that panel.
+  const loadExternalAsks = useCallback(() => (selectedId ? api.externalAgents(selectedId) : Promise.resolve([])), [api, selectedId]);
+  const [membersReq, setMembersReq] = useState<{ id: string; n: number } | undefined>(undefined);
+  useEffect(() => { setMembersReq(undefined); }, [selectedId]);
   async function refreshConversations() {
     try { setConversations(await api.conversations()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); else throw e; }
   }
@@ -1825,9 +1831,14 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                     onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }}
                     onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }}
                     archived={(selected as { archived?: boolean }).archived === true}
-                    onArchive={async (archived) => { await api.updateRoom(selected.id, { archived }); await refreshConversations(); }} />
+                    onArchive={async (archived) => { await api.updateRoom(selected.id, { archived }); await refreshConversations(); }}
+                    grant={{ isExternal: (id) => allAgents.find((x) => x.id === id)?.kind === "external",
+                      load: (id) => api.agentRoomGrant(id, selected.id), save: (id, g) => api.setAgentRoomGrant(id, selected.id, g) }} />
                 ) : (
                 <RoomControls pinned={pins.ids.includes(selected.id)}
+                  externalAsks={<ExternalAsks load={loadExternalAsks}
+                    answer={async (ask, accept) => { await api.answerExternalAgent(selected.id, ask, accept); await refreshConversations(); }} />}
+                  openRequest={membersReq?.id === selected.id ? membersReq.n : undefined}
                   onPin={(on) => pins.set(on ? [...pins.ids.filter((x) => x !== selected.id), selected.id] : pins.ids.filter((x) => x !== selected.id))}
                   title={selected.title} purpose={roomPurpose(selected)} note={roomNote(selected)} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
                   agents={sharedPick(selected).agents}
@@ -1873,6 +1884,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined} ownOrg={ownOrg} hostOrg={selected.mirror?.hostOrg}
               onNoticeAction={isOwner ? (a) => {
                 if (a.kind === "settings") { openPage("settings", "providers"); return; }
+                if (a.kind === "members") { if (selected.kind === "room" && !selected.mirror) setMembersReq((r) => ({ id: selected.id, n: (r?.n ?? 0) + 1 })); return; }
                 if (a.kind === "restart") { const n = allAgents.find((x) => x.id === a.agentId)?.name; void restartAgent(a.agentId).then(() => setFlash(n ? t("app.restarting", { name: n }) : t("app.restarting.anon")), () => setFlash(n ? t("app.restartFailed", { name: n }) : t("app.restartFailed.anon"))); return; }
                 const ag = allAgents.find((x) => x.id === a.agentId); if (ag?.dmId) openDm(ag.dmId); else setFlash(ag ? t("app.noDm", { name: ag.name }) : t("app.agentGone"));
               } : undefined}
