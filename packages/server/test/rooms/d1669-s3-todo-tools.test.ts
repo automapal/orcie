@@ -1,6 +1,6 @@
 // #1669 slice 3 [automapal-orcie-be-4]: the built-in agent tools assign_todo, list_todo_recipients, check_todo and withdraw_todo
 // (docs/design/d1669-personal-todos.md §2, §10.3). They call the same to-do service as /x/v1/todos; A is the latest human sender in the
-// turn, else the person who hired the agent. Driven by scripted turns of the built-in agent "echo".
+// turn, and a turn with none has no A (d1669 §3). Driven by scripted turns of the built-in agent "echo".
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,7 +105,7 @@ describe("#1669 slice 3: the built-in tools call the to-do service", () => {
     expect(state).toBe("open");
     const q = await queue(w.mia);
     expect(q.map((t) => t.id)).toEqual([todoId]);
-    expect(q[0]).toMatchObject({ title: "Review the MR" });
+    expect(q[0]).toMatchObject({ title: "Review the MR", source: { agentId: "echo", onBehalfOf: { id: w.mia.id } } });
 
     // The same key again is the same to-do, not a second one.
     const [again, chk] = await turn(w.mia, w.room, [
@@ -157,6 +157,25 @@ describe("#1669 slice 3: the built-in tools call the to-do service", () => {
     const [r] = (await json(await ctl("GET", "/api/test/turns"))).turns.at(-1).toolResults as R[];
     refusedWith(r, "forbidden_perm");
     expect(await queue(w.mia)).toEqual([]);
+  });
+
+  // [automapal-orcie-be-4] #7715: d1669 §3, a turn with no human line serves nobody. Check 2 is skipped and the card has no
+  // "on behalf of"; there is no fallback to whoever hired the agent or to the owner.
+  it("a turn with no human line assigns with no on-behalf-of", async () => {
+    const w = await world();
+    await ctl("POST", "/api/test/script", { replies: [{ text: "ok", tools: [{ name: "assign_todo", args: { recipientId: w.mia.id, title: "Weekly check" } }] }] });
+    expect((await call(w.owner, "POST", "/api/pause", {})).status).toBe(200);
+    srv!.store.append({ conversationId: w.room, senderId: "bea", senderName: "Bea", senderRole: "agent", text: "@echo weekly check" });
+    expect((await call(w.owner, "POST", "/api/resume", {})).status).toBe(200);
+    await srv!.idle();
+    const [r] = (await json(await ctl("GET", "/api/test/turns"))).turns.at(-1).toolResults as R[];
+    expect(r).toMatchObject({ name: "assign_todo", ok: true });
+    const q = await queue(w.mia);
+    expect(q.map((t) => t.id)).toEqual([JSON.parse(r!.out).todoId]);
+    expect(q[0].source).toMatchObject({ agentId: "echo" });
+    expect(q[0].source).not.toHaveProperty("onBehalfOf");
+    const [chk] = await turn(w.mia, w.room, [{ name: "check_todo", args: { todoId: q[0].id } }]);
+    expect(JSON.parse(chk!.out).todo.source).not.toHaveProperty("onBehalfOf");
   });
 
   it("check_todo and withdraw_todo are the assigner's only: another agent's to-do reads as not_found", async () => {

@@ -538,5 +538,5 @@ not the source room), `too_long`, `bad_link` (https only), `bad_due` (from today
 **The result** shows up in the inbox as a system message in the source room: `To-do <id> for <agent>: <state> ...`, with
 `meta: {todoId, state}` (state: `done`, `rework`, `rejected`, `withdrawn` or `expired`). When the recipient adds a note the message is
 tainted. Only the assigning agent is woken. For a built-in agent, A in a turn is the latest member or owner sender among the
-turn's new messages, else the person who hired the agent. Unlike §3 of d1669, a scheduled turn is not skipped; it acts for
-whoever hired the agent.
+turn's new messages. A turn with no such line (a scheduled turn) has no A: as d1669 §3 says, check 2 is skipped and the card
+shows no "on behalf of". [automapal-orcie-be-4]

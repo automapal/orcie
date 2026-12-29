@@ -2753,7 +2753,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const agent = store.agent(ctx.agentId);
         if (!agent) throw new Error("unknown agent");
         const inRoom = delivery.members(src).some((m) => m.id === ctx.agentId);
-        return done(svc.assign({ agentId: ctx.agentId, src, inRoom, aId: ctx.onBehalfOf ?? agent.hiredBy ?? "owner", parsed: p }));
+        return done(svc.assign({ agentId: ctx.agentId, src, inRoom, aId: ctx.onBehalfOf, parsed: p }));
       }
       const id = toolArgs(args, ["todoId"])["todoId"];
       if (typeof id !== "string" || !/^td_[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error("bad_body: todoId is a to-do id (td_...)");

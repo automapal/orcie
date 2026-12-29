@@ -453,7 +453,7 @@ export interface ToolContext {
   /**
    * #1669 [automapal-orcie-be-4]: the person this turn serves (d1669 §1 "on behalf of"), set by the router: the sender of the
    * latest member or owner line delivered into the turn (`guest:<org>` for a guest). Unset for a turn with no human line (a
-   * scheduled turn); assign_todo then acts for the agent's owner, as /x/v1 does without an open claim.
+   * scheduled turn); assign_todo then skips check 2 and stores no on-behalf-of (d1669 §3), with no fallback to the hirer.
    */
   readonly onBehalfOf?: string;
 }
