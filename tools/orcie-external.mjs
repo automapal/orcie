@@ -162,10 +162,12 @@ const SESSION_GONE = /no conversation found|session.*not found|could not find se
 const PRESETS = {
   claude: { cmd: "claude", output: "claude-json", system: "arg",
     args: ["-p", "--output-format", "json", "--append-system-prompt", "{system}", "{extra}"],
-    resumeArgs: ["-p", "--output-format", "json", "--append-system-prompt", "{system}", "--resume", "{session}", "{extra}"] },
+    resumeArgs: ["-p", "--output-format", "json", "--append-system-prompt", "{system}", "--resume", "{session}", "{extra}"],
+    noTools: ["--tools", "", "--strict-mcp-config"] },
   codex: { cmd: "codex", output: "codex-jsonl", system: "prompt",
     args: ["exec", "--json", "--skip-git-repo-check", "{extra}", "-"],
-    resumeArgs: ["exec", "--json", "--skip-git-repo-check", "{extra}", "resume", "{session}", "-"] },
+    resumeArgs: ["exec", "--json", "--skip-git-repo-check", "{extra}", "resume", "{session}", "-"],
+    noTools: ["--sandbox", "read-only"] },
 };
 export function presetAdapter(name) {
   if (!Object.hasOwn(PRESETS, name)) throw new Error(`--cli must be claude or codex (or use --adapter <file>)`);
@@ -174,7 +176,7 @@ export function presetAdapter(name) {
 
 export function validateAdapter(a) {
   if (!a || typeof a !== "object" || Array.isArray(a)) throw new Error("adapter must be a JSON object");
-  for (const k of Object.keys(a)) if (!["version", "cmd", "args", "resumeArgs", "output", "system"].includes(k)) throw new Error(`unknown adapter key: ${k}`);
+  for (const k of Object.keys(a)) if (!["version", "cmd", "args", "resumeArgs", "output", "system", "noTools"].includes(k)) throw new Error(`unknown adapter key: ${k}`);
   if (a.version !== undefined && a.version !== 1) throw new Error("adapter version must be 1");
   if (typeof a.cmd !== "string" || a.cmd.length > 200 || !/^[A-Za-z0-9_./+-]+$/.test(a.cmd)) throw new Error("adapter cmd must be one program name or path (letters, digits and _ . / + -), not a shell string");
   if (!OUTPUTS.includes(a.output)) throw new Error(`adapter output must be one of ${OUTPUTS.join(", ")}`);
@@ -192,11 +194,22 @@ export function validateAdapter(a) {
     out.resumeArgs = list(a.resumeArgs, "resumeArgs");
     if (!out.resumeArgs.some((x) => x.includes("{session}"))) throw new Error("adapter resumeArgs must contain {session}");
   }
+  // byo-agents §9.6 [automapal-orcie-be-2]: the arguments that start a turn with tools off. Without them the runner cannot take a
+  // turn in a room shared by another Orcie unless the owner set that room's grant to execute.
+  if (a.noTools !== undefined) {
+    out.noTools = list(a.noTools, "noTools");
+    if (out.noTools.some((x) => /\{(system|session|extra)\}/.test(x))) throw new Error("adapter noTools takes no placeholders");
+  }
   return out;
 }
 
-/** The command, arguments and standard input for one turn. */
-export function buildCommand(a, { system, prompt, session, extra = [] }) {
+/** The command, arguments and standard input for one turn. `noTools` (a `discuss` turn, §9.6): the adapter's noTools arguments take
+ * the place of {extra}, and ORCIE_AGENT_ARGS is left out so it cannot turn tools back on. */
+export function buildCommand(a, { system, prompt, session, extra = [], noTools = false }) {
+  if (noTools) {
+    if (!a.noTools) throw new Error("this adapter has no noTools form, so it cannot take a turn in a room shared by another Orcie (its grant is discuss)");
+    extra = a.noTools;
+  }
   const resuming = session !== undefined && session !== null;
   if (resuming && (typeof session !== "string" || !SESSION.test(session))) throw new Error("refusing a session id that is not a plain identifier");
   const tpl = resuming && a.resumeArgs ? a.resumeArgs : a.args;
@@ -237,11 +250,11 @@ export function parseAgentOutput(kind, out, code, err) {
 let ADAPTER = presetAdapter("claude");
 
 /** One turn: the prompt on standard input; the adapter says how to start the CLI and read the reply and session. */
-function runAgent(prompt, system, session, socketPath) {
+function runAgent(prompt, system, session, socketPath, noTools = false) {
   let extra = [];
-  if (env.ORCIE_AGENT_ARGS) { extra = JSON.parse(env.ORCIE_AGENT_ARGS); if (!Array.isArray(extra) || !extra.every((x) => typeof x === "string")) throw new Error("ORCIE_AGENT_ARGS must be a JSON array of strings"); }
+  if (env.ORCIE_AGENT_ARGS && !noTools) { extra = JSON.parse(env.ORCIE_AGENT_ARGS); if (!Array.isArray(extra) || !extra.every((x) => typeof x === "string")) throw new Error("ORCIE_AGENT_ARGS must be a JSON array of strings"); }
   return new Promise((resolve, reject) => {
-    let t; try { t = buildCommand(ADAPTER, { system, prompt, session, extra }); } catch (e) { return reject(e); }
+    let t; try { t = buildCommand(ADAPTER, { system, prompt, session, extra, noTools }); } catch (e) { return reject(e); }
     const childEnv = { ...env, ...(socketPath ? { ORCIE_EXTERNAL_SOCKET: socketPath } : {}) };
     delete childEnv.ORCIE_TOKEN; // the turn never holds the token (QA on 13edcd8)
     const child = spawn(t.cmd, t.args, { stdio: ["pipe", "pipe", "pipe"], env: childEnv });
@@ -283,6 +296,10 @@ async function deliver(me, state, c, claimId, text) {
 // either runs the turn again on the same batch (the claim lapses and comes back with the same id) or replays the saved answer.
 async function answer(me, state, item, socketPath) {
   const c = item.conversationId;
+  // byo-agents §9.6: in a room shared by another Orcie, tools stay off unless the owner set its grant to execute. An adapter with no
+  // tools-off form never claims there (the failure backoff spaces out the retries).
+  const noTools = item.grant === "discuss";
+  if (noTools && !ADAPTER.noTools) throw new Error("this adapter has no noTools form; turns in rooms shared by another Orcie need it (or the room's grant set to execute)");
   let claim;
   try { claim = await api("POST", "/claim", { conversationId: c }); }
   catch (e) {
@@ -299,11 +316,11 @@ async function answer(me, state, item, socketPath) {
   const renew = setInterval(() => { api("POST", "/working", { conversationId: c, on: true, claimId }).catch(() => undefined); }, Math.max(5000, Math.floor((claim.ttlMs ?? 600_000) / 3)));
   let r;
   try {
-    try { r = await runAgent(batch, systemPrompt(me), state.sessions[c], socketPath); }
+    try { r = await runAgent(batch, systemPrompt(me), state.sessions[c], socketPath, noTools); }
     catch (e) {
       // Only a resumed session that no longer exists starts fresh; any other failure keeps the session and leaves the messages
       // unread for a later try.
-      if (state.sessions[c] && e.sessionMissing) { delete state.sessions[c]; saveState(me.agentId, state); r = await runAgent(batch, systemPrompt(me), undefined, socketPath); }
+      if (state.sessions[c] && e.sessionMissing) { delete state.sessions[c]; saveState(me.agentId, state); r = await runAgent(batch, systemPrompt(me), undefined, socketPath, noTools); }
       else throw e;
     }
   } catch (e) {

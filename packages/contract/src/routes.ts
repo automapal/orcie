@@ -276,6 +276,12 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/conversations/:id/mirror/agents", access: "owner" },
   { method: "DELETE", pattern: "/api/conversations/:id/mirror/agents/:agentId", access: "owner" },
   { method: "POST", pattern: "/api/conversations/:id/mirror/leave", access: "owner" },
+  /** byo-agents §9.6: the host owner's consent for a bring-your-own agent another Orcie adds to a room hosted here (pending list; answer {peerId, agentRef, accept}) [automapal-orcie-be-2]. */
+  { method: "GET", pattern: "/api/rooms/:id/external-agents", access: "owner" },
+  { method: "POST", pattern: "/api/rooms/:id/external-agents/answer", access: "owner" },
+  /** byo-agents §9.6: the agent owner's grant for one of its bring-your-own agents in one room: "discuss" (default) or "execute". Never sent to the other Orcie. */
+  { method: "GET", pattern: "/api/agents/:id/rooms/:roomId/grant", access: "owner" },
+  { method: "PUT", pattern: "/api/agents/:id/rooms/:roomId/grant", access: "owner" },
   { method: "GET", pattern: "/api/peers", access: "owner" },
   { method: "GET", pattern: "/api/peers/listener", access: "owner" },
   { method: "POST", pattern: "/api/peers/rooms/apply", access: "owner" },
