@@ -87,6 +87,3 @@ export { PLUGIN_PEOPLE_GRANTS, type PluginBadge, type PluginGrants } from "@orci
 export { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginManifest, type PluginPorts, type PluginSecretSlot } from "@orcie/contract";
 // #1601 slice 4a [automapal-orcie-fe-3]: slice 1's `ports.messages` and `tools` (docs/design/plugin-agent-ports.md §2).
 export { PLUGIN_AGENT_LIMITS, PLUGIN_ID_MAX, PLUGIN_MESSAGE_AS, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME, type PluginMessageAs, type PluginMessagesEntry, type PluginToolDecl, type PluginToolLabel } from "@orcie/contract";
-// #1669 [automapal-orcie-fe-2]: personal to-dos (d1669 §2).
-export type { TodoCard, TodoAction, TodoState, TodoLink, TodoListBody, TodoBody, TodoActionBody } from "@orcie/contract";
-export { TODO_STATES, TODO_ACTIONS, TODO_LIMITS } from "@orcie/contract";
