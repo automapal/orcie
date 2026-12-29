@@ -10,7 +10,7 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node --no-warnings dist/main.js",
-    "build": "tsc -p tsconfig.build.json"
+    "build": "node ../../tools/gen-capabilities.mjs && tsc -p tsconfig.build.json"
   },
   "dependencies": {
     "@orcie/contract": "*",

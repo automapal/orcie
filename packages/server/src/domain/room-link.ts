@@ -13,7 +13,7 @@ export interface GuestHooks {
   /** The host shared a room: create the mirror and the notice. Nothing runs. */
   invited(r: { peerId: string; org: string; roomId: string; roomName: string; orgs: readonly string[] }): void | Promise<void>;
   /** A room message from the host (already refused if the room is not a mirror here or the sender claims this Orcie's own org). */
-  msg(r: { peerId: string; org: string; roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[]; files?: readonly RoomFileRef[] }): void | Promise<void>;
+  msg(r: { peerId: string; org: string; roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[]; hop?: number; files?: readonly RoomFileRef[] }): void | Promise<void>;
   /** The host removed one agent (agentId) or this whole Orcie from the room. */
   ended(r: { peerId: string; org: string; roomId: string; agentId?: string; ended?: true }): void | Promise<void>;
   /** D105: the host's answer to our owner's room.post (already refused if the room is not a mirror of this pairing). */
@@ -24,6 +24,8 @@ export interface GuestHooks {
   roster(r: { peerId: string; org: string; roomId: string; roster: readonly RoomRosterEntry[] }): void | Promise<void>;
   /** C3 #359: the host's own agents' live status in a mirror (refused if the mirror is not active or the agent is ours). */
   activity(r: { peerId: string; org: string; roomId: string; agentId: string; state: "working" | "browsing" | "idle"; tool?: string; displayName?: string }): void;
+  /** byo-agents §9.6: the host owner accepted or refused our bring-your-own agent's ask (refused if the room is not a mirror of this pairing). */
+  agentAnswer(r: { peerId: string; org: string; roomId: string; agentId: string; accept: boolean }): void;
 }
 
 export interface RoomLinkDeps {
@@ -57,7 +59,7 @@ export interface RoomLink {
   /** #357: the host's roster of a room, so the guest lists and can @-mention the host owner and agents. */
   sendRoster(peerId: string, r: { roomId: string; roster: readonly RoomRosterEntry[] }): boolean;
   sendInvite(peerId: string, r: { roomId: string; roomName: string; orgs: readonly string[] }): boolean;
-  sendAgents(peerId: string, roomId: string, r: { add?: readonly { agentId: string; displayName: string }[]; remove?: readonly string[] }): boolean;
+  sendAgents(peerId: string, roomId: string, r: { add?: readonly { agentId: string; displayName: string; external?: true }[]; remove?: readonly string[] }): boolean;
   sendLeave(peerId: string, roomId: string, agentId?: string): boolean;
   sendApply(peerId: string, roomId: string): boolean;
   sendAnswer(peerId: string, roomId: string, accept: boolean): boolean;
@@ -78,16 +80,17 @@ export const roomLabel = (raw: string, fallback = "Someone"): string => {
 /** Message text the strict parse accepts: control characters (but not newline or tab), line and paragraph separators, BOM, tag characters and bidi embeddings or overrides removed; at most 8000 characters. */
 export const roomText = (raw: string): string => raw.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\ufeff\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/gu, "").slice(0, 8000);
 
-export type RoomMsg = { roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[]; files?: readonly RoomFileRef[] };
+export type RoomMsg = { roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[]; hop?: number; files?: readonly RoomFileRef[] };
 /** The room.msg frame body exactly as it is sent (cleaned labels and text), so the resend queue keeps the same frame [automapal-orcie-be-3]. */
-export const msgBody = (r: RoomMsg): Record<string, unknown> => ({ roomId: r.roomId, roomSeq: r.roomSeq, sender: { org: roomLabel(r.sender.org, "Orcie"), displayName: roomLabel(r.sender.displayName), kind: r.sender.kind }, text: roomText(r.text) || "(empty)", wake: [...r.wake], ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}), ...(r.files && r.files.length > 0 ? { files: r.files.slice(0, ROOM_LIMITS.filesPerMsg).map((x) => ({ fileId: x.fileId, name: roomLabel(x.name, "file").slice(0, 120), size: x.size, contentType: x.contentType })) } : {}) });
+export const msgBody = (r: RoomMsg): Record<string, unknown> => ({ roomId: r.roomId, roomSeq: r.roomSeq, sender: { org: roomLabel(r.sender.org, "Orcie"), displayName: roomLabel(r.sender.displayName), kind: r.sender.kind }, text: roomText(r.text) || "(empty)", wake: [...r.wake], ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}), ...(r.hop ? { hop: Math.min(r.hop, 255) } : {}), ...(r.files && r.files.length > 0 ? { files: r.files.slice(0, ROOM_LIMITS.filesPerMsg).map((x) => ({ fileId: x.fileId, name: roomLabel(x.name, "file").slice(0, 120), size: x.size, contentType: x.contentType })) } : {}) });
 
 export function createRoomLink(d: RoomLinkDeps): RoomLink {
   const receiver = createRoomReceiver({ store: d.store, peer: d.peer, audit: d.audit, now: d.now, hooks: d.host, ...(d.activity ? { activity: d.activity } : {}),
     answer: (peerId, r) => {
       const send = () => { d.peers.sendFrame(peerId, "room.post_result", { roomId: r.roomId, postId: r.postId, result: r.result }); };
       if (d.answerDelayMs) setTimeout(send, d.answerDelayMs).unref(); else send();
-    } });
+    },
+    agentAnswer: (peerId, r) => { d.peers.sendFrame(peerId, "room.answer", { roomId: r.roomId, accept: r.accept, agentId: r.agentId }); } });
   const refuse = (ctx: PeerFrameContext, type: string, reason: string) => d.audit("room.refused", `pairing ${ctx.peerId}: ${type} refused: ${reason}`);
   const take = <T extends RoomFrame["t"]>(ctx: PeerFrameContext, type: T): { frame: Extract<RoomFrame, { t: T }>; org: string } | undefined => {
     const p = d.peer(ctx.peerId);
@@ -141,6 +144,12 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     const got = take(ctx, "room.answer"); if (!got) return;
     // §3 step 4: the guest's answer to a share of a room hosted here (not the host's answer to our application) [automapal-orcie-be-2].
     const roomId = got.frame.roomId;
+    // byo-agents §9.6: the host owner's answer to one of our bring-your-own agents asking to join a mirror [automapal-orcie-be-2].
+    if (got.frame.agentId !== undefined) {
+      if (!d.isMirror(roomId, ctx.peerId)) return refuse(ctx, "room.answer", "not_a_mirror");
+      d.guest.agentAnswer({ peerId: ctx.peerId, org: got.org, roomId, agentId: got.frame.agentId, accept: got.frame.accept });
+      return;
+    }
     if (d.accepted && !d.isMirror(roomId, ctx.peerId) && d.store.sharedWith(roomId, d.now()).includes(ctx.peerId)) {
       if (got.frame.accept && !d.store.hasLeft(roomId, ctx.peerId, ORG_REF)) d.accepted({ peerId: ctx.peerId, org: got.org, roomId });
       return;
@@ -164,7 +173,7 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     if (!d.isMirror(f.roomId, ctx.peerId)) return refuse(ctx, "room.msg", "not_a_mirror");
     // The host never echoes this Orcie's own posts back, and a sender claiming this Orcie's own org is a spoof (design test 15).
     if (labelKey(f.sender.org) === labelKey(d.selfOrg())) return refuse(ctx, "room.msg", "own_org");
-    await d.guest.msg({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, roomSeq: f.roomSeq, sender: f.sender, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}), wake: f.wake, ...(f.files ? { files: f.files } : {}) });
+    await d.guest.msg({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, roomSeq: f.roomSeq, sender: f.sender, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}), wake: f.wake, ...(f.hop !== undefined ? { hop: f.hop } : {}), ...(f.files ? { files: f.files } : {}) });
   });
   // #484: a guest asks the host for a file; the host answers and streams it. The reverse frames are accepted only for a mirror of this pairing.
   d.peers.register("room.file_get", async (ctx) => {

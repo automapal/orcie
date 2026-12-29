@@ -5,6 +5,7 @@ import type { DatabaseSync as Db } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ensureVisibleMessages } from "./sqlite-visible.js";
+import { todoMetaOf } from "./sqlite-todos.js";
 import { SEARCH_LIMITS, cleanNoticeParams, isNoticeReason, fileUrl, previewOf, type MessageDelivery, type DeliveryFailure, type DeliveryState, type SearchHit, type ConversationView, type ProviderAccount, type MessageView, type AttachmentState, type NoticeCode, type NoticeParams, type ThreadSummary, type MessageStep } from "@orcie/contract";
 import type { AgentRow, AppendResult, Clock, NewMessage, Store } from "../ports.js";
 
@@ -25,7 +26,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 
 type MsgRow = {
   conversation_id: string; seq: number; sender_id: string; sender_name: string; sender_role: string;
-  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number; notice_code?: string | null; notice_agent_id?: string | null; notice_reason?: string | null; notice_params?: string | null; sender_org?: string | null; delivery?: string | null; delivery_failure?: string | null; via_plugin?: string | null; via_plugin_name?: string | null; steps?: string | null;
+  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number; notice_code?: string | null; notice_agent_id?: string | null; notice_reason?: string | null; notice_params?: string | null; sender_org?: string | null; delivery?: string | null; delivery_failure?: string | null; via_plugin?: string | null; via_plugin_name?: string | null; steps?: string | null; meta?: string | null;
 };
 
 /** A stored steps column; a bad value shows no steps rather than failing the read. */
@@ -108,6 +109,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   for (const col of ["via_plugin", "via_plugin_name"]) if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === col)) db.exec(`ALTER TABLE messages ADD COLUMN ${col} TEXT`);
   // byo-agents §9.3: an external reply's progress steps, as JSON. Older rows have none.
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "steps")) db.exec("ALTER TABLE messages ADD COLUMN steps TEXT");
+  // #1669 [automapal-orcie-be]: a to-do result's {todoId, state} (JSON), system messages only. Older rows have none.
+  if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "meta")) db.exec("ALTER TABLE messages ADD COLUMN meta TEXT");
   // D128: delivery columns and the view agents read through (sqlite-visible.ts); made again here, after every column above exists.
   ensureVisibleMessages(db);
   // Databases made before roles and resource limits existed: every agent is a worker with the default 1 CPU and 2 GB.
@@ -133,6 +136,15 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   // The agent's own browser (agent-browser B2): off until the owner turns it on.
   if (!agentCols.includes("browser_on")) db.exec("ALTER TABLE agents ADD COLUMN browser_on INTEGER NOT NULL DEFAULT 0");
   if (!agentCols.includes("shared_rooms_off")) db.exec("ALTER TABLE agents ADD COLUMN shared_rooms_off INTEGER NOT NULL DEFAULT 0"); // D119
+  // byo-agents §9.6 [automapal-orcie-be-2]: a bring-your-own agent is opted out of network rooms until its owner opts it in (D119's
+  // switch). One-time, when `byo_rooms_default` is added: each external agent made before gets the switch on. Rooms it is already in
+  // are left alone; the next add or share checks the switch.
+  if (!agentCols.includes("byo_rooms_default")) {
+    db.exec("ALTER TABLE agents ADD COLUMN byo_rooms_default INTEGER NOT NULL DEFAULT 1");
+    db.prepare("UPDATE agents SET shared_rooms_off=1 WHERE workspace_id=? AND provider_id=?").run(workspaceId, EXTERNAL);
+  }
+  // §9.6: what the agent's own owner allows it to do on a turn asked from a network room. No row is "discuss" (no tools).
+  db.exec("CREATE TABLE IF NOT EXISTS external_grants (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, grant_kind TEXT NOT NULL, set_at TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id, conversation_id))");
   if (!agentCols.includes("sudo_on")) db.exec("ALTER TABLE agents ADD COLUMN sudo_on INTEGER NOT NULL DEFAULT 0"); // D71: off for every agent
   // D152 (owner #446): sudo is on by default for every container agent. One-time migration, run when `sudo_default` is added: each
   // agent gets sudo unless it is HR, a host or external agent, or the owner's last recorded switch (audit `agent.sudo`, "x -> false")
@@ -236,6 +248,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     ...(r.notice_code && r.notice_agent_id && r.sender_role === "system" ? { noticeAgentId: r.notice_agent_id } : {}),
     ...(r.sender_role === "system" && isNoticeReason(r.notice_reason) ? { noticeReason: r.notice_reason, ...noticeParamsOf(r.notice_params) } : {}),
     ...(r.sender_org ? { senderOrg: r.sender_org } : {}),
+    ...(r.sender_role === "system" ? todoMetaOf(r.meta) : {}),
     ...(r.via_plugin ? { viaPlugin: r.via_plugin, ...(r.via_plugin_name ? { viaPluginName: r.via_plugin_name } : {}) } : {}),
     ...(r.steps ? { steps: stepsOf(r.steps) } : {}),
     ...(r.delivery ? { delivery: r.delivery as MessageDelivery } : {}),
@@ -343,7 +356,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       // D152: sudo is on for a new container agent; not for HR, a host or an external agent.
       const sudo = role !== "hr" && providerId !== EXTERNAL && providerId !== HOST;
       if (sudo) q("UPDATE agents SET sudo_on=1 WHERE workspace_id=? AND id=?").run(workspaceId, id);
-      return { id, name, providerId, providerAccountId: providerAccountId || "default", model, dmId, role, cpus, memoryMb, profile: prof, web, browser, sudo, org: { team: "", manager: "", responsibilities: "" } };
+      // byo-agents §9.6: a bring-your-own agent starts out of network rooms; its owner opts it in.
+      const byo = providerId === EXTERNAL;
+      if (byo) q("UPDATE agents SET shared_rooms_off=1 WHERE workspace_id=? AND id=?").run(workspaceId, id);
+      return { id, name, providerId, providerAccountId: providerAccountId || "default", model, dmId, role, cpus, memoryMb, profile: prof, web, browser, sudo, ...(byo ? { noSharedRooms: true as const } : {}), org: { team: "", manager: "", responsibilities: "" } };
     },
     retire(agentId) {
       const r = q("UPDATE agents SET retired=1 WHERE workspace_id=? AND id=? AND retired=0").run(workspaceId, agentId);
@@ -387,6 +403,18 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     setSharedRooms(agentId, on) {
       const res = q("UPDATE agents SET shared_rooms_off=? WHERE workspace_id=? AND id=? AND retired=0").run(on ? 0 : 1, workspaceId, agentId);
       return res.changes ? this.agent(agentId) : undefined;
+    },
+    externalGrant(agentId, conversationId) {
+      const r = q("SELECT grant_kind FROM external_grants WHERE workspace_id=? AND agent_id=? AND conversation_id=?").get(workspaceId, agentId, conversationId) as { grant_kind: string } | undefined;
+      return r?.grant_kind === "execute" ? "execute" : "discuss";
+    },
+    setExternalGrant(agentId, conversationId, grant) {
+      if (grant === "discuss") q("DELETE FROM external_grants WHERE workspace_id=? AND agent_id=? AND conversation_id=?").run(workspaceId, agentId, conversationId);
+      else q("INSERT INTO external_grants (workspace_id, agent_id, conversation_id, grant_kind, set_at) VALUES (?,?,?,?,?) ON CONFLICT (workspace_id, agent_id, conversation_id) DO UPDATE SET grant_kind=excluded.grant_kind, set_at=excluded.set_at").run(workspaceId, agentId, conversationId, grant, clock.now().toISOString());
+    },
+    dropExternalGrants(agentId, conversationId) {
+      if (conversationId === undefined) q("DELETE FROM external_grants WHERE workspace_id=? AND agent_id=?").run(workspaceId, agentId);
+      else q("DELETE FROM external_grants WHERE workspace_id=? AND agent_id=? AND conversation_id=?").run(workspaceId, agentId, conversationId);
     },
     setProvider(agentId, providerId, model) {
       const res = q("UPDATE agents SET provider_id=?, model=? WHERE workspace_id=? AND id=? AND retired=0").run(providerId, model, workspaceId, agentId);
@@ -699,11 +727,12 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         const createdAt = clock.now().toISOString();
         const tainted = m.tainted === true || m.senderRole === "member" || m.senderOrg !== undefined || m.viaPlugin !== undefined || (m.taintOrgs?.length ?? 0) > 0;
         const orgs = tainted && m.senderRole === "agent" && m.taintOrgs && m.taintOrgs.length > 0 ? JSON.stringify([...new Set(m.taintOrgs)].sort()) : null;
-        q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id, tainted, notice_code, sender_org, sender_peer, taint_orgs, taint_local, notice_agent_id, delivery, notice_reason, notice_params, via_plugin, via_plugin_name, steps) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id, tainted, notice_code, sender_org, sender_peer, taint_orgs, taint_local, notice_agent_id, delivery, notice_reason, notice_params, via_plugin, via_plugin_name, steps, meta) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
           .run(workspaceId, m.conversationId, next, m.senderId, m.senderName, m.senderRole, m.text, createdAt, parent ?? null, m.clientMessageId ?? null, tainted ? 1 : 0, m.senderRole === "system" ? m.noticeCode ?? null : null, m.senderOrg ?? null, m.senderOrg !== undefined ? m.senderPeer ?? null : null, orgs, tainted && m.senderRole === "agent" && m.taintLocal === true ? 1 : 0, m.senderRole === "system" && m.noticeCode ? m.noticeAgentId ?? null : null, m.delivery ?? null,
             m.senderRole === "system" ? m.noticeReason ?? null : null, m.senderRole === "system" && m.noticeReason ? jsonParams(m.noticeParams) : null,
             m.viaPlugin ?? null, m.viaPlugin !== undefined ? m.viaPluginName ?? null : null,
-            m.steps && m.steps.length > 0 ? JSON.stringify(m.steps) : null);
+            m.steps && m.steps.length > 0 ? JSON.stringify(m.steps) : null,
+            m.senderRole === "system" && m.meta ? JSON.stringify({ todoId: m.meta.todoId, state: m.meta.state }) : null);
         for (const fid of ids) q("UPDATE files SET message_seq=? WHERE workspace_id=? AND id=?").run(next, workspaceId, fid);
         const row = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(workspaceId, m.conversationId, next) as MsgRow;
         const thread: ThreadSummary | undefined = parent !== undefined ? { parentSeq: parent, ...counts(m.conversationId, parent) } : undefined;

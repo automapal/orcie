@@ -5,7 +5,7 @@
 // Who sent a frame is the pairing it came on; the host's org label is the pairing record's name, never a name from a frame. A frame
 // for a room this Orcie has no active mirror of is refused and audited, with the type and reason only (never the text or ids).
 import type { NoticeReasonOf } from "../ports.js";
-import { ROOM_LIMITS, DELIVERY_LIMITS, nextDelivery, acceptedEffect, type DeliveryEvent, type DeliveryState, type RoomRouteRefusal, type MirrorInfo, type RoomPostResult, type RoomRosterEntry, type RoomFileRef } from "@orcie/contract";
+import { EXTERNAL_LIMITS, ROOM_LIMITS, DELIVERY_LIMITS, nextDelivery, acceptedEffect, type DeliveryEvent, type DeliveryState, type RoomRouteRefusal, type MirrorInfo, type RoomPostResult, type RoomRosterEntry, type RoomFileRef } from "@orcie/contract";
 import { cleanPeerName } from "../adapters/peer-link.js";
 import { roomLabel, type GuestHooks } from "./room-link.js";
 import type { MirrorStore } from "../adapters/sqlite-mirrors.js";
@@ -16,7 +16,7 @@ export interface RoomGuestDeps {
   /** The pairing as this Orcie's own record has it. Only an active pairing's frames are acted on. */
   peer(id: string): { state: string; name: string } | undefined;
   /** This Orcie's own agent, if it is one that can work (not retired). */
-  ownAgent(agentId: string): { name: string } | undefined;
+  ownAgent(agentId: string): { name: string; external?: boolean } | undefined;
   /** Makes the local, owner-only conversation that shows the room; returns its id. */
   createMirrorConversation(title: string): string;
   /** The Needs-you item: a platform `fyi` request "Shared room from <org>", pointing at the mirror. */
@@ -34,6 +34,8 @@ export interface RoomGuestDeps {
   notice(conversationId: string, text: string, reason: NoticeReasonOf): void;
   /** The mirror changed (it ended: left, or the pairing was cut); the owner's pages refetch. */
   changed?(conversationId: string): void;
+  /** byo-agents §9.6: the owner's local execute grants for this mirror (one agent, or all of them) end with the agent's place in it [automapal-orcie-be-2]. */
+  dropGrants?(conversationId: string, agentId?: string): void;
   send(peerId: string, type: string, body: Record<string, unknown>): boolean;
   audit(kind: string, detail: string): void;
   now(): Date;
@@ -122,7 +124,17 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
   const wokenBy = new Map<string, { roomSeq: number; parentSeq?: number; gen: number }>();
   const startedAt = new Map<string, number>(); // the wake generation each running turn started under
   let gen = 0;
+  // byo-agents §9.6 loop guard, for a bring-your-own agent only: the turns each pair (our agent, their agent) started in a mirror in the
+  // last c4PairWindowMs, and the pairs that were sent their one room.slow. A person's post in the mirror clears both.
+  const pairTurns = new Map<string, number[]>();
+  const pairSlowed = new Set<string>();
+  const pkey = (conversationId: string, agentId: string, s: { org: string; displayName: string }) => `${conversationId}\u0000${agentId}\u0000${s.org}\n${s.displayName}`;
+  const pairReset = (conversationId: string) => { for (const m of [pairTurns, pairSlowed]) for (const k of m.keys()) if (k.startsWith(`${conversationId}\u0000`)) m.delete(k); };
   const wkey = (conversationId: string, agentId: string) => `${conversationId}\u0000${agentId}`;
+  // byo-agents §9.6: a bring-your-own agent the owner added is only asked for until the host's owner accepts it (room.answer with its
+  // agentId); till then it is not a member, so nothing wakes it. In memory: a restart drops the ask on both sides, and the owner adds again.
+  const awaiting = new Set<string>();
+  const dropAwaiting = (conversationId: string) => { for (const k of awaiting) if (k.startsWith(`${conversationId}\u0000`)) awaiting.delete(k); };
   const active = (conversationId: string) => {
     const m = d.store.byConversation(conversationId);
     return m && m.state === "active" ? m : undefined;
@@ -220,10 +232,35 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         if (!listed && so !== "" && !orgAudited.has(`${f.peerId}|${f.roomId}`)) { orgAudited.add(`${f.peerId}|${f.roomId}`); d.audit("room.sender_org", `pairing ${f.peerId}: room.msg sender org not listed for room ${f.roomId}; shown without an org`); }
         d.show({ conversationId: m.conversationId, peerId: f.peerId, roomSeq: f.roomSeq, sender: listed ? f.sender : { ...f.sender, org: "" }, text: f.text, roomId: f.roomId, ...(f.files ? { files: f.files } : {}), ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
         ack();
+        if (f.sender.kind === "person") pairReset(m.conversationId);
         if (f.wake.length === 0 || !d.turn) return;
-        if (!turnOk(f.peerId, f.wake.length)) { askSlow(f.peerId, f.roomId); return refuse(f.peerId, "room.msg", "rate"); }
-        for (const a of new Set(f.wake)) wokenBy.set(wkey(m.conversationId, a), { roomSeq: f.roomSeq, gen: ++gen, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
-        d.turn({ conversationId: m.conversationId, peerId: f.peerId, roomId: f.roomId, agentIds: [...new Set(f.wake)], text: f.text, hostOrg: m.hostOrg, roomSeq: f.roomSeq, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
+        // byo-agents §9.6: a bring-your-own agent is not woken by a message at hop c4HopMax or more, nor past c4PairTurns turns per
+        // pair in c4PairWindowMs (then the host is sent one room.slow until a person posts). Other agents keep the C4 rules only.
+        const hop = f.hop ?? 0, t = d.now().getTime();
+        const wake = [...new Set(f.wake)].filter((a) => {
+          if (!d.ownAgent(a)?.external) return true;
+          if (hop >= EXTERNAL_LIMITS.c4HopMax) { refuse(f.peerId, "room.msg", "hop_limit"); return false; }
+          if (f.sender.kind !== "agent") return true;
+          const k = pkey(m.conversationId, a, f.sender);
+          const list = (pairTurns.get(k) ?? []).filter((x) => x > t - EXTERNAL_LIMITS.c4PairWindowMs);
+          if (list.length >= EXTERNAL_LIMITS.c4PairTurns) {
+            pairTurns.set(k, list);
+            if (!pairSlowed.has(k)) { pairSlowed.add(k); d.send(f.peerId, "room.slow", { roomId: f.roomId }); }
+            refuse(f.peerId, "room.msg", "pair_rate");
+            return false;
+          }
+          list.push(t); pairTurns.set(k, list);
+          return true;
+        });
+        if (wake.length === 0) return;
+        if (!turnOk(f.peerId, wake.length)) { askSlow(f.peerId, f.roomId); return refuse(f.peerId, "room.msg", "rate"); }
+        for (const a of wake) {
+          const k = wkey(m.conversationId, a), g = ++gen;
+          wokenBy.set(k, { roomSeq: f.roomSeq, gen: g, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
+          // A bring-your-own agent's turn runs on its owner's machine, not in the router, so its answer is allowed from the wake on.
+          if (d.ownAgent(a)?.external) startedAt.set(k, g);
+        }
+        d.turn({ conversationId: m.conversationId, peerId: f.peerId, roomId: f.roomId, agentIds: wake, text: f.text, hostOrg: m.hostOrg, roomSeq: f.roomSeq, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
       },
       orgs(f) {
         const m = d.store.byRoom(f.peerId, f.roomId);
@@ -255,15 +292,34 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
           d.store.end(m.conversationId, f.ended ? "room_ended" : "removed");
           d.activity?.forget("guest", f.peerId, f.roomId);
           endPosts(m.conversationId);
+          d.dropGrants?.(m.conversationId);
+          dropAwaiting(m.conversationId);
           if (f.ended) d.notice(m.conversationId, `Ended by ${m.hostOrg}`, ["room.ended_by_host", { host: m.hostOrg }]);
           else d.notice(m.conversationId, `Removed by ${m.hostOrg}`, ["room.removed_by_host", { host: m.hostOrg }]);
           return;
         }
         const name = d.ownAgent(f.agentId)?.name;
+        awaiting.delete(wkey(m.conversationId, f.agentId));
         if (!d.store.removeAgent(m.conversationId, f.agentId)) return refuse(f.peerId, "room.leave", "not_added");
         // The host's removal is final there, so it is final here too: both sides must agree (the guest's own remove is not).
         d.store.markHostRemoved(m.conversationId, f.agentId);
+        d.dropGrants?.(m.conversationId, f.agentId);
         d.notice(m.conversationId, `${name ?? "An agent"} was removed by ${m.hostOrg}`, ["room.agent_removed_by_host", { host: m.hostOrg, ...(name ? { agent: name } : {}) }]);
+      },
+      agentAnswer(f) {
+        const m = d.store.byRoom(f.peerId, f.roomId);
+        if (!m || m.state !== "active") return refuse(f.peerId, "room.answer", "no_mirror");
+        const k = wkey(m.conversationId, f.agentId);
+        if (!awaiting.delete(k)) return refuse(f.peerId, "room.answer", "not_asked");
+        if (f.accept) {
+          d.store.addAgent(m.conversationId, f.agentId);
+          d.audit("room.agent_added", `mirror ${m.conversationId}: agent ${f.agentId} added (the host accepted it)`);
+        } else {
+          const name = d.ownAgent(f.agentId)?.name;
+          d.audit("room.agent_add_refused", `mirror ${m.conversationId}: agent add refused: refused_by_host`);
+          d.notice(m.conversationId, `${m.hostOrg} did not accept ${name ?? "the agent"} in the room.`, ["room.external_refused_by_host", { host: m.hostOrg, agent: name ?? "" }]);
+        }
+        d.changed?.(m.conversationId);
       },
       activity(f) {
         const m = d.store.byRoom(f.peerId, f.roomId);
@@ -341,9 +397,18 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       if (!agent) { d.audit("room.agent_add_refused", `mirror ${conversationId}: agent add refused: not_own_agent`); return NOT_FOUND; }
       if (d.store.hasAgent(conversationId, agentId)) return refusal("already_added");
       if (d.store.hostRemoved(conversationId, agentId)) return refusal("agent_removed");
-      if (d.store.agents(conversationId).length >= ROOM_LIMITS.remoteAgentsPerRoom) return refusal("limit");
+      const asked = awaiting.has(wkey(conversationId, agentId));
+      const waiting = [...awaiting].filter((k) => k.startsWith(`${conversationId}\u0000`)).length;
+      if (!asked && d.store.agents(conversationId).length + waiting >= ROOM_LIMITS.remoteAgentsPerRoom) return refusal("limit");
       // Tell the host first: if it can't be told, nothing changes here either.
-      if (!d.send(byId.peerId, "room.agents", { roomId: byId.roomId, add: [{ agentId, displayName: cleanPeerName(agent.name).slice(0, ROOM_LIMITS.labelMax) }] })) return refusal("peer_unreachable");
+      if (!d.send(byId.peerId, "room.agents", { roomId: byId.roomId, add: [{ agentId, displayName: cleanPeerName(agent.name).slice(0, ROOM_LIMITS.labelMax), ...(agent.external ? { external: true } : {}) }] })) return refusal("peer_unreachable");
+      if (agent.external) {
+        // Asked for, not added: it becomes a member when the host's owner accepts (agentAnswer). An add while waiting asks again.
+        awaiting.add(wkey(conversationId, agentId));
+        d.audit("room.agent_asked", `mirror ${conversationId}: agent ${agentId} asked for; the host's owner decides`);
+        d.changed?.(conversationId);
+        return { ok: true };
+      }
       d.store.addAgent(conversationId, agentId);
       d.audit("room.agent_added", `mirror ${conversationId}: agent ${agentId} added`);
       d.changed?.(conversationId);
@@ -351,9 +416,17 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
     },
     removeAgent(conversationId, agentId) {
       const m = active(conversationId);
+      if (m && awaiting.delete(wkey(conversationId, agentId))) {
+        // Withdrawn before the host answered: the remove drops the ask there.
+        d.send(m.peerId, "room.agents", { roomId: m.roomId, remove: [agentId] });
+        d.audit("room.agent_removed", `mirror ${conversationId}: agent ${agentId} withdrawn before the host answered`);
+        d.changed?.(conversationId);
+        return { ok: true };
+      }
       if (!m || !d.store.hasAgent(conversationId, agentId)) return NOT_FOUND;
       // Taken out here even if the host can't be told now: the host's frames for it are refused from this moment.
       d.store.removeAgent(conversationId, agentId);
+      d.dropGrants?.(conversationId, agentId);
       d.send(m.peerId, "room.agents", { roomId: m.roomId, remove: [agentId] });
       d.audit("room.agent_removed", `mirror ${conversationId}: agent ${agentId} removed`);
       d.changed?.(conversationId);
@@ -366,13 +439,15 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       d.store.end(conversationId, "left");
       d.activity?.forget("guest", m.peerId, m.roomId);
       endPosts(conversationId);
+      d.dropGrants?.(conversationId);
+      dropAwaiting(conversationId);
       d.send(m.peerId, "room.leave", { roomId: m.roomId });
       d.audit("room.left", `mirror ${conversationId}: left`);
       d.changed?.(conversationId);
       return { ok: true };
     },
     peerCut(peerId) {
-      for (const m of d.store.ofPeer(peerId)) if (m.state === "active" && d.store.end(m.conversationId, "pairing_cut")) { endPosts(m.conversationId); d.notice(m.conversationId, "Ended: pairing cut", ["room.pairing_cut"]); d.changed?.(m.conversationId); }
+      for (const m of d.store.ofPeer(peerId)) if (m.state === "active" && d.store.end(m.conversationId, "pairing_cut")) { endPosts(m.conversationId); d.dropGrants?.(m.conversationId); dropAwaiting(m.conversationId); d.notice(m.conversationId, "Ended: pairing cut", ["room.pairing_cut"]); d.changed?.(m.conversationId); }
       d.activity?.peerCut(peerId);
       turns.delete(peerId);
     },

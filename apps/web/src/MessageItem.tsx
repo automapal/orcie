@@ -91,7 +91,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const press = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const system = m.senderRole === "system";
-  const action = system ? noticeAction(m as { noticeCode?: string; noticeAgentId?: unknown }, isOwner) : undefined;
+  const action = system ? noticeAction(m as { noticeCode?: string; noticeAgentId?: unknown; noticeReason?: string }, isOwner) : undefined;
   const paramsAgent = m.noticeParams?.["agent"];
   const resolvedAgent = typeof paramsAgent === "string" && paramsAgent !== "" ? paramsAgent
     : typeof m.noticeAgentId === "string" ? agentName?.(m.noticeAgentId) : undefined;

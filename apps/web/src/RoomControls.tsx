@@ -60,7 +60,7 @@ export function usePopover() {
  * Owner controls in a room header (U2), adapted under D38 from the earlier Orcie room header: "Agents (N)" opens a checklist
  * of all agents (tick adds, untick removes, at once), and the room menu renames, sets how replies work, and archives.
  */
-export function RoomControls({ title, purpose, note, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust, hiddenNote, connectorService, pinned, onPin }: {
+export function RoomControls({ title, purpose, note, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust, hiddenNote, connectorService, pinned, onPin, externalAsks, openRequest }: {
   /** D119: why some agents aren't listed (set to "Don't add to shared rooms" while the room is shared). */
   hiddenNote?: string | undefined;
   /** C4: the Share control, shown next to Add (owner only). */
@@ -78,6 +78,10 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
   /** #1639 [automapal-orcie-frontend]: whether this room is in the person's Pinned list, and pinning or unpinning it. */
   pinned?: boolean;
   onPin?: ((on: boolean) => Promise<void>) | undefined;
+  /** byo-agents §9.6 [automapal-orcie-frontend]: other Orcies' bring-your-own agents waiting to join, at the top of the members panel. */
+  externalAsks?: ReactNode;
+  /** A changed number opens the members panel (the room.external_ask notice's action). */
+  openRequest?: number | undefined;
 }) {
   const tr = useT();
   const people = usePopover();
@@ -93,6 +97,8 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
   // #229 slice 2: the connected agent waiting on the owner's consent before it is added (nothing is sent until Allow).
   const [asking, setAsking] = useState<{ id: string; service: string } | undefined>(undefined);
   useEffect(() => { if (!people.open) setAsking(undefined); }, [people.open]);
+  const { setOpen: openPeople } = people;
+  useEffect(() => { if (openRequest) openPeople(true); }, [openRequest, openPeople]);
   useEffect(() => setName(title), [title]);
   const [aim, setAim] = useState(purpose ?? "");
   useEffect(() => setAim(purpose ?? ""), [purpose]);
@@ -169,6 +175,7 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
         </button>
         {people.open ? (
           <div className="pop" role="dialog" aria-label={tr("room.agents.dialogFor", { title })} data-testid="room-agents-menu">
+            {externalAsks}
             <p className="pop-hint">{tr("room.agents.hint")}</p>
             {agents.length === 0 ? <p className="pop-hint">{tr("room.agents.none")}</p> : null}
             {hiddenNote ? <p className="pop-hint" data-testid="room-agents-hidden">{hiddenNote}</p> : null}

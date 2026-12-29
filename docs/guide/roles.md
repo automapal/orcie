@@ -2,6 +2,8 @@
 
 Author: automapal-orcie-be-4. [简体中文](roles.zh-CN.md)
 
+<!-- hr-capability: Give each person a role (owner, member or viewer) and take permission keys away from members and viewers; Settings → People → Roles -->
+
 Everyone in a workspace has one role: owner, member or viewer. A role is a set of permission keys, and each key opens one
 area of Orcie. As an owner you can take keys away from members and viewers, and give them back later, from
 **Settings → People → Roles**. Owners always hold every key, and Settings stays owners-only.

@@ -3,14 +3,15 @@
 // its inbox, says when it is working, replies, reads rooms and sends messages. Adapted under D38 from the earlier Orcie private
 // API (inbox, ack, reply, working, per-address lockout) and its host tools (read_room, send_message).
 import type { UsageCounter } from "../../domain/usage.js";
+import type { TodoService } from "../../domain/todos.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { keepAlive } from "./keep-alive.js";
 import { isIP } from "node:net";
-import { EXTERNAL_BASE, EXTERNAL_LIMITS, isValidId, type ExternalInboxItem, type ExternalMessage, type MessageStep } from "@orcie/contract";
+import { EXTERNAL_BASE, EXTERNAL_CLIENT, EXTERNAL_DEVICE_LIMITS, EXTERNAL_LIMITS, compareExternalVersions, isValidId, type ExternalCapability, type ExternalHello, type ExternalInboxItem, type ExternalMessage, type MessageStep } from "@orcie/contract";
 import type { AuditLog, Clock, ControlStore, DeliveredMessage, DeliveryStore, Store } from "../../ports.js";
 import type { Router } from "../../domain/conversation-router.js";
 import { EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
-import type { Claim, ExternalStore } from "../sqlite-external.js";
+import type { Claim, DeviceHello, ExternalStore } from "../sqlite-external.js";
 import { estimateTokens, utcDay } from "../../domain/budget.js";
 
 /** Loopback or a private-network address only (07.5): never 0.0.0.0, ::, or a public address. */
@@ -29,12 +30,60 @@ export interface ExternalApiDeps {
   store: Store; delivery: DeliveryStore; router: Router; control: ControlStore; external: ExternalStore; audit: AuditLog; clock: Clock;
   /** D120: who used which agent. */
   usage?: UsageCounter;
+  /** #1669 [automapal-orcie-be]: personal to-dos (/x/v1/todos); absent, the routes answer 404. */
+  todos?: () => TodoService | undefined;
+  /** byo-agents §9.6 [automapal-orcie-be-2]: the owner's grant for a room shared by another Orcie; undefined for every other conversation. */
+  grant?(agentId: string, conversationId: string): "discuss" | "execute" | undefined;
+  /** #1661: the client versions hello checks; EXTERNAL_CLIENT unless a test raises them. */
+  client?: { readonly minVersion: string; readonly recommendedVersion: string };
 }
 export interface ExternalApi { readonly host: string; readonly port: number; stop(): Promise<void> }
 
 const CLAIM_ID = /^[0-9a-f]{32}$/;
 const STEP_STATUS = ["running", "done", "failed", "skipped"] as const;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** #1661: a runner's device id is a random UUID (d1661 §2). */
+const DEVICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ADAPTER_OUTPUT = /^[a-z0-9-]{1,32}$/;
+/** #1661: what this server does with the capabilities a client may announce ("ask" is not built yet). */
+const SUPPORTED_CAPABILITIES: readonly ExternalCapability[] = ["claim", "progress", "session"];
+/** A label shown to the owner: control characters removed, trimmed, at most nameMax. */
+const label = (v: string) => v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "").trim().slice(0, EXTERNAL_DEVICE_LIMITS.nameMax);
+type HelloBody = DeviceHello;
+/** #1661 §3.1: the closed hello body, or undefined. */
+function parseHello(b: Record<string, unknown>): HelloBody | undefined {
+  const keys = ["deviceId", "deviceName", "clientVersion", "adapters", "capabilities", "sessions"];
+  if (!Object.keys(b).every((k) => keys.includes(k))) return undefined;
+  const { deviceId, deviceName, clientVersion, adapters, capabilities, sessions } = b;
+  if (typeof deviceId !== "string" || !DEVICE_ID.test(deviceId)) return undefined;
+  if (deviceName !== undefined && (typeof deviceName !== "string" || deviceName.length > EXTERNAL_DEVICE_LIMITS.nameMax)) return undefined;
+  if (typeof clientVersion !== "string" || compareExternalVersions(clientVersion, clientVersion) === undefined) return undefined;
+  if (!Array.isArray(adapters) || adapters.length > EXTERNAL_DEVICE_LIMITS.adaptersMax) return undefined;
+  const ads: { name: string; output: string }[] = [];
+  for (const a of adapters as unknown[]) {
+    if (!a || typeof a !== "object" || Array.isArray(a)) return undefined;
+    const o = a as Record<string, unknown>;
+    if (!Object.keys(o).every((k) => k === "name" || k === "output")) return undefined; // no cmd, args, paths or environment
+    if (typeof o["name"] !== "string" || !o["name"] || o["name"].length > EXTERNAL_DEVICE_LIMITS.nameMax || typeof o["output"] !== "string" || !ADAPTER_OUTPUT.test(o["output"])) return undefined;
+    const name = label(o["name"]);
+    if (!name || ads.some((x) => x.name === name)) return undefined;
+    ads.push({ name, output: o["output"] });
+  }
+  if (!Array.isArray(capabilities) || capabilities.length > EXTERNAL_DEVICE_LIMITS.capabilitiesMax || !capabilities.every((c) => typeof c === "string" && c.length <= 32)) return undefined;
+  const ses: { conversationId: string; adapter: string }[] = [];
+  if (sessions !== undefined) {
+    if (!Array.isArray(sessions) || sessions.length > EXTERNAL_DEVICE_LIMITS.sessionsMax) return undefined;
+    for (const x of sessions as unknown[]) {
+      if (!x || typeof x !== "object" || Array.isArray(x)) return undefined;
+      const o = x as Record<string, unknown>;
+      if (!Object.keys(o).every((k) => k === "conversationId" || k === "adapter")) return undefined;
+      if (typeof o["conversationId"] !== "string" || !isValidId(o["conversationId"]) || typeof o["adapter"] !== "string" || !ads.some((a) => a.name === o["adapter"])) return undefined;
+      if (ses.some((s) => s.conversationId === o["conversationId"])) return undefined;
+      ses.push({ conversationId: o["conversationId"], adapter: o["adapter"] });
+    }
+  }
+  return { id: deviceId.toLowerCase(), name: typeof deviceName === "string" ? label(deviceName) : "", clientVersion, adapters: ads, capabilities: capabilities as string[], sessions: ses };
+}
 
 export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi> {
   if (!allowedExternalHost(d.host)) throw new Error(`external agents' listener: refusing to bind ${d.host}; use loopback or a private-network address (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7)`);
@@ -43,10 +92,13 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
   const calls = new Map<string, number[]>();
   /** byo-agents §9.3: progress calls per agent in the last minute, a tighter limit inside `calls`. */
   const progressCalls = new Map<string, number[]>();
+  /** #1661: hello calls per agent in the last minute (the fake clock), a tighter limit inside `calls`. */
+  const helloCalls = new Map<string, number[]>();
+  const client = d.client ?? EXTERNAL_CLIENT;
   const now = () => d.clock.now();
   const refuse = (agentId: string | undefined, detail: string) => d.audit.record({ kind: "external.refused", ...(agentId ? { agentId } : {}), detail }, now());
 
-  const msgView = (m: DeliveredMessage): ExternalMessage => ({ seq: m.seq, senderId: m.senderId, senderName: m.senderName, senderRole: m.senderRole, text: m.text, createdAt: m.createdAt, ...(m.tainted ? { tainted: true as const } : {}) });
+  const msgView = (m: DeliveredMessage): ExternalMessage => ({ seq: m.seq, senderId: m.senderId, senderName: m.senderName, senderRole: m.senderRole, text: m.text, createdAt: m.createdAt, ...(m.tainted ? { tainted: true as const } : {}), ...(m.meta ? { meta: m.meta } : {}) });
   const visible = (agentId: string, conversationId: string): boolean => {
     if (!isValidId(conversationId) || !d.delivery.kind(conversationId)) return false;
     const members = d.delivery.members(conversationId);
@@ -62,8 +114,9 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
   const inbox = (agentId: string): ExternalInboxItem[] => mine(agentId).flatMap((c) => {
     if (live(d.external.openClaim(agentId, c.id))) return [];
     const ms = d.delivery.unseen(agentId, c.id, EXTERNAL_LIMITS.inboxBatch);
-    return ms.length ? [{ conversationId: c.id, kind: d.delivery.kind(c.id)!, title: d.delivery.title(c.id) ?? c.id, messages: ms.map(msgView) }] : [];
+    return ms.length ? [{ conversationId: c.id, kind: d.delivery.kind(c.id)!, title: d.delivery.title(c.id) ?? c.id, messages: ms.map(msgView), ...grantOf(agentId, c.id) }] : [];
   });
+  const grantOf = (agentId: string, cid: string) => { const g = d.grant?.(agentId, cid); return g ? { grant: g } : {}; };
   const lastOwn = (agentId: string, conversationId: string, after: number) => {
     const ms = d.delivery.messagesAfter(conversationId, after, 500).filter((m) => m.senderId === agentId);
     return ms.length ? msgView(ms[ms.length - 1]!) : null;
@@ -118,6 +171,9 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
     if (recent.length >= EXTERNAL_LIMITS.requestsPerMinute) { req.resume(); refuse(agentId, "rate limited"); return out(429, { error: "too many requests; slow down", code: "rate_limited" }); }
     recent.push(t); calls.set(agentId, recent);
     d.external.touch(agentId, now());
+    // #1661 §3.2: the header marks this agent's device seen; an unknown or another agent's id is ignored, and the call is the same.
+    const devHeader = req.headers["x-orcie-device"];
+    const device = typeof devHeader === "string" && DEVICE_ID.test(devHeader) && d.external.seen(agentId, devHeader.toLowerCase(), now()) ? devHeader.toLowerCase() : undefined;
 
     const u = new URL(req.url ?? "/", "http://x");
     const path = u.pathname.replace(/\/+$/, "");
@@ -136,6 +192,35 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
     const day = utcDay(now());
     let m: RegExpMatchArray | null;
 
+    if (req.method === "POST" && route === "/hello") {
+      const t = now().getTime(), recent = (helloCalls.get(agentId) ?? []).filter((x) => x > t - 60_000);
+      if (recent.length >= EXTERNAL_DEVICE_LIMITS.helloPerMinute) { refuse(agentId, "hello rate limited"); return out(429, { error: "too many hello calls; retry later", code: "rate_limited" }); }
+      recent.push(t); helloCalls.set(agentId, recent);
+      const h = parseHello(body);
+      if (!h) return out(400, { error: "send {deviceId, deviceName?, clientVersion, adapters[{name, output}], capabilities[], sessions?[{conversationId, adapter}]}", code: "bad_body" });
+      const old = (compareExternalVersions(h.clientVersion, client.minVersion) ?? -1) < 0;
+      if (d.external.hello(agentId, h, now(), old) === "full") {
+        refuse(agentId, "hello: too many devices online");
+        return out(429, { error: `all ${EXTERNAL_DEVICE_LIMITS.maxDevices} of this agent's devices are online`, code: "too_many_devices" });
+      }
+      if (old) {
+        refuse(agentId, `hello: client ${h.clientVersion} below ${client.minVersion}`);
+        return out(426, { error: `this server needs orcie-external ${client.minVersion} or later`, code: "upgrade_required", minVersion: client.minVersion, docs: "docs/ops/external-agents-protocol.md" });
+      }
+      const sent = new Set(h.capabilities);
+      const ok: ExternalHello = {
+        accepted: SUPPORTED_CAPABILITIES.filter((c) => sent.has(c)), minVersion: client.minVersion, recommendedVersion: client.recommendedVersion,
+        heartbeatMs: EXTERNAL_DEVICE_LIMITS.heartbeatMs,
+        ...((compareExternalVersions(h.clientVersion, client.recommendedVersion) ?? -1) < 0 ? { notice: `orcie-external ${client.recommendedVersion} is available; this one is ${h.clientVersion}` } : {}),
+      };
+      return out(200, ok);
+    }
+    if (req.method === "POST" && route === "/bye") {
+      const id = body["deviceId"], reason = body["reason"];
+      if (!closed(["deviceId", "reason"], ["deviceId", "reason"]) || typeof id !== "string" || !DEVICE_ID.test(id) || (reason !== "exit" && reason !== "upgrade")) return out(400, { error: "send {deviceId, reason: exit | upgrade}", code: "bad_body" });
+      d.external.bye(agentId, id.toLowerCase(), reason, now()); // another agent's or an unknown id changes nothing, and answers the same
+      res.writeHead(204, { "cache-control": "no-store" }); return void res.end();
+    }
     if (req.method === "GET" && route === "/me") return out(200, { agentId, name: agent.name });
     if (req.method === "GET" && route === "/conversations") {
       return out(200, { conversations: mine(agentId).map((c) => ({ conversationId: c.id, kind: d.delivery.kind(c.id), title: d.delivery.title(c.id) ?? c.id })) });
@@ -167,7 +252,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
         // Lapsed: offered again with the same id and upto, so a restarted runner resumes the same unit of work. Not a new claim: no audit.
         // The dead turn's steps (§9.3) are dropped, so the next reply shows only the steps of the turn that wrote it.
         const ms = d.delivery.unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch).filter((x) => x.seq <= open.upto);
-        if (ms.length) { d.external.reofferClaim(open.claimId, expiresAt); return out(200, { claimId: open.claimId, upto: open.upto, ttlMs, messages: ms.map(msgView) }); }
+        if (ms.length) { d.external.reofferClaim(open.claimId, expiresAt); if (device) d.external.markClaim(agentId, device, c, now()); return out(200, { claimId: open.claimId, upto: open.upto, ttlMs, messages: ms.map(msgView) }); }
         d.external.finishClaim(open.claimId, null, now()); // already read past it (an old-style ack): nothing left to resume
       }
       const ms = d.delivery.unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch);
@@ -175,6 +260,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       const upto = ms[ms.length - 1]!.seq;
       const cl = d.external.createClaim(agentId, c, upto, expiresAt);
       d.audit.record({ kind: "external.claim", agentId, conversationId: c, detail: `upto ${upto}, ${ms.length} messages` }, now());
+      if (device) d.external.markClaim(agentId, device, c, now());
       return out(200, { claimId: cl.claimId, upto, ttlMs, messages: ms.map(msgView) });
     }
     if (req.method === "POST" && route === "/working") {
@@ -289,6 +375,42 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
         d.control.addUsage(agentId, day, estimateTokens(tx.length), 1);
         d.audit.record({ kind: "external.send", agentId, conversationId: c, detail: `${tx.length} characters` }, now());
         return out(200, { posted: lastOwn(agentId, c, before) });
+      }
+    }
+    // #1669 [automapal-orcie-be]: personal to-dos (d1669 §4–§6).
+    const svc = route === "/todos" || route.startsWith("/todos/") ? d.todos?.() : undefined;
+    if (svc) {
+      const claimRoom = () => {
+        const given = typeof body["conversationId"] === "string" ? body["conversationId"] : u.searchParams.get("conversationId") ?? undefined;
+        if (given !== undefined && visible(agentId, given) && d.external.openClaim(agentId, given)) return given;
+        return mine(agentId).find((c) => d.external.openClaim(agentId, c.id))?.id;
+      };
+      if (req.method === "POST" && route === "/todos") {
+        const h = req.headers["idempotency-key"];
+        const p = svc.parse(body, typeof h === "string" ? h : undefined);
+        if ("status" in p) return out(p.status, p.body);
+        // §4: the source room is the open claim's room, else the given one, else the one room the agent may assign in.
+        const src = claimRoom() ?? p.conversationId ?? mine(agentId).find((c) => d.store.conversation(c.id) !== undefined)?.id;
+        if (src === undefined) return out(400, { error: "send conversationId", code: "bad_body" });
+        // A: the latest human sender in the open claim; with none, the person who registered the agent.
+        const cl = d.external.openClaim(agentId, src);
+        const human = cl ? d.delivery.unseen(agentId, src, 10_000).filter((x) => x.seq <= cl.upto && (x.senderRole === "member" || x.senderRole === "owner")).at(-1) : undefined;
+        const aId = human ? human.senderId : agent.hiredBy ?? "owner";
+        const r = svc.assign({ agentId, src, inRoom: visible(agentId, src), aId, parsed: p });
+        return out(r.status, r.body);
+      }
+      if (req.method === "GET" && route === "/todos/recipients") {
+        const c = u.searchParams.get("conversationId") ?? claimRoom();
+        if (c === undefined || !visible(agentId, c)) return out(404, { error: "not found", code: "not_found" });
+        return out(200, { recipients: svc.recipients(c) });
+      }
+      if ((m = route.match(/^\/todos\/(td_[A-Za-z0-9_-]{1,64})(\/withdraw)?$/))) {
+        if (req.method === "GET" && !m[2]) { const t = svc.get(agentId, m[1]!); return t ? out(200, { todo: t }) : out(404, { error: "not found", code: "not_found" }); }
+        if (req.method === "POST" && m[2]) {
+          if (Object.keys(body).length) return out(400, { error: "send {}", code: "bad_body" });
+          const r = svc.withdraw(agentId, m[1]!);
+          return out(r.status, r.body);
+        }
       }
     }
     return out(404, { error: "not found", code: "not_found" });

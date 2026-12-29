@@ -15,7 +15,6 @@ import { SkillsSettingsSection } from "./SkillsSettingsSection";
 import { VmSection } from "./VmSection";
 import { SafetySection } from "./SafetySection";
 import { SigninSourcesSection } from "./SigninSourcesSection";
-import { SessionPolicySection } from "./SessionPolicySection";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { SharedNameSection } from "./SharedNameSection";
@@ -33,6 +32,7 @@ import { rich } from "./i18n/rich";
 import { serverForm } from "./commands";
 import type { PermissionKey } from "./contract";
 import { permitted } from "./permGates";
+import { DevicesSection } from "./DevicesSection";
 
 /** D122: the sub-nav, in order. `hint` is the line under each on the phone list. */
 // D140: each entry reads the catalog in the current language when read (getters).
@@ -61,10 +61,10 @@ function errorText(e: unknown): string {
  */
 /**
  * #1633 (D1632 §5) [automapal-orcie-fe-3]: the sections a session sees. A member sees Notifications, a scoped owner Usage and
- * Notifications. Plugins and skills need `settings.plugins` and Usage `settings.billing`; no `perms` (an older server) hides none.
+ * Notifications. #1660 slice 3 [automapal-orcie-fe-2]: everyone also sees Security (their own devices). Plugins and skills need `settings.plugins` and Usage `settings.billing`; no `perms` (an older server) hides none.
  */
 export function listedSections({ member = false, scoped = false, exports = false, perms }: { member?: boolean; scoped?: boolean; exports?: boolean; perms?: readonly PermissionKey[] | undefined }): readonly SettingsSection[] {
-  const base: readonly SettingsSection[] = member ? ["notifications"] : scoped ? ["usage", "notifications"] : SETTINGS_SECTIONS.filter((id) => id !== "export" || exports);
+  const base: readonly SettingsSection[] = member ? ["security", "notifications"] : scoped ? ["usage", "security", "notifications"] : SETTINGS_SECTIONS.filter((id) => id !== "export" || exports);
   return base.filter((id) => (id !== "connectors" && id !== "skills" || permitted(perms, "settings.plugins")) && (id !== "usage" || permitted(perms, "settings.billing")));
 }
 
@@ -193,6 +193,7 @@ export function SettingsPage({ perms, scoped = false, member = false, account = 
           : <p className="admin-sub" data-testid="google-status">{rich(tr("settings.google.notSetUp"), { cmd: <code>{SIGNIN_CMD}</code>, cmd2: <code>{SIGNIN_CMD_LOCAL}</code>, cmd3: <code>{serverForm(SIGNIN_CMD)}</code> })}<br /><button type="button" className="to-cloud" data-testid="google-to-cloud" onClick={toCloud}>{tr("settings.google.toCloud")}</button></p>}
       </>}
     </>,
+    security: () => <DevicesSection api={api} onSignedOut={onSignedOut} />,
     notifications: () => <NotificationsSection api={api} onSignedOut={onSignedOut} />,
     providers: () => <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} providerSetup={providerSetup} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />,
     agents: () => <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />,
@@ -200,7 +201,7 @@ export function SettingsPage({ perms, scoped = false, member = false, account = 
     connectors: () => <ConnectorsSettingsSection api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} twoFactor={twoFactor} oauthReturn={oauthReturn} onOAuthTaken={() => setOAuthReturn(undefined)} />,
     browser: () => <BrowserSettingsSection api={api} onSignedOut={onSignedOut} />,
     safety: () => <SafetySection api={api} onSignedOut={onSignedOut} />,
-    signin: () => <><SigninSourcesSection api={api} onSignedOut={onSignedOut} /><SessionPolicySection api={api} onSignedOut={onSignedOut} /></>,
+    signin: () => <SigninSourcesSection api={api} onSignedOut={onSignedOut} />,
     connections: () => <>
       <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} lan={onLanListener(api.listener)} />
       <PairingSection api={api} invites={invites} invitesChanges={invitesChanges} onSignedOut={onSignedOut} sharedAgents={sharedAgents} {...(remoteDms ? { remoteDms } : {})} />

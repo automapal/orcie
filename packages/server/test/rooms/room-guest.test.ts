@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ROOM_LIMITS } from "@orcie/contract";
+import { EXTERNAL_LIMITS, ROOM_LIMITS } from "@orcie/contract";
 import { openSqliteMirrors, type MirrorStore } from "../../src/adapters/sqlite-mirrors.js";
 import { openSqliteNetRooms, type NetRoomStore } from "../../src/adapters/sqlite-netrooms.js";
 import { createRoomGuest } from "../../src/domain/room-guest.js";
@@ -17,7 +17,7 @@ let audits: Array<{ kind: string; detail: string }> = [];
 let sent: Array<{ peerId: string; type: string; body: Record<string, unknown> }> = [];
 let orgNotes: any[] = [];
 let shown: any[] = [], turns: any[] = [], notices: any[] = [], notified: any[] = [];
-const own: Record<string, { name: string }> = { me1: { name: "Helper" }, me2: { name: "Writer" } };
+const own: Record<string, { name: string; external?: boolean }> = { me1: { name: "Helper" }, me2: { name: "Writer" }, me3: { name: "Scout", external: true } };
 const deps = () => ({
   peer: (id: string) => peers[id], audit: (kind: string, detail: string) => { audits.push({ kind, detail }); }, now: () => new Date(t0),
   send: (peerId: string, type: string, body: Record<string, unknown>) => { if (!reachable) return false; sent.push({ peerId, type, body }); return true; },
@@ -31,6 +31,8 @@ const guest = () => createRoomGuest({
 // What room-link.ts hands the hooks: a parsed frame from an active pairing, with the org from the pairing record.
 const invite = (peerId = "pH", roomId = "room1", roomName = "Design") => ({ peerId, org: peers[peerId]!.name, roomId, roomName, orgs: [] as string[] });
 const msg = (wake: string[], peerId = "pH", roomId = "room1", text = "hello") => ({ peerId, org: peers[peerId]!.name, roomId, roomSeq: ++n, sender: { org: "Host Org", displayName: "Ann", kind: "person" as const }, text, wake });
+// byo-agents §9.6: a message from an agent in the room, with the hop the host stamped on it.
+const agentMsg = (wake: string[], hop: number, displayName = "Bot", peerId = "pH", roomId = "room1") => ({ peerId, org: peers[peerId]!.name, roomId, roomSeq: ++n, sender: { org: "Host Org", displayName, kind: "agent" as const }, text: "agent says", wake, hop });
 const leave = (roomId: string, agentId?: string, peerId = "pH") => ({ peerId, org: peers[peerId]!.name, roomId, ...(agentId ? { agentId } : {}) });
 const refusals = () => audits.filter((a) => a.kind === "room.refused").map((a) => a.detail);
 
@@ -541,5 +543,127 @@ describe("D128: the guest owner posts in a mirror (stored at once, delivered whe
     g.hooks.postResult({ peerId: "pX", roomId: "room1", postId, result: "accepted" });
     expect(lines.get(1)).toEqual({ delivery: "pending" });
     expect(refusals()).toEqual(["pairing pH: room.post_result refused: unknown_post", "pairing pX: room.post_result refused: unknown_post"]);
+  });
+});
+
+// byo-agents §9.6 [automapal-orcie-be-2]: the loop guard for a bring-your-own agent in a network room (spec test 5, guest side).
+describe("byo-agents §9.6: a bring-your-own agent in a mirror", () => {
+  const slows = () => sent.filter((x) => x.type === "room.slow");
+  const step = () => { t0 += 61_000; }; // past the C4 per-minute turn limit, so only the §9.6 guard counts
+  // An external agent is a member only once the host's owner accepts the ask.
+  const accept = (g: ReturnType<typeof guest>, conv: string, agentId: string, roomId = "room1", yes = true) => {
+    expect(g.addAgent(conv, agentId)).toEqual({ ok: true });
+    g.hooks.agentAnswer({ peerId: "pH", org: "Host Org", roomId, agentId, accept: yes });
+  };
+  it("is sent to the host as external; an Orcie agent is not", async () => {
+    const g = guest();
+    await g.hooks.invited(invite());
+    g.addAgent("conv_1", "me1"); g.addAgent("conv_1", "me3");
+    const adds = sent.filter((x) => x.type === "room.agents").map((x) => (x.body.add as any[])[0]);
+    expect(adds).toEqual([{ agentId: "me1", displayName: "Helper" }, { agentId: "me3", displayName: "Scout", external: true }]);
+  });
+  it(`is not woken by a message at hop ${EXTERNAL_LIMITS.c4HopMax} or more; an Orcie agent still is; the answer to a wake is let out`, async () => {
+    const g = guest();
+    await g.hooks.invited(invite());
+    g.addAgent("conv_1", "me1"); accept(g, "conv_1", "me3");
+    await g.hooks.msg(agentMsg(["me3"], EXTERNAL_LIMITS.c4HopMax - 1));
+    expect(turns.map((x) => x.agentIds)).toEqual([["me3"]]);
+    // its turn runs on its owner's machine: the answer is the host's from the wake on
+    expect(g.agentPosted("conv_1", "me3", "an answer")).toBe(true);
+    step(); await g.hooks.msg(agentMsg(["me3", "me1"], EXTERNAL_LIMITS.c4HopMax));
+    expect(turns.map((x) => x.agentIds)).toEqual([["me3"], ["me1"]]);
+    step(); await g.hooks.msg(agentMsg(["me3"], 9));
+    expect(turns).toHaveLength(2);
+    expect(refusals()).toContain("pairing pH: room.msg refused: hop_limit");
+  });
+  it(`stops after ${EXTERNAL_LIMITS.c4PairTurns} turns per pair in ${EXTERNAL_LIMITS.c4PairWindowMs / 60_000} minutes with one room.slow; another pair and an Orcie agent go on; a person's post resets it`, async () => {
+    const g = guest();
+    await g.hooks.invited(invite());
+    g.addAgent("conv_1", "me1"); accept(g, "conv_1", "me3"); sent = [];
+    for (let i = 0; i < EXTERNAL_LIMITS.c4PairTurns + 2; i++) { step(); await g.hooks.msg(agentMsg(["me3"], 1)); }
+    expect(turns).toHaveLength(EXTERNAL_LIMITS.c4PairTurns);
+    expect(slows()).toEqual([{ peerId: "pH", type: "room.slow", body: { roomId: "room1" } }]);
+    expect(refusals()).toContain("pairing pH: room.msg refused: pair_rate");
+    step(); await g.hooks.msg(agentMsg(["me3"], 1, "Other bot"));
+    step(); await g.hooks.msg(agentMsg(["me1"], 1));
+    expect(turns).toHaveLength(EXTERNAL_LIMITS.c4PairTurns + 2);
+    // a person's post (hop 0) wakes it and clears the pair: six more, then one more notice
+    step(); await g.hooks.msg(msg(["me3"]));
+    expect(turns).toHaveLength(EXTERNAL_LIMITS.c4PairTurns + 3);
+    for (let i = 0; i < EXTERNAL_LIMITS.c4PairTurns + 1; i++) { step(); await g.hooks.msg(agentMsg(["me3"], 1)); }
+    expect(turns).toHaveLength(2 * EXTERNAL_LIMITS.c4PairTurns + 3);
+    expect(slows()).toHaveLength(2);
+  });
+  it("the pair window slides: turns older than the window no longer count", async () => {
+    const g = guest();
+    await g.hooks.invited(invite());
+    accept(g, "conv_1", "me3");
+    for (let i = 0; i < EXTERNAL_LIMITS.c4PairTurns; i++) { step(); await g.hooks.msg(agentMsg(["me3"], 1)); }
+    step(); await g.hooks.msg(agentMsg(["me3"], 1));
+    expect(turns).toHaveLength(EXTERNAL_LIMITS.c4PairTurns);
+    t0 += EXTERNAL_LIMITS.c4PairWindowMs;
+    await g.hooks.msg(agentMsg(["me3"], 1));
+    expect(turns).toHaveLength(EXTERNAL_LIMITS.c4PairTurns + 1);
+  });
+  it("test 6: leaving, a host removal, the room ending and a pairing cut each drop the grants for that mirror", async () => {
+    const drops: Array<[string, string | undefined]> = [];
+    const g = createRoomGuest({
+      ...deps(), store: mirrors!, ownAgent: (id) => own[id], createMirrorConversation: () => `conv_${++convN}`,
+      notify: () => {}, show: () => {}, turn: () => {}, notice: () => {}, selfOrg: () => "Home Org", notifyOrgAdded: () => {},
+      dropGrants: (c, a) => { drops.push([c, a]); },
+    });
+    for (const r of ["room1", "room2", "room3", "room4"]) await g.hooks.invited(invite("pH", r, r));
+    accept(g as any, "conv_1", "me3"); accept(g as any, "conv_2", "me3", "room2");
+    g.removeAgent("conv_1", "me3");
+    expect(drops).toEqual([["conv_1", "me3"]]);
+    g.leave("conv_1");
+    await g.hooks.ended(leave("room2", "me3"));
+    await g.hooks.ended({ ...leave("room3"), ended: true as const });
+    g.peerCut("pH");
+    expect(drops).toEqual([["conv_1", "me3"], ["conv_1", undefined], ["conv_2", "me3"], ["conv_3", undefined], ["conv_2", undefined], ["conv_4", undefined]]);
+  });
+  it("an external add is an ask: a member only on the host's accept; a refusal drops it with a notice; a remove withdraws it", async () => {
+    const changed: string[] = [];
+    const g = createRoomGuest({ ...deps(), store: mirrors!, ownAgent: (id) => own[id], createMirrorConversation: () => `conv_${++convN}`,
+      notify: () => {}, show: () => {}, turn: (r) => { turns.push(r); }, notice: (c, text, reason) => { notices.push({ c, text, reason }); },
+      selfOrg: () => "Home Org", notifyOrgAdded: () => {}, changed: (c) => { changed.push(c); } });
+    await g.hooks.invited(invite());
+    expect(g.addAgent("conv_1", "me3")).toEqual({ ok: true });
+    expect(g.view("conv_1")!.agents).toEqual([]);
+    expect(audits.map((a) => a.kind)).toContain("room.agent_asked");
+    await g.hooks.msg(msg(["me3"]));
+    expect(turns).toEqual([]); // not woken while it waits
+    // an answer for an agent never asked for is refused
+    g.hooks.agentAnswer({ peerId: "pH", org: "Host Org", roomId: "room1", agentId: "me1", accept: true });
+    expect(refusals()).toContain("pairing pH: room.answer refused: not_asked");
+    // the host refuses: nothing is added, the owner sees why, and a second answer is refused
+    g.hooks.agentAnswer({ peerId: "pH", org: "Host Org", roomId: "room1", agentId: "me3", accept: false });
+    expect(g.view("conv_1")!.agents).toEqual([]);
+    expect(notices.at(-1)).toMatchObject({ c: "conv_1", reason: ["room.external_refused_by_host", { host: "Host Org", agent: "Scout" }] });
+    g.hooks.agentAnswer({ peerId: "pH", org: "Host Org", roomId: "room1", agentId: "me3", accept: true });
+    expect(g.view("conv_1")!.agents).toEqual([]);
+    // asked again and withdrawn before the answer: the host is told, and a late accept adds nothing
+    expect(g.addAgent("conv_1", "me3")).toEqual({ ok: true });
+    sent = [];
+    expect(g.removeAgent("conv_1", "me3")).toEqual({ ok: true });
+    expect(sent).toEqual([{ peerId: "pH", type: "room.agents", body: { roomId: "room1", remove: ["me3"] } }]);
+    g.hooks.agentAnswer({ peerId: "pH", org: "Host Org", roomId: "room1", agentId: "me3", accept: true });
+    expect(g.view("conv_1")!.agents).toEqual([]);
+    // asked a third time and accepted: now a member that a wake reaches
+    expect(g.addAgent("conv_1", "me3")).toEqual({ ok: true });
+    g.hooks.agentAnswer({ peerId: "pH", org: "Host Org", roomId: "room1", agentId: "me3", accept: true });
+    expect(g.view("conv_1")!.agents).toEqual([{ agentId: "me3", name: "Scout" }]);
+    await g.hooks.msg(msg(["me3"]));
+    expect(turns).toHaveLength(1);
+    expect(changed.length).toBeGreaterThanOrEqual(6);
+  });
+  it("leaving or a pairing cut drops a waiting ask, so a later answer is refused", async () => {
+    const g = guest();
+    await g.hooks.invited(invite()); await g.hooks.invited(invite("pH", "room2"));
+    g.addAgent("conv_1", "me3"); g.addAgent("conv_2", "me3");
+    g.leave("conv_1"); g.peerCut("pH");
+    g.hooks.agentAnswer({ peerId: "pH", org: "Host Org", roomId: "room1", agentId: "me3", accept: true });
+    g.hooks.agentAnswer({ peerId: "pH", org: "Host Org", roomId: "room2", agentId: "me3", accept: true });
+    expect(refusals().filter((r) => r.includes("room.answer"))).toEqual(["pairing pH: room.answer refused: no_mirror", "pairing pH: room.answer refused: no_mirror"]);
   });
 });
