@@ -2,7 +2,7 @@
 // limits of an assign, B's actions, withdrawal, the sweeps, and the result message that wakes only the assigner.
 // A to-do is never an approval: nothing here touches a grant, role, permission, vault entry or share.
 import { randomBytes } from "node:crypto";
-import { TODO_ACTIONS, TODO_LIMITS, TODO_SYSTEM, type TodoAction, type TodoCard, type TodoLink, type TodoRecipient, type TodoRefusal, type TodoState } from "@orcie/contract";
+import { TODO_ACTIONS, TODO_LIMITS, TODO_SYSTEM, type TodoAction, type TodoCard, type TodoLink, type TodoRecipient, type TodoRefusal, type TodoState, type NoticeReason } from "@orcie/contract";
 import type { AuditLog, Clock, Store } from "../ports.js";
 import type { PeopleStore, Person } from "../adapters/sqlite-people.js";
 import { todoCard, type TodoRow, type TodoTable } from "../adapters/sqlite-todos.js";
@@ -71,12 +71,16 @@ export function createTodoService(d: TodoDeps) {
     ...(r.on_behalf_of ? { onBehalfOfName: nameOf(r.on_behalf_of) ?? r.on_behalf_of } : {}),
   });
 
-  /** §6: the result in the source room, then a wake for the assigner only (an external agent reads it from its inbox). */
-  function result(r: TodoRow, state: Exclude<TodoState, "open">, how: string, note?: string) {
+  /**
+   * §6: the result in the source room, then a wake for the assigner only (an external agent reads it from its inbox). The
+   * notice reason lets the web say it in the person's language; with a note it carries `noted` and the web keeps this English.
+   */
+  function result(r: TodoRow, state: Exclude<TodoState, "open">, reason: NoticeReason, how: string, name?: string, note?: string) {
     const agentName = d.store.agent(r.agent_id)?.name ?? r.agent_id;
     const text = `To-do ${r.id} for ${agentName}: ${state} ${how}${note !== undefined ? ` — "${note}"` : ""}`;
+    const params = { id: r.id, agent: agentName, ...(name !== undefined ? { name } : {}), ...(reason === "todo.expired" ? { count: L.maxAgeDays } : {}), ...(note !== undefined ? { noted: 1 } : {}) };
     d.store.append({
-      conversationId: r.conversation_id, senderId: `todo:${r.agent_id}`, senderName: "System", senderRole: "system", text,
+      conversationId: r.conversation_id, senderId: `todo:${r.agent_id}`, senderName: "System", senderRole: "system", noticeReason: reason, noticeParams: params, text,
       ...(note !== undefined ? { tainted: true } : {}), meta: { todoId: r.id, state },
     });
     d.audit.record({ kind: `todo.${state}`, agentId: r.agent_id, conversationId: r.conversation_id, detail: `${r.id} by ${r.handled_by ?? TODO_SYSTEM}` }, d.clock.now());
@@ -85,9 +89,9 @@ export function createTodoService(d: TodoDeps) {
     if (ag && ag.providerId !== EXTERNAL_PROVIDER) d.router.wakeIn(r.conversation_id, [r.agent_id]);
   }
   /** A server-made change (handledBy = system). Posts once: the second caller finds the row closed. */
-  function close(r: TodoRow, state: "withdrawn" | "expired", how: string): boolean {
+  function close(r: TodoRow, state: "withdrawn" | "expired", reason: NoticeReason, how: string, name?: string): boolean {
     if (!d.todos.setState(r.id, state, TODO_SYSTEM, iso())) return false;
-    result({ ...r, handled_by: TODO_SYSTEM }, state, how);
+    result({ ...r, handled_by: TODO_SYSTEM }, state, reason, how, name);
     return true;
   }
 
@@ -182,25 +186,29 @@ export function createTodoService(d: TodoDeps) {
         return { status: 409, body: { error: "the to-do is closed", code: "todo_closed", todo: card(d.todos.row(id)!) } };
       }
       const now = d.todos.row(id)!;
-      result(now, state, `by ${d.personName(person)}`, note);
+      const reason = ({ done: "todo.done", rework: "todo.rework", rejected: "todo.rejected" } as const)[state];
+      result(now, state, reason, `by ${d.personName(person)}`, d.personName(person), note);
       return { status: 200, body: { todo: card(now) } };
     },
 
     /** After any access change: an open to-do whose B can no longer read the room is withdrawn. */
     recheckAll(): void {
-      for (const r of d.todos.openAll()) if (!eligible(r.recipient_id, r.conversation_id)) close(r, "withdrawn", `(${nameOf(r.recipient_id) ?? "the recipient"} lost access)`);
+      for (const r of d.todos.openAll()) if (!eligible(r.recipient_id, r.conversation_id)) {
+        const who = nameOf(r.recipient_id) ?? "the recipient";
+        close(r, "withdrawn", "todo.withdrawn_access", `(${who} lost access)`, who);
+      }
     },
     /** A (the requester) was removed or disabled: their open to-dos are withdrawn. Call before recheckAll. */
     requesterRemoved(personId: string): void {
-      for (const r of d.todos.openOnBehalfOf(personId)) close(r, "withdrawn", "(requester removed)");
+      for (const r of d.todos.openOnBehalfOf(personId)) close(r, "withdrawn", "todo.withdrawn_requester", "(requester removed)");
     },
     /** The agent left the room (or was deleted): its open to-dos there are withdrawn. */
     agentLeft(agentId: string, cid?: string): void {
-      for (const r of d.todos.openByAgent(agentId)) if (cid === undefined || r.conversation_id === cid) close(r, "withdrawn", "(the agent left the room)");
+      for (const r of d.todos.openByAgent(agentId)) if (cid === undefined || r.conversation_id === cid) close(r, "withdrawn", "todo.withdrawn_agent_left", "(the agent left the room)");
     },
     /** The expiry sweep: open rows past maxAgeDays. */
     sweep(): void {
-      for (const r of d.todos.openAll()) if (tooOld(r)) close(r, "expired", `(no action in ${L.maxAgeDays} days)`);
+      for (const r of d.todos.openAll()) if (tooOld(r)) close(r, "expired", "todo.expired", `(no action in ${L.maxAgeDays} days)`);
     },
   };
 }

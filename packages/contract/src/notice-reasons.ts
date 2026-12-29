@@ -29,6 +29,9 @@ export const NOTICE_REASONS = [
   "room.agent_joined", "room.agent_left", "room.name_clash", "room.shared_from", "room.shared_with_org", "room.removed_by_host",
   "room.agent_removed_by_host", "room.pairing_cut", "room.ended_by_host", "room.guest_joined", "room.guest_left", "room.guest_slow", "room.not_delivered", "room.org_joined",
   "guest.cannot_answer", "guest.owner_cannot_answer",
+  // #1669 [automapal-orcie-be]: a personal to-do's result in its source room (`id` is the to-do id, `name` the person who acted
+  // or lost access, `count` the days). A result with B's note carries `noted: 1` and keeps the server's English, so the note is never cut.
+  "todo.done", "todo.rework", "todo.rejected", "todo.withdrawn_access", "todo.withdrawn_requester", "todo.withdrawn_agent_left", "todo.expired",
 ] as const;
 export type NoticeReason = (typeof NOTICE_REASONS)[number];
 export type NoticeParams = Readonly<Record<string, string | number>>;
