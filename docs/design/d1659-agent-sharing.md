@@ -54,6 +54,9 @@ Out: sharing with people on another Orcie (that stays C3, §8.1); conditions; a 
   effect, and the UI never writes it. Execute without talk likewise.
 - A new share writes view + talk. Execute is never written by default.
 - `canSend` off (d1672 §6 step 4) also refuses `agent.talk` and `agent.execute`.
+- `LEGACY_KEY["agents.manage"]` also covers `agent.share` ([automapal-orcie-be-4], slice 1), so turning off the old
+  `agents.manage` toggle for a role also stops its members from sharing. No stored key maps to `agent.talk` or
+  `agent.execute`.
 
 ## 4. Principals added to d1672 §2, and the context of a check
 
@@ -192,7 +195,7 @@ Deleting a sharing row (or a person's room grant, or an admin) runs in one trans
 | `GET /api/rooms/:id/admins` | readers | `{admins: {personId, name, creator}[], canManage}` |
 | `PUT` / `DELETE /api/rooms/:id/admins/:personId` | `room.manage` | 204; 400 `viewer_cannot_admin`; 409 `creator` (only owners remove the creator) |
 | `POST` / `DELETE /api/rooms/:id/members…` | `room.manage` (§6) | today's bodies; 403 `agent_not_shared {agents \| members}` |
-| `GET /api/agents/shared-with-me` | members | `{agents: {id, name, role, grants: Grants, via: "person" \| "workspace" \| "room", rooms?: id[]}[]}` |
+| `GET /api/agents/shared-with-me` | members and viewers | `{agents: {id, name, role, grants: Grants, via: "person" \| "workspace" \| "room", rooms?: id[]}[]}` |
 
 `RoutePolicy` entries get `perm` and `resource` as d1672 §4 asks (`agent.share agent:id`, `room.manage room:id`).
 
