@@ -227,6 +227,8 @@ export interface Store {
   setDelivery?(conversationId: string, seq: number, st: DeliveryState): MessageView | undefined;
   /** #1662 §9 [automapal-orcie-be-2]: marks a binding's guest lines `channel.removed` (the binding was revoked); returns how many. */
   markChannelRemoved?(bindingId: string): number;
+  /** #1662 §7 [automapal-orcie-be]: marks an agent line's channel reply failed or limited (MessageView.channelReply). */
+  setChannelReply?(conversationId: string, seq: number, m: { state: "failed" | "limited"; groupLabel?: string }): MessageView | undefined;
   deleteFailedPost?(conversationId: string, seq: number): boolean;
   pendingPosts?(): Array<{ conversationId: string; seq: number; text: string; clientMessageId: string; createdAt: string }>;
   pendingCount?(conversationId: string): number;
@@ -1162,6 +1164,8 @@ export interface ChannelStore {
   /** §6.2: the thread of the line that came from this vendor message (by its key hash), if younger than `since`. */
   messageThread(bindingId: string, messageHash: string, since: number): number | undefined;
   addRoute(bindingId: string, threadSeq: number, group: string, rootMessage: string, lastMessage: string): void;
+  /** #1662 §7 [automapal-orcie-be]: a routed thread's group and latest vendor message, for channel.reply. */
+  route(bindingId: string, threadSeq: number): { group: string; lastMessage: string } | undefined;
   /** §5: keys past their age go (events 24 h, messages 30 d). */
   sweep(now: number): void;
 }
