@@ -168,6 +168,11 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/conversations/:id/messages", access: "member", perm: "rooms.post" },
   /** D128: the owner deletes their own failed post in a shared room (this Orcie's copy only). */
   { method: "DELETE", pattern: "/api/conversations/:id/messages/:seq", access: "owner" },
+  /** #1662 slice 2 [automapal-orcie-be-2]: the room's chat channels {channels: [{bindingId, pluginId, pluginName, groupLabel, state}]}. */
+  { method: "GET", pattern: "/api/conversations/:id/channels", access: "viewer", perm: "rooms.read" },
+  /** #1662 slice 2: from a guest line, by binding id alone: block or allow a guest (body as the plugin route's), and revoke. */
+  { method: "POST", pattern: "/api/channels/bindings/:bid/senders", access: "owner" },
+  { method: "DELETE", pattern: "/api/channels/bindings/:bid", access: "owner" },
   /** Parent and its replies. No grant on the conversation means 404, same as the conversation. */
   { method: "GET", pattern: "/api/conversations/:id/threads/:seq", access: "viewer", perm: "rooms.read" },
   /** The latest plan HR proposed in its DM (agents.ts HirePlanView), 404 when none. */
@@ -397,6 +402,24 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "DELETE", pattern: "/api/plugins/:id/secrets/:name", access: "owner" },
   /** #1601 §3.1 [automapal-orcie-be-2]: body {target: {conversationId, parentSeq?} | null, asMember?}; answers the PluginRow. Two-step required. */
   { method: "PUT", pattern: "/api/plugins/:id/messages/:entry/target", access: "owner" },
+  // #1662 slice 2 (d1662 §3, §12.2) [automapal-orcie-be-2]: a chat-channel plugin's tenants and bindings. Owner only, two-step for every change.
+  /** Answers {tenants, bindings, audit (channel.* lines, newest first, at most 100), refusesGuests}. */
+  { method: "GET", pattern: "/api/plugins/:id/channels", access: "owner" },
+  /** Body {tenants: string[]}; answers the view. */
+  { method: "PUT", pattern: "/api/plugins/:id/channels/tenants", access: "owner" },
+  /** Body {channelId, conversationId, agentId, grant, senders, groupLabel, secrets?, tenant?, group?}; 201 {binding, code?, expiresAt?}. */
+  { method: "POST", pattern: "/api/plugins/:id/channels/bindings", access: "owner" },
+  { method: "PATCH", pattern: "/api/plugins/:id/channels/bindings/:bid", access: "owner" },
+  { method: "DELETE", pattern: "/api/plugins/:id/channels/bindings/:bid", access: "owner" },
+  /** A new pairing code: {code, expiresAt}. */
+  { method: "POST", pattern: "/api/plugins/:id/channels/bindings/:bid/pair", access: "owner" },
+  /** A new hook key (the old one stops at once): {hookAddress}, shown once. */
+  { method: "POST", pattern: "/api/plugins/:id/channels/bindings/:bid/hook-key", access: "owner" },
+  /** Body {rule: "allow"|"block", label, senderId? | guestId?}. */
+  { method: "POST", pattern: "/api/plugins/:id/channels/bindings/:bid/senders", access: "owner" },
+  { method: "DELETE", pattern: "/api/plugins/:id/channels/bindings/:bid/senders/:ruleId", access: "owner" },
+  /** Body {value}; the value is sealed and never shown again. */
+  { method: "PUT", pattern: "/api/plugins/:id/channels/bindings/:bid/secrets/:slot", access: "owner" },
   /** #1538 [automapal-orcie-be-4] (plugin-store.md §5.2): body exactly {on: boolean}; answers {autoUpdate}. Two-step required. */
   { method: "PUT", pattern: "/api/plugins/store/auto-update", access: "owner" },
   /** #1538 [automapal-orcie-be-4] (plugin-store.md §5): body {version?} or none; answers an upload's {pendingId, manifest, badge,

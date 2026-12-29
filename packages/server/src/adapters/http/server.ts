@@ -202,6 +202,8 @@ import { openSqliteRolePerms } from "../sqlite-role-perms.js";
 import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
 import { MEMBER_AGENT_ROUTES, MEMBER_BROWSER_ROUTES, memberOpenRoute } from "../../domain/member-reach.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
+import { openSqliteChannels } from "../sqlite-channels.js";
+import { ChannelOpError, createPluginChatChannels } from "../../domain/plugin-chat-channels.js";
 import { createPluginHost as createPluginRuntime, type InstalledPlugin, type PluginSigninCheck } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
 import { pluginFetcher } from "../plugin-fetch.js";
@@ -1777,7 +1779,38 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const m = store.messageBySeq?.(cid, seq);
     return m !== undefined && m.parentSeq === undefined && deliveryVisible(m.delivery, "other");
   };
-  const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(),
+  // #1662 slice 2 [automapal-orcie-be-2]: the chat channels (domain/plugin-chat-channels.ts): the owner's bindings, the plugin's
+  // pair/deliver/verify calls and the keyed hook addresses. A guest line is tainted and wakes only the binding's agent (§4, §6).
+  const channels = createPluginChatChannels({
+    store: openSqliteChannels(opts.dataDir, workspaceId),
+    serverKey: () => serverKey.load(true)!, sealKey: () => derive(serverKey.load(true)!, "plugin-channel-secrets"),
+    audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); }, now: () => clock.now().getTime(),
+    pluginSecret: () => undefined,
+    canPost: (cid) => pluginTargetOk(cid),
+    isAgentMember: (cid, aid) => store.conversation(cid)?.memberIds.includes(aid) === true,
+    checkText: (t) => (findCredential(t) || holdsVaultSecret(t) ? "holds_secret" : t.length > MEMBER_TEXT_MAX ? "too_long" : undefined),
+    postGuest: (g) => {
+      const cid = g.binding.conversationId;
+      const r = store.append({ conversationId: cid, senderId: g.senderId, senderName: g.senderName, senderRole: "guest", text: g.text,
+        ...(g.parentSeq !== undefined ? { parentSeq: g.parentSeq } : {}),
+        channel: { bindingId: g.binding.bindingId, groupLabel: g.binding.groupLabel, entryLabel: g.entryLabel } });
+      if (r.status !== "created") throw new Error(`guest post: ${r.status}`);
+      router.onMessage(cid, { senderId: g.senderId, senderRole: "guest", text: g.text,
+        ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), wakeOnly: g.binding.agentId });
+      return { seq: r.message.seq, threadSeq: r.thread?.parentSeq ?? r.message.seq };
+    },
+    callPlugin: (pid, method, params) => pluginHost.callPlugin(pid, method, params),
+    markChannelRemoved: (bid) => { store.markChannelRemoved?.(bid); },
+    pluginInfo: (pid) => {
+      const r = pluginStore.get(pid);
+      if (!r?.current) return undefined;
+      return { name: r.current.manifest.name, installId: r.installId, channels: r.current.grants?.ports.channels ?? [] };
+    },
+    recentAudit: (pid) => audit.page({ limit: 500, kind: "channel." }).filter((e) => e.detail.startsWith(`${pid} `))
+      .map((e) => ({ at: e.at, kind: e.kind, detail: e.detail })),
+  });
+  setInterval(() => { try { channels.sweep(); } catch { /* the next sweep */ } }, 10 * 60_000).unref();
+  const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(), channels,
     processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
     // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
     // so a `{{secret:..}}` answers secret_not_set.
@@ -3461,7 +3494,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return { ok: true, personId: person.id, personRef: person.id };
   };
   const pluginRoutes = createPluginRoutes({
-    registry, audit, clientKey: clientAddress,
+    registry, audit, clientKey: clientAddress, channelHooks: channels,
     ipHeaders: [opts.clientAddressHeader ?? "CF-Connecting-IP", "orcie-client-ip"], // #1660 slice 3: never to a hook
     plugins: () => pluginHost.mounted(),
     origin: (req) => (isPub(req) ? `https://${publicHost}` : isTs(req) ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${req.headers.host ?? ""}`),
@@ -3563,6 +3596,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const pluginFail = (res: ServerResponse, r: PluginFailure) =>
     r.code === "not_found" ? notFound(res)
       : send(res, r.status, { error: r.code, code: r.code, ...(r.field ? { field: r.field } : {}), ...(r.range ? { range: r.range } : {}), ...(r.reason ? { reason: r.reason } : {}) });
+  /** #1662 slice 2: an owner channel op's answer; ChannelOpError is its code and status. */
+  const channelOp = async (res: ServerResponse, status: number, f: () => unknown) => {
+    try {
+      const v = await f();
+      return status === 204 || v === undefined ? send(res, 204) : send(res, status, v);
+    } catch (e) {
+      if (e instanceof ChannelOpError) return send(res, e.status, { error: e.code, code: e.code });
+      throw e;
+    }
+  };
   const pluginBy = (s: { person: { id: string } }) => (s.person.id === OWNER_ID ? "owner" : `co-owner ${s.person.id}`);
   const pluginSend = <T>(res: ServerResponse, r: PluginResult<T>) =>
     !r.ok ? pluginFail(res, r) : r.status === 204 ? (res.writeHead(204), res.end()) : send(res, r.status, r.value);
@@ -6396,6 +6439,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!msgs) return notFound(res);
           if (session!.person.role === "owner") store.markRead(id!); // read state is the owner's; a member's read never moves it
           return send(res, 200, { messages: msgs.filter((m) => deliveryVisible(m.delivery, session!.person.role === "owner" ? "owner" : "other")).map((m) => messageForViewer(reqViewer(), m)) });
+        }
+        // #1662 slice 2 [automapal-orcie-be-2]: the room badge's bindings, for anyone who can see the room.
+        case "GET /api/conversations/:id/channels": {
+          req.resume();
+          return canSee(session!.person, id!) ? send(res, 200, channels.roomChannels(id!)) : notFound(res);
         }
         case "DELETE /api/conversations/:id/messages/:seq": {
           // D128: the owner removes their own failed post in a shared room, from this Orcie's copy only (the host keeps its copy). Owner
@@ -9362,6 +9410,45 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const body = await readJson(req, 16 * 1024);
           if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
           return pluginSend(res, await plugins.setTarget(id!, hit.params["entry"] ?? "", body.value, pluginBy(session!)));
+        }
+        // #1662 slice 2 [automapal-orcie-be-2] (d1662 §3, §4, §9): a chat-channel plugin's tenants and bindings. Every change needs
+        // the second step; a refusal is its code alone (domain/plugin-chat-channels.ts ChannelOpError).
+        case "GET /api/plugins/:id/channels": { req.resume(); return channelOp(res, 200, () => channels.view(id!)); }
+        case "PUT /api/plugins/:id/channels/tenants":
+        case "POST /api/plugins/:id/channels/bindings":
+        case "PATCH /api/plugins/:id/channels/bindings/:bid":
+        case "POST /api/plugins/:id/channels/bindings/:bid/pair":
+        case "POST /api/plugins/:id/channels/bindings/:bid/hook-key":
+        case "POST /api/plugins/:id/channels/bindings/:bid/senders":
+        case "PUT /api/plugins/:id/channels/bindings/:bid/secrets/:slot":
+        case "POST /api/channels/bindings/:bid/senders": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
+          const body = await readJson(req, 16 * 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          const bid = hit.params["bid"] ?? "", who = pluginBy(session!), v = body.value;
+          const o = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
+          switch (key) {
+            case "PUT /api/plugins/:id/channels/tenants": return channelOp(res, 200, () => channels.setTenants(id!, o["tenants"], who));
+            case "POST /api/plugins/:id/channels/bindings": return channelOp(res, 201, () => channels.create(id!, v, who));
+            case "PATCH /api/plugins/:id/channels/bindings/:bid": return channelOp(res, 200, () => channels.patch(id!, bid, v, who));
+            case "POST /api/plugins/:id/channels/bindings/:bid/pair": return channelOp(res, 200, () => channels.pairAgain(id!, bid, who));
+            case "POST /api/plugins/:id/channels/bindings/:bid/hook-key": return channelOp(res, 200, () => channels.newHookKey(id!, bid, who));
+            case "POST /api/plugins/:id/channels/bindings/:bid/senders": return channelOp(res, 200, () => channels.addSender(id!, bid, v, who));
+            case "POST /api/channels/bindings/:bid/senders": return channelOp(res, 200, () => channels.addSender(undefined, bid, v, who));
+            default: return channelOp(res, 204, () => channels.setSecret(id!, bid, hit.params["slot"] ?? "", o["value"], who));
+          }
+        }
+        case "DELETE /api/plugins/:id/channels/bindings/:bid/senders/:ruleId": {
+          req.resume();
+          if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
+          return channelOp(res, 200, () => channels.dropSender(id!, hit.params["bid"] ?? "", hit.params["ruleId"] ?? "", pluginBy(session!)));
+        }
+        case "DELETE /api/plugins/:id/channels/bindings/:bid":
+        case "DELETE /api/channels/bindings/:bid": {
+          req.resume();
+          if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
+          const pid = key === "DELETE /api/channels/bindings/:bid" ? undefined : id!;
+          return channelOp(res, 204, () => channels.revoke(pid, hit.params["bid"] ?? "", pluginBy(session!)));
         }
         case "DELETE /api/plugins/:id/secrets/:name": {
           req.resume();

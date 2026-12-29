@@ -11,6 +11,10 @@
 export const LAN_SECRET: ReadonlySet<string> = new Set([
   "POST /api/plugins/:id/approve", // #1440: carries the plugin's secret slot values
   "PUT /api/plugins/:id/secrets/:name", // #1440: carries a secret slot's value
+  "POST /api/plugins/:id/channels/bindings", // #1662 [automapal-orcie-be-2]: carries binding secrets, answers a pairing code
+  "POST /api/plugins/:id/channels/bindings/:bid/pair", // #1662: answers a pairing code
+  "POST /api/plugins/:id/channels/bindings/:bid/hook-key", // #1662: answers the hook address with its key
+  "PUT /api/plugins/:id/channels/bindings/:bid/secrets/:slot", // #1662: carries a secret slot's value
   "POST /api/exports",
   "GET /api/exports/:id/file",
   "POST /api/providers/local/accounts", // carries the endpoint's key
@@ -63,6 +67,13 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "DELETE /api/plugins/:id",
   "DELETE /api/plugins/:id/secrets/:name",
   "PUT /api/plugins/:id/messages/:entry/target", // #1601 [automapal-orcie-be-2]: where a plugin may post is owner power
+  "PUT /api/plugins/:id/channels/tenants", // #1662 [automapal-orcie-be-2]: who may reach the agents is owner power
+  "PATCH /api/plugins/:id/channels/bindings/:bid",
+  "DELETE /api/plugins/:id/channels/bindings/:bid",
+  "POST /api/plugins/:id/channels/bindings/:bid/senders",
+  "DELETE /api/plugins/:id/channels/bindings/:bid/senders/:ruleId",
+  "POST /api/channels/bindings/:bid/senders",
+  "DELETE /api/channels/bindings/:bid",
   "PUT /api/plugins/store/auto-update", // #1538 [automapal-orcie-be-4]: the store's automatic-updates switch installs code
   "POST /api/plugins/store/:id/install", // #1538 [automapal-orcie-be-4]: installing from the store is an upload
   "POST /api/agents/:id/browser/downloads/clear",
@@ -179,6 +190,8 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/plugins", // #1440: no secret values in these three
   "GET /api/plugins/packages/:pendingId",
   "GET /api/plugins/:id/audit",
+  "GET /api/plugins/:id/channels", // #1662 [automapal-orcie-be-2]: no secret values, no hook keys
+  "GET /api/conversations/:id/channels",
   "GET /api/plugins/store", // #1538 [automapal-orcie-be]: the public store index, plus installed versions
   "POST /api/plugins/:id/disable", // #1440: the kill switch, like pausing
   "PUT /api/cloud/access",
