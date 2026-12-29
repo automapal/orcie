@@ -7,7 +7,8 @@
 //   export ORCIE_TOKEN=...                           # the token, from an environment variable, never on the command line
 //   orcie-external link --code K7QM-2XPD --url http://100.x.y.z:7790/x/v1 [--cli claude|codex]
 //                                                    # once: trades the page's pairing code for the token, saved privately (never printed)
-//   orcie-external run                               # wait for messages and answer them
+//   orcie-external run [--device-name N]             # wait for messages and answer them; this machine shows on the agent's
+//                                                    # page as one device (default name: the host name)
 //   orcie-external me | conversations                # check the connection
 //   orcie-external read <conversationId> [--after N] [--limit N]
 //   orcie-external send <conversationId> <text...>   # or the text on standard input
@@ -28,10 +29,11 @@
 // '["--allowedTools","Bash(orcie-external read *)"]'), ORCIE_EXTERNAL_STATE (folder for session ids; default
 // ~/.orcie-external, mode 700).
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { isIP } from "node:net";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 
 const env = process.env;
@@ -42,13 +44,21 @@ const TEXT_MAX = 20_000;
 const STEP_STATUS = ["running", "done", "failed", "skipped"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.error(new Date().toISOString(), ...a);
+/** #1661 §3.1: this runner's version, sent in hello. A test keeps it equal to EXTERNAL_CLIENT.recommendedVersion in @orcie/contract. */
+export const CLIENT_VERSION = "1.0.0";
+const DEVICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NAME_MAX = 64;
+/** #1661 §3.2: set after a successful hello; every call then carries X-Orcie-Device. */
+let DEVICE = "";
 
+/** An error that ends the command with its own exit code (426 upgrade_required: 3). */
+class Fatal extends Error { constructor(message, code) { super(message); this.code = code; } }
 class Refused extends Error { constructor(status, body) { super(`${status} ${body?.code ?? ""} ${body?.error ?? ""}`.trim()); this.status = status; this.body = body; } }
 
 async function api(method, path, body) {
   if (!TOKEN && SOCKET) return viaSocket(method, path, body);
   const r = await fetch(`${BASE}${path}`, {
-    method, headers: { authorization: `Bearer ${TOKEN}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+    method, headers: { authorization: `Bearer ${TOKEN}`, ...(DEVICE ? { "x-orcie-device": DEVICE } : {}), ...(body !== undefined ? { "content-type": "application/json" } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   const text = await r.text();
@@ -90,6 +100,7 @@ async function openSocket(agentId, claimFor = () => undefined) {
     let raw = ""; for await (const c of req) { raw += c; if (raw.length > 64 * 1024) return reply(413, { error: "too long", code: "too_long" }); }
     let body; if (req.method === "POST") { try { body = JSON.parse(raw || "{}"); } catch { return reply(400, { error: "bad JSON", code: "bad_body" }); } }
     if (req.url === "/progress") {
+      if (!ACCEPTED.includes("progress")) return reply(404, { error: "this server did not accept progress from this runner", code: "not_found" });
       const claimId = body && typeof body === "object" && typeof body.conversationId === "string" ? claimFor(body.conversationId) : undefined;
       if (!claimId) return reply(404, { error: "no turn is running in that conversation", code: "not_found" });
       body = { ...body, claimId };
@@ -143,12 +154,16 @@ function loadState(agentId) {
   if (!v || typeof v !== "object" || !v.sessions) v = { sessions: {} };
   // byo-agents §9.2: conversationId -> {claimId, text?}; text is the CLI's saved answer, waiting to be replied under the claim.
   if (!v.pending || typeof v.pending !== "object") v.pending = {};
+  // #1661 §2: one runner process is one device; its id is made once and kept with the sessions.
+  if (typeof v.deviceId !== "string" || !DEVICE_ID.test(v.deviceId)) { v.deviceId = randomUUID(); saveState(agentId, v); }
   return v;
 }
 function saveState(agentId, s) {
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
   const f = join(stateDir(), `${agentId}.json`);
-  writeFileSync(f, JSON.stringify(s), { mode: 0o600 }); chmodSync(f, 0o600);
+  // Written beside it and renamed, so a reader (or a crash) never sees half a file.
+  const tmp = `${f}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 }); chmodSync(tmp, 0o600); renameSync(tmp, f);
 }
 
 // ---- Agent adapters (BYO slice 1, docs/design/byo-agents.md) -------------------------------------------------------------
@@ -248,6 +263,7 @@ export function parseAgentOutput(kind, out, code, err) {
 }
 
 let ADAPTER = presetAdapter("claude");
+let CLI; // the preset's name (claude, codex) for hello; undefined for an --adapter file
 
 /** One turn: the prompt on standard input; the adapter says how to start the CLI and read the reply and session. */
 function runAgent(prompt, system, session, socketPath, noTools = false) {
@@ -281,6 +297,13 @@ export function chooseAdapter(rest, environ = env) {
   const a = validateAdapter(presetAdapter(cli ?? "claude"));
   if (environ.ORCIE_AGENT_CMD) a.cmd = environ.ORCIE_AGENT_CMD;
   return a;
+}
+
+/** The preset a `run` uses, as chooseAdapter picks it; undefined for an adapter file. */
+function adapterName(rest, environ = env) {
+  const opt = (k) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : undefined; };
+  if (opt("--adapter") ?? environ.ORCIE_AGENT_ADAPTER) return undefined;
+  return opt("--cli") ?? environ.ORCIE_AGENT_CLI ?? "claude";
 }
 
 /** Replies under the claim, then forgets the saved answer. A repeat (killed after the reply) posts nothing; 404 means the claim is
@@ -348,17 +371,69 @@ async function replayPending(me, state) {
   }
 }
 
-async function run() {
+/** --device-name (default: the first label of the host name), control characters removed, at most 64 characters. */
+export function deviceName(rest, host = hostname()) {
+  const i = rest.indexOf("--device-name");
+  const given = i >= 0 ? rest[i + 1] : undefined;
+  if (i >= 0 && (given === undefined || given.length > NAME_MAX)) throw new Fatal(`--device-name takes a name of at most ${NAME_MAX} characters`, 2);
+  const clean = (v) => v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "").trim().slice(0, NAME_MAX);
+  const name = clean(given ?? String(host).split(".")[0] ?? "");
+  return name || undefined;
+}
+
+/** The hello body for this runner (#1661 §3.1): the one adapter it runs, and no sessions (the runner has no bindings yet). */
+export function helloBody(deviceId, name, adapter, cli) {
+  return { deviceId, ...(name ? { deviceName: name } : {}), clientVersion: CLIENT_VERSION,
+    adapters: [{ name: cli ?? "custom", output: adapter.output }], capabilities: ["claim", "progress", "session"] };
+}
+
+const HELLO_RETRY_MS = Number(env.ORCIE_EXTERNAL_HELLO_RETRY_MS) > 0 ? Number(env.ORCIE_EXTERNAL_HELLO_RETRY_MS) : 600_000;
+let ACCEPTED = ["claim", "progress", "session"]; // until a hello answers; an old server without hello accepts what it always did
+
+/** #1661 §3.3: register the device. Returns the time to try again (429), or 0. 426 ends the runner with exit 3. */
+async function hello(body, said) {
+  try {
+    const r = await api("POST", "/hello", body);
+    DEVICE = body.deviceId; ACCEPTED = Array.isArray(r.accepted) ? r.accepted : [];
+    if (r.notice && !said.notice) { said.notice = true; log(r.notice); }
+    if (!ACCEPTED.includes("claim")) throw new Fatal("this server does not accept claim from this runner; it cannot answer messages", 1);
+    return 0;
+  } catch (e) {
+    if (!(e instanceof Refused)) { if (e instanceof Fatal) throw e; log(`hello failed (${e.message}); working without registering`); return 0; }
+    if (e.status === 426) throw new Fatal(`${e.body?.error ?? "this server needs a newer orcie-external"}${e.body?.minVersion ? ` (minimum ${e.body.minVersion}; this one is ${CLIENT_VERSION})` : ""}. Update orcie-external and start it again.`, 3);
+    if (e.status === 401) throw new Error("the token was refused: it was revoked or replaced, or the agent was laid off");
+    if (e.status === 429) {
+      if (!said.full) { said.full = true; log(`not registered (${e.body?.error ?? e.message}); answering anyway, and trying again every ${Math.round(HELLO_RETRY_MS / 1000)} s`); }
+      return Date.now() + HELLO_RETRY_MS;
+    }
+    log(`hello refused (${e.message}); working without registering`); // 404: a server from before #1661
+    return 0;
+  }
+}
+
+/** #1661 §3.4: tell the server this device is going; at most 2 s, and a failure changes nothing (claims are not released). */
+async function bye(deviceId, reason = "exit") {
+  if (!DEVICE || TOKEN === "") return;
+  await fetch(`${BASE}/bye`, { method: "POST", signal: AbortSignal.timeout(2000),
+    headers: { authorization: `Bearer ${TOKEN}`, "x-orcie-device": deviceId, "content-type": "application/json" },
+    body: JSON.stringify({ deviceId, reason }) }).catch(() => undefined);
+}
+
+async function run(rest = []) {
+  const name = deviceName(rest);
   const me = await api("GET", "/me");
-  let state;
-  const sock = await openSocket(me.agentId, (c) => state?.pending[c]?.claimId);
-  for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => { sock.close(); process.exit(0); });
-  log(`connected as ${me.name}; waiting for messages`);
-  state = loadState(me.agentId);
+  const state = loadState(me.agentId);
+  const said = {};
+  const body = helloBody(state.deviceId, name, ADAPTER, CLI);
+  let helloAgain = await hello(body, said);
+  const sock = await openSocket(me.agentId, (c) => state.pending[c]?.claimId);
+  for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => { sock.close(); bye(state.deviceId).finally(() => process.exit(0)); });
+  log(`connected as ${me.name}${DEVICE ? ` (device ${name ?? DEVICE})` : ""}; waiting for messages`);
   await replayPending(me, state);
   const failures = new Map(); // conversationId -> {n, until}
   let backoff = 0;
   for (;;) {
+    if (helloAgain && Date.now() >= helloAgain) helloAgain = await hello(body, said);
     let inbox;
     try { inbox = await api("GET", "/inbox?wait=25"); backoff = 0; }
     catch (e) {
@@ -515,10 +590,10 @@ async function mcp() {
 
 async function main(argv) {
   const [cmd = "run", ...rest] = argv;
-  if (cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 25).map((l) => l.slice(3)).join("\n")); return 0; }
+  if (cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 26).map((l) => l.slice(3)).join("\n")); return 0; }
   if (cmd === "link") return link(rest);
   if (!TOKEN && !SOCKET) useSavedLink();
-  if (cmd === "run") { try { ADAPTER = chooseAdapter(rest); } catch (e) { console.error(e.message.startsWith("adapter") || e.message.startsWith("--cli") ? e.message : `adapter: ${e.message}`); return 2; } }
+  if (cmd === "run") { try { ADAPTER = chooseAdapter(rest); CLI = adapterName(rest); } catch (e) { console.error(e.message.startsWith("adapter") || e.message.startsWith("--cli") ? e.message : `adapter: ${e.message}`); return 2; } }
   const inTurn = !TOKEN && !!SOCKET && ["read", "send", "conversations", "progress"].includes(cmd);
   if (!inTurn) {
     if (!/^https?:\/\/[^/]+.*\/x\/v1$/.test(BASE)) { console.error("Set ORCIE_URL to the listener address shown with the token, ending in /x/v1."); return 2; }
@@ -527,7 +602,7 @@ async function main(argv) {
   }
   const opt = (k, d) => { const i = rest.indexOf(k); return i >= 0 && rest[i + 1] !== undefined ? rest[i + 1] : d; };
   try {
-    if (cmd === "run") { await run(); return 0; }
+    if (cmd === "run") { await run(rest); return 0; }
     if (cmd === "mcp") { await mcp(); return 0; }
     if (cmd === "me") { console.log(JSON.stringify(await api("GET", "/me"))); return 0; }
     if (cmd === "conversations") { for (const c of (await api("GET", "/conversations")).conversations) console.log(`${c.conversationId}\t${c.kind}\t${c.title}`); return 0; }
@@ -552,6 +627,7 @@ async function main(argv) {
     console.error(`unknown command: ${cmd} (try help)`); return 2;
   } catch (e) {
     console.error(e instanceof Refused ? `refused: ${e.message}` : e.message);
+    if (e instanceof Fatal) return e.code;
     return e instanceof Refused && e.status === 401 ? 3 : 1;
   }
 }

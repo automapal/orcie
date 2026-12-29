@@ -489,6 +489,8 @@ describe("device registry (d1661)", () => {
     // A restart with the same id updates the same row.
     expect((await hello(a.token, hb(id, { clientVersion: "1.5.0", deviceName: "studio\u0007two" }))).status).toBe(200);
     expect(reg(a.agent.id).devices.map((x) => [x.name, x.clientVersion])).toEqual([["studiotwo", "1.5.0"]]);
+    // Only what was sent comes back: a client announcing claim alone gets claim alone.
+    expect(await j(await hello(a.token, hb(randomUUID(), { capabilities: ["claim"] })))).toMatchObject({ accepted: ["claim"] });
   });
 
   it("2. versions: below min is 426 and the row says upgrade_required; below recommended is 200 with notice; 1.10.0 > 1.9.0; the 21st online device is 429 until one says bye", async () => {
@@ -589,6 +591,13 @@ describe("device registry (d1661)", () => {
     expect((await x(a.token, "POST", "/x/v1/bye", { deviceId: id, reason: "crash" })).status).toBe(400);
     expect((await send(s, "DELETE", `/api/agents/${a.agent.id}/token`)).status).toBe(204);
     expect(dev(a.agent.id, id)).toMatchObject({ state: "offline", offlineReason: "token_revoked" });
+    // A new token (POST) stops the old one the same way: its devices go offline as token_revoked.
+    const t2 = await j(await send(s, "POST", `/api/agents/${a.agent.id}/token`, {}));
+    const id2 = randomUUID();
+    expect((await hello(t2.token, hb(id2))).status).toBe(200);
+    expect(dev(a.agent.id, id2)!.state).toBe("online");
+    expect((await send(s, "POST", `/api/agents/${a.agent.id}/token`, {})).status).toBe(200);
+    expect(dev(a.agent.id, id2)).toMatchObject({ state: "offline", offlineReason: "token_revoked" });
   });
 
   it("5. one runner with three sessions is one device with three sessions; claim with the header marks its session", async () => {

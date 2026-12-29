@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 // @ts-expect-error a plain .mjs tool with no types
-import { plainHttpWarning, render } from "@orcie/tools/orcie-external";
+import { CLIENT_VERSION, deviceName, helloBody, plainHttpWarning, render } from "@orcie/tools/orcie-external";
+import { EXTERNAL_CLIENT, EXTERNAL_DEVICE_LIMITS } from "@orcie/contract";
+import { randomUUID } from "node:crypto";
 // the slowest end-to-end files: these start real servers, so a loaded host needs more than the 20 s default
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -64,6 +66,20 @@ const tool = (token: string, args: string[]) => new Promise<{ code: number; out:
   let out = "", err = ""; p.stdout.on("data", (d) => { out += d; }); p.stderr.on("data", (d) => { err += d; });
   p.on("close", (code) => ok({ code: code ?? 1, out, err }));
 });
+/** #1661: a `run` kept as `child`, with its standard error collected. */
+function runner(token: string, args: string[] = [], extra: Record<string, string> = {}) {
+  const p = spawn(process.execPath, [TOOL, "run", ...args], { env: { ...toolEnv(token), ...extra } });
+  const log = { err: "" }; p.stderr!.on("data", (d) => { log.err += d; }); p.stdout!.resume();
+  child = p;
+  return { log, exited: new Promise<number | null>((ok) => p.on("exit", (code) => ok(code))) };
+}
+const stateFile = (agentId: string) => JSON.parse(readFileSync(join(dir, "state", `${agentId}.json`), "utf8")) as { deviceId?: string };
+const advance = (ms: number) => fetch(`${srv.url}/api/test/clock`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "data", "service-token"), "utf8").trim()}` }, body: JSON.stringify({ advanceMs: ms }) });
+const registry = (agentId: string) => srv.externalDevicesForTest!.registry(agentId);
+const restartWith = async (client: { minVersion: string; recommendedVersion: string }) => {
+  await srv.stop();
+  srv = await startServer({ port: 0, dataDir: join(dir, "data"), testLogin: true, external: { host: "127.0.0.1", port: 0, client } });
+};
 
 describe("orcie-external (07.5 client)", () => {
   it("render keeps each message one tagged block and marks untrusted member text", () => {
@@ -131,5 +147,94 @@ describe("orcie-external (07.5 client)", () => {
     const read = await tool(c.token, ["read", room.id]);
     expect(read.out).toContain("from afar");
     expect((await tool("orx_" + "x".repeat(40), ["me"])).code).toBe(3);
+  });
+});
+
+describe("orcie-external device registry (#1661 §9.2)", () => {
+  it("the runner's version is the contract's recommended one; the device name is checked and defaults to the host name", () => {
+    expect(CLIENT_VERSION).toBe(EXTERNAL_CLIENT.recommendedVersion);
+    expect(deviceName([], "studio.local")).toBe("studio");
+    expect(deviceName(["--device-name", "lab\u0007 box"], "x")).toBe("lab box");
+    expect(() => deviceName(["--device-name", "x".repeat(EXTERNAL_DEVICE_LIMITS.nameMax + 1)])).toThrow(/at most 64/);
+    expect(() => deviceName(["--device-name"])).toThrow(/at most 64/);
+    const id = randomUUID();
+    expect(helloBody(id, "studio", { output: "claude-json" }, "claude")).toEqual({ deviceId: id, deviceName: "studio", clientVersion: CLIENT_VERSION,
+      adapters: [{ name: "claude", output: "claude-json" }], capabilities: ["claim", "progress", "session"] });
+    expect(helloBody(id, undefined, { output: "text" }, undefined)).not.toHaveProperty("deviceName");
+  });
+
+  it("run keeps one deviceId in the state file, says hello, sends X-Orcie-Device, and says bye on SIGTERM", async () => {
+    const s = await login();
+    const c = await j(await send(s, "POST", "/api/agents/external", { name: "far" }));
+    const dm = c.agent.dmId as string;
+    let r = runner(c.token, ["--device-name", "lab"]);
+    await until(async () => registry(c.agent.id).devices.length === 1);
+    const id = stateFile(c.agent.id).deviceId!;
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(registry(c.agent.id).devices[0]).toMatchObject({ deviceId: id, name: "lab", clientVersion: CLIENT_VERSION, state: "online", capabilities: ["claim", "progress", "session"] });
+    // Its calls carry the header: after a clock jump past onlineMs, answering a message moves lastSeenAt to the new time.
+    const helloAt = Date.parse(registry(c.agent.id).devices[0]!.lastHelloAt!);
+    await advance(EXTERNAL_DEVICE_LIMITS.onlineMs + 1000);
+    await send(s, "POST", `/api/conversations/${dm}/messages`, { text: "hello there", clientMessageId: "d1" });
+    await until(async () => (await texts(s, dm)).includes("agent:echo: hello there"), 30_000);
+    expect(Date.parse(registry(c.agent.id).devices[0]!.lastSeenAt)).toBeGreaterThan(helloAt + EXTERNAL_DEVICE_LIMITS.onlineMs);
+    expect(registry(c.agent.id).devices[0]!.state).toBe("online");
+    child!.kill("SIGTERM");
+    expect(await r.exited).toBe(0);
+    expect(registry(c.agent.id).devices[0]).toMatchObject({ state: "offline", offlineReason: "client_exit" });
+    // A restart is the same device.
+    r = runner(c.token);
+    await until(async () => registry(c.agent.id).devices[0]!.state === "online");
+    expect(registry(c.agent.id).devices.map((d) => d.deviceId)).toEqual([id]);
+    expect(stateFile(c.agent.id).deviceId).toBe(id);
+  });
+
+  it("426 upgrade_required ends run with exit 3 and the server's message, and no retry", async () => {
+    const s = await login();
+    const c = await j(await send(s, "POST", "/api/agents/external", { name: "far" }));
+    await restartWith({ minVersion: "9.0.0", recommendedVersion: "9.0.0" });
+    const out = await tool(c.token, ["run"]);
+    expect(out.code).toBe(3);
+    expect(out.err).toMatch(/9\.0\.0 or later/);
+    expect(out.err).toMatch(/Update orcie-external/);
+    expect(registry(c.agent.id).devices[0]).toMatchObject({ state: "offline", offlineReason: "upgrade_required" });
+  });
+
+  it("a notice from hello is printed once", async () => {
+    const s = await login();
+    const c = await j(await send(s, "POST", "/api/agents/external", { name: "far" }));
+    await restartWith({ minVersion: "1.0.0", recommendedVersion: "9.0.0" });
+    const r = runner(c.token);
+    await until(async () => r.log.err.includes("waiting for messages"));
+    expect(r.log.err.split("9.0.0 is available")).toHaveLength(2);
+  });
+
+  it("429 too_many_devices: run answers unregistered (no header) and registers on a later hello once a device says bye", async () => {
+    const s = await login();
+    const c = await j(await send(s, "POST", "/api/agents/external", { name: "far" }));
+    const dm = c.agent.dmId as string;
+    const x = (path: string, body: unknown) => fetch(`${srv.externalUrl}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${c.token}` }, body: JSON.stringify(body) });
+    const me = (id: string) => fetch(`${srv.externalUrl}/me`, { headers: { authorization: `Bearer ${c.token}`, "x-orcie-device": id } });
+    // 20 online devices, 10 hellos a minute on the test clock; each is seen again so none times out, and the hello window is empty after.
+    const others = Array.from({ length: EXTERNAL_DEVICE_LIMITS.maxDevices }, () => randomUUID());
+    for (const [i, id] of others.entries()) {
+      if (i > 0 && i % EXTERNAL_DEVICE_LIMITS.helloPerMinute === 0) await advance(60_000);
+      expect((await x("/hello", helloBody(id, `d${i}`, { output: "text" }, undefined))).status).toBe(200);
+    }
+    await advance(30_000);
+    for (const id of others) expect((await me(id)).status).toBe(200);
+    await advance(31_000);
+    expect(registry(c.agent.id).devices.filter((d) => d.state === "online")).toHaveLength(EXTERNAL_DEVICE_LIMITS.maxDevices);
+    const r = runner(c.token, [], { ORCIE_EXTERNAL_HELLO_RETRY_MS: "1000" });
+    await until(async () => r.log.err.includes("waiting for messages"));
+    expect(r.log.err).toMatch(/not registered/);
+    await send(s, "POST", `/api/conversations/${dm}/messages`, { text: "anyway", clientMessageId: "f1" });
+    await until(async () => (await texts(s, dm)).includes("agent:echo: anyway"), 30_000);
+    const mine = stateFile(c.agent.id).deviceId!;
+    expect(registry(c.agent.id).devices.find((d) => d.deviceId === mine)?.state ?? "unregistered").not.toBe("online");
+    expect((await x("/bye", { deviceId: others[0], reason: "exit" })).status).toBe(204);
+    await advance(61_000); // its retries may have used up this minute's hellos
+    await until(async () => registry(c.agent.id).devices.find((d) => d.deviceId === mine)?.state === "online", 40_000);
+    expect(r.log.err.split("not registered")).toHaveLength(2);
   });
 });
