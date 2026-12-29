@@ -1,4 +1,4 @@
-import type { PermissionKey } from "./permissions.js";
+import type { Permission, PermissionKey, RouteResource } from "./permissions.js";
 
 // Shared wire contract. Written from docs/spec (04 sections 3-4, 09 section 5b, 03 section 5).
 
@@ -21,6 +21,13 @@ export interface RoutePolicy {
   readonly access: Access;
   /** D1632 §5 (#1633): the permission key a non-owner's role must hold, checked after `access` (403 forbidden_perm). */
   readonly perm?: PermissionKey;
+  /**
+   * #1672 slice 1 [automapal-orcie-be-3] (d1672 §3): the permission the policy check will need. Not read by the server
+   * yet (slice 2); always one of LEGACY_KEY[perm]. Omitted where the key maps to exactly one permission.
+   */
+  readonly verb?: Permission;
+  /** #1672 slice 1 (d1672 §4): which path param names the resource. Required on every `:id` route with a `perm`. */
+  readonly resource?: RouteResource;
 }
 
 /** Same body for every locked attempt, whichever scope tripped (spec 04 section 2). */
