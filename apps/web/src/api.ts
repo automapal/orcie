@@ -20,6 +20,7 @@ import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKIL
 import type { AgentMcpPick, AgentPluginToolsView, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
 import { OWNER_ONLY_PERMISSIONS, type EditableRole, type PermissionKey, type RolePerms } from "./contract";
+import { SESSION_POLICY_DEFAULTS, validateSessionPolicy, type SessionPolicy, type SessionPolicySettings } from "./contract";
 import { parsePerms } from "./permGates";
 
 /** #1633: an editable role's keys and the keys it can be given (its ceiling, never an owner-only key). */
@@ -559,7 +560,9 @@ export class ApiError extends Error {
       /** #1017: with 400 `token_scope`, why the token can't go to an agent with sudo: the entry's GitLab check, or "not_allowed". */
       readonly tokenScope?: TokenScopeReason;
       /** #1440 slice 3b: with 400 `url_refused`, the owner-set URL slot whose URL failed and why (plugin-url-slot.ts reasons). */
-      readonly urlSlot?: { readonly name: string; readonly reason: UrlSlotReason } }) { super(`request failed (${status})`); }
+      readonly urlSlot?: { readonly name: string; readonly reason: UrlSlotReason };
+      /** #1660 slice 2: with 400 `policy_invalid`, the first refused session-policy field, e.g. `overrides[0].maxMs`. */
+      readonly policyField?: string }) { super(`request failed (${status})`); }
 }
 /** A refused upload (§3 step 2). `manifestField` and `range` are the server's short words, shown inside the sentence, never its free text. */
 export class PluginRefusedError extends ApiError {
@@ -761,7 +764,7 @@ export const OPENAPI_SPEC_MAX_BYTES = 2 * 1024 * 1024;
 export const TOKEN_SCOPE_REASONS = [...GITLAB_SUDO_CHECKS.filter((c) => c !== "ok"), "not_allowed"] as const;
 export type TokenScopeReason = Exclude<GitlabSudoCheck, "ok"> | "not_allowed";
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason; urlSlot?: { name: string; reason: UrlSlotReason } } }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason; urlSlot?: { name: string; reason: UrlSlotReason }; policyField?: string } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -787,9 +790,23 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
       : code === "bad_ops" ? reasonOf("opsReason", OPENAPI_OPS_REASONS, (body as { reason?: unknown }).reason)
       : code === "token_scope" ? reasonOf("tokenScope", TOKEN_SCOPE_REASONS, (body as { reason?: unknown }).reason)
       : code === "url_refused" ? urlRefusalOf(body as Record<string, unknown>)
+      : code === "policy_invalid" && typeof body?.field === "string" && SESSION_POLICY_FIELD.test(body.field) ? { policyField: body.field }
       : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
   } catch { return {}; }
+}
+
+/** #1660 slice 2 [automapal-orcie-fe-3]: a session-policy field name as validateSessionPolicy writes it. */
+const SESSION_POLICY_FIELD = /^(body|workspace|overrides)(\[\d{1,3}\])?(\.[A-Za-z]{1,20})?$/;
+/** #1660 slice 2 [automapal-orcie-fe-3]: GET/PUT /api/settings/sessions answer the saved policy plus the built-in defaults. */
+export interface SessionPolicyView extends SessionPolicySettings { readonly defaults: SessionPolicy }
+/** A served policy, checked with the contract's own rules; anything that doesn't pass is a bad answer, not shown half-read. */
+export function sessionPolicyOf(v: unknown): SessionPolicyView {
+  const r = (typeof v === "object" && v !== null ? v : {}) as { workspace?: unknown; overrides?: unknown; defaults?: unknown };
+  const d = validateSessionPolicy({ workspace: r.defaults });
+  const check = validateSessionPolicy({ workspace: r.workspace, overrides: r.overrides ?? [] });
+  if (!check.ok) throw new Error("bad session policy");
+  return { ...check.value, defaults: d.ok ? d.value.workspace : SESSION_POLICY_DEFAULTS };
 }
 
 /** #1440 slice 3b [automapal-orcie-frontend]: `{urlSlot}` for a refused owner-set URL: a slot name and a known reason, else nothing. */
@@ -1930,6 +1947,16 @@ export class Api {
   /** #1632 slice 4 (d1632 §3): hands a person's role back to their groups; the map applies from their next sign-in. */
   async clearRoleByHand(personId: string): Promise<void> {
     await this.call<unknown>("DELETE", `/api/people/${Api.id(personId)}/role-by-hand`);
+  }
+  /** #1660 slice 2 [automapal-orcie-fe-3]: the session policy (d1660 §2); undefined from a server without the route. */
+  async sessionPolicy(): Promise<SessionPolicyView | undefined> {
+    try { return sessionPolicyOf(await this.call<unknown>("GET", "/api/settings/sessions")); }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** Replaces the workspace row and every override. Needs two-step (403 2fa_setup_required); a bad field is 400
+   *  `policy_invalid` with `extra.policyField`. Answers the saved policy. */
+  async setSessionPolicy(body: SessionPolicySettings): Promise<SessionPolicyView> {
+    return sessionPolicyOf(await this.call<unknown>("PUT", "/api/settings/sessions", body));
   }
   async people(): Promise<readonly PersonView[]> {
     return (await this.call<{ people: PersonView[] }>("GET", "/api/people")).people.filter((p) => isValidId(p.id));

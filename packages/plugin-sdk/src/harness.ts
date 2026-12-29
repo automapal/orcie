@@ -2,13 +2,40 @@
 // plugin's tests drive it like the host does. Every message goes through JSON both ways, as on the wire. It answers like the
 // server: an ungranted `register` or `messages.post` entry is `not_granted`; `messages.post` keeps threads and `key`s (§3.2);
 // `fetch` answers a 204 unless the test says otherwise; kv is a Map. `answer` lets a test answer any call itself.
-import { PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_LIMITS, type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginPorts } from "@orcie/contract";
+// #1662 slice 4 [automapal-orcie-frontend]: and the chat-channel side (d1662-chat-channels.md §3.1-§3.4, §4, §9): pairing codes and
+// hand-made bindings, each binding's hook URL, `hook.verify` against secrets the plugin never sees, `channel.pair` and
+// `channel.deliver` with the server's refusals in its order, `reply` and `revoke`.
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginHookVerifyScheme, PLUGIN_LIMITS, type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginPorts } from "@orcie/contract";
 import { PluginError, type Plugin, type PluginEndpoint } from "./runtime.js";
 
 type PostParams = PluginPluginCalls["messages.post"][0];
 type PostResult = PluginPluginCalls["messages.post"][1];
 type FetchParams = PluginPluginCalls["fetch"][0];
 type FetchResult = PluginPluginCalls["fetch"][1];
+type DeliverParams = PluginPluginCalls["channel.deliver"][0];
+type DeliverResult = PluginPluginCalls["channel.deliver"][1];
+type VerifyResult = PluginPluginCalls["hook.verify"][1];
+
+/** A binding as the host keeps it: "pairing" until a group sends its code, "on" once bound, "revoked" after `revoke`. */
+export interface HarnessBinding {
+  readonly bindingRef: string;
+  readonly channel: string;
+  state: "pairing" | "on" | "revoked";
+  tenant?: string;
+  group?: string;
+  groupLabel?: string;
+  /** The pairing code, while it can be used. */
+  code?: string;
+  readonly codeAt: number;
+  /** The key in the binding's hook URL (§3.4). */
+  readonly hookKey: string;
+  /** Per-binding secret values by slot; they never reach the plugin. */
+  readonly secrets: Readonly<Record<string, string>>;
+  readonly block: readonly string[];
+  readonly allow?: readonly string[];
+}
+export interface HarnessDelivery extends Omit<DeliverParams, "requestId" | "thread"> { readonly bindingRef: string; readonly thread: string; readonly seq: number }
 
 export interface HarnessOptions {
   readonly pluginId: string;
@@ -18,6 +45,12 @@ export interface HarnessOptions {
   readonly fetch?: (req: FetchParams) => FetchResult | Promise<FetchResult>;
   /** Answer a plugin call before the harness does: return a result, throw a PluginError to refuse, or return undefined to pass. */
   readonly answer?: (method: string, params: Record<string, unknown>) => unknown;
+  /** #1662: the vendor tenants the owner allowed; left out, any. */
+  readonly tenants?: readonly string[];
+  /** #1662: install-level secret values by slot, for `hook.verify` and the `holds_secret` check. */
+  readonly secrets?: Readonly<Record<string, string>>;
+  /** The clock, for code, requestId and timestamp windows. Default `Date.now`. */
+  readonly now?: () => number;
 }
 
 export interface PluginHarness {
@@ -38,6 +71,24 @@ export interface PluginHarness {
   callTool(name: string, input: Record<string, unknown>, call?: PluginHostCalls["tool.call"][0]["call"]): Promise<PluginHostCalls["tool.call"][1]>;
   hook(path: string, req?: { headers?: Record<string, string>; body?: string }): Promise<PluginHostCalls["hook.request"][1]>;
   notify(id: string, personRef: string, notice: PluginNotice): Promise<PluginHostCalls["notify.send"][1]>;
+  /** #1662: every binding, live: pairing, on and revoked. */
+  readonly bindings: HarnessBinding[];
+  readonly deliveries: HarnessDelivery[];
+  readonly verifies: { requestId: string; slot: string; result: VerifyResult }[];
+  /** Every message the harness sent the plugin, as sent. */
+  readonly toPlugin: unknown[];
+  /** §3.1: the owner asks for a pairing code; it makes a "pairing" binding whose hook URL already works. */
+  pairingCode(channel: string, opts?: { secrets?: Record<string, string> }): string;
+  /** §3.1 fallback: the owner binds a group by hand. */
+  bind(b: { channel: string; tenant: string; group: string; secrets?: Record<string, string>; block?: string[]; allow?: string[] }): HarnessBinding;
+  /** §3.4: a request on a binding's hook URL. An unknown or revoked key answers 404 without waking the plugin. */
+  channelHook(hookKey: string, req?: { headers?: Record<string, string>; body?: string }): Promise<PluginHostCalls["hook.request"][1]>;
+  /** §4: the agent replies in a binding's thread (default: the latest delivery's). A revoked binding's reply is dropped. */
+  reply(bindingRef: string, r: { text: string; thread?: string }): Promise<PluginHostCalls["channel.reply"][1] | { dropped: "revoked" }>;
+  /** §3.1/§9: the owner removes a binding; the plugin gets `channel.unbound`. */
+  revoke(bindingRef: string): Promise<PluginHostCalls["channel.unbound"][1]>;
+  /** Make a plugin call straight to the harness's host side, as if the plugin had sent it. */
+  asPlugin(method: string, params: Record<string, unknown>): Promise<unknown>;
 }
 
 function grantsFor(plugin: Plugin, given: HarnessOptions["grants"]): PluginGrants {
@@ -47,6 +98,9 @@ function grantsFor(plugin: Plugin, given: HarnessOptions["grants"]): PluginGrant
     hooks: Object.keys(def.hooks ?? {}).map((path) => ({ path })),
     messages: (def.messages ?? []).map((id) => ({ id, label: id, as: ["self"] as const })),
   };
+  if (given?.ports === undefined && def.channels !== undefined) {
+    (ports as { channels?: PluginPorts["channels"] }).channels = Object.keys(def.channels).map((id) => ({ id, label: id }));
+  }
   return { ports, net: given?.net ?? [], secrets: given?.secrets ?? [], people: given?.people ?? [] };
 }
 
@@ -67,6 +121,152 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
   let nextId = 1;
   let ready = false;
   let onReady: (() => void) | undefined;
+  const now = opts.now ?? Date.now;
+  const L = PLUGIN_CHAT_CHANNEL_LIMITS;
+  const toPlugin: unknown[] = [];
+  const bindings: HarnessBinding[] = [];
+  const deliveries: HarnessDelivery[] = [];
+  const verifies: { requestId: string; slot: string; result: VerifyResult }[] = [];
+  /** One counter for delivery seqs and reply keys, so each is unique in a test. */
+  let seq = 0;
+  let nextRef = 1;
+  let nextThread = 1;
+  let badCodes: number[] = [];
+  let lockedUntil = 0;
+  interface RequestRecord { at: number; bindingRef?: string; headers: Record<string, string>; body: string; verifies: number; verified: boolean; used: boolean }
+  const requests = new Map<string, RequestRecord>();
+  /** Per binding: event and message keys to their first result, message ids to their thread. */
+  const seenEvents = new Map<string, DeliverResult>();
+  const seenMessages = new Map<string, DeliverResult>();
+  const messageThread = new Map<string, string>();
+  const threadLast = new Map<string, string>();
+
+  const channelEntry = (id: string) => (grants.ports.channels ?? []).find((e) => e.id === id);
+  const channelSlots = new Set((grants.ports.channels ?? []).flatMap((e) => (e.secrets ?? []).map((s) => s.name)));
+  const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  const newCode = (): string => `orcie-${[...randomBytes(8)].map((b) => crockford[b % 32]).join("")}`;
+  const newBinding = (channel: string, extra: Partial<HarnessBinding>): HarnessBinding => {
+    const row: HarnessBinding = {
+      bindingRef: `bd_${nextRef++}`, channel, state: "pairing", codeAt: now(), hookKey: randomBytes(16).toString("base64url"),
+      secrets: {}, block: [], ...extra,
+    };
+    bindings.push(row);
+    return row;
+  };
+  const refuse = (code: string): never => { throw new PluginError(code); };
+  const lower = (h: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
+  const same = (a: string, b: string): boolean => {
+    const x = Buffer.from(a);
+    const y = Buffer.from(b);
+    return x.length === y.length && timingSafeEqual(x, y);
+  };
+
+  function pair(p: PluginPluginCalls["channel.pair"][0]): PluginPluginCalls["channel.pair"][1] {
+    if (channelEntry(p.channel) === undefined) refuse("not_granted");
+    if (opts.tenants !== undefined && !opts.tenants.includes(p.tenant)) refuse("wrong_tenant");
+    const t = now();
+    if (t < lockedUntil) refuse("pair_locked");
+    const row = bindings.find((b) => b.state === "pairing" && b.channel === p.channel && b.code === p.code && t - b.codeAt <= L.pairCodeTtlMs);
+    if (row === undefined) {
+      badCodes = [...badCodes.filter((at) => t - at < L.pairBadWindowMs), t];
+      if (badCodes.length >= L.pairBadCodes) { lockedUntil = t + L.pairLockMs; badCodes = []; }
+      return refuse("bad_code");
+    }
+    if (bindings.some((b) => b.state === "on" && b.channel === p.channel && b.tenant === p.tenant && b.group === p.group)) refuse("group_bound");
+    Object.assign(row, { state: "on", tenant: p.tenant, group: p.group, code: undefined, ...(p.groupLabel !== undefined ? { groupLabel: p.groupLabel } : {}) });
+    return { bindingRef: row.bindingRef };
+  }
+
+  function deliver(p: DeliverParams): DeliverResult {
+    const entry = channelEntry(p.channel);
+    if (entry === undefined) return refuse("not_granted");
+    if (opts.tenants !== undefined && !opts.tenants.includes(p.tenant)) refuse("wrong_tenant");
+    const place = bindings.filter((b) => b.channel === p.channel && b.tenant === p.tenant && b.group === p.group);
+    const row = place.find((b) => b.state === "on");
+    if (row === undefined) return refuse(place.some((b) => b.state === "revoked") ? "revoked" : "unbound_group");
+    if (entry.hook !== undefined) {
+      const r = p.requestId !== undefined ? requests.get(p.requestId) : undefined;
+      if (r === undefined || now() - r.at > L.requestIdTtlMs) refuse("unverified");
+      else if (r.bindingRef !== row.bindingRef) refuse("wrong_binding");
+      else if (!r.verified || r.used) refuse("unverified");
+      else r.used = true;
+    }
+    if (row.block.includes(p.sender.id)) refuse("sender_blocked");
+    if (row.allow !== undefined && !row.allow.includes(p.sender.id)) refuse("sender_not_allowed");
+    const ek = `${row.bindingRef}\n${p.event}`;
+    const mk = `${row.bindingRef}\n${p.message}`;
+    const first = seenEvents.get(ek) ?? seenMessages.get(mk);
+    if (first !== undefined) return { ...first, duplicate: true };
+    if (typeof p.text !== "string" || p.text.length > L.deliverTextChars) refuse("too_long");
+    const values = [...Object.values(opts.secrets ?? {}), ...Object.values(row.secrets)].filter((v) => v.length > 0);
+    if (values.some((v) => p.text.includes(v))) refuse("holds_secret");
+    if (p.text.trim() === "") refuse("empty");
+    const thread = (p.thread !== undefined ? messageThread.get(`${row.bindingRef}\n${p.thread}`) : undefined) ?? `ct_${nextThread++}`;
+    const res = { seq: ++seq, thread };
+    seenEvents.set(ek, res);
+    seenMessages.set(mk, res);
+    messageThread.set(mk, thread);
+    threadLast.set(`${row.bindingRef}\n${thread}`, p.message);
+    deliveries.push({
+      bindingRef: row.bindingRef, channel: p.channel, tenant: p.tenant, group: p.group, event: p.event, message: p.message, thread,
+      sender: p.sender, text: p.text, mention: p.mention, seq: res.seq,
+    });
+    return res;
+  }
+
+  function verifyScheme(r: RequestRecord, scheme: PluginHookVerifyScheme, secret: string): VerifyResult {
+    const fail = (code: Exclude<VerifyResult, { ok: true }>["code"]): VerifyResult => ({ ok: false, code });
+    const headers = lower(r.headers);
+    if (scheme.type === "token") {
+      let given: unknown;
+      if (scheme.header !== undefined) given = headers[scheme.header.toLowerCase()];
+      else {
+        try { const b: unknown = JSON.parse(r.body); given = isRecord(b) ? b[scheme.field] : undefined; } catch { given = undefined; }
+      }
+      if (typeof given !== "string") return fail("no_header");
+      return same(given, secret) ? { ok: true } : fail("bad_signature");
+    }
+    const sig = headers[scheme.header.toLowerCase()];
+    if (sig === undefined) return fail("no_header");
+    let message = r.body;
+    if (scheme.timestampHeader !== undefined) {
+      const ts = headers[scheme.timestampHeader.toLowerCase()];
+      if (ts === undefined) return fail("no_header");
+      const secs = Number(ts);
+      if (!/^\d+$/.test(ts) || Math.abs(now() - secs * 1000) > L.timestampWindowMs) return fail("stale");
+      if (scheme.signed !== "body") message = `${ts}${scheme.signed === "timestamp.body" ? "." : ":"}${r.body}`;
+    }
+    const prefix = scheme.prefix ?? "";
+    if (!sig.startsWith(prefix)) return fail("bad_signature");
+    const want = createHmac("sha256", secret).update(message).digest(scheme.encoding);
+    return same(sig.slice(prefix.length), want) ? { ok: true } : fail("bad_signature");
+  }
+
+  function verify(p: PluginPluginCalls["hook.verify"][0]): VerifyResult {
+    const r = requests.get(p.requestId);
+    let result: VerifyResult;
+    if (r === undefined || now() - r.at > L.requestIdTtlMs || r.verifies >= L.verifiesPerRequest) result = { ok: false, code: "no_request" };
+    else {
+      r.verifies++;
+      const row = r.bindingRef !== undefined ? bindings.find((b) => b.bindingRef === r.bindingRef) : undefined;
+      const scoped = row !== undefined
+        ? (channelEntry(row.channel)?.secrets ?? []).some((s) => s.name === p.slot)
+        : !channelSlots.has(p.slot);
+      const secret = row !== undefined ? row.secrets[p.slot] : grants.secrets.includes(p.slot) ? opts.secrets?.[p.slot] : undefined;
+      if (!scoped) result = { ok: false, code: "secret_scope" };
+      else if (secret === undefined || secret === "") result = { ok: false, code: "no_secret" };
+      else result = verifyScheme(r, p.scheme, secret);
+      if (result.ok) r.verified = true;
+    }
+    verifies.push({ requestId: p.requestId, slot: p.slot, result });
+    return result;
+  }
+
+  const newRequest = (bindingRef: string | undefined, headers: Record<string, string>, body: string): string => {
+    const id = `rq_${randomBytes(9).toString("base64url")}`;
+    requests.set(id, { at: now(), ...(bindingRef !== undefined ? { bindingRef } : {}), headers, body, verifies: 0, verified: false, used: false });
+    return id;
+  };
 
   const granted = (r: PluginPluginCalls["register"][0]): boolean => {
     switch (r.port) {
@@ -74,6 +274,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       case "hooks": return (grants.ports.hooks ?? []).some((e) => e.path === r.path);
       case "messages": return (grants.ports.messages ?? []).some((e) => e.id === r.id);
       case "tools": return (plugin.definition.tools ?? {})[r.name] !== undefined;
+      case "channels": return channelEntry(r.id) !== undefined;
       default: return false;
     }
   };
@@ -124,6 +325,12 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       case "log":
         logs.push(p as PluginPluginCalls["log"][0]);
         return { ok: true };
+      case "channel.pair":
+        return pair(p as PluginPluginCalls["channel.pair"][0]);
+      case "channel.deliver":
+        return deliver(p as DeliverParams);
+      case "hook.verify":
+        return verify(p as PluginPluginCalls["hook.verify"][0]);
       default:
         throw new PluginError("unknown_method");
     }
@@ -131,6 +338,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
 
   const send = (msg: Record<string, unknown>): void => {
     const copy = json({ jsonrpc: "2.0", ...msg });
+    toPlugin.push(copy);
     queueMicrotask(() => end.receive(copy));
   };
 
@@ -184,7 +392,50 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
     lastPost: () => results.at(-1),
     call,
     callTool: (name, input, c = { agent: "ag_test" }) => call("tool.call", { name, input, call: c }) as Promise<PluginHostCalls["tool.call"][1]>,
-    hook: (path, req = {}) => call("hook.request", { path, headers: req.headers ?? {}, body: req.body ?? "" }) as Promise<PluginHostCalls["hook.request"][1]>,
+    async hook(path, req = {}) {
+      // §3.4: a path a granted channel uses is reached only through a binding's own URL.
+      if ((grants.ports.channels ?? []).some((e) => e.hook === path)) return { status: 404 };
+      const headers = req.headers ?? {};
+      const body = req.body ?? "";
+      const requestId = newRequest(undefined, headers, body);
+      return call("hook.request", { path, headers, body, requestId }) as Promise<PluginHostCalls["hook.request"][1]>;
+    },
     notify: (id, personRef, notice) => call("notify.send", { id, personRef, notice }) as Promise<PluginHostCalls["notify.send"][1]>,
+    bindings, deliveries, verifies, toPlugin,
+    pairingCode(channel, o = {}) {
+      const code = newCode();
+      newBinding(channel, { code, secrets: { ...o.secrets } });
+      return code;
+    },
+    bind(b) {
+      return newBinding(b.channel, {
+        state: "on", tenant: b.tenant, group: b.group, secrets: { ...b.secrets }, block: [...(b.block ?? [])], ...(b.allow !== undefined ? { allow: [...b.allow] } : {}),
+      });
+    },
+    async channelHook(hookKey, req = {}) {
+      const row = bindings.find((b) => b.hookKey === hookKey && b.state !== "revoked");
+      const path = row !== undefined ? channelEntry(row.channel)?.hook : undefined;
+      if (row === undefined || path === undefined) return { status: 404 };
+      const headers = lower(req.headers ?? {});
+      const body = req.body ?? "";
+      const requestId = newRequest(row.bindingRef, headers, body);
+      return call("hook.request", { path, bindingRef: row.bindingRef, requestId, headers, body }) as Promise<PluginHostCalls["hook.request"][1]>;
+    },
+    async reply(bindingRef, r) {
+      const row = bindings.find((b) => b.bindingRef === bindingRef);
+      if (row === undefined) throw new Error(`harness: no binding ${bindingRef}`);
+      if (row.state === "revoked") return { dropped: "revoked" as const };
+      const thread = r.thread ?? deliveries.filter((d) => d.bindingRef === bindingRef).at(-1)?.thread;
+      if (thread === undefined) throw new Error("harness: nothing to reply to");
+      const replyTo = threadLast.get(`${bindingRef}\n${thread}`) ?? "";
+      return call("channel.reply", { bindingRef, group: row.group ?? "", replyTo, threadRef: thread, text: r.text, key: String(++seq) }) as Promise<PluginHostCalls["channel.reply"][1]>;
+    },
+    async revoke(bindingRef) {
+      const row = bindings.find((b) => b.bindingRef === bindingRef);
+      if (row === undefined) throw new Error(`harness: no binding ${bindingRef}`);
+      row.state = "revoked";
+      return call("channel.unbound", { bindingRef }) as Promise<PluginHostCalls["channel.unbound"][1]>;
+    },
+    asPlugin: (method, params) => host(method, json(params) as Record<string, unknown>),
   };
 }
