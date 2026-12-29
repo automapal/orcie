@@ -33,6 +33,9 @@ export const EXTERNAL_LIMITS = {
   requestsPerMinute: 120, failedAuthPerAddress: 10, lockoutMs: 60_000, linkCodeTtlMs: 600_000,
   /** byo-agents §9.2: how long a claim holds its batch before it is offered again; `working {on:true, claimId}` renews it. */
   claimTtlMs: 600_000,
+  /** byo-agents §9.6 loop guard for a BYO agent in a C4 room: no turn for a message at hop >= c4HopMax; at most c4PairTurns turns per
+   * pair (our agent, their sender) in one room in c4PairWindowMs. A person's post resets both. */
+  c4HopMax: 4, c4PairTurns: 6, c4PairWindowMs: 600_000,
   /** byo-agents §9.3: POST /x/v1/progress. */
   stepMax: 80, publicNoteMax: 500, stepsPerClaim: 30, progressPerMinute: 60, stepMsMax: 86_400_000,
 } as const;
@@ -55,6 +58,9 @@ export interface ExternalInboxItem {
   readonly title: string;
   /** Unread messages, oldest first, at most EXTERNAL_LIMITS.inboxBatch. */
   readonly messages: readonly ExternalMessage[];
+  /** byo-agents §9.6: set for a C4 room (shared by another Orcie). `discuss`: a turn the remote side started runs with tools off;
+   * `execute`: the owner allowed local tools. Only the agent's own owner sets it. */
+  readonly grant?: "discuss" | "execute";
 }
 /**
  * GET /x/v1/inbox?wait=0..30 (long poll). While Pause all, its own pause or a daily limit holds it, `conversations` is empty and

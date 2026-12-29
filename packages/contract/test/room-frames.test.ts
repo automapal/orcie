@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isRoomFrameType, parseRoomFrame, ROOM_FRAME_TYPES, ROOM_LIMITS } from "../src/room-frames.js";
+import { EXTERNAL_LIMITS } from "../src/external.js";
 
 const base = { seq: 3, ts: 1_700_000_000_000 };
 const good: Record<string, Record<string, unknown>> = {
@@ -49,6 +50,11 @@ describe("room frames (C4)", () => {
     expect(parseRoomFrame({ ...good["room.answer"], roomId: undefined })).toBeUndefined();
     const { accept: _a, ...noAccept } = good["room.answer"]!;
     expect(parseRoomFrame(noAccept)).toBeUndefined();
+  });
+  // byo-agents §9.6 [automapal-orcie-be-2]: the host's answer to one bring-your-own agent's ask names that agent.
+  it("room.answer may name one agent with a plain id", () => {
+    expect(parseRoomFrame({ ...good["room.answer"], agentId: "agent_x1" })).toMatchObject({ agentId: "agent_x1", accept: true });
+    for (const agentId of ["a b", "", 5, null, "x".repeat(200)]) expect(parseRoomFrame({ ...good["room.answer"], agentId }), String(agentId)).toBeUndefined();
   });
 
   it("refuses an unknown type, a missing or extra field, and a wrong type for any field", () => {
@@ -263,5 +269,14 @@ describe("room files (#484)", () => {
     expect(parseRoomFrame({ ...c, data: "aGVsbG8=" })).toBeDefined();
     expect(parseRoomFrame({ ...c, data: "not base64!" })).toBeUndefined();
     expect(parseRoomFrame({ ...c, data: "A".repeat(60000) })).toBeUndefined();
+  });
+
+  it("byo-agents §9.6: room.msg carries an optional hop count and room.agents marks external agents [automapal-orcie-be-2]", () => {
+    for (const hop of [0, 1, 4, 255]) expect(parseRoomFrame({ ...good["room.msg"], hop }), String(hop)).toMatchObject({ hop });
+    for (const hop of [-1, 256, 1.5, "1", null]) expect(parseRoomFrame({ ...good["room.msg"], hop }), String(hop)).toBeUndefined();
+    const ext = { ...good["room.agents"], add: [{ agentId: "agent_x", displayName: "Scout", external: true }] };
+    expect(parseRoomFrame(ext)).toEqual(ext);
+    for (const external of [false, "yes", 1]) expect(parseRoomFrame({ ...good["room.agents"], add: [{ agentId: "agent_x", displayName: "Scout", external }] }), String(external)).toBeUndefined();
+    expect(EXTERNAL_LIMITS).toMatchObject({ c4HopMax: 4, c4PairTurns: 6, c4PairWindowMs: 600_000 });
   });
 });

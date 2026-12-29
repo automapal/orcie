@@ -27,7 +27,7 @@ describe("#1633 shell gates", () => {
     for (const id of ["connectors", "skills", "usage"] as const) expect(none).not.toContain(id);
     expect(none).toContain("account");
     expect(listedSections({ perms: ["settings.billing"] })).toContain("usage");
-    expect(listedSections({ scoped: true, perms: [] })).toEqual(["notifications"]);
+    expect(listedSections({ scoped: true, perms: [] })).toEqual(["security", "notifications"]); // #1660 slice 3 [automapal-orcie-fe-2]: Security for everyone
   });
 });
 

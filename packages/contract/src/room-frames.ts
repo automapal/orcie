@@ -56,7 +56,8 @@ export type RoomFileRefusal = "not_found" | "too_large" | "rate";
 export const ROOM_FILE_REFUSALS: readonly RoomFileRefusal[] = ["not_found", "too_large", "rate"];
 
 type Base = { readonly seq: number; readonly ts: number };
-export type RoomAgent = { readonly agentId: string; readonly displayName: string };
+/** byo-agents §9.6: `external` marks a bring-your-own agent (it runs on its owner's machine), so the host shows it as such in the join request. */
+export type RoomAgent = { readonly agentId: string; readonly displayName: string; readonly external?: true };
 export type RoomSender = { readonly org: string; readonly displayName: string; readonly kind: "person" | "agent" };
 /** #357: one entry of the host's roster of a room: its owner (kind "person") and its agents in the room (kind "agent"). */
 export type RoomRosterEntry = { readonly org: string; readonly kind: "person" | "agent"; readonly name: string };
@@ -68,9 +69,9 @@ export type RoomFrame =
   /** Release 2 (joining by identifier): the guest asks to join a room the host told it about (guest -> host). */
   | (Base & { readonly t: "room.apply"; readonly roomId: string })
   /** Release 2: the answer to an invite or an application, either way: the owner accepted or declined. */
-  | (Base & { readonly t: "room.answer"; readonly roomId: string; readonly accept: boolean })
+  | (Base & { readonly t: "room.answer"; readonly roomId: string; readonly accept: boolean; /** byo-agents §9.6: host -> guest, the answer to one bring-your-own agent's ask to join (absent: the answer to an invite or application). */ readonly agentId?: string })
   | (Base & { readonly t: "room.agents"; readonly roomId: string; readonly add?: readonly RoomAgent[]; readonly remove?: readonly string[] })
-  | (Base & { readonly t: "room.msg"; readonly roomId: string; readonly roomSeq: number; readonly sender: RoomSender; readonly text: string; readonly parentSeq?: number; readonly wake: readonly string[]; /** #484: the files attached to the post (metadata; fetch with room.file_get). */ readonly files?: readonly RoomFileRef[] })
+  | (Base & { readonly t: "room.msg"; readonly roomId: string; readonly roomSeq: number; readonly sender: RoomSender; readonly text: string; readonly parentSeq?: number; readonly wake: readonly string[]; /** byo-agents §9.6: loop guard, 0 for a person's post, the triggering message's hop + 1 for an agent's reply (0..255). */ readonly hop?: number; /** #484: the files attached to the post (metadata; fetch with room.file_get). */ readonly files?: readonly RoomFileRef[] })
   /** #484: the guest asks for one file named on a post it was sent (guest -> host). */
   | (Base & { readonly t: "room.file_get"; readonly roomId: string; readonly fileId: string })
   /**
@@ -156,7 +157,7 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
       if (!exactly(o, [...base, "roomId"]) || !id(o["roomId"])) return undefined;
       return o as unknown as RoomFrame;
     case "room.answer":
-      if (!exactly(o, [...base, "roomId", "accept"]) || !id(o["roomId"]) || typeof o["accept"] !== "boolean") return undefined;
+      if (!exactly(o, [...base, "roomId", "accept"], ["agentId"]) || !id(o["roomId"]) || typeof o["accept"] !== "boolean" || (o["agentId"] !== undefined && !id(o["agentId"]))) return undefined;
       return o as unknown as RoomFrame;
     case "room.agents": {
       if (!exactly(o, [...base, "roomId"], ["add", "remove"]) || !id(o["roomId"])) return undefined;
@@ -166,7 +167,7 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
         if (!Array.isArray(add) || add.length < 1 || add.length > ROOM_LIMITS.agentsPerFrame) return undefined;
         const seen = new Set<string>();
         for (const a of add) {
-          if (!isObj(a) || !exactly(a, ["agentId", "displayName"]) || !id(a["agentId"]) || !label(a["displayName"], ROOM_LIMITS.labelMax) || seen.has(a["agentId"])) return undefined;
+          if (!isObj(a) || !exactly(a, ["agentId", "displayName"], ["external"]) || (a["external"] !== undefined && a["external"] !== true) || !id(a["agentId"]) || !label(a["displayName"], ROOM_LIMITS.labelMax) || seen.has(a["agentId"])) return undefined;
           seen.add(a["agentId"]);
         }
       }
@@ -174,7 +175,8 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
       return o as unknown as RoomFrame;
     }
     case "room.msg": {
-      if (!exactly(o, [...base, "roomId", "roomSeq", "sender", "text", "wake"], ["parentSeq", "files"]) || !id(o["roomId"]) || !nat(o["roomSeq"]) || !text(o["text"])) return undefined;
+      if (!exactly(o, [...base, "roomId", "roomSeq", "sender", "text", "wake"], ["parentSeq", "files", "hop"]) || !id(o["roomId"]) || !nat(o["roomSeq"]) || !text(o["text"])) return undefined;
+      if (o["hop"] !== undefined && !(typeof o["hop"] === "number" && Number.isInteger(o["hop"]) && o["hop"] >= 0 && o["hop"] <= 255)) return undefined;
       const wake = o["wake"];
       if (!Array.isArray(wake) || wake.length > ROOM_LIMITS.remoteAgentsPerRoom || !wake.every(id) || new Set(wake).size !== wake.length) return undefined;
       if (o["parentSeq"] !== undefined && !nat(o["parentSeq"])) return undefined;
