@@ -3,10 +3,14 @@
 // `serve()`s on stdio, or `connect()`s to any link (the harness uses that). It answers `initialize`, registers each entry the
 // owner granted, sends `ready`, and dispatches the host's calls. The agent ports follow plugin-agent-ports.md §3.2 and §4.3-§4.5.
 //
+// #1662 slice 4 [automapal-orcie-frontend]: chat channels (d1662-chat-channels.md §3-§9): `channels` with onPair, onReply and
+// onUnbound, and `orcie.channel.pair`/`deliver` and `orcie.hook.verify`. The SDK keeps each binding's place in kv under
+// `bindingKey`, so `channel.reply` can name the channel, tenant and group without the plugin keeping them itself.
+//
 // Sign-in and account linking (`signin.*`, `link.*`) aren't covered yet: a plugin that needs them still speaks the protocol itself.
 import { createInterface } from "node:readline";
 import {
-  PLUGIN_AGENT_LIMITS, PLUGIN_HOOK_PATH, PLUGIN_PORT_ID, PLUGIN_TOOL_ERROR_CODE, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME,
+  PLUGIN_AGENT_LIMITS, PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_PATH, PLUGIN_PORT_ID, PLUGIN_TOOL_ERROR_CODE, PLUGIN_TOOL_LABELS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_TOOL_NAME,
   type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginToolLabel,
 } from "@orcie/contract";
 import { checkInput } from "./schema.js";
@@ -43,6 +47,16 @@ export interface Orcie {
      */
     post(msg: PluginPluginCalls["messages.post"][0] & { origin?: string }): Promise<PluginPluginCalls["messages.post"][1]>;
   };
+  readonly channel: {
+    /** §3.1: a group member sent a pairing code. The SDK keeps the binding (`bindingKey`) and then calls the entry's `onPair`. */
+    pair(p: PluginPluginCalls["channel.pair"][0]): Promise<PluginPluginCalls["channel.pair"][1]>;
+    /** §3.2: a message in a bound group. Empty or too long text is refused here, before the round trip. */
+    deliver(p: PluginPluginCalls["channel.deliver"][0]): Promise<PluginPluginCalls["channel.deliver"][1]>;
+  };
+  readonly hook: {
+    /** §3.4: check the current hook request against a secret slot; the secret never reaches the plugin. */
+    verify(p: PluginPluginCalls["hook.verify"][0]): Promise<PluginPluginCalls["hook.verify"][1]>;
+  };
 }
 
 export type HookRequest = PluginHostCalls["hook.request"][0];
@@ -71,6 +85,36 @@ export interface ToolDefinition {
   run(input: ToolInput, call: ToolCall): ToolResult | Promise<ToolResult>;
 }
 
+/** A group bound to one of the plugin's channels (§3.1), as the SDK keeps it. */
+export interface ChannelBinding {
+  readonly bindingRef: string;
+  readonly channel: string;
+  readonly tenant: string;
+  readonly group: string;
+  readonly groupLabel?: string;
+}
+/** §4 `channel.reply`, with the channel (and, for a paired binding, the tenant and label) the SDK kept for `bindingRef`. */
+export interface ChannelReply {
+  readonly bindingRef: string;
+  readonly channel: string;
+  readonly tenant?: string;
+  readonly group: string;
+  readonly groupLabel?: string;
+  /** The vendor message id to answer. */
+  readonly replyTo: string;
+  readonly threadRef: string;
+  /** At most `replyTextChars`. */
+  readonly text: string;
+  /** The same across Orcie's retries of one reply: pass it to the vendor's idempotency key if it has one. */
+  readonly key: string;
+}
+export interface ChannelDefinition {
+  onPair?(binding: ChannelBinding, orcie: Orcie): Maybe<void>;
+  /** Send the agent's reply into the group. Throw a PluginError to refuse with its code. */
+  onReply(msg: ChannelReply, orcie: Orcie): Maybe<void>;
+  onUnbound?(binding: { bindingRef: string; channel?: string }, orcie: Orcie): Maybe<void>;
+}
+
 type Maybe<T> = T | Promise<T>;
 export interface PluginDefinition {
   /** `ports.hooks[]` by path: `/plugins/<id>/hook/<path>`. */
@@ -85,6 +129,8 @@ export interface PluginDefinition {
   readonly reply?: (msg: { origin: string; text: string; thread: string }, orcie: Orcie) => Maybe<void>;
   /** Forget what the plugin keeps about a person. Without it, `person.forget` answers ok (nothing kept). */
   readonly personForget?: (personRef: string, orcie: Orcie) => Maybe<void>;
+  /** `ports.channels[]` by id (#1662). */
+  readonly channels?: Readonly<Record<string, ChannelDefinition>>;
 }
 
 /** Where messages go: one JSON-RPC message (already an object) per `send`. */
@@ -99,6 +145,15 @@ export interface Plugin {
 
 /** The kv key that holds a thread's origin. Under `orcie-sdk:` so it can't meet the plugin's own keys by chance. */
 export const originKey = (thread: string): string => `orcie-sdk:origin:${thread}`;
+
+/** The kv key that holds a binding's place (`ChannelBinding` without its ref), as JSON. */
+export const bindingKey = (bindingRef: string): string => `orcie-sdk:binding:${bindingRef}`;
+
+const PAIR_CODE_IN_TEXT = new RegExp(`(?<![A-Za-z0-9-])${PLUGIN_CHANNEL_PAIR_CODE.source.replace(/^\^|\$$/g, "")}(?![A-Za-z0-9])`);
+/** §3.1: the pairing code in a group message, if it holds one. */
+export function findPairingCode(text: string): string | undefined {
+  return PAIR_CODE_IN_TEXT.exec(text)?.[0];
+}
 
 function refuse(what: string): never {
   throw new Error(`definePlugin: ${what}`);
@@ -123,6 +178,14 @@ function checkDefinition(def: PluginDefinition): void {
   if (new Set(messages).size !== messages.length) refuse("messages: an entry is named twice");
   for (const path of Object.keys(def.hooks ?? {})) if (!PLUGIN_HOOK_PATH.test(path)) refuse(`hook path ${JSON.stringify(path)} must match ${PLUGIN_HOOK_PATH}`);
   for (const id of Object.keys(def.notify ?? {})) if (!PLUGIN_PORT_ID.test(id) || id.length > 32) refuse(`notify entry ${JSON.stringify(id)} must match ${PLUGIN_PORT_ID}`);
+  const channels = Object.entries(def.channels ?? {});
+  if (channels.length > PLUGIN_CHAT_CHANNEL_LIMITS.channelsEntries) refuse(`channels: at most ${PLUGIN_CHAT_CHANNEL_LIMITS.channelsEntries} entries`);
+  for (const [id, c] of channels) {
+    if (!PLUGIN_PORT_ID.test(id) || id.length > 32) refuse(`channels entry ${JSON.stringify(id)} must match ${PLUGIN_PORT_ID}`);
+    if (typeof c?.onReply !== "function") refuse(`channel ${id}: onReply must be a function`);
+    if (c.onPair !== undefined && typeof c.onPair !== "function") refuse(`channel ${id}: onPair must be a function`);
+    if (c.onUnbound !== undefined && typeof c.onUnbound !== "function") refuse(`channel ${id}: onUnbound must be a function`);
+  }
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -164,7 +227,64 @@ export function definePlugin(def: PluginDefinition): Plugin {
           return res;
         },
       },
+      channel: {
+        async pair(p) {
+          const res = await call("channel.pair", p);
+          const place = { channel: p.channel, tenant: p.tenant, group: p.group, ...(p.groupLabel !== undefined ? { groupLabel: p.groupLabel } : {}) };
+          await orcie.kv.put(bindingKey(res.bindingRef), JSON.stringify(place));
+          const entry = channelDef(p.channel);
+          await entry?.onPair?.({ bindingRef: res.bindingRef, ...place }, orcie);
+          return res;
+        },
+        async deliver(p) {
+          // The host refuses these too (§3.2), in the same words.
+          if (typeof p.text !== "string" || p.text.length > PLUGIN_CHAT_CHANNEL_LIMITS.deliverTextChars) throw new PluginError("too_long");
+          if (p.text.trim() === "") throw new PluginError("empty");
+          return call("channel.deliver", p);
+        },
+      },
+      hook: { verify: (p) => call("hook.verify", p) },
     };
+
+    function channelDef(id: string | undefined): ChannelDefinition | undefined {
+      return id !== undefined && def.channels !== undefined && Object.hasOwn(def.channels, id) ? def.channels[id] : undefined;
+    }
+
+    /** The place kept for a binding; a binding the owner made by hand has none, and then the plugin's one channel is meant. */
+    async function bindingOf(bindingRef: string): Promise<{ channel?: string; tenant?: string; groupLabel?: string }> {
+      let kept: Record<string, unknown> = {};
+      const raw = await orcie.kv.get(bindingKey(bindingRef));
+      if (raw !== null) {
+        try { const v: unknown = JSON.parse(raw); if (isRecord(v)) kept = v; } catch { /* a broken entry is as good as none */ }
+      }
+      const only = Object.keys(def.channels ?? {});
+      const channel = typeof kept.channel === "string" ? kept.channel : only.length === 1 ? only[0] : undefined;
+      return {
+        ...(channel !== undefined ? { channel } : {}),
+        ...(typeof kept.tenant === "string" ? { tenant: kept.tenant } : {}),
+        ...(typeof kept.groupLabel === "string" ? { groupLabel: kept.groupLabel } : {}),
+      };
+    }
+
+    async function channelReply(p: PluginHostCalls["channel.reply"][0]): Promise<PluginHostCalls["channel.reply"][1]> {
+      const b = await bindingOf(p.bindingRef);
+      const entry = channelDef(b.channel);
+      if (entry === undefined || b.channel === undefined) return { error: { code: "unknown_binding" } };
+      const msg: ChannelReply = {
+        bindingRef: p.bindingRef, channel: b.channel, ...(b.tenant !== undefined ? { tenant: b.tenant } : {}), group: p.group,
+        ...(b.groupLabel !== undefined ? { groupLabel: b.groupLabel } : {}), replyTo: p.replyTo, threadRef: p.threadRef,
+        text: String(p.text).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.replyTextChars), key: p.key,
+      };
+      try {
+        await entry.onReply(msg, orcie);
+        return { ok: true };
+      } catch (e) {
+        if (e instanceof PluginError && PLUGIN_TOOL_ERROR_CODE.test(e.code)) return { error: { code: e.code } };
+        // As for tools: only the code goes back, the message goes to the plugin's log.
+        await orcie.log("error", `channel ${b.channel} reply failed: ${e instanceof Error ? e.message : String(e)}`).catch(() => {});
+        return { error: { code: "error" } };
+      }
+    }
 
     async function reply(thread: string | undefined, text: string): Promise<void> {
       if (def.reply === undefined || thread === undefined) throw new PluginError("not_origin");
@@ -209,6 +329,7 @@ export function definePlugin(def: PluginDefinition): Plugin {
       for (const id of def.messages ?? []) if (ports.messages?.some((e) => e.id === id)) regs.push({ port: "messages", id });
       // Grants have no tools field: the owner turns a plugin's tools on per agent (§4.2), so each one is registered.
       for (const name of Object.keys(def.tools ?? {})) regs.push({ port: "tools", name });
+      for (const id of Object.keys(def.channels ?? {})) if (ports.channels?.some((e) => e.id === id)) regs.push({ port: "channels", id });
       for (const r of regs) {
         try {
           await call("register", r);
@@ -240,6 +361,13 @@ export function definePlugin(def: PluginDefinition): Plugin {
         return { ok: true };
       },
       "tool.call": toolCall,
+      "channel.reply": channelReply,
+      async "channel.unbound"({ bindingRef }) {
+        const b = await bindingOf(bindingRef);
+        await channelDef(b.channel)?.onUnbound?.({ bindingRef, ...(b.channel !== undefined ? { channel: b.channel } : {}) }, orcie);
+        await orcie.kv.delete(bindingKey(bindingRef));
+        return { ok: true };
+      },
     };
 
     async function dispatch(msg: Record<string, unknown>): Promise<void> {
