@@ -35,7 +35,8 @@ Out: sharing with people on another Orcie (that stays C3, §8.1); conditions; a 
 - **Sharer** of an agent: the workspace owner, a co-owner, a scoped owner whose scope holds the agent (D153), and the
   agent's direct `managerPerson` (D125). "The agent's owner" in #1659 means this set. A manager by ancestry (the agent's
   manager agent is managed by the person) is **not** a sharer; only the direct link is.
-- **Room admin** of a room: the person who created it, the people appointed as its admins, and every owner.
+- **Room admin** of a room: the person who created it, the people appointed as its admins, and every owner. Being a
+  reader (or a member granted the room) does **not** make you an admin; §4 narrows d1672's member default to say so.
 - **Reader** of a room: a person who can `room.read` it (d1672 §4: owners and `room:granted`).
 - **Requester** of a piece of work: the person whose post or DM started it.
 
@@ -78,8 +79,20 @@ Scopes can be combined (people **and** rooms); the UI shows one list per kind.
 matches only when `conversation` is that room. In a DM, or with no context, only `person`, `role`, `group` and
 `workspace` rows match. This gives the acceptance case "shared with named rooms only refuses DMs" without a special rule.
 
-**Built-in defaults** (code, d1672 §7) gain `agent.talk agent:granted` and `agent.talk agent:managed` for `member`, so
-D116 DM grants and D125 managers keep talking to their agents exactly as today. `viewer` gets no talk (they can't post).
+**Built-in defaults** (code, d1672 §7) change in three ways for `member`; `viewer` gets no talk (they can't post):
+
+1. **Add** `agent.talk agent:granted` and `agent.talk agent:managed`, so D116 DM grants and D125 managers keep talking to
+   their agents in DMs exactly as today.
+2. **Add** `agent.talk agent:in-room`, a new scope: the **built-in** agents that are members of the check's context room,
+   when the person reads that room. With no context, or in a DM, it matches nothing. This keeps today's room behaviour: a
+   member's post in a room wakes a built-in agent an owner put there, whether or not it is in their `grants.agents`.
+   External agents are never in this scope; their room wakes stay as byo §3 rule 5 until shared (§7).
+3. **Drop** `room.manage room:granted`. d1672 §7 gives it to every member for D125's `POST /api/rooms/:id/agents`, which
+   would make every reader of a room its admin and leave §2's admin set and §5.2 with no effect. In d1659, room admins hold
+   `room.manage` through explicit rows (§5.2) and owners through their implicit rights. D125's manager add keeps working
+   through the **sharer** path in §6, which needs no `room.manage`: today's route checks that the caller manages the agent
+   and can see and post in the room, not that they manage the room. No migration: before d1672 ships nobody but owners held
+   room management, and if d1672 ships first its slice that writes the default is changed, since there are no rows to move.
 
 ## 5. Who may write what
 
@@ -103,11 +116,15 @@ controls are shown disabled with `sharing.notSharer`).
 `POST /api/rooms/:id/agents` become one rule, checked with `allowed`:
 
 - **Add a person** P to room R: the caller holds `room.manage room:R`; P is an approved member or viewer. It adds R to
-  P's `grants.rooms` (member-access.ts) and bumps the version. Refused 403 `agent_not_shared {agents}` when an agent in R
-  is shared with people only and P can't `agent.talk` it (otherwise P would reach it through the room).
-- **Add an agent** A to room R: the caller holds `room.manage room:R`, **and** every reader of R can `agent.talk` A in R:
-  true at once for a `room:R` or `workspace` share, else checked person by person. This generalises today's
-  `room_members_not_granted` (D125); the 403 becomes `agent_not_shared {members}` with the same list of names.
+  P's `grants.rooms` (member-access.ts) and bumps the version. Refused 403 `agent_not_shared {agents}` when an **external**
+  agent in R is shared with people only and P can't `agent.talk` it (otherwise P would reach it through the room). Built-in
+  agents in R don't block it: P reaches them through `agent:in-room`, as any reader does today.
+- **Add an agent** A to room R: the caller either holds `room.manage room:R` (a room admin), **or** is A's sharer and
+  reads and can post in R (the D125 path: today's manager add, unchanged for a member who manages A). In both cases every
+  reader of R must already be able to `agent.talk` A in R: true at once for a `room:R` or `workspace` share, else checked
+  person by person. A isn't in R yet, so `agent:in-room` never counts here; for a built-in agent this is exactly today's
+  `memberDmGranted` check. This generalises `room_members_not_granted` (D125); the 403 becomes `agent_not_shared
+  {members}` with the same list of names. Owners skip the reader check, as today.
   A connected agent still needs the owner's consent (#229), and a C4 room is still 409 `room_shared`.
 - **Remove** a person or agent: `room.manage room:R`. An agent's sharer may also remove their agent from any room.
 - **Admins**: `PUT` / `DELETE /api/rooms/:id/admins/:personId`, `room.manage room:R`. A viewer can't be an admin.
@@ -161,7 +178,8 @@ Deleting a sharing row (or a person's room grant, or an admin) runs in one trans
    removed from the router queue. An open claim (byo §9.2) is told to stop on its next renewal (`409 revoked`), and its
    reply is stored for the sharer but not posted. Losing only `agent.execute` re-marks unclaimed items `grant: "discuss"`.
 3. **They are told**: one system line to each affected requester in the DM or room, `sharing.revoked`.
-4. **Rooms are re-checked**: for every room where A no longer passes §6's add rule, A is removed from the room with a
+4. **Rooms are re-checked** (external agents only; a built-in stays in its rooms and keeps answering readers through
+   `agent:in-room`, as today): for every room where A no longer passes §6's add rule, A is removed from the room with a
    system line `sharing.removedFromRoom`, audited `room.agent_removed (unshared)`.
 5. Within 5 s no new work starts: inbox polls and router wakes read `deliveryGrant` fresh, never a cached grant.
 
@@ -249,7 +267,13 @@ admins now write. `room.admin ±<person> <room>`, `room.member ±<person|agent> 
 - Adding person P to #ops where people-only-shared Ada is a member: 403 `agent_not_shared {agents: [Ada]}`.
 - Execute: Ben with talk only gets `grant: "discuss"`; with execute, `"execute"`; dropping execute re-marks unclaimed items.
 - C3 and C4 unchanged: the existing C3 and §9.6 suites pass; a C4 mirror item still takes its grant from the grant route.
-- No sharing rows: every d1672, D125, D116 and member-access test passes unchanged (the new defaults in §4).
+- No sharing rows: every d1672, D125, D116 and member-access test passes unchanged (the new defaults in §4), except
+  d1672's test that a granted member holds `room.manage`, which §4 item 3 reverses.
+- Built-in in a room: an owner adds built-in Kai to #ops; member Ben (reads #ops, Kai not in his `grants.agents`) posts
+  `@Kai` and Kai wakes; Ben's DM to Kai is still 404. A member who reads #ops but isn't its admin gets 403 on
+  `PUT /api/rooms/:id/admins/:personId` and on adding a person.
+- D125 path: member Mo manages built-in Kai and reads #ops, every reader has a grant for Kai; Mo's
+  `POST /api/rooms/:id/agents` is 201 without any `room.manage`.
 - Contract: closed bodies; i18n test has every key in en and zh-CN; audit lines hold no message text.
 
 ## 15. Slices (after d1672 slices 1 and 2)
