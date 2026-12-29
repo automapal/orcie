@@ -105,6 +105,69 @@ export type PluginPostError = (typeof PLUGIN_POST_ERRORS)[number];
 /** §2 `tools[].label`: required, so the approval card never guesses. */
 export const PLUGIN_TOOL_LABELS = ["read", "write"] as const;
 export type PluginToolLabel = (typeof PLUGIN_TOOL_LABELS)[number];
+
+/** #1662 [automapal-orcie-be-3]: the chat-channel port's numbers (docs/design/d1662-chat-channels.md §2, §3, §4, §5, §7). */
+export const PLUGIN_CHAT_CHANNEL_LIMITS = {
+  /** §2 `ports.channels[]`. */
+  channelsEntries: 2,
+  channelLabelChars: 40,
+  channelSecrets: 4,
+  /** §3.1/§3.2 field lengths. */
+  tenantChars: 255,
+  groupChars: 255,
+  vendorIdChars: 128,
+  senderNameChars: 40,
+  groupLabelChars: 40,
+  deliverTextChars: 8000,
+  /** §3.1 pairing: a code lives 10 min; 5 bad codes in 10 min lock pairing for 10 min. */
+  pairCodeTtlMs: 10 * 60 * 1000,
+  pairBadCodes: 5,
+  pairBadWindowMs: 10 * 60 * 1000,
+  pairLockMs: 10 * 60 * 1000,
+  /** §3.2 deliver rates. */
+  deliversPerBindingMinute: 30,
+  deliversPerSenderMinute: 6,
+  deliversPerInstallMinute: 120,
+  deliversPerInstallDay: 3000,
+  /** §3.2 dedupe: event rows per install, event keys for 24 h, message keys for 30 days. */
+  eventRows: 100_000,
+  eventKeyTtlMs: 24 * 60 * 60 * 1000,
+  messageKeyTtlMs: 30 * 24 * 60 * 60 * 1000,
+  /** §4 replies. */
+  replyTextChars: 4000,
+  repliesPerThread: 10,
+  replyWindowMs: 10 * 60 * 1000,
+  repliesPerBindingDay: 500,
+  replyRetries: 3,
+  replyRetryWindowMs: 2 * 60 * 1000,
+  /** §3.4 hooks: the per-binding key, verifies per request, how long a requestId stays valid, timestamp skew. */
+  hookKeyChars: 22,
+  verifiesPerRequest: 4,
+  requestIdTtlMs: 60_000,
+  timestampWindowMs: 5 * 60 * 1000,
+} as const;
+/** §3.2: the codes `channel.deliver` refuses with (`rate_limited` also carries `retryAfterMs`). */
+export const PLUGIN_CHANNEL_DELIVER_ERRORS = [
+  "not_granted", "wrong_tenant", "unbound_group", "revoked", "no_agent", "no_room", "sender_blocked", "sender_not_allowed",
+  "unverified", "wrong_binding", "events_full", "too_long", "holds_secret", "empty", "rate_limited",
+] as const;
+export type PluginChannelDeliverError = (typeof PLUGIN_CHANNEL_DELIVER_ERRORS)[number];
+/** §3.1: the codes `channel.pair` refuses with. */
+export const PLUGIN_CHANNEL_PAIR_ERRORS = ["bad_code", "group_bound", "pair_locked"] as const;
+export type PluginChannelPairError = (typeof PLUGIN_CHANNEL_PAIR_ERRORS)[number];
+/** §3.4: the codes `hook.verify` answers `{ok: false}` with. */
+export const PLUGIN_HOOK_VERIFY_CODES = ["bad_signature", "stale", "no_header", "no_secret", "no_request", "secret_scope"] as const;
+export type PluginHookVerifyCode = (typeof PLUGIN_HOOK_VERIFY_CODES)[number];
+/** §3.4: the schemes `hook.verify` checks. */
+export const PLUGIN_HOOK_VERIFY_SCHEMES = ["hmac-sha256", "token"] as const;
+/** §3.1/§3.2: a vendor's tenant, group, event, message or sender id is printable ASCII. */
+export const PLUGIN_CHANNEL_VENDOR_ID = /^[\x21-\x7e]+$/;
+export const isChannelVendorId = (v: unknown, max: number): v is string =>
+  typeof v === "string" && v.length >= 1 && v.length <= max && PLUGIN_CHANNEL_VENDOR_ID.test(v);
+/** §3.1: a pairing code, `orcie-` and 8 Crockford base32 characters. */
+export const PLUGIN_CHANNEL_PAIR_CODE = /^orcie-[0-9A-HJKMNP-TV-Z]{8}$/;
+/** §3.4: a binding's hook key, 16 random bytes in base64url. */
+export const PLUGIN_HOOK_KEY = /^[A-Za-z0-9_-]{22}$/;
 /** §2 `tools[].name`: the connectors' `CONNECTOR_TOOL` (packages/agent and packages/server). */
 export const PLUGIN_TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 /** The longest full name `mcp__<pluginId>__<name>` (the connectors' `TOOL_NAME_MAX`). */
@@ -143,6 +206,8 @@ export interface PluginPorts {
   readonly notify?: readonly PluginNotifyEntry[];
   readonly hooks?: readonly PluginHookEntry[];
   readonly messages?: readonly PluginMessagesEntry[];
+  /** #1662 §2: chat channels the owner binds to groups. */
+  readonly channels?: readonly PluginChatChannelEntry[];
 }
 /** #1601 §2: a tool the plugin offers to agents, as `mcp__<pluginId>__<name>`. */
 export interface PluginToolDecl {
@@ -158,6 +223,21 @@ export interface PluginHostSecretSlot { readonly name: string; readonly label: s
  *  and `fetch` reaches it only with `url: "{{secret:NAME}}"`. At most `PLUGIN_LIMITS.urlSlots` per plugin. */
 export interface PluginUrlSecretSlot { readonly name: string; readonly label: string; readonly url: true; readonly hosts?: undefined }
 export type PluginSecretSlot = PluginHostSecretSlot | PluginUrlSecretSlot;
+/** #1662 §2: one chat channel. `hook` is a `ports.hooks` path; `secrets` are per-binding host slots (no URL slots). */
+export interface PluginChatChannelEntry {
+  readonly id: string;
+  readonly label: string;
+  readonly hook?: string;
+  readonly secrets?: readonly PluginHostSecretSlot[];
+}
+/** #1662 §3.4: how `hook.verify` checks a request. A token scheme names a header or a body field, not both. */
+export type PluginHookVerifyScheme =
+  | {
+      type: "hmac-sha256"; header: string; encoding: "hex" | "base64"; prefix?: string; timestampHeader?: string;
+      signed: "body" | "timestamp.body" | "timestamp:body";
+    }
+  | { type: "token"; header: string; field?: undefined }
+  | { type: "token"; field: string; header?: undefined };
 
 /** `orcie-plugin.json` (§2). Unknown fields are refused, so every permission is one of the typed fields. */
 export interface PluginManifest {
@@ -223,16 +303,30 @@ export interface PluginHostCalls {
   "link.complete": [{ id: string; personRef: string; query: string }, { ok: true }];
   "link.forget": [{ id: string; personRef: string }, { ok: true }];
   "person.forget": [{ personRef: string }, { ok: true }];
-  "hook.request": [{ path: string; headers: Record<string, string>; body: string }, { status: number; body?: string }];
+  /** #1662 §3.4: a request on a binding's hook URL also carries its `bindingRef`, and a `requestId` for `hook.verify`. */
+  "hook.request": [{ path: string; bindingRef?: string; requestId?: string; headers: Record<string, string>; body: string }, { status: number; body?: string }];
   /**
    * #1601 §4.3: an agent calls a granted tool. `call.agent` is an agentRef (an HMAC like personRef); `person` is the trigger's
    * personRef when one person is behind the turn; `thread` is the threadRef of the origin thread. A stopped plugin answers `stopped`.
    */
   "tool.call": [{ name: string; input: Record<string, unknown>; call: { agent: string; person?: string; thread?: string } }, { text: string } | { error: { code: string; message?: string } }];
+  /** #1662 §4: send the agent's reply into the bound group. `key` is idempotent across the plugin's retries. */
+  "channel.reply": [{ bindingRef: string; group: string; replyTo: string; threadRef: string; text: string; key: string }, { ok: true } | { error: { code: string } }];
+  /** #1662 §3.1: the owner removed a binding; the plugin drops what it keeps for it. */
+  "channel.unbound": [{ bindingRef: string }, { ok: true }];
 }
 /** Calls the plugin makes to the host. `register` has no `defaultOn`: plugin channels are always off by default (§4). */
 export interface PluginPluginCalls {
-  "register": [{ port: "signin" | "notify"; id: string; label: string } | { port: "hooks"; path: string } | { port: "messages"; id: string } | { port: "tools"; name: string }, { ok: true }];
+  "register": [{ port: "signin" | "notify"; id: string; label: string } | { port: "hooks"; path: string } | { port: "messages"; id: string } | { port: "channels"; id: string } | { port: "tools"; name: string }, { ok: true }];
+  /** #1662 §3.1: a group member sent the owner's pairing code; binds the group to the code's agent. */
+  "channel.pair": [{ channel: string; code: string; tenant: string; group: string; groupLabel?: string }, { bindingRef: string }];
+  /** #1662 §3.2: a message in a bound group. `event`/`message` dedupe; `requestId` ties it to a verified `hook.request`. */
+  "channel.deliver": [{
+    channel: string; tenant: string; group: string; event: string; message: string; thread?: string;
+    sender: { id: string; name: string }; text: string; mention: boolean; requestId?: string;
+  }, { seq: number; thread: string; duplicate?: true }];
+  /** #1662 §3.4: check the current `hook.request` against a binding secret slot, without the secret reaching the plugin. */
+  "hook.verify": [{ requestId: string; scheme: PluginHookVerifyScheme; slot: string }, { ok: true } | { ok: false; code: PluginHookVerifyCode }];
   /** #1601 §3.2: post into the room the owner chose for `entry`. `as` is "self" (the default) or a personRef; `thread` a threadRef. */
   "messages.post": [{ entry: string; text: string; as?: string; thread?: string; key?: string }, { thread: string; seq: number }];
   "ready": [Record<string, never>, { ok: true }];
