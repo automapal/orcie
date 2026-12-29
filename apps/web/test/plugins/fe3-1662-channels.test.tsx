@@ -89,7 +89,7 @@ describe("#1662 channel rules", () => {
     expect(canPairAgain(binding(), NOW)).toBe(false);
   });
   it("cuts text by code point and strips control and direction marks", () => {
-    expect(cutText("a‮b\n  c", 10)).toBe("ab c");
+    expect(cutText("a\u202eb\n  c", 10)).toBe("ab c");
     expect(cutText("😀".repeat(5), 3)).toBe("😀😀…");
   });
   it("drops a binding it can't read", () => {

@@ -194,7 +194,7 @@ export function channelReplyOf(m: MessageView): ChannelMessageFields["channelRep
 
 /** Plain text cut to `max` code points, for names a plugin or a vendor chose. */
 export function cutText(s: string, max: number): string {
-  const flat = s.replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g, "").replace(/\s+/g, " ").trim();
+  const flat = s.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
   const cp = Array.from(flat);
   return cp.length <= max ? flat : cp.slice(0, max - 1).join("") + "…";
 }
