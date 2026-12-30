@@ -20,7 +20,7 @@ export function SharedWithMe({ api, conversations, onSelect, onSignedOut }: {
   useEffect(() => {
     let live = true;
     // Through a promise so that a throw (an Api without the method, as in older test doubles) also just hides the list.
-    Promise.resolve().then(() => api.sharedWithMe()).then((s) => { if (live) setAgents(s.agents); }, (e: unknown) => {
+    Promise.resolve().then(() => api.sharedWithMe()).then((s) => { if (live) setAgents(s?.agents ?? []); }, (e: unknown) => {
       if (!live) return;
       if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) signedOut.current?.();
       setAgents([]);   // unserved (404, 405, 501) or failed: the list stays away, the rest of the sidebar is unaffected
