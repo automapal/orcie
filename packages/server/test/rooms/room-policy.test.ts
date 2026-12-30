@@ -1,7 +1,7 @@
 // byo-agents §9.5 part 1 [automapal-orcie-be-4]: room policy as data, over real HTTP. Test 5: PATCH /api/rooms/:id {policy} is for
 // the owner or a co-owner only (a member gets the owner routes' 404), the body is closed (unknown keys and out-of-range numbers are 400), and the change
 // is audited as room.policy with the old and new values and no message text. Tests 2 and 8 for a bring-your-own agent: a post from
-// someone the room's assign does not allow reaches its inbox with wakes:false, and so does an agent's post in a run that maxRounds holds. (Tests 1, 2, 3 and 8 for the router: routing.test.ts.)
+// someone the room's assign does not allow reaches its inbox with wakes:false, and so does an agent's post in a run that maxRounds holds. Part 2 tests 4, 6 and 7 follow. (Tests 1, 2, 3 and 8 for the router: routing.test.ts.)
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,8 @@ import { startServer, type RunningServer } from "../../src/adapters/http/server.
 import { openSqliteDelivery } from "../../src/adapters/sqlite-delivery.js";
 import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
-import { HELD_PREFIX } from "../../src/domain/room-policy.js";
+import { EXTERNAL_LIMITS } from "@orcie/contract";
+import { HELD_PREFIX, assignerCappedText } from "../../src/domain/room-policy.js";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let dir = ""; let srv: RunningServer | undefined;
@@ -185,8 +186,13 @@ describe("byo §9.5: recentWithNotices", () => {
       const add = (senderRole: "owner" | "agent" | "system", text: string) => store.append({ conversationId: room.id, senderId: senderRole === "agent" ? ada.id : senderRole, senderName: senderRole, senderRole, text });
       add("owner", "go"); add("agent", "a1"); add("system", "line"); add("agent", "a2");
       const all = delivery.recentWithNotices!(room.id, Number.MAX_SAFE_INTEGER, 10).filter((m) => ["go", "a1", "line", "a2"].includes(m.text));
-      expect(all).toEqual([{ senderRole: "owner", text: "go" }, { senderRole: "agent", text: "a1" }, { senderRole: "system", text: "line" }, { senderRole: "agent", text: "a2" }]);
-      expect(delivery.recentWithNotices!(room.id, Number.MAX_SAFE_INTEGER, 2)).toEqual([{ senderRole: "system", text: "line" }, { senderRole: "agent", text: "a2" }]);
+      const plain = (ms: Array<{ senderRole: string; text: string }>) => ms.map(({ senderRole, text }) => ({ senderRole, text }));
+      expect(plain(all)).toEqual([{ senderRole: "owner", text: "go" }, { senderRole: "agent", text: "a1" }, { senderRole: "system", text: "line" }, { senderRole: "agent", text: "a2" }]);
+      const last2 = delivery.recentWithNotices!(room.id, Number.MAX_SAFE_INTEGER, 2);
+      expect(plain(last2)).toEqual([{ senderRole: "system", text: "line" }, { senderRole: "agent", text: "a2" }]);
+      // §9.5 assigner wake [automapal-orcie-be-4]: each row carries its seq and sender too.
+      expect(last2[1]).toMatchObject({ senderId: ada.id, seq: expect.any(Number) });
+      expect(last2[0]!.seq! < last2[1]!.seq!).toBe(true);
     } finally { delivery.close(); store.close?.(); }
   });
 });
@@ -360,5 +366,159 @@ describe("byo §9.5 test 6: the stall guard", () => {
     expect(await stalls()).toEqual([]);
     expect(await j(await x(`/claims/${id}`))).toMatchObject({ claimId: id, state: "open" });
     expect(await j(await x(`/claims/${id}`))).not.toHaveProperty("stalled");
+  });
+});
+
+// byo-agents §9.5 part 2 test 7 [automapal-orcie-be-4]: the assigner wake. A worker's reply on a claim another agent started wakes
+// that agent without naming it, even where the room's assign leaves the worker out. The wake counts toward maxRounds. With
+// maxRounds null, EXTERNAL_LIMITS.assignerWakes (10) such wakes in a row are allowed: the next is wakes:false, one system line says
+// so, and a person's post starts the count again. Work a person assigned wakes no agent this way.
+describe("byo §9.5 test 7: the assigner wake", () => {
+  const setup = async () => {
+    const call = await boot(true);
+    const ownerId = (await j(await call("GET", "/api/session"))).personId as string;
+    const hire = async (name: string) => {
+      const h = await j(await call("POST", "/api/agents/external", { name }));
+      expect((await call("PATCH", `/api/agents/${h.agent.id}`, { sharedRooms: true })).status).toBe(200);
+      return h as { agent: { id: string }; token: string };
+    };
+    const ada = await hire("Ada"), will = await hire("Will");
+    const room = await j(await call("POST", "/api/rooms", { title: "Build", agentIds: [ada.agent.id, will.agent.id] }));
+    const x = (h: { token: string }, path: string, body?: unknown) => fetch(`${srv!.externalUrl}${path}`, {
+      method: body === undefined ? "GET" : "POST", headers: { "content-type": "application/json", authorization: `Bearer ${h.token}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const inbox = async (h: { token: string }) => ((await j(await x(h, "/inbox"))).conversations as any[]).find((c) => c.conversationId === room.id);
+    const claim = async (h: { token: string }) => { const r = await x(h, "/claim", { conversationId: room.id }); expect(r.status).toBe(200); return (await j(r)).claimId as string; };
+    const reply = async (h: { token: string }, text: string) => {
+      expect((await x(h, "/reply", { conversationId: room.id, text, claimId: await claim(h) })).status).toBe(200);
+      await srv!.idle();
+    };
+    let n = 0;
+    const post = async (text: string) => {
+      expect((await call("POST", `/api/conversations/${room.id}/messages`, { text, clientMessageId: `t7-${++n}` })).status).toBeLessThan(300);
+      await srv!.idle();
+    };
+    const capLines = async () => ((await j(await call("GET", `/api/conversations/${room.id}/messages`))).messages as any[])
+      .filter((m) => m.senderRole === "system" && m.noticeReason === "room.assigner_wakes_capped");
+    // Only the owner and Ada may start work: Will's posts wake nobody under the ordinary rules.
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { assign: { people: [ownerId], agents: [ada.agent.id] } } })).status).toBe(200);
+    return { call, room, ada, will, inbox, reply, post, capLines };
+  };
+
+  it("a worker's un-named reply on the assigner's claim wakes it, past assign; a reply that names it follows the usual rules", async () => {
+    const { ada, will, inbox, reply, post, capLines } = await setup();
+    await post("@Ada plan the build");
+    await reply(ada, "@Will build the parser");
+    await reply(will, "parser done");
+    const woke = await inbox(ada);
+    expect(woke.messages.map((m: any) => m.text)).toEqual(["parser done"]);
+    expect(woke.wakes).toBe(true);
+    // Naming the assigner: the ordinary rules, and assign leaves Will out.
+    await reply(ada, "@Will now the lexer");
+    await reply(will, "@Ada lexer done");
+    expect((await inbox(ada)).wakes).toBe(false);
+    expect(await capLines()).toEqual([]);
+  });
+
+  it("the wake counts toward maxRounds: with maxRounds 2 the worker's reply is held and does not wake the assigner", async () => {
+    const { call, room, ada, will, inbox, reply, post } = await setup();
+    const policy = (await j(await call("GET", "/api/conversations"))).conversations.find((c: any) => c.id === room.id).policy;
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { ...policy, maxRounds: 2 } })).status).toBe(200);
+    await post("@Ada plan the build");
+    await reply(ada, "@Will build the parser");
+    await reply(will, "parser done");
+    const held = await inbox(ada);
+    expect(held.messages.map((m: any) => m.text)).toEqual(["parser done"]);
+    expect(held.wakes).toBe(false);
+    const all = (await j(await call("GET", `/api/conversations/${room.id}/messages`))).messages as any[];
+    // No hold line: the router posts it only for a post that would start a turn, and under assign Will's starts none there.
+    expect(all.filter((m) => m.senderRole === "system" && m.text.startsWith(HELD_PREFIX))).toEqual([]);
+    expect(all.some((m) => m.noticeReason === "room.assigner_wakes_capped")).toBe(false);
+    // With maxRounds 3 the same reply is round 2 of 3, and it wakes Ada.
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { ...policy, maxRounds: 3 } })).status).toBe(200);
+    expect((await inbox(ada)).wakes).toBe(true);
+  });
+
+  it(`with maxRounds null, ${EXTERNAL_LIMITS.assignerWakes} wakes in a row: the next is wakes:false with one line; a person's post resets it`, async () => {
+    expect(EXTERNAL_LIMITS.assignerWakes).toBe(10);
+    const { ada, will, inbox, reply, post, capLines } = await setup();
+    await post("@Ada plan the build");
+    for (let i = 1; i <= 10; i++) {
+      await reply(ada, `@Will step ${i}`);
+      await reply(will, `step ${i} done`);
+      expect((await inbox(ada)).wakes, `reply ${i}`).toBe(true);
+    }
+    expect(await capLines()).toEqual([]);
+    await reply(ada, "@Will step 11");
+    await reply(will, "step 11 done");
+    expect((await inbox(ada)).wakes).toBe(false);
+    const lines = await capLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ text: assignerCappedText(10), noticeParams: { count: 10 } });
+    // Still capped, and still one line.
+    await reply(ada, "@Will step 12");
+    await reply(will, "step 12 done");
+    expect((await inbox(ada)).wakes).toBe(false);
+    expect(await capLines()).toHaveLength(1);
+    // A person posts: the count starts again.
+    await post("@Ada keep going");
+    await reply(ada, "@Will step 13");
+    await reply(will, "step 13 done");
+    expect((await inbox(ada)).wakes).toBe(true);
+    expect(await capLines()).toHaveLength(1);
+  });
+
+  it("with maxRounds set, the assigner wake is never capped: maxRounds alone bounds the run", async () => {
+    const { call, room, ada, will, inbox, reply, post, capLines } = await setup();
+    const policy = (await j(await call("GET", "/api/conversations"))).conversations.find((c: any) => c.id === room.id).policy;
+    // 11 rounds are 22 agent posts in a row: under maxRounds 30 none is held, so only the assigner cap could stop the 11th.
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { ...policy, maxRounds: 30 } })).status).toBe(200);
+    await post("@Ada plan the build");
+    for (let i = 1; i <= EXTERNAL_LIMITS.assignerWakes + 1; i++) {
+      await reply(ada, `@Will step ${i}`);
+      await reply(will, `step ${i} done`);
+      expect((await inbox(ada)).wakes, `reply ${i}`).toBe(true);
+    }
+    expect(await capLines()).toEqual([]);
+  });
+
+  it("an agent's post that assign does not allow is not the assigner: under assign owners, the worker's reply does not wake it", async () => {
+    const { call, room, ada, will, inbox, reply, post, capLines } = await setup();
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { assign: "owners" } })).status).toBe(200);
+    await post("@Ada plan the build");
+    // Ada names Will, but under owners an agent's post starts no work: the owner's post is what Will's claim started from.
+    await reply(ada, "@Will build the parser");
+    await reply(will, "parser done");
+    const quiet = await inbox(ada);
+    expect(quiet.messages.map((m: any) => m.text)).toEqual(["parser done"]);
+    expect(quiet.wakes).toBe(false);
+    expect(await capLines()).toEqual([]);
+  });
+
+  it("a held agent post is not the assigner: the claim started from the person's post, so the reply does not wake the agent", async () => {
+    const { call, room, ada, will, inbox, reply, post } = await setup();
+    const policy = (await j(await call("GET", "/api/conversations"))).conversations.find((c: any) => c.id === room.id).policy;
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { ...policy, maxRounds: 1 } })).status).toBe(200);
+    await post("@Ada plan the build");
+    // Round 1 of 1: Ada's post is held, so Will's claim skips it and takes the owner's post as its start.
+    await reply(ada, "@Will build the parser");
+    await reply(will, "parser done");
+    // Lift the hold: Will's reply is no longer held, and with no assigner on the claim, assign leaves Will out.
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { ...policy, maxRounds: 10 } })).status).toBe(200);
+    const quiet = await inbox(ada);
+    expect(quiet.messages.map((m: any) => m.text)).toEqual(["parser done"]);
+    expect(quiet.wakes).toBe(false);
+  });
+
+  it("work a person assigned wakes no agent: the worker's reply follows the usual rules", async () => {
+    const { ada, will, inbox, reply, post, capLines } = await setup();
+    // Ada reads everything first, so only Will's reply is unseen for it.
+    await post("@Will build the parser");
+    await reply(ada, "NO_REPLY");
+    await reply(will, "parser done");
+    const quiet = await inbox(ada);
+    expect(quiet.messages.map((m: any) => m.text)).toEqual(["parser done"]);
+    expect(quiet.wakes).toBe(false);
+    expect(await capLines()).toEqual([]);
   });
 });

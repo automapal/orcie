@@ -46,6 +46,13 @@ export interface ExternalApiDeps {
   ask?(agentId: string, conversationId: string, body: Record<string, unknown>): { status: number; body: unknown };
   /** byo-agents §9.7 [automapal-orcie-be-4]: the id of the Orcie task the agent runs, when someone set it (§9.4 createdBy). */
   taskOf?(agentId: string): string | undefined;
+  /**
+   * byo-agents §9.5 assigner wake [automapal-orcie-be-4]: whose post in the claimed batch started the work (the newest person, or
+   * an agent whose post asks this one), kept on the claim so the reply can wake that agent.
+   */
+  startedBy?(agentId: string, conversationId: string, messages: readonly DeliveredMessage[]): string | undefined;
+  /** §9.5: after a reply posts, the line saying replies stopped waking their assigner, when that cap was just reached. */
+  assignerCap?(agentId: string, conversationId: string, posted: { seq: number; text: string }): void;
   /** #1661: the client versions hello checks; EXTERNAL_CLIENT unless a test raises them. */
   client?: { readonly minVersion: string; readonly recommendedVersion: string };
 }
@@ -290,7 +297,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       const ms = d.delivery.unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch);
       if (!ms.length) return out(200, { claimId: null, upto: d.delivery.position(agentId, c), ttlMs, messages: [] });
       const upto = ms[ms.length - 1]!.seq;
-      const cl = d.external.createClaim(agentId, c, upto, expiresAt, now(), d.taskOf?.(agentId));
+      const cl = d.external.createClaim(agentId, c, upto, expiresAt, now(), d.taskOf?.(agentId), d.startedBy?.(agentId, c, ms));
       d.audit.record({ kind: "external.claim", agentId, conversationId: c, detail: `upto ${upto}, ${ms.length} messages` }, now());
       if (device) d.external.markClaim(agentId, device, c, now());
       return out(200, { claimId: cl.claimId, upto, ttlMs, messages: ms.map(msgView) });
@@ -422,6 +429,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       d.audit.record({ kind: "external.reply", agentId, conversationId: c, detail: `${tx!.length} characters` }, now());
       const posted = lastOwn(agentId, c, before);
       if (claim) d.external.finishClaim(claim.claimId, JSON.stringify(posted), now());
+      if (claim && posted && typeof posted.seq === "number") d.assignerCap?.(agentId, c, posted);
       return out(200, { posted });
     }
     if ((m = route.match(/^\/conversations\/([^/]+)\/messages$/))) {

@@ -40,7 +40,9 @@ export interface ExternalStore {
    * A new open claim with 128 random bits as its id. Prunes done claims older than EXTERNAL_LIMITS.claimKeepDays (§9.7).
    * `taskId`: the Orcie task the agent runs (§9.4 createdBy set), kept for GET /x/v1/claims?taskId=.
    */
-  createClaim(agentId: string, conversationId: string, upto: number, expiresAt: string, now: Date, taskId?: string): Claim;
+  createClaim(agentId: string, conversationId: string, upto: number, expiresAt: string, now: Date, taskId?: string, startedBy?: string): Claim;
+  /** byo-agents §9.5 assigner wake [automapal-orcie-be-4]: the claim whose reply is message `seq` of the conversation, if kept. */
+  claimByPosted?(conversationId: string, seq: number): { agentId: string; startedBy?: string } | undefined;
   /** A new expiry for an open claim; `waiting` (§9.7) sets or clears waiting_session. */
   renewClaim(claimId: string, expiresAt: string, waiting?: boolean, now?: Date): void;
   /** byo-agents §9.7: the agent's claims for one task, newest first, done ones within claimKeepDays, at most `limit`. */
@@ -120,8 +122,10 @@ export interface Claim {
   readonly createdAt?: string; readonly step?: string; readonly stepAt?: string;
   /** byo-agents §9.5 stall guard [automapal-orcie-be-4]: the last progress, and when the sweep marked the claim stalled (cleared by progress). */
   readonly progressAt?: string; readonly stalledAt?: string;
+  /** byo-agents §9.5 assigner wake [automapal-orcie-be-4]: the person or agent whose post started the claim's work, when known. */
+  readonly startedBy?: string;
 }
-type ClaimRow = { claim_id: string; agent_id: string; conversation_id: string; upto: number; expires_at: string; state: "open" | "done"; posted: string | null; task_id: string | null; waiting: number | null; created_at?: string | null; last_step?: string | null; step_starts?: string | null; progress_at?: string | null; stalled_at?: string | null };
+type ClaimRow = { claim_id: string; agent_id: string; conversation_id: string; upto: number; expires_at: string; state: "open" | "done"; posted: string | null; task_id: string | null; waiting: number | null; created_at?: string | null; last_step?: string | null; step_starts?: string | null; progress_at?: string | null; stalled_at?: string | null; started_by?: string | null };
 /** step_starts: [[step, iso]] pairs (a list, not an object, since step names come from the agent). */
 const startsOf = (json: string | null): [string, string][] => {
   try { const v = JSON.parse(json ?? "[]") as unknown; return Array.isArray(v) ? v.filter((p): p is [string, string] => Array.isArray(p) && typeof p[0] === "string" && typeof p[1] === "string") : []; } catch { return []; }
@@ -137,6 +141,7 @@ const claimOf = (r: ClaimRow | undefined): Claim | undefined => r && {
   ...(r.task_id ? { taskId: r.task_id } : {}), /* a done claim is "done" whatever this says (claimView) */ waiting: !!r.waiting,
   ...(r.created_at ? { createdAt: r.created_at } : {}), ...stepOf(r),
   ...(r.progress_at ? { progressAt: r.progress_at } : {}), ...(r.stalled_at ? { stalledAt: r.stalled_at } : {}),
+  ...(r.started_by ? { startedBy: r.started_by } : {}),
 };
 /** §9.7: done_at before this is past claimKeepDays. */
 const keepFrom = (now: Date) => new Date(now.getTime() - EXTERNAL_LIMITS.claimKeepDays * 86_400_000).toISOString();
@@ -175,6 +180,10 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
   // §9.5 stall guard [automapal-orcie-be-4]: the last progress and the stall mark.
   try { db.exec("ALTER TABLE external_claims ADD COLUMN progress_at TEXT"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE external_claims ADD COLUMN stalled_at TEXT"); } catch { /* already there */ }
+  // §9.5 assigner wake [automapal-orcie-be-4]: who started the claim's work, and the seq of the message its reply posted.
+  try { db.exec("ALTER TABLE external_claims ADD COLUMN started_by TEXT"); } catch { /* already there */ }
+  try { db.exec("ALTER TABLE external_claims ADD COLUMN posted_seq INTEGER"); } catch { /* already there */ }
+  db.exec("CREATE INDEX IF NOT EXISTS external_claim_posted ON external_claims (workspace_id, conversation_id, posted_seq) WHERE posted_seq IS NOT NULL");
   db.exec("CREATE INDEX IF NOT EXISTS external_claim_task ON external_claims (workspace_id, agent_id, task_id) WHERE task_id IS NOT NULL");
   const q = (sql: string) => db.prepare(sql);
   const readSteps = (id: string): MessageStep[] => {
@@ -264,11 +273,11 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
       if (r && now && r.state === "done" && r.done_at !== null && r.done_at < keepFrom(now)) return undefined;
       return claimOf(r);
     },
-    createClaim(a, c, upto, expiresAt, now, taskId) {
+    createClaim(a, c, upto, expiresAt, now, taskId, startedBy) {
       q("DELETE FROM external_claims WHERE workspace_id=? AND state='done' AND done_at < ?").run(workspaceId, keepFrom(now));
       const id = randomBytes(16).toString("hex");
-      q("INSERT INTO external_claims (workspace_id, claim_id, agent_id, conversation_id, upto, expires_at, state, task_id, created_at, progress_at) VALUES (?,?,?,?,?,?,'open',?,?,?)")
-        .run(workspaceId, id, a, c, upto, expiresAt, taskId ?? null, now.toISOString(), now.toISOString());
+      q("INSERT INTO external_claims (workspace_id, claim_id, agent_id, conversation_id, upto, expires_at, state, task_id, created_at, progress_at, started_by) VALUES (?,?,?,?,?,?,'open',?,?,?,?)")
+        .run(workspaceId, id, a, c, upto, expiresAt, taskId ?? null, now.toISOString(), now.toISOString(), startedBy ?? null);
       return claimOf(q("SELECT * FROM external_claims WHERE claim_id=?").get(id) as ClaimRow)!;
     },
     renewClaim(id, expiresAt, waiting = false, now = new Date()) {
@@ -289,7 +298,16 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     markStalled(id, now) { return Number(q("UPDATE external_claims SET stalled_at=? WHERE workspace_id=? AND claim_id=? AND state='open' AND stalled_at IS NULL").run(now.toISOString(), workspaceId, id).changes) > 0; },
     releaseClaim(id) { q("DELETE FROM external_claims WHERE workspace_id=? AND claim_id=? AND state='open'").run(workspaceId, id); },
     // Finished with no reply (ack, NO_REPLY): the steps go with it.
-    finishClaim(id, posted, now) { q(`UPDATE external_claims SET state='done', posted=?, done_at=?${posted === null ? ", steps=NULL, last_step=NULL, step_starts=NULL" : ""} WHERE workspace_id=? AND claim_id=? AND state='open'`).run(posted, now.toISOString(), workspaceId, id); },
+    finishClaim(id, posted, now) {
+      // §9.5: the posted message's seq, so its reply can be traced back to the claim (and its startedBy).
+      let seq: number | null = null;
+      try { const v = posted === null ? null : JSON.parse(posted) as { seq?: unknown } | null; if (v && Number.isSafeInteger(v.seq)) seq = v.seq as number; } catch { /* not a message view */ }
+      q(`UPDATE external_claims SET state='done', posted=?, posted_seq=?, done_at=?${posted === null ? ", steps=NULL, last_step=NULL, step_starts=NULL" : ""} WHERE workspace_id=? AND claim_id=? AND state='open'`).run(posted, seq, now.toISOString(), workspaceId, id);
+    },
+    claimByPosted(c, seq) {
+      const r = q("SELECT agent_id, started_by FROM external_claims WHERE workspace_id=? AND conversation_id=? AND posted_seq=? LIMIT 1").get(workspaceId, c, seq) as { agent_id: string; started_by: string | null } | undefined;
+      return r && { agentId: r.agent_id, ...(r.started_by ? { startedBy: r.started_by } : {}) };
+    },
     addStep(id, st, now = new Date()) {
       // Read, change and write run with no await between them (node:sqlite is synchronous), so two calls cannot lose each other's row.
       const row = q("SELECT state, step_starts FROM external_claims WHERE workspace_id=? AND claim_id=?").get(workspaceId, id) as { state: string; step_starts: string | null } | undefined;

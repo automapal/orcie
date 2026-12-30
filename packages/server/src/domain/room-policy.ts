@@ -51,6 +51,10 @@ export function assignAllows(policy: RoomPolicy | undefined, sender: { id: strin
 export const HELD_PREFIX = "The room is waiting for a person:";
 export const heldText = (count: number) => `${HELD_PREFIX} agents took ${count} turns in a row without one. The next person's post resumes it.`;
 
+/** byo-agents §9.5 assigner wake [automapal-orcie-be-4]: the line posted once when the worker replies stop waking their assigner. */
+export const ASSIGNER_CAPPED_PREFIX = "Waiting for a person:";
+export const assignerCappedText = (count: number) => `${ASSIGNER_CAPPED_PREFIX} ${count} replies in a row woke the agent that asked for them. The next replies do not wake it until a person posts.`;
+
 /** How many messages back the router reads to count a run: enough for maxRounds agent posts with system lines between them. */
 export const runWindow = (maxRounds: number) => maxRounds * 2 + 10;
 
