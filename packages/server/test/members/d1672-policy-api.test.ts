@@ -55,6 +55,24 @@ async function world() {
   return { owner, mia, room, back, B, C, audit, add, set };
 }
 const limits = (s: S, aid: string) => call(s, "PUT", `/api/agents/${aid}/limits`, { dailyTokens: 2000 });
+/** A scoped owner (D153) holding only `agents`: an invite link, a password, two-step. */
+async function scopedOwner(owner: S, agents: string[]): Promise<S> {
+  const link = { role: "owner", ownerScope: { agents, orgNodes: [], vault: [] } };
+  const ask = await call(owner, "POST", "/api/invite-links", link); // D153: a scope that gains agents is confirmed first
+  expect(ask.status).toBe(409);
+  const made = await call(owner, "POST", "/api/invite-links", { ...link, confirmScope: ((await json(ask)).agents as Array<{ id: string }>).map((a) => a.id) });
+  expect(made.status).toBe(201);
+  const t = String((await json(made)).url).split("/join/")[1]!;
+  const joined = await fetch(`${srv!.url}/api/join/${t}/password`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "max@example.com", password: "correct horse battery" }) });
+  expect(joined.status).toBe(201);
+  const sid = (r: Response) => (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+  const held = { cookie: sid(joined), csrf: (await sessionOf(sid(joined))).csrfToken, id: "" };
+  const en = await json(await call(held, "POST", "/api/2fa/enroll", {}));
+  const conf = await call(held, "POST", "/api/2fa/confirm", { code: codeAt(base32Decode(en.secret), Math.floor(Date.now() / 30_000)) });
+  expect(conf.status).toBe(200);
+  const cookie = sid(conf) || held.cookie, me = await sessionOf(cookie);
+  return { cookie, csrf: me.csrfToken, id: me.personId };
+}
 
 async function stream(s: S) {
   const ac = new AbortController();
@@ -267,5 +285,18 @@ describe("#1672 slice 3 GET /api/access (§8)", () => {
     expect((await me(w.owner, `agent:${w.B}`))).toContain("agent.share");
     expect(await me(w.owner, `room:${w.back}`)).toContain("room.read");
     expect((await call(w.mia, "GET", "/api/access/me?resource=todo:x")).status).toBe(400);
+  });
+
+  it("#7892 item 2: a scoped owner reads access only inside their scope; an agent or room outside it answers 404", async () => {
+    const w = await world();
+    const max = await scopedOwner(w.owner, [w.B]);
+    const q = (path: string, resource: string) => call(max, "GET", `${path}?resource=${encodeURIComponent(resource)}`);
+    expect((await q("/api/access", `agent:${w.B}`)).status).toBe(200);
+    expect((await q("/api/access/me", `agent:${w.B}`)).status).toBe(200);
+    for (const path of ["/api/access", "/api/access/me"]) {
+      expect((await q(path, `agent:${w.C}`)).status, `${path} C`).toBe(404); // outside the scope: not told C exists
+      expect((await q(path, "agent:nope")).status, `${path} nope`).toBe(404);
+      expect((await q(path, `room:${w.back}`)).status, `${path} back`).toBe(404); // echo's room, echo not in the scope
+    }
   });
 });

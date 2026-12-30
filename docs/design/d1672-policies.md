@@ -259,7 +259,8 @@ All are owner-only, need two-step (403 `2fa_setup_required`), and are rate-limit
   `PUT /api/agents/B/limits` and 403 `forbidden_perm` on `PUT /api/agents/C/limits`. On main, B answers 404.
 - With no policy rows, every existing member, viewer, D125-manager and grant test passes unchanged (the defaults in §7).
 - An explicit deny wins: role `allow agent.run *` plus person `deny agent.run agent:B` → B 403, C 200.
-- Revoke: delete the allow, then the next request for B answers 403; an open stream stops getting B's events.
+- Revoke: delete the allow, then the next request for B answers 404, as it did before the allow (a member is not told B
+  exists); an open stream stops getting B's events. [automapal-orcie-be-3, #7892 item 3]
 - A ceiling: `POST /api/policies {perm: "room.read", resource: "*"}` never reaches someone else's DM (404), and
   `{perm: "vault.use"}` is 400 `outside_ceiling`. A policy naming `role:owner` or an owner person is 400 `fixed_role`.
 - Migration: `role_perms_off (member, agents.manage)` → three `*` denies (`agent.configure`, `agent.run`,
