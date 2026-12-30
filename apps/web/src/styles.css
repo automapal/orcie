@@ -2012,7 +2012,7 @@ select:disabled { opacity: .55; cursor: default; }
 @media (max-width: 640px) { .mirror-pop button { min-height: 44px; } }
 
 /* D88a: the room's cap, told to the sender only, under the message box. */
-/* Phones: the room's Add, Share and Admins and members [automapal-orcie-fe-3] become icons (44 px, named by aria-label, tooltip on desktop) so the room's name keeps its room. */
+/* Phones: the room's Add, Share and Admins and members become icons (44 px, named by aria-label, tooltip on desktop) so the room's name keeps its room. [automapal-orcie-fe-3] */
 .chat-header .hdr-icon { display: none; vertical-align: -3px; }
 @media (max-width: 640px) {
   .chat-header [data-testid="room-agents"], .chat-header [data-testid="room-share"], .chat-header [data-testid="room-admins"], .chat-header [data-testid="room-menu"], .chat-header [data-testid="mirror-menu"] { height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
@@ -2022,6 +2022,10 @@ select:disabled { opacity: .55; cursor: default; }
   .chat-header [data-testid="room-share"] .share-n { font-size: 12px; }
   .chat-header .room-controls { flex-shrink: 0; }
 }
+/* With a thread (or hire plan) open beside the chat, Admins and members is an icon too, so a long zh-CN room name stays on two lines at 1280. [automapal-orcie-fe-3] */
+.app:has(> .thread:not([hidden])) .chat-header [data-testid="room-admins"] { padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; }
+.app:has(> .thread:not([hidden])) .chat-header [data-testid="room-admins"] .hdr-word { display: none; }
+.app:has(> .thread:not([hidden])) .chat-header [data-testid="room-admins"] .hdr-icon { display: inline-block; }
 
 /* Phones (commander, 28e9f036): a long room name wraps to two lines instead of "#Quarte…", and the member stack shows one avatar
    (the list is one tap away, "n members" is under the title). */
