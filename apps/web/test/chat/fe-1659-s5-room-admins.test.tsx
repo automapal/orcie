@@ -178,7 +178,7 @@ describe.each(["en", "zh-CN"] as const)("#1659 slice 5: Admins and members (%s)"
 });
 
 // The App wiring (#1659 slice 5): a member's room header carries the panel too, with only the member's managed agents and no
-// person pickers; a member DM doesn't.
+// person pickers; a member DM or a mirror room doesn't.
 class FakeES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) {} close() { /* */ } }
 function memberApi(room: Record<string, unknown>) {
   return {
@@ -205,11 +205,14 @@ describe("#1659 slice 5: the panel in a member's room (App)", () => {
     expect(within(panel).queryByTestId("room-people-list")).toBeNull();
     expect(within(panel).queryByRole("combobox")).toBeNull();
   });
-  it("a member DM has no Admins and members", async () => {
-    const a = memberApi({ ...conv, kind: "dm", title: "Ann" });
+  it.each([
+    ["a member DM", { kind: "dm", title: "Ann" }, "composer-input"],
+    ["a mirror room", { kind: "room", mirror: { hostOrg: "alpha", state: "active", agents: [], roster: [] } }, "mirror-composer-input"],
+  ] as const)("%s has no Admins and members", async (_, over, box) => {
+    const a = memberApi({ ...conv, ...over });
     window.history.replaceState({}, "", `/c/${ROOM}`);
     render(<App api={a} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} canSend />);
-    await screen.findByTestId("composer-input");
+    await screen.findByTestId(box);
     expect(screen.queryByTestId("room-admins")).toBeNull();
   });
 });
