@@ -315,6 +315,7 @@
  "notice.reason.browser.start_failed": "{agent} 正在没有浏览器的情况下工作：它的浏览器启动后立即停止了（browser_start_failed）。请查看浏览器容器的日志，然后重新开启浏览器。",
  "notice.reason.request.expired": "请求 #{id} 已过期，没有得到回答。",
  "notice.reason.request.dismissed": "所有者已忽略请求 #{id}。",
+ "notice.reason.request.answered": "{name} 已回答请求 #{id}。",
  "notice.reason.task.held_for_approval": "智能体在处理不可信内容时创建的一个任务正在等待你的批准：{title}（{id}）。",
  "notice.reason.task.blocked": "一个任务失败了 {count} 次，已被阻止：{title}（{id}）。你可以重试它。",
  "notice.reason.member.dm_limit": "今天的上限已达到",

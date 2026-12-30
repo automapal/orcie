@@ -719,6 +719,7 @@ const TEST_CONTROLS: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/test/clock", access: "local" },
   { method: "POST", pattern: "/api/test/provider-login", access: "local" },
   { method: "POST", pattern: "/api/test/seed-agent", access: "local" },
+  { method: "POST", pattern: "/api/test/task", access: "local" },
   // D69: an entry as one saved before the sign-in site was required (no url), for the tests of how such an entry is handled.
   { method: "POST", pattern: "/api/test/vault/legacy-entry", access: "local" },
   { method: "POST", pattern: "/api/test/peers/reconnect", access: "local" },
@@ -1725,7 +1726,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -2674,13 +2675,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * #1444: a request was just made: the card as before, then the notice on each channel its people have on. The notice names
    * the agent and the kind of ask, never the agent's title or body, so a channel outside Orcie carries no room content.
    */
-  const newRequest = (r: RequestView) => {
+  const newRequest = (r: RequestView, audience: readonly string[] = requestAudience(r)) => {
     publishRequest(r);
     const who = r.agentId === PLATFORM_AGENT ? "Orcie" : store.agent(r.agentId)?.name ?? "An agent";
     const what = r.kind === "approval" ? "approval" : r.kind === "password" ? "login" : r.kind === "decision" ? "decision" : "answer";
     const n = r.kind === "fyi" ? { title: `${who} has a notice for you`, text: `Request #${r.id} is in Needs you.` }
       : { title: `${who} needs your ${what}`, text: `Request #${r.id} is waiting in Needs you.` };
-    void notifier.notify(requestAudience(r), { ...n, link: "/needs" });
+    void notifier.notify([...audience], { ...n, link: "/needs" });
   };
   /**
    * D122: the owner saved or granted a login (Passwords): every open password request (vault_request) for its site from an agent
@@ -3966,6 +3967,30 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * who may talk to it here. The grant is "discuss" when a waking member may not execute, "execute" when every waking
    * member may; with no waking member it is left unset (the owner's own turn, as before).
    */
+  /**
+   * byo-agents §9.4 [automapal-orcie-be-4]: POST /x/v1/ask, ask_owner for an external agent. The same parseAsk, limits and
+   * same-title dedupe; the card is tainted (the asker's turn reads outside text). The notice goes to the person who created
+   * the agent's running task if they have rights over the agent (shares it and may post), else to the owners who see it.
+   */
+  const externalAsk = (agentId: string, conversationId: string, body: Record<string, unknown>): { status: number; body: unknown } => {
+    refreshRequests();
+    const now = clock.now();
+    const a = parseAsk({ ...body, conversationId });
+    if (typeof a === "string") return { status: 400, body: { error: a, code: "bad_body" } };
+    const r = requests.ask(agentId, conversationId, a, true, now);
+    if ("refused" in r) {
+      audit.record({ kind: "request.refused", agentId, detail: `${a.kind} ${r.refused}` }, now);
+      return { status: r.refused === "conflict" ? 409 : 429, body: { error: r.error, code: r.refused } };
+    }
+    if (!r.existing) {
+      audit.record({ kind: "request.asked", agentId, detail: `#${r.request.id} ${r.request.kind} tainted external` }, now);
+      const by = tasks.list({ agentId, state: "running" })[0]?.createdBy;
+      const p = by ? people.get(by) : undefined;
+      const rights = p !== undefined && p.state === "approved" && isSharer(p, agentId) && (p.role === "owner" || canPost(p));
+      newRequest(r.request, rights ? [p.id] : requestAudience(r.request).filter((id) => people.get(id)?.role === "owner"));
+    }
+    return { status: 200, body: { requestId: r.request.id, state: r.request.state } };
+  };
   const externalInboxFlags = (agentId: string, cid: string, ms: readonly DeliveredMessage[]): { wakes: boolean; grant?: "discuss" | "execute" } | undefined => {
     if (!isExternal(agentId)) return undefined;
     const md = store.memberDmOf(cid);
@@ -5018,7 +5043,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/test/clock":
         case "POST /api/test/provider-login":
         case "POST /api/test/vault/legacy-entry":
-        case "POST /api/test/seed-agent": {
+        case "POST /api/test/seed-agent":
+        case "POST /api/test/task": {
           const auth = req.headers.authorization ?? "";
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken) || !defaultFake) { req.resume(); return send(res, 401); }
@@ -5108,6 +5134,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (store.agents().some((a) => a.name.toLowerCase() === name.toLowerCase())) return send(res, 409, { error: "name_taken", code: "name_taken" });
             const created = store.createAgent({ name, providerId, model });
             return send(res, 201, agentView(created));
+          }
+          // byo-agents §9.4 [automapal-orcie-be-4]: a running task made by a given person (a member cannot make one through
+          // POST /api/tasks), so a test can see whom an external agent's ask reaches.
+          if (key === "POST /api/test/task") {
+            const body = await readJson(req);
+            if (!body.ok) return send(res, body.status, { error: "bad_body" });
+            const b = body.value as Record<string, unknown> | null;
+            if (!b || Object.keys(b).sort().join() !== "agentId,createdBy,text,title" || typeof b["agentId"] !== "string" || !store.agent(b["agentId"])
+              || typeof b["createdBy"] !== "string" || !people.get(b["createdBy"]) || typeof b["title"] !== "string" || typeof b["text"] !== "string") return send(res, 400, { error: "send {agentId, createdBy, title, text}" });
+            const t = tasks.add({ agentId: b["agentId"], source: "user", title: b["title"], text: b["text"], dueAt: clock.now(), held: false, createdBy: b["createdBy"] }, clock.now());
+            if (t === "limit") return send(res, 409, { error: "limit" });
+            return send(res, 201, tasks.take(b["agentId"], clock.now()) ?? t);
           }
           if (key === "POST /api/test/clock") {
             const body = await readJson(req);
@@ -7497,7 +7535,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const inConv = conv && !conv.archived && delivery.members(r.conversationId).some((m) => m.id === r.agentId) ? r.conversationId : undefined;
             // #1317: a manager's answer goes where they can read it: the request's room if it is granted to them, else their DM with the agent
             const target = byMember ? (inConv && canSee(me, inConv) ? inConv : store.ensureMemberDm(r.agentId, me.id)) : inConv ?? agent?.dmId;
-            if (target) {
+            if (target && isExternal(r.agentId)) {
+              // byo-agents §9.4 [automapal-orcie-be-4]: an external agent's ask is answered in the conversation it asked from (its
+              // DM if that is gone; a manager's, as #1317, only in a room they see, else their DM with it), as one system line naming who answered. Its sender `answer:<agent>` is delivered to the asker only;
+              // that unseen line is what puts the conversation in the asker's /x/v1/inbox (nothing runs here for an external agent).
+              const who = byMember ? memberLabel(me) : ownerName(session!.person);
+              store.append({ conversationId: target, senderId: `answer:${r.agentId}`, senderName: "System", senderRole: "system", text: `${answerMessage(r, a)}\n(answered by ${who})`, ...reasonFields(["request.answered", { id: r.id, name: who, noted: 1 }]), ...(r.tainted ? { tainted: true } : {}) });
+            } else if (target) {
               // #1317: a manager's answer is their own message (a member's, so tainted), never the owner's
               if (byMember) store.append({ conversationId: target, senderId: me.id, senderName: memberLabel(me), senderRole: "member", text: answerMessage(r, a), tainted: true });
               else store.append({ conversationId: target, senderId: ownerSenderId(session!.person), senderName: ownerName(session!.person), senderRole: "owner", text: answerMessage(r, a), ...(r.tainted ? { tainted: true } : {}) }); // D115: a co-owner's answer says who gave it
@@ -7664,7 +7708,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (typeof b["title"] !== "string" || !b["title"].trim() || b["title"].length > TASK_LIMITS.title || typeof b["text"] !== "string" || !b["text"].trim() || b["text"].length > TASK_LIMITS.text) return send(res, 400, { error: "title and text are required and within their limits" });
           let due = clock.now();
           if (b["dueAt"] !== undefined) { const ms = typeof b["dueAt"] === "string" ? Date.parse(b["dueAt"]) : NaN; if (!Number.isFinite(ms)) return send(res, 400, { error: "dueAt must be a UTC time" }); due = new Date(ms); }
-          const t = tasks.add({ agentId: a.id, source: "user", title: b["title"], text: b["text"], dueAt: due, held: false }, clock.now());
+          const t = tasks.add({ agentId: a.id, source: "user", title: b["title"], text: b["text"], dueAt: due, held: false, createdBy: session!.person.id }, clock.now()); // byo-agents §9.4: who an external ask reaches
           if (t === "limit") return send(res, 409, { error: "that agent already has too many open tasks", code: "limit" });
           audit.record({ kind: "task.created", agentId: a.id, detail: `${t.id} source user` }, clock.now());
           return send(res, 201, t);

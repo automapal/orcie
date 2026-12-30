@@ -8,11 +8,12 @@ import { TASK_LIMITS, type TaskSource, type TaskState, type TaskView } from "@or
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
-type Row = { id: string; agent_id: string; source: string; state: string; attempts: number; due_at: string; title: string; text: string; result: string | null; evidence: string | null; held: number; cancelled: number; created_at: string; updated_at: string };
+type Row = { id: string; agent_id: string; source: string; state: string; attempts: number; due_at: string; title: string; text: string; result: string | null; evidence: string | null; held: number; cancelled: number; created_at: string; updated_at: string; created_by?: string | null };
 
 export interface TaskStore {
   /** `source` and `held` come from the server, never from a body. "limit" when the agent already has too many open tasks. */
-  add(t: { agentId: string; source: TaskSource; title: string; text: string; dueAt: Date; held: boolean }, now: Date): TaskView | "limit";
+  /** byo-agents §9.4: `createdBy` is the person who made the task (the session's), so an external ask can reach them. */
+  add(t: { agentId: string; source: TaskSource; title: string; text: string; dueAt: Date; held: boolean; createdBy?: string | undefined }, now: Date): TaskView | "limit";
   get(id: string): TaskView | undefined;
   /** #1317: `agentIds` keeps only those agents' tasks (a manager's view); empty means none. */
   list(q: { agentId?: string | undefined; state?: TaskState | undefined; agentIds?: readonly string[] | undefined }): TaskView[];
@@ -40,9 +41,11 @@ export function openSqliteTasks(dataDir: string, workspaceId: string): TaskStore
       held INTEGER NOT NULL DEFAULT 0, cancelled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, id));
     CREATE INDEX IF NOT EXISTS tasks_pull ON tasks (workspace_id, agent_id, state, due_at);
   `);
+  // byo-agents §9.4 [automapal-orcie-be-4]: who created the task (a person id), added in place; NULL for agent and older tasks.
+  if (!(db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>).some((c) => c.name === "created_by")) db.exec("ALTER TABLE tasks ADD COLUMN created_by TEXT");
   const q = (sql: string) => db.prepare(sql);
   const view = (r: Row): TaskView => ({ id: r.id, agentId: r.agent_id, source: r.source as TaskSource, state: r.state as TaskState, attempts: r.attempts, dueAt: r.due_at, title: r.title, text: r.text,
-    ...(r.result ? { result: r.result } : {}), ...(r.evidence ? { evidence: r.evidence } : {}), held: r.held === 1, cancelled: r.cancelled === 1, createdAt: r.created_at, updatedAt: r.updated_at });
+    ...(r.result ? { result: r.result } : {}), ...(r.evidence ? { evidence: r.evidence } : {}), held: r.held === 1, cancelled: r.cancelled === 1, ...(r.created_by ? { createdBy: r.created_by } : {}), createdAt: r.created_at, updatedAt: r.updated_at });
   const row = (id: string) => q("SELECT * FROM tasks WHERE workspace_id=? AND id=?").get(workspaceId, id) as Row | undefined;
   const tx = <T>(f: () => T): T => { db.exec("BEGIN IMMEDIATE"); try { const r = f(); db.exec("COMMIT"); return r; } catch (e) { db.exec("ROLLBACK"); throw e; } };
   setupDone();
@@ -53,8 +56,8 @@ export function openSqliteTasks(dataDir: string, workspaceId: string): TaskStore
         if (n >= TASK_LIMITS.queuedPerAgent) return "limit" as const;
         const id = `t-${randomBytes(6).toString("hex")}`;
         // A held task is blocked as well: it cannot start, and only an approval releases it.
-        q("INSERT INTO tasks (workspace_id, id, agent_id, source, state, due_at, title, text, held, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-          .run(workspaceId, id, t.agentId, t.source, t.held ? "blocked" : "queued", t.dueAt.toISOString(), t.title, t.text, t.held ? 1 : 0, now.toISOString(), now.toISOString());
+        q("INSERT INTO tasks (workspace_id, id, agent_id, source, state, due_at, title, text, held, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+          .run(workspaceId, id, t.agentId, t.source, t.held ? "blocked" : "queued", t.dueAt.toISOString(), t.title, t.text, t.held ? 1 : 0, t.createdBy ?? null, now.toISOString(), now.toISOString());
         return view(row(id)!);
       });
     },

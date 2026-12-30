@@ -36,7 +36,8 @@ describe("server test groups", () => {
     expect(groups.core).toEqual(expect.arrayContaining(["test/core/server.e2e.test.ts", "test/core/turn-retry.test.ts", "test/core/d91-review.test.ts", "test/core/sqlite-setup.test.ts"]));
     expect(groups.core).toHaveLength(4);
     expect(groups.cloud).toContain("test/cloud/c1-instance.test.ts"); // slice 12 added cloud-* here [automapal-orcie-be]
-    expect(groups.external).toHaveLength(8); // plus external-api (§9.2) [automapal-orcie-be-2], plus d1661-external-devices (d1661 test 7) [automapal-orcie-fe-2]
+    expect(groups.external).toHaveLength(9); // plus external-api (§9.2) [automapal-orcie-be-2], plus d1661-external-devices (d1661 test 7) [automapal-orcie-fe-2], plus byo-ask (§9.4) [automapal-orcie-be-4]
+    expect(groups.external).toContain("test/external/byo-ask.test.ts");
     expect(groups.external).toContain("test/external/d1661-external-devices.test.ts");
     expect(groups.members).toHaveLength(39); // 14, plus 10 in slice 17, plus peer-owner-tag and remote-sender-labels (#223), plus d153-scoped-owner (D153) [automapal-orcie-be], plus d153-scoped-owner-qa2 [automapal-orcie-be2], plus d153-slice2 [automapal-orcie-be], plus d153-slice2-qa2 [automapal-orcie-be-2], plus d1780-browser-scope (#1780) [automapal-orcie-be], plus d1317-scoped-audit (#1317) [automapal-orcie-be], plus d1633-role-perms (#1633) [automapal-orcie-be-4], plus d1659-s1-must-fail (#1659) [automapal-orcie-be-4], plus d1672-evaluator (#1672 slice 2) [automapal-orcie-be-3], plus d1659-s2-sharing (#1659 slice 2) [automapal-orcie-be-4], plus d1659-s3-admins (#1659 slice 3) [automapal-orcie-be-4], plus d1672-policy-api (#1672 slice 3) [automapal-orcie-be-3], plus d1672-custom-roles (#1672 slice 4) [automapal-orcie-be-3]
     // Slice 4 [automapal-orcie-be-4]: the flat peer and D116/D88a member files joined peers/ and members/.
