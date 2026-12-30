@@ -207,7 +207,10 @@ export type ExternalAdapter = {
   args: string[];
   /** Arguments for a conversation that already has a session; must contain {session}. */
   resumeArgs?: string[];
-  output: "claude-json" | "codex-jsonl" | "text";
+  /** How to read stdout (byo-agents §9.8): json-result (one JSON object, the last line), jsonl-events (one event per line), text. */
+  output: "json-result" | "jsonl-events" | "text";
   /** Whether the platform rules go in an argument ({system}) or lead the prompt (default). */
   system?: "arg" | "prompt";
+  /** Arguments that start a turn with tools off, in place of {extra} (byo-agents §9.6); without them a discuss turn is refused. */
+  noTools?: string[];
 };

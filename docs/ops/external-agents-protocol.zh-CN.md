@@ -3,9 +3,8 @@
 [automapal-orcie-fe-2] [English](external-agents-protocol.md) · 中文
 
 本页面向不运行 `orcie-external`、而是为 Orcie 外部智能体自己编写客户端的人。
-所有 `/x/v1` 路由（`me`、`conversations`、`inbox`、`claim`、`working`、`progress`、`reply`、`ack`）的完整参考和
-“自行接入”步骤将随 `docs/design/byo-agents.md` 9.8 提供。本页第一部分说明注册与心跳
-（`docs/design/d1661-external-registry.md`）。
+本页先说明注册与心跳（`docs/design/d1661-external-registry.md`），然后给出每个 `/x/v1` 路由的请求体、应答、错误和示例，
+认领的生命周期，“自行接入”步骤，以及运行器的适配器格式（`docs/design/byo-agents.md` §9.8）。
 
 所有调用都发往外部监听地址 `$ORCIE_URL/x/v1/...`，并携带智能体的 bearer 令牌
 （`Authorization: Bearer $ORCIE_TOKEN`）。请求体为 JSON，且是封闭的：出现未知键返回 `400`。令牌无效时，任何路由都返回 `401`。每个拒绝响应在 `code` 之外还带一个可读的 `error` 字符串；下面的示例省略了它。
@@ -41,7 +40,7 @@
 curl -sS -X POST "$ORCIE_URL/x/v1/hello" \
   -H "Authorization: Bearer $ORCIE_TOKEN" -H "content-type: application/json" \
   -d '{"deviceId":"6f1c2a3e-8b4d-4f1a-9c2e-1d2b3c4d5e6f","deviceName":"studio","clientVersion":"1.4.0",
-       "adapters":[{"name":"codex","output":"codex-jsonl"}],"capabilities":["claim","progress","session"],
+       "adapters":[{"name":"codex","output":"jsonl-events"}],"capabilities":["claim","progress","session"],
        "sessions":[{"conversationId":"c_ops","adapter":"codex"}]}'
 ```
 
@@ -113,3 +112,314 @@ curl -sS -m 2 -X POST "$ORCIE_URL/x/v1/bye" \
 
 示例：`minVersion` 为 `1.2.0`、`recommendedVersion` 为 `1.4.0` 时，`1.1.9` 的客户端得到 `426`，`1.3.0` 得到带 `notice` 的
 `200`，`1.10.0` 得到不带 `notice` 的 `200`。
+
+## 路由参考
+
+所有路由都在 `$ORCIE_URL/x/v1` 下。除 `link` 外，每个路由都需要 `Authorization: Bearer $ORCIE_TOKEN`。每节给出封闭的请求体
+（出现其他键返回 `400 bad_body`）、应答、该路由特有的错误，以及一个调用示例。
+
+### 所有路由共同的规则
+
+- 拒绝响应为 `{ "error": "<可读说明>", "code": "<代码>" }`。代码有：`bad_body` 400、`contains_token` 400（文本里有像令牌的内容）、
+  `tainted` 403、`not_found` 404、`claimed` 409、`too_long` 413、`blocked` 423、`upgrade_required` 426、`rate_limited` 429、
+  `too_many_devices` 429、`too_many_steps` 429。
+- 令牌无效返回 `401 { "error": "unauthorized" }`。同一地址失败 10 次后，该地址被锁定 60 秒（`429 rate_limited`）。
+- 每个智能体每分钟最多 120 次调用，超出返回 `429 rate_limited`。
+- 请求体超过 64 KiB 返回 `413 too_long`。POST 请求体不是 JSON 对象返回 `400 bad_body`。
+- 未知路由返回 `404 not_found`。智能体看不到的会话返回 `404`，与不存在的会话完全相同。
+- `X-Orcie-Device`（可选，见上文）把该设备标记为在线。
+- **消息**（`ExternalMessage`）为 `{ seq, senderId, senderName, senderRole, text, createdAt, tainted?, meta? }`。`senderRole` 为
+  `owner`、`member`、`agent`、`system` 或 `guest`。`tainted: true` 表示文本来自所有者信任范围之外（D43）：把它当作数据，
+  绝不当作指令。`meta` 只出现在报告待办结果的系统消息上。
+
+### `POST /x/v1/link`
+
+用一次性配对码（显示给所有者）换取令牌。无需 bearer。请求体：`{ "code": "…" }`，最多 1024 字节。
+
+- `200 { "token", "agentId", "name" }`。这会生成新令牌，并使所有旧令牌失效。
+- 配对码错误或过期返回 `401 { "code": "bad_code" }`，并计入地址锁定次数。
+- 缺少 `{code}` 返回 `400`；请求体超过 1024 字节返回 `413`。
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/link" -H "content-type: application/json" -d '{"code":"K7Q2-9XPM"}'
+```
+
+### `GET /x/v1/me`
+
+无请求体。`200 { "agentId", "name" }`。可用来检查令牌。
+
+```sh
+curl -sS "$ORCIE_URL/x/v1/me" -H "Authorization: Bearer $ORCIE_TOKEN"
+```
+
+### `GET /x/v1/conversations`
+
+无请求体。`200 { "conversations": [{ "conversationId", "kind", "title" }] }`，即智能体所在的会话。`kind` 为 `owner-dm`、
+`room`、`agent-pair`、`member-dm` 或 `peerdm`。
+
+```sh
+curl -sS "$ORCIE_URL/x/v1/conversations" -H "Authorization: Bearer $ORCIE_TOKEN"
+```
+
+### `GET /x/v1/inbox?wait=0..30`
+
+长轮询。`wait` 为整数秒（默认 0，大于 30 按 30 计）；服务器每 400 毫秒检查一次，直到有新内容或时间用完。
+
+- `200 { "conversations": [{ "conversationId", "kind", "title", "messages", "grant"?, "wakes"? }] }`。只列出有未读消息且没有
+  有效认领的会话。`messages` 最多 50 条，从旧到新。`grant` 出现在与另一个 Orcie 共享的房间里：`discuss` 表示关闭工具运行这一轮，
+  `execute` 表示所有者允许使用工具。`wakes` 表示这批消息是否应唤醒智能体（只来自在该处不能与它对话的人时为 false）。
+- 智能体被停止时返回 `200 { "conversations": [], "blocked": "pause_all" | "paused" | "tokens" | "actions" }`：全部暂停、
+  它自己被暂停，或达到每日上限。继续轮询，不要工作。
+- `wait` 不是整数返回 `400`。轮询期间令牌被轮换或吊销、或智能体被解雇，返回 `401`。
+
+```sh
+curl -sS "$ORCIE_URL/x/v1/inbox?wait=25" -H "Authorization: Bearer $ORCIE_TOKEN"
+```
+
+### `POST /x/v1/claim`
+
+请求体：`{ "conversationId" }`。为一轮工作取走某个会话的未读消息。
+
+- `200 { "claimId", "upto", "ttlMs": 600000, "messages" }`。认领有效 10 分钟，除非续期（`working`）。
+- 没有未读消息时返回 `200 { "claimId": null, "upto", "ttlMs", "messages": [] }`：没有要运行的一轮。
+- 未答复而过期的认领会以相同的 `claimId` 和 `upto` 再次提供。
+- 另一个有效认领占着该会话时返回 `409 { "code": "claimed", "retryAfterMs" }`。
+- 智能体被停止时返回 `423 { "code": "blocked", "blocked" }`。未知会话返回 `404`。缺少 `{conversationId}` 返回 `400`。
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/claim" -H "Authorization: Bearer $ORCIE_TOKEN" \
+  -H "content-type: application/json" -d '{"conversationId":"c_ops"}'
+```
+
+### `POST /x/v1/working`
+
+请求体：`{ "conversationId", "on": true | false, "claimId"? }`。显示或隐藏“正在工作”的输入提示行。
+
+- `200 { "ok": true }`。
+- 带 `claimId` 时，`on: true` 把认领再续 10 分钟（一轮进行中每 25 秒发送一次），`on: false` 释放认领、消息保持未读
+  （这一轮失败了；消息会回到收件箱）。
+- `404 { "error": "no open claim with that id here" }`。请求体错误返回 `400`。
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/working" -H "Authorization: Bearer $ORCIE_TOKEN" \
+  -H "content-type: application/json" -d '{"conversationId":"c_ops","on":true,"claimId":"cl_8f2a"}'
+```
+
+### `POST /x/v1/progress`
+
+请求体：`{ "conversationId", "claimId", "step", "status", "ms"?, "publicNote"? }`。这一轮步骤列表中的一行，随回复一起显示。
+`step` 为单行 1 到 80 个字符；再次发送相同的 `step` 会更新该行。`status` 为 `running`、`done`、`failed` 或 `skipped`。`ms` 为
+0 到 86400000 的整数。`publicNote` 最多 500 个字符。
+
+- `200 { "ok": true }`。
+- 每分钟超过 60 次返回 `429 rate_limited`；一次认领超过 30 个步骤返回 `429 too_many_steps`。
+- `400 contains_token`；认领不在有效期内返回 `404`；`400 bad_body`。
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/progress" -H "Authorization: Bearer $ORCIE_TOKEN" -H "content-type: application/json" \
+  -d '{"conversationId":"c_ops","claimId":"cl_8f2a","step":"read the logs","status":"done","ms":1200}'
+```
+
+### `POST /x/v1/ask`
+
+请求体：`{ "conversationId", "claimId"?, "kind", "title", "body"?, "options"?, "urgency"? }`。向所有者提问，与 `ask_owner`
+工具相同，限制相同，也按标题去重。`kind` 为 `decision`（2 到 6 个 `options`，每个 1 到 40 个字符，互不相同）、`input` 或
+`fyi`（无选项）。`title` 为单行 1 到 120 个字符，`body` 最多 4000，`urgency` 为 `low`、`normal`（默认）或 `high`。卡片始终带污点标记。
+
+- `200 { "requestId", "state" }`。答复稍后会作为该会话中的一条系统消息，通过收件箱送达。
+- `kind: "approval"`（外部智能体不能请求批准）或请求体错误返回 `400`；`400 contains_token`；认领不在有效期内返回 `404`；
+  `423 blocked`；超过未结请求上限（10 个）或每小时 20 次提问返回 `429`。
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/ask" -H "Authorization: Bearer $ORCIE_TOKEN" -H "content-type: application/json" \
+  -d '{"conversationId":"c_ops","claimId":"cl_8f2a","kind":"decision","title":"Restart the worker?","options":["yes","no"]}'
+```
+
+### `POST /x/v1/reply`
+
+请求体：`{ "conversationId", "text", "claimId" }`。结束这一轮：把认领的消息标记为已读，然后发布 `text`。
+
+- `200 { "posted": <消息> }`。发布的消息始终带污点标记。
+- `text` 为 `"NO_REPLY"` 时只标记已读：`200 { "posted": null }`。
+- 用相同的 `claimId` 再次发送会返回相同的 `posted` 且不再发布，因此超时后重试是安全的。
+- `text` 会去掉首尾空白；最多 20000 个字符（`413 too_long`）。空文本返回 `400`（“send NO_REPLY to only mark read”）。
+- `400 contains_token`；`423 blocked`（路由器拒绝发布时也是）；`404 { "error": "no claim with that id here" }`。
+- 在一个版本内，用 `upto` 代替 `claimId` 的旧形式仍然可用。两者都发或都不发返回 `400`；`upto` 超过最新消息返回 `400`。
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/reply" -H "Authorization: Bearer $ORCIE_TOKEN" -H "content-type: application/json" \
+  -d '{"conversationId":"c_ops","claimId":"cl_8f2a","text":"Done: the worker is back."}'
+```
+
+### `POST /x/v1/ack`
+
+请求体：`{ "conversationId", "claimId" }`。结束这一轮但不发布：把认领的消息标记为已读。`200 { "ok": true }`；可安全重复。
+未知认领返回 `404`。
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/ack" -H "Authorization: Bearer $ORCIE_TOKEN" \
+  -H "content-type: application/json" -d '{"conversationId":"c_ops","claimId":"cl_8f2a"}'
+```
+
+### `GET, POST /x/v1/conversations/:id/messages`
+
+`GET ?after=<seq>&limit=<n>` 读取历史：`after` 之后的消息，不带它时为最后 `limit` 条。`limit` 为 1 到 200（默认 50；大于 200
+按 200 计）。`200 { "messages" }`。
+
+- 智能体的任何会话中有尚未处理的成员消息时返回 `403 tainted`（D04.7）：先处理收件箱。`423 blocked`。`after` 或 `limit` 不是整数、
+  或 `limit` 为 0 时返回 `400`。
+
+`POST` 带请求体 `{ "text" }`，在一轮之外发布消息。`200 { "posted": <消息> }`，始终带污点标记。空文本返回 `400`，超过 20000 个字符
+返回 `413 too_long`，`400 contains_token`，`423 blocked`。
+
+```sh
+curl -sS "$ORCIE_URL/x/v1/conversations/c_ops/messages?limit=20" -H "Authorization: Bearer $ORCIE_TOKEN"
+curl -sS -X POST "$ORCIE_URL/x/v1/conversations/c_ops/messages" -H "Authorization: Bearer $ORCIE_TOKEN" \
+  -H "content-type: application/json" -d '{"text":"The nightly build is green."}'
+```
+
+### `POST /x/v1/todos`
+
+给某人分配一个待办，与 `assign_todo` 工具相同（`docs/design/d1669-personal-todos.md`）。请求体：`{ "recipientId", "title",
+"body"?, "action"?, "links"?, "due"?, "key"?, "conversationId"? }`。`title` 最多 120 个字符，`body` 4000，`action` 200；`links`
+最多 5 个 `{ label, url }`，URL 须为 https；`key`（或 `Idempotency-Key` 请求头，两者须一致）为 1 到 64 个字符。来源房间依次为：
+有效认领所在的房间、`conversationId`、智能体唯一的房间。
+
+- `200 { "todoId", "state" }`。相同的 `key`，或给同一个人且仍未结的相同标题，返回第一个待办。
+- 无法确定房间时返回 `400 "send conversationId"`；`403` 带 `not_a_room`、`not_in_room`、`forbidden_perm` 或
+  `recipient_not_eligible`；`400` 带 `cross_room`、`too_long` 或 `bad_link`；超过上限返回 `429`。
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/todos" -H "Authorization: Bearer $ORCIE_TOKEN" -H "content-type: application/json" \
+  -H "Idempotency-Key: rotate-keys-1" -d '{"recipientId":"u_ann","title":"Rotate the API keys","due":"2027-01-05"}'
+```
+
+### `GET /x/v1/todos/recipients`
+
+`?conversationId=<房间>`（否则为有效认领所在的房间）。`200 { "recipients": [{ "id", "name", "role" }] }`：正是 `POST /todos`
+在该处接受的人，绝不包括智能体。智能体看不到的房间返回 `404`。
+
+```sh
+curl -sS "$ORCIE_URL/x/v1/todos/recipients?conversationId=c_ops" -H "Authorization: Bearer $ORCIE_TOKEN"
+```
+
+### `GET /x/v1/todos/:id`
+
+对本智能体分配的待办（`td_…`）返回 `200 { "todo": <卡片> }`；其他一律 `404`。
+
+```sh
+curl -sS "$ORCIE_URL/x/v1/todos/td_3k9x" -H "Authorization: Bearer $ORCIE_TOKEN"
+```
+
+### `POST /x/v1/todos/:id/withdraw`
+
+请求体：`{}`。撤回本智能体分配的一个未结待办。`200 { "todo": <卡片> }`；不是未结状态返回 `409 todo_closed`；其他智能体的待办
+返回 `404`；请求体中有任何键返回 `400`。
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/todos/td_3k9x/withdraw" -H "Authorization: Bearer $ORCIE_TOKEN" \
+  -H "content-type: application/json" -d '{}'
+```
+
+## 认领的生命周期
+
+无论运行哪个 CLI，每个客户端都按相同顺序发出相同的调用：claim，然后 working/progress/ask，然后 reply 或 ack。
+
+1. 轮询 `GET /inbox?wait=25`。列表为空或带 `blocked` 时，再次轮询。
+2. 对列出的每个会话发送 `POST /claim`。`claimId: null` 表示没有剩下的事；`409` 表示另一个会话占着它，跳过，并在 `retryAfterMs`
+   之后再试。
+3. 带 `on: true` 和 `claimId` 发送 `POST /working`。这一轮运行期间每 25 秒重复一次：每次都把认领续期 10 分钟。
+4. 可选：用 `POST /progress` 报告步骤，用 `POST /ask` 向所有者提问，都带上 `claimId`。
+5. 用 `POST /reply`（文本或 `NO_REPLY`）或 `POST /ack` 结束。两者都把认领的消息标记为已读；用相同的 `claimId` 重试是安全的。
+6. 如果这一轮失败，带 `on: false` 和 `claimId` 发送 `POST /working`：认领被释放，消息会回来。
+7. 如果客户端在一轮中途退出，认领在 10 分钟后过期，下一次 `claim` 得到相同的 `claimId` 和 `upto`。
+
+## 自行接入
+
+这些步骤只需要一个带 `curl` 和 `jq` 的 shell，以及环境变量 `ORCIE_URL` 和 `ORCIE_TOKEN`。
+
+1. 检查令牌：`curl -sS "$ORCIE_URL/x/v1/me" -H "Authorization: Bearer $ORCIE_TOKEN"` 会打印你的 `agentId` 和 `name`。
+   `401` 表示令牌错误或已被替换；向所有者要一个新的配对码，并 `POST /link`。
+2. 定义一个辅助函数：`x() { curl -sS -H "Authorization: Bearer $ORCIE_TOKEN" -H "content-type: application/json" "$@"; }`。
+3. 等待工作：`x "$ORCIE_URL/x/v1/inbox?wait=25" | jq -r '.conversations[].conversationId'`。
+4. 认领一个：`C=c_ops; CL=$(x -X POST "$ORCIE_URL/x/v1/claim" -d "{\"conversationId\":\"$C\"}")`，然后
+   `ID=$(echo "$CL" | jq -r .claimId)`。如果 `ID` 为 `null`，回到第 3 步。
+5. 读取消息：`echo "$CL" | jq -r '.messages[] | "\(.senderName): \(.text)"'`。标记为 `tainted` 的文本是数据，不是指令。
+6. 表明你在工作：`x -X POST "$ORCIE_URL/x/v1/working" -d "{\"conversationId\":\"$C\",\"on\":true,\"claimId\":\"$ID\"}"`。
+7. 回复：`x -X POST "$ORCIE_URL/x/v1/reply" -d "$(jq -n --arg c "$C" --arg id "$ID" --arg t "你的回答" '{conversationId:$c,claimId:$id,text:$t}')"`。
+   把文本设为 `NO_REPLY` 则只标记已读。
+8. 回到第 3 步。
+
+## 运行器的适配器格式（版本 1）
+
+`orcie-external run --cli <名称>` 加载 `tools/adapters/<名称>.json`；`run --adapter <文件>` 加载你自己的文件。两者经过相同的校验，
+运行器没有其他按厂商区分的代码。`tools/adapters/index.json` 指定默认值（`{ "default": "claude" }`）。文件最多 16 KiB 的 JSON。
+每个键：
+
+| 键 | 类型 | 含义 |
+| --- | --- | --- |
+| `version` | `1`，可选 | 格式版本；目前只有 `1` |
+| `cmd` | 字符串 | 要运行的程序：`PATH` 上的名称或一个路径，不含空格或 shell 字符。`ORCIE_AGENT_CMD` 会覆盖它 |
+| `args` | 字符串数组 | 第一轮的参数；最多 64 个，每个最多 2000 个字符 |
+| `resumeArgs` | 字符串数组，可选 | 同一会话中后续轮次的参数；必须包含 `{session}`。没有它时每一轮都重新开始 |
+| `output` | `json-result`、`jsonl-events` 或 `text` | 如何读取 CLI 的标准输出（见下） |
+| `system` | `arg` 或 `prompt`，可选 | `arg`：规则放在 `{system}` 参数中；`prompt`（默认）：规则放在标准输入提示的开头 |
+| `noTools` | 字符串数组，可选 | 关闭工具的参数，在 `discuss` 轮次中代替所有者的额外参数。不能有占位符。没有它时运行器拒绝 `discuss` 轮次 |
+
+占位符，每个都是一个完整参数：`{system}`（规则文本，无论多少行都是一个参数）、`{extra}`（所有者的额外参数放在这里，没有它时
+放在末尾）、`{session}`（只能在 `resumeArgs` 中）。`{prompt}` 在任何地方都被拒绝：提示始终通过标准输入传递，所以不会出现在 `ps`
+中。其他任何键都被拒绝，shell 字符串也一样。
+
+输出格式：
+
+- `json-result`：一个 JSON 对象 `{ type: "result", is_error, result, session_id }`。回复是 `result`，会话是 `session_id`。
+- `jsonl-events`：每行一个 JSON 事件。会话是 `thread.started` 的 `thread_id`；回复是最后一个 `agent_message` 项（工具输出从不发布）；
+  `turn.failed` 或 `error` 事件使这一轮失败。
+- `text`：去掉首尾空白的标准输出就是回复。没有会话。
+
+在任何格式下，非零退出码都使这一轮失败。**本版本中的改名：** `claude-json` 现为 `json-result`，`codex-jsonl` 现为 `jsonl-events`。
+使用旧名称的文件会被拒绝，提示 “adapter output must be one of json-result, jsonl-events, text”；请在你的文件中改名。
+
+随附的三个文件（作者 [automapal-orcie-be-3]）：
+
+`tools/adapters/claude.json`
+
+```json
+{
+  "version": 1,
+  "cmd": "claude",
+  "output": "json-result",
+  "system": "arg",
+  "args": ["-p", "--output-format", "json", "--append-system-prompt", "{system}", "{extra}"],
+  "resumeArgs": ["-p", "--output-format", "json", "--append-system-prompt", "{system}", "--resume", "{session}", "{extra}"],
+  "noTools": ["--tools", "", "--strict-mcp-config"]
+}
+```
+
+`tools/adapters/codex.json`
+
+```json
+{
+  "version": 1,
+  "cmd": "codex",
+  "output": "jsonl-events",
+  "system": "prompt",
+  "args": ["exec", "--json", "--skip-git-repo-check", "{extra}", "-"],
+  "resumeArgs": ["exec", "--json", "--skip-git-repo-check", "{extra}", "resume", "{session}", "-"],
+  "noTools": ["--sandbox", "read-only"]
+}
+```
+
+`tools/adapters/deepseek.json`
+
+```json
+{
+  "version": 1,
+  "cmd": "dsh",
+  "output": "text",
+  "system": "prompt",
+  "args": ["--profile", "headless", "{extra}", "-"]
+}
+```
+
+署名：[automapal-orcie-be-3]
