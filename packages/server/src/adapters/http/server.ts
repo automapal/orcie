@@ -235,6 +235,7 @@ import { cleanPeerName } from "../peer-link.js";
 import { createRoomGuest } from "../../domain/room-guest.js";
 import { guestRestricted } from "../../domain/guest-restricted.js";
 import { createRoomHost } from "../../domain/room-host.js";
+import { HELD_PREFIX, agentOnlyRun, assignAllows, holds, runWindow } from "../../domain/room-policy.js";
 import { connectErrorText, isRoomLabel, parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
 
 /** #1440 slice 5: a plugin upload's whole multipart body: the package, its signature and the part headers. */
@@ -1702,6 +1703,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (c.kind !== "room") return c;
     const note = store.roomNote?.(c.id) ?? ""; // D91 point 4 [automapal-orcie-be-3]: the owners' view only; local to this Orcie
     if (note !== "") c = { ...c, note };
+    const policy = store.roomPolicy?.(c.id) ?? {}; // byo §9.5: the owners' view only
+    if (Object.keys(policy).length) c = { ...c, policy };
     const mirror = roomGuest.view(c.id);
     if (mirror) return { ...c, mirror, ...selfOrgView() };
     const h = roomHost.view(c.id);
@@ -3997,7 +4000,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const ctx: CheckContext = { conversation: { id: cid, kind: md ? "dm" : "room" } };
     const memo = new Map<string, { talk: boolean; exec: boolean }>();
     let wakes = false, member = false, discuss = false;
+    // byo-agents §9.5 [automapal-orcie-be-4]: the room's policy, as the router applies it. A post whose sender `assign` does not
+    // allow, an agent's post in a run that holds, and the hold line itself are delivered with wakes:false.
+    const policy = md ? {} : store.roomPolicy?.(cid) ?? {};
+    const heldAt = (m: DeliveredMessage) => m.senderRole === "agent" && typeof policy.maxRounds === "number"
+      && holds(policy, agentOnlyRun(delivery.recentWithNotices?.(cid, m.seq + 1, runWindow(policy.maxRounds)) ?? [m]).count);
     for (const m of ms) {
+      if (!assignAllows(policy, { id: m.senderId, role: m.senderRole }) || heldAt(m) || (m.senderRole === "system" && m.text.startsWith(HELD_PREFIX))) continue;
       if (m.senderRole !== "member") { wakes = true; continue; }
       let v = memo.get(m.senderId);
       if (!v) {
@@ -9584,6 +9593,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseUpdateRoom(body.value);
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          const oldPolicy = parsed.value.policy !== undefined ? store.roomPolicy?.(id!) ?? {} : undefined;
           const room = store.updateRoom(id!, parsed.value);
           if (!room) return notFound(res);
           if (room === "not-member") return send(res, 400, { error: "ownerFacing must be an agent in this room", code: "not_member" });
@@ -9592,6 +9602,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
           if (parsed.value.note !== undefined) audit.record({ kind: "room.note_set", detail: `${id}: ${[...parsed.value.note].length} characters` }, clock.now()); // D91 point 4: the length, never the text
           if (parsed.value.ownerFacing !== undefined) audit.record({ kind: "room.owner_facing", detail: `${id}: ${parsed.value.ownerFacing ?? "earliest agent"}` }, clock.now());
+          if (parsed.value.policy !== undefined) audit.record({ kind: "room.policy", detail: JSON.stringify({ room: id, old: oldPolicy, new: parsed.value.policy }) }, clock.now()); // §9.5: values only, never message text
           if (parsed.value.archived === true) recheckTodos();
           return send(res, 200, withC4(room));
         }

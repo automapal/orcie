@@ -1,0 +1,125 @@
+// byo-agents §9.5 part 1 [automapal-orcie-be-4]: room policy as data, over real HTTP. Test 5: PATCH /api/rooms/:id {policy} is for
+// the owner or a co-owner only (a member gets the owner routes' 404), the body is closed (unknown keys and out-of-range numbers are 400), and the change
+// is audited as room.policy with the old and new values and no message text. Tests 2 and 8 for a bring-your-own agent: a post from
+// someone the room's assign does not allow reaches its inbox with wakes:false. (Tests 1, 2, 3 and 8 for the router: routing.test.ts.)
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteDelivery } from "../../src/adapters/sqlite-delivery.js";
+import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+let dir = ""; let srv: RunningServer | undefined;
+afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
+const j = (r: Response) => r.json() as Promise<any>;
+type S = { cookie: string; csrf: string };
+const as = (s: S) => (method: string, path: string, body?: unknown) =>
+  fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+async function boot(external = false) {
+  dir = mkdtempSync(join(tmpdir(), "orcie-rpol-"));
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, ...(external ? { external: { host: "127.0.0.1", port: 0 } } : {}) });
+  const owner = await ownerSession(srv.url, dir, false);
+  return as(owner);
+}
+async function member(call: ReturnType<typeof as>, rooms: string[]) {
+  const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+  const r = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ as: "person", email: "mia@example.com" }) });
+  const cookie = (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+  const me = await j(await fetch(`${srv!.url}/api/session`, { headers: { cookie } }));
+  expect((await call("PATCH", `/api/people/${me.personId}`, { state: "approved" })).status).toBe(200);
+  expect((await call("PUT", `/api/people/${me.personId}/access`, { role: "member", canSend: true, rooms, agents: [] })).status).toBe(200);
+  return { call: as({ cookie, csrf: me.csrfToken }), id: me.personId as string };
+}
+const roomView = async (call: ReturnType<typeof as>, id: string) => ((await j(await call("GET", "/api/conversations"))).conversations as any[]).find((c) => c.id === id);
+
+describe("byo §9.5 test 5: PATCH /api/rooms/:id {policy}", () => {
+  it("owner only, closed body, audited with old and new and no message text; an empty policy is not shown", async () => {
+    const call = await boot();
+    const room = await j(await call("POST", "/api/rooms", { title: "Design", agentIds: [] }));
+    expect((await call("POST", `/api/conversations/${room.id}/messages`, { text: "secret plans for tuesday", clientMessageId: "m1" })).status).toBeLessThan(300);
+    expect((await roomView(call, room.id)).policy).toBeUndefined();
+
+    // Closed body: unknown keys, wrong shapes and out-of-range numbers are refused, and nothing is stored or audited.
+    for (const policy of [{ foo: 1 }, { maxRounds: 0 }, { maxRounds: 51 }, { maxRounds: 1.5 }, { stallMinutes: 0 }, { stallMinutes: 121 }, { stallMinutes: null }, { assign: "everyone" }, { assign: { people: [] } }, { assign: { people: [], agents: [], x: [] } }, { reportsTo: 3 }, [], "owners"]) {
+      expect((await call("PATCH", `/api/rooms/${room.id}`, { policy })).status, JSON.stringify(policy)).toBe(400);
+    }
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { maxRounds: 3 }, other: 1 })).status).toBe(400);
+    expect((await roomView(call, room.id)).policy).toBeUndefined();
+    expect(((await j(await call("GET", "/api/audit"))).entries as any[]).filter((e) => e.kind === "room.policy")).toEqual([]);
+
+    // The owner sets it; the room shows it.
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { assign: "owners", maxRounds: 3 } })).status).toBe(200);
+    expect((await roomView(call, room.id)).policy).toEqual({ assign: "owners", maxRounds: 3 });
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { maxRounds: null, stallMinutes: 10 } })).status).toBe(200);
+    expect((await roomView(call, room.id)).policy).toEqual({ maxRounds: null, stallMinutes: 10 });
+    // A title change alone leaves the policy and the audit alone.
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { title: "Design 2" })).status).toBe(200);
+    expect((await roomView(call, room.id)).policy).toEqual({ maxRounds: null, stallMinutes: 10 });
+
+    const audits = ((await j(await call("GET", "/api/audit"))).entries as any[]).filter((e) => e.kind === "room.policy");
+    expect(audits).toHaveLength(2);
+    const details = audits.map((e) => JSON.parse(e.detail)).sort((a, b) => (a.old && Object.keys(a.old).length) - (b.old && Object.keys(b.old).length));
+    expect(details[0]).toEqual({ room: room.id, old: {}, new: { assign: "owners", maxRounds: 3 } });
+    expect(details[1]).toEqual({ room: room.id, old: { assign: "owners", maxRounds: 3 }, new: { maxRounds: null, stallMinutes: 10 } });
+    expect(JSON.stringify(audits)).not.toMatch(/secret|tuesday/);
+
+    // Clearing it ({}) behaves like no policy: not shown.
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: {} })).status).toBe(200);
+    expect((await roomView(call, room.id)).policy).toBeUndefined();
+
+    // A member in the room cannot set it: refused with the 404 every owner route gives a member (no oracle for room ids).
+    const mia = await member(call, [room.id]);
+    expect((await mia.call("PATCH", `/api/rooms/${room.id}`, { policy: { assign: "anyone" } })).status).toBe(404);
+    expect((await roomView(call, room.id)).policy).toBeUndefined();
+    expect(((await j(await call("GET", "/api/audit"))).entries as any[]).filter((e) => e.kind === "room.policy")).toHaveLength(3);
+  });
+});
+
+describe("byo §9.5 tests 2 and 8 for a bring-your-own agent", () => {
+  it("a post from someone assign does not allow reaches the inbox with wakes:false; an allowed one wakes", async () => {
+    const call = await boot(true);
+    const hired = await j(await call("POST", "/api/agents/external", { name: "Cody" }));
+    expect((await call("PATCH", `/api/agents/${hired.agent.id}`, { sharedRooms: true })).status).toBe(200);
+    const room = await j(await call("POST", "/api/rooms", { title: "Build", agentIds: [hired.agent.id] }));
+    const inbox = async () => {
+      const r = await j(await fetch(`${srv!.externalUrl}/inbox`, { headers: { authorization: `Bearer ${hired.token}` } }));
+      return (r.conversations as any[]).find((c) => c.conversationId === room.id);
+    };
+
+    const post = async (text: string, n: number) => { expect((await call("POST", `/api/conversations/${room.id}/messages`, { text, clientMessageId: `m${n}` })).status).toBeLessThan(300); await srv!.idle(); };
+
+    // A list naming nobody: the owner's post is delivered and wakes nobody (an owner is allowed under a list only when listed).
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { assign: { people: [], agents: [] } } })).status).toBe(200);
+    await post("@Cody build it", 1);
+    const first = await inbox();
+    expect(first.messages.map((m: any) => m.text)).toContain("@Cody build it");
+    expect(first.wakes).toBe(false);
+    // "owners": the next post wakes it.
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { assign: "owners" } })).status).toBe(200);
+    await post("@Cody now build it", 2);
+    const second = await inbox();
+    expect(second.messages.map((m: any) => m.text)).toContain("@Cody now build it");
+    expect(second.wakes).toBe(true);
+  });
+});
+
+describe("byo §9.5: recentWithNotices", () => {
+  it("returns the last messages before a seq, oldest first, system lines included (recentBefore leaves them out)", () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-rpol-"));
+    const store = openSqliteStore(dir, { now: () => new Date("2026-12-30T12:00:00Z") }, "w"), delivery = openSqliteDelivery(dir, "w");
+    try {
+      const ada = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+      const room = store.createRoom({ title: "Ops", agentIds: [ada.id] });
+      if (room === "no-agent") throw new Error("no room");
+      const add = (senderRole: "owner" | "agent" | "system", text: string) => store.append({ conversationId: room.id, senderId: senderRole === "agent" ? ada.id : senderRole, senderName: senderRole, senderRole, text });
+      add("owner", "go"); add("agent", "a1"); add("system", "line"); add("agent", "a2");
+      const all = delivery.recentWithNotices!(room.id, Number.MAX_SAFE_INTEGER, 10).filter((m) => ["go", "a1", "line", "a2"].includes(m.text));
+      expect(all).toEqual([{ senderRole: "owner", text: "go" }, { senderRole: "agent", text: "a1" }, { senderRole: "system", text: "line" }, { senderRole: "agent", text: "a2" }]);
+      expect(delivery.recentWithNotices!(room.id, Number.MAX_SAFE_INTEGER, 2)).toEqual([{ senderRole: "system", text: "line" }, { senderRole: "agent", text: "a2" }]);
+    } finally { delivery.close(); store.close?.(); }
+  });
+});

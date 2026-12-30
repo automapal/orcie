@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { DeliveredMessage, DeliveryStore, ReviewSource } from "../ports.js";
+import { policyOf } from "../domain/room-policy.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -110,6 +111,11 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       const members = this.members(c);
       return (members.find((m) => m.id === room.owner_facing) ?? members[0])?.id;
     },
+    roomPolicy(c) {
+      try {
+        return policyOf((q("SELECT policy FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, c) as { policy: string | null } | undefined)?.policy);
+      } catch { return {}; } // a database the store hasn't migrated yet: no policy column, so no policy
+    },
     replyMode: (c) => ((q("SELECT reply_mode FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, c) as { reply_mode: string } | undefined)?.reply_mode === "sequential" ? "sequential" : "parallel"),
     position: (a, c) => (q("SELECT seq FROM delivery_positions WHERE workspace_id=? AND agent_id=? AND conversation_id=?").get(workspaceId, a, c) as { seq: number } | undefined)?.seq ?? 0,
     advance(a, c, seq) {
@@ -176,6 +182,10 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       const out: string[] = [];
       for (const r of rows) { if (r.sender_role !== "system") break; out.push(r.text); }
       return out;
+    },
+    recentWithNotices(c, beforeSeq, limit) {
+      const rows = q("SELECT sender_role, text FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq<? ORDER BY seq DESC LIMIT ?").all(workspaceId, c, beforeSeq, Math.max(1, limit)) as Array<{ sender_role: string; text: string }>;
+      return rows.reverse().map((r) => ({ senderRole: r.sender_role, text: r.text }));
     },
     recentNotices(c, window) {
       const rows = q("SELECT sender_role, text FROM messages_visible WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT ?").all(workspaceId, c, Math.max(1, window)) as Array<{ sender_role: string; text: string }>;

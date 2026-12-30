@@ -8,6 +8,7 @@ import { CONNECTOR_RATE, ConnectorError, ProviderTurnError, reasonFields, resume
 import type { ActivityLog, AgentRow, AuditLog, Clock, CodeHostAnswer, ConnectorTools, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { atOrg, atPlain, namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
+import { agentOnlyRun, assignAllows, heldText, holds, runWindow } from "./room-policy.js";
 import { createReview, type Review } from "./review.js";
 import { blockHash, buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES, QUOTED_DATA_HEADER } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
@@ -1374,6 +1375,20 @@ export function createRouter(d: RouterDeps): Router {
     if (hostOnly) { woken = woken.filter((id) => !hostOnly(id)); asked = new Set([...asked].filter((id) => !hostOnly(id))); }
     // L2.3: a member may address only the agents the owner granted them. A message naming nobody wakes only those, never the whole room.
     if (m.addressable) { const may = new Set(m.addressable); woken = woken.filter((id) => may.has(id)); asked = new Set([...asked].filter((id) => may.has(id))); }
+    // byo-agents §9.5 [automapal-orcie-be-4]: the room's policy. Under `assign`, a post from someone not allowed is delivered (agents
+    // read it on their next turn) and starts no turn. With `maxRounds`, after that many agent-only posts in a row the next round is
+    // not started: one line says so, and the next person's post starts a fresh count. An empty policy changes nothing.
+    if (kind === "room" && woken.length > 0) {
+      const policy = d.delivery.roomPolicy?.(conversationId) ?? {};
+      if (!assignAllows(policy, { id: m.senderId, role: m.senderRole })) { woken = []; asked = new Set(); }
+      else if (m.senderRole === "agent" && typeof policy.maxRounds === "number") {
+        const r = agentOnlyRun(d.delivery.recentWithNotices?.(conversationId, Number.MAX_SAFE_INTEGER, runWindow(policy.maxRounds)) ?? []);
+        if (holds(policy, r.count)) {
+          woken = []; asked = new Set();
+          if (!r.held) notice(conversationId, ["room.held_for_person", { count: r.count }], heldText(r.count), undefined, true);
+        }
+      }
+    }
     const isAsked = (id: string) => asked.has(id) || (kind === "owner-dm" && m.senderRole === "owner") || (kind === "member-dm" && m.senderRole === "member");
     // #407: from the sense threshold on, an agent's post that only names another agent (or only acknowledges) asks nothing.
     const idleNames = sense && m.senderRole === "agent" ? members.filter((x) => x.id !== m.senderId).map((x) => x.name) : [];

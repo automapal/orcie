@@ -527,6 +527,82 @@ describe("no loop guard (owner decision 2026-12-18)", () => {
   });
 });
 
+// byo-agents §9.5 [automapal-orcie-be-4]: room policy as data. Tests first: 1 (empty policy = today), 2 (assign), 3 (maxRounds), 8 (no role).
+describe("room policy (byo §9.5)", () => {
+  const member = (cid: string, id: string, text: string) => {
+    store.append({ conversationId: cid, senderId: id, senderName: "Mia", senderRole: "member", text });
+    router.onMessage(cid, { senderId: id, senderRole: "member", text });
+  };
+  const held = (cid: string) => (store.messages(cid, {}) ?? []).filter((m) => m.senderRole === "system" && m.noticeReason === "room.held_for_person");
+  const pingPong = () => { let k = 0; script = ({ agentId }) => (++k > 40 ? "NO_REPLY" : agentId === "ada" ? "@Bo your turn" : "@Ada your turn"); };
+  it("1: an empty policy (or maxRounds null, assign anyone) answers exactly like today: no hold, members and agents still wake", async () => {
+    const { room } = world();
+    expect(store.updateRoom(room.id, { policy: { assign: "anyone", maxRounds: null } })).toBeTruthy();
+    pingPong();
+    owner(room.id, "Ada, start"); await router.idle();
+    expect((store.messages(room.id, {}) ?? []).filter((m) => m.senderRole === "agent")).toHaveLength(40);
+    expect(held(room.id)).toEqual([]);
+    store.updateRoom(room.id, { policy: {} }); calls.length = 0;
+    script = ({ agentId }) => `${agentId} here`;
+    member(room.id, "m1", "@Cy hi"); await router.idle();
+    expect(who()).toEqual(["cy"]);
+  });
+  it("2: assign owners: a member's post wakes no agent, an owner's (or co-owner's) does, and an agent's @name wakes nobody", async () => {
+    const { room } = world();
+    store.updateRoom(room.id, { policy: { assign: "owners" } });
+    script = ({ agentId }) => (agentId === "ada" ? "@Bo please look" : `${agentId} here`);
+    member(room.id, "m1", "@Bo and @Cy, hi"); await router.idle();
+    expect(who()).toEqual([]);
+    expect(texts(room.id)).toEqual(["Mia: @Bo and @Cy, hi"]); // delivered, as data
+    owner(room.id, "@Ada please check"); await router.idle();
+    expect(who()).toEqual(["ada"]); // Ada's "@Bo please look" starts no turn for Bo
+    store.append({ conversationId: room.id, senderId: "p-2", senderName: "Cora (owner)", senderRole: "owner", text: "@Cy you too" });
+    router.onMessage(room.id, { senderId: "p-2", senderRole: "owner", text: "@Cy you too" }); await router.idle();
+    expect(who()).toEqual(["ada", "cy"]);
+  });
+  it("2: assign {people, agents}: only the listed person and agent start turns; an unlisted owner does not", async () => {
+    const { room } = world();
+    store.updateRoom(room.id, { policy: { assign: { people: ["m1"], agents: ["ada"] } } });
+    script = ({ agentId }) => (agentId === "ada" ? "@Bo please look" : agentId === "bo" ? "@Cy over to you" : "cy here");
+    owner(room.id, "@Cy hi"); await router.idle();
+    expect(who()).toEqual([]);
+    member(room.id, "m2", "@Cy hi"); await router.idle();
+    expect(who()).toEqual([]);
+    member(room.id, "m1", "@Ada please start"); await router.idle();
+    expect(who()).toEqual(["ada", "bo"]); // Ada may assign Bo; Bo's "@Cy" starts nothing
+  });
+  for (const first of ["ada", "bo"]) {
+    it(`3/8: maxRounds 3 holds the 4th agent-only turn with one line, and a person's post resets the count (${first} starts)`, async () => {
+      const { room } = world();
+      store.updateRoom(room.id, { policy: { maxRounds: 3 } });
+      pingPong();
+      const other = first === "ada" ? "bo" : "ada";
+      owner(room.id, `@${first === "ada" ? "Ada" : "Bo"} start`); await router.idle();
+      expect(who()).toEqual([first, other, first]);
+      expect(held(room.id)).toHaveLength(1);
+      expect(held(room.id)[0]!.noticeParams).toEqual({ count: 3 });
+      expect(texts(room.id).at(-1)).toMatch(/^System: The room is waiting for a person/);
+      // An agent posting again while held starts nothing and adds no second line.
+      expect(router.post(other, room.id, "@Ada @Bo still there?", false)).toBe(true);
+      await router.idle();
+      expect(who()).toEqual([first, other, first]);
+      expect(held(room.id)).toHaveLength(1);
+      calls.length = 0;
+      member(room.id, "m1", `@${first === "ada" ? "Ada" : "Bo"} go on`); await router.idle();
+      expect(who()).toEqual([first, other, first]); // a person's post: a fresh run of 3
+      expect(held(room.id)).toHaveLength(2);
+    });
+  }
+  it("3: maxRounds counts agent-only turns, and the line is posted only when a turn is held: replies that ask nobody add no line", async () => {
+    const { room } = world();
+    store.updateRoom(room.id, { policy: { maxRounds: 2 } });
+    script = ({ agentId }) => `${agentId} done`;
+    for (let i = 0; i < 4; i++) { owner(room.id, "@Ada @Bo go"); await router.idle(); }
+    expect(who().filter((id) => id === "ada")).toHaveLength(4);
+    expect(held(room.id)).toEqual([]); // Ada + Bo = 2 in a row each time, but neither asks anyone: nothing is held
+  });
+});
+
 // Wake rules (owner's Test Room, 2026-12-05: two agents asked for 10+ exchanges stopped after one message each). Tests first
 // (QA), for the lead's fix: (1) the turn note says how to wake another agent; (2) a reply wakes the agent that asked, unless it
 // is exactly NO_REPLY or a bare acknowledgement (the loop guard was removed, owner #468).

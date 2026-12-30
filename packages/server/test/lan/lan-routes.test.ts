@@ -41,6 +41,9 @@ describe("D136 LAN route classes", () => {
     for (const k of [["POST", "/api/roles"], ["DELETE", "/api/roles/:role"], ["PUT", "/api/settings/default-role"]] as const) expect(lanClassOf(k[0], k[1]), k.join(" ")).toBe("power");
     expect(lanClassOf("GET", "/api/settings/default-role")).toBe("ok");
   });
+  it("byo §9.5 room policy: PATCH /api/rooms/:id (note, title, policy) is owner power over the LAN [automapal-orcie-be-4]", () => {
+    expect(lanClassOf("PATCH", "/api/rooms/:id")).toBe("power");
+  });
   it("refusals", () => {
     expect(lanRefusal("POST", "/api/2fa/enroll", { role: "owner" })).toEqual({ status: 403, code: "needs_encrypted_connection" });
     expect(lanRefusal("PUT", "/api/agents/:id/sudo", { role: "owner" })).toEqual({ status: 403, code: "lan_owner_power" });
