@@ -1731,7 +1731,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, taskOf: externalTaskOf, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -3977,6 +3977,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * same-title dedupe; the card is tainted (the asker's turn reads outside text). The notice goes to the person who created
    * the agent's running task if they have rights over the agent (shares it and may post), else to the owners who see it.
    */
+  /** byo-agents §9.7 [automapal-orcie-be-4]: the running task's id when someone set it (§9.4 createdBy); stored on new claims. */
+  const externalTaskOf = (agentId: string): string | undefined => {
+    const t = tasks.list({ agentId, state: "running" })[0];
+    return t?.createdBy ? t.id : undefined;
+  };
   const externalAsk = (agentId: string, conversationId: string, body: Record<string, unknown>): { status: number; body: unknown } => {
     refreshRequests();
     const now = clock.now();

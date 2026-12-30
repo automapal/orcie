@@ -9,7 +9,7 @@ import type { PersonView, SessionView } from "./contract";
 import { ago, until } from "./relativeTime";
 import { Invites } from "./Invites";
 import { InviteLinks } from "./InviteLinks";
-import { RolesSection } from "./RolesSection";
+import { RolesPoliciesSection } from "./RolesPoliciesSection";
 import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
 import { PASSWORD_TEXT } from "./Password";
 import { forbiddenText, tryAgainText } from "./notEncrypted";
@@ -131,7 +131,7 @@ export function managesLine(ids: readonly string[], agents: readonly { id: strin
   return t("people.manages.named", { count: ids.length, names: rest > 0 ? t("people.manages.more", { names: list, count: rest }) : list });
 }
 
-export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agents }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined; rooms?: readonly RoomOpt[]; /** D116: agents a member may be let DM (workers, not HR). */ agents?: readonly GrantAgent[] | undefined }) {
+export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agents, twoFactor, onSetUpTwoFactor }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined; /** #1775 follow-up: false, no second step set up, so Roles & policies says so without a refused call. */ twoFactor?: boolean | undefined; /** #1672 slice 5: opens two-step setup from Roles & policies. */ onSetUpTwoFactor?: (() => void) | undefined; rooms?: readonly RoomOpt[]; /** D116: agents a member may be let DM (workers, not HR). */ agents?: readonly GrantAgent[] | undefined }) {
   const titleRef = useFocusOnOpen(); // #463: the title takes focus when the page opens
   const tr = useT();
   // [automapal-orcie-fe-3] Lead #370: each row's buttons are described by the row's name, so "Turn off" says whose it is.
@@ -272,7 +272,8 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
           </ul>
           <Invites api={api} rooms={rooms ?? []} onSignedOut={onSignedOut} agents={agents} />
           <InviteLinks api={api} rooms={rooms ?? []} onSignedOut={onSignedOut} agents={agents} />
-          <RolesSection api={api} onSignedOut={onSignedOut} />
+          {/* #1672 slice 5 [automapal-orcie-fe-3]: Roles & policies replaces the #1633 per-key Roles section here. */}
+          <RolesPoliciesSection api={api} onSignedOut={onSignedOut} twoFactor={twoFactor} onSetUpTwoFactor={onSetUpTwoFactor} rooms={rooms} agents={agents} />
           <h2 tabIndex={-1} data-testid="signins-title">{tr("people.signins")}</h2>
           <p className="admin-sub page-lead">{tr("people.signins.lead")}</p>
           <ul className="admin-list">

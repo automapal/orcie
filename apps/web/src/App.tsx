@@ -83,6 +83,7 @@ import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
 import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
+import { ExternalCards } from "./ExternalCard";
 import { unsentReason } from "./unsent";
 import { applyEvent, clearLive, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
@@ -855,6 +856,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     return () => clearInterval(tick);
   }, [typingHere.length, typingTimeoutMs]);
   const typingNow = liveTyping(typingHere, typingSeen, now, typingTimeoutMs);
+  // §9.7 [automapal-orcie-fe-3]: the status cards of external agents still working here (a stale one drops with its typing line).
+  const cardsHere = useMemo(() => {
+    const all = selectedId ? state.externalCards?.[selectedId] ?? {} : {};
+    return Object.fromEntries(Object.entries(all).filter(([id]) => typingNow.includes(id)));
+  }, [selectedId, state.externalCards, typingNow.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
   // An invited person has no agent list: the agents of their rooms, by name, are the @names shown as chips.
   const mentionAll = useMemo(() => ["user", ...new Set([...allAgents.map((a) => a.name),
     ...conversations.flatMap((c) => (c as { agents?: readonly { name: string }[] }).agents ?? []).map((a) => a.name)])], [allAgents, conversations]); // names shown as @mention chips in message text
@@ -1826,7 +1832,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" | "host" }).kind, providerId: (a as { providerId?: string }).providerId, providerAccountId: (a as { providerAccountId?: string }).providerAccountId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: (a as { browser?: boolean }).browser, noSharedRooms: (a as { sharedRooms?: boolean }).sharedRooms === false }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {/* #484 [automapal-orcie-fe-4]: wait for the owner check, so a scoped owner never sees People's red "not allowed" flash. */}
         {panel === "none" && page === "people" && isOwner && !ownerKnown ? <section className="admin people-page" data-testid="people-owner-wait" aria-busy="true" aria-label={tr("side.people")}><p className="admin-note">{tr("common.loading")}</p></section> : null}
-        {panel === "none" && page === "people" && isOwner && ownerKnown && !scopedOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))}
+        {panel === "none" && page === "people" && isOwner && ownerKnown && !scopedOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))}
           agents={grantableAgents(allAgents)} /> : null}
         {/* #484 [automapal-orcie-fe-4]: wait for the owner check, or a scoped owner's first render loads full-owner routes and shows their 403. */}
         {panel === "none" && page === "settings" && isOwner && !ownerKnown ? <section className="admin settings-page" data-testid="settings-owner-wait" aria-busy="true" aria-label={tr("side.settings")}><p className="admin-note">{tr("common.loading")}</p></section> : null}
@@ -1975,6 +1981,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             <ActivityRow working={workingAgents} onStop={isOwner ? stopOne : undefined} />
             {/* #337 [automapal-orcie-fe-2]: the typing status stays mounted so it never re-reads a line it just said. */}
             <TypingIndicator agentIds={workingAgents.length > 0 ? [] : typingNow} names={agentNames} />
+            <ExternalCards cards={cardsHere} names={agentNames} />
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView}
               composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" composerId="message-box" mentionables={mirrorMentionables}
                 placeholder={composerPlaceholder(selected.kind, selected.title)} />} />
