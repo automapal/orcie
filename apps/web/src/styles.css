@@ -232,6 +232,42 @@ li.post:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; 
 .post-tainted:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 .post-mark-note { display: block; flex-basis: 100%; margin: 2px 0; padding: 4px 8px; border-left: 3px solid var(--mark-text); border-radius: 4px;
   background: color-mix(in srgb, var(--mark-text) 10%, transparent); font-size: 13px; color: var(--fg); }
+/* #1662 [automapal-orcie-fe-3]: the guest badge is core's mark on a chat group's line; its panel holds the owner's Block and View
+   binding. The room header's channel badge opens the room's bound groups with Revoke. */
+.post-guest { font-weight: 600; }
+.post-guest-note { display: flex; flex-direction: column; gap: 2px; }
+.post-guest-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.post-guest-actions button { min-height: 32px; }
+@media (max-width: 640px) { .post-guest-actions button, .room-channels-panel button { min-height: 44px; } }
+.room-channels { position: relative; }
+.room-channel-badge { min-height: 32px; font-size: 13px; }
+/* QA-1 #7644 [automapal-orcie-fe-3]: at 390 px the badge took the header, hiding the room title and wrapping "1 member" a letter a line.
+   Below 640 px it's cut to one line with an ellipsis; its name and the panel keep the whole text. */
+@media (max-width: 640px) {
+  .chat-header:has(.room-channels) .chat-heading { min-width: 6rem; }
+  .chat-header .room-channels { position: static; min-width: 2.75rem; max-width: 9rem; flex: 0 1 auto; }
+  .chat-header:has(.room-channels) { position: relative; } /* the panel opens under the header's right edge, not past the screen's left */
+  .room-channel-badge { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* QA-1 #7644: the bindings table never breaks a word or a zh-CN header; it scrolls sideways in its own box when it doesn't fit. */
+.plugins-channel-entry { min-width: 0; } /* a grid item: without this it grows to the table and the scroll box never scrolls */
+.plugins-channel-scroll { overflow-x: auto; max-width: 100%; }
+.plugins-channel-table th, .plugins-channel-table td { white-space: nowrap; overflow-wrap: normal; word-break: keep-all; }
+/* QA-1 #7684 [automapal-orcie-fe-3]: what a binding opens (Revoke's confirm, Edit, Senders, a code) is a full-width row under it. Its
+   box sticks to the left edge of the scroll box and is no wider than it, so the words wrap and the buttons are on screen at any
+   scroll position. */
+.plugins-channel-scroll { container-type: inline-size; }
+.plugins-channel-table .plugins-channel-panel-row > td { white-space: normal; overflow-wrap: anywhere; word-break: normal; }
+.plugins-channel-panel { position: sticky; inset-inline-start: 0; box-sizing: border-box; max-width: min(100cqi, 760px); }
+/* QA-1 #7729 [automapal-orcie-fe-3]: the shared `.connectors-settings .row` wraps, which in a table cell put each of a binding's
+   buttons on its own line. Here they stay on one line; at 390 px the table scrolls in its own box to reach them. */
+.plugins-channel-table .row.plugins-channel-actions { flex-wrap: nowrap; align-items: center; }
+.plugins-channel-table .plugins-channel-actions > button { flex: none; white-space: nowrap; }
+.room-channels-panel { position: absolute; z-index: 20; right: 0; top: 100%; min-width: 260px; max-width: min(90vw, 420px); padding: 8px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 13px; }
+.room-channels-panel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.room-channels-panel li, .room-channel-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.room-channels-panel button { min-height: 32px; }
 .post-files { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .post-files li { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
 .post-worklog { font-size: 13px; color: var(--muted); margin-top: 2px; }

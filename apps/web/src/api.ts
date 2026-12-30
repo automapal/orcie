@@ -13,7 +13,8 @@ import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, 
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import { urlSlotReasonOf, type UrlSlotReason } from "./pluginUrlSlot";
 import { messagesEntriesOf, toolEntriesOf, type PluginAgentPortsApproval } from "./pluginAgentPorts";
-import { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginGrants, type PluginManifest, type PluginSecretSlot } from "./contract";
+import { channelBindingCreatedOf, channelBindingOf, isPairCode, pluginChannelsOf, roomChannelsOf, type ChannelBinding, type ChannelBindingCreated, type ChannelGrant, type ChannelSenders, type NewChannelBinding, type PluginChannelsView, type RoomChannel } from "./channelBindings";
+import { PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginChatChannelEntry, type PluginGrants, type PluginManifest, type PluginSecretSlot } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, AgentPluginToolsView, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
@@ -39,6 +40,7 @@ import {
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
+import { externalDevicesPageOf, type ExternalDevicesPage } from "./externalDevices";
 import { normalizeServerDrain, type ServerDrain } from "./drain";
 import { RUNBOOK_LIMITS, isRunbookName, isSelfEditField, runbookBytes, type HeldProposal, type HeldProposalReason, type HeldProposalState, type ProfileVersion, type Runbook, type RunbookSummary, type SelfEditField } from "./contract";
 import { BROWSER_LIMITS, type BrowserView } from "./contract";
@@ -2195,6 +2197,76 @@ export class Api {
     if (!PLUGIN_ID.test(id)) throw new Error("invalid plugin id");
     return pluginRowOf(await this.call<unknown>("POST", `/api/plugins/${id}/approve`, approval));
   }
+  // #1662 slice 5 [automapal-orcie-fe-3] (d1662-chat-channels.md §3, §4, §9, §11): a plugin's chat channels. Provisional routes until
+  // slice 2's server lands; every answer goes through a parser in channelBindings.ts, and a shape it can't read is `bad_answer`.
+  private static bindingPath(id: string, bindingId: string): string {
+    if (!/^[0-9a-f]{32}$/.test(bindingId)) throw new Error("invalid binding id");
+    return `${Api.pluginPath(id)}/channels/bindings/${bindingId}`;
+  }
+  async pluginChannels(id: string): Promise<PluginChannelsView> {
+    const v = pluginChannelsOf(await this.call<unknown>("GET", `${Api.pluginPath(id)}/channels`));
+    if (!v) throw new ApiError(500, "bad_answer");
+    return v;
+  }
+  async setChannelTenants(id: string, tenants: readonly string[]): Promise<PluginChannelsView> {
+    const v = pluginChannelsOf(await this.call<unknown>("PUT", `${Api.pluginPath(id)}/channels/tenants`, { tenants }));
+    if (!v) throw new ApiError(500, "bad_answer");
+    return v;
+  }
+  /** §3.2: a new binding answers its pairing code (10 minutes, one use) unless the tenant and group were entered by hand. */
+  async addChannelBinding(id: string, body: NewChannelBinding): Promise<ChannelBindingCreated> {
+    const v = channelBindingCreatedOf(await this.call<unknown>("POST", `${Api.pluginPath(id)}/channels/bindings`, body));
+    if (!v) throw new ApiError(500, "bad_answer");
+    return v;
+  }
+  async editChannelBinding(id: string, bindingId: string, patch: { grant?: ChannelGrant; senders?: ChannelSenders; groupLabel?: string }): Promise<ChannelBinding> {
+    const v = channelBindingOf(await this.call<unknown>("PATCH", Api.bindingPath(id, bindingId), patch));
+    if (!v) throw new ApiError(500, "bad_answer");
+    return v;
+  }
+  /** §9: can't be undone; the room keeps its lines. */
+  async revokeChannelBinding(id: string, bindingId: string): Promise<void> {
+    await this.call("DELETE", Api.bindingPath(id, bindingId));
+  }
+  async pairChannelAgain(id: string, bindingId: string): Promise<{ code: string; expiresAt: string }> {
+    const o = await this.call<unknown>("POST", `${Api.bindingPath(id, bindingId)}/pair`, {});
+    const r = o && typeof o === "object" ? o as Record<string, unknown> : {};
+    if (typeof r.code !== "string" || !isPairCode(r.code) || typeof r.expiresAt !== "string") throw new ApiError(500, "bad_answer");
+    return { code: r.code, expiresAt: r.expiresAt };
+  }
+  /** §3.4: a new hook address; the old one answers 404 at once. */
+  async newChannelHookAddress(id: string, bindingId: string): Promise<string> {
+    const o = await this.call<unknown>("POST", `${Api.bindingPath(id, bindingId)}/hook-key`, {});
+    const a = o && typeof o === "object" ? (o as Record<string, unknown>).hookAddress : undefined;
+    if (typeof a !== "string" || a === "") throw new ApiError(500, "bad_answer");
+    return a;
+  }
+  /** §4: an allow (from the binding page) or a block (from a guest line's badge, with its `guestId`). */
+  async addChannelSender(id: string, bindingId: string, rule: { rule: "allow" | "block"; label: string; guestId?: string; senderId?: string }): Promise<ChannelBinding> {
+    const v = channelBindingOf(await this.call<unknown>("POST", `${Api.bindingPath(id, bindingId)}/senders`, rule));
+    if (!v) throw new ApiError(500, "bad_answer");
+    return v;
+  }
+  async removeChannelSender(id: string, bindingId: string, ruleId: string): Promise<ChannelBinding> {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(ruleId)) throw new Error("invalid rule id");
+    const v = channelBindingOf(await this.call<unknown>("DELETE", `${Api.bindingPath(id, bindingId)}/senders/${ruleId}`));
+    if (!v) throw new ApiError(500, "bad_answer");
+    return v;
+  }
+  /** The room badge: the bindings that deliver into this room. */
+  async roomChannels(conversationId: string): Promise<RoomChannel[]> {
+    return roomChannelsOf(await this.call<unknown>("GET", `/api/conversations/${Api.id(conversationId)}/channels`));
+  }
+  /** §6.1: Block from a guest line, by the binding alone (the room badge and the line don't know the plugin id). */
+  async blockChannelSender(bindingId: string, guestId: string, label: string): Promise<void> {
+    if (!/^[0-9a-f]{32}$/.test(bindingId)) throw new Error("invalid binding id");
+    await this.call("POST", `/api/channels/bindings/${bindingId}/senders`, { rule: "block", label, guestId });
+  }
+  /** §9: revoke from the room badge, by the binding alone. */
+  async revokeRoomChannel(bindingId: string): Promise<void> {
+    if (!/^[0-9a-f]{32}$/.test(bindingId)) throw new Error("invalid binding id");
+    await this.call("DELETE", `/api/channels/bindings/${bindingId}`);
+  }
   /** Drop an upload that wasn't approved (DELETE /api/plugins/packages/:pendingId). */
   /** #1440 [automapal-orcie-fe-4]: an unapproved row's pending upload, for Review (GET /api/plugins/packages/:pendingId, the upload's
    *  shape). 410 `{code: "expired"}` once it has expired: the server has then dropped the package and its row. */
@@ -2314,6 +2386,12 @@ export class Api {
   async signOutDevice(sessionId: string): Promise<void> {
     if (!SESSION_ID.test(sessionId)) throw new Error("invalid session id");
     await this.call("DELETE", `/api/me/sessions/${sessionId}`);
+  }
+  /** #1661 slice 3: one page of the owner's external devices (GET /api/external/devices), newest seen first. `cursor` is the
+   *  previous page's opaque nextCursor. Malformed items are left out (externalDevicesPageOf). */
+  async externalDevices(cursor?: string): Promise<ExternalDevicesPage> {
+    const q = cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`;
+    return externalDevicesPageOf(await this.call<unknown>("GET", `/api/external/devices${q}`));
   }
   /** D121: is a newer Orcie out (the server's daily registry check)? Owner only; anyone else gets 404. */
   async updateStatus(): Promise<UpdateStatus> { return updateStatusOf(await this.call<unknown>("GET", "/api/update")); }
@@ -3890,7 +3968,7 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
   // #1601 slice 4a [automapal-orcie-fe-3]: plugin-agent-ports.md §2's `messages` and `tools`, well-formed entries only.
   const messages = messagesEntriesOf(p.messages, people);
   const tools = toolEntriesOf(m.tools);
-  const ports: PluginManifest["ports"] = { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}), ...(messages.length ? { messages } : {}) };
+  const ports: { -readonly [K in keyof PluginManifest["ports"]]: PluginManifest["ports"][K] } = { ...(signin.length ? { signin } : {}), ...(notify.length ? { notify } : {}), ...(hooks.length ? { hooks } : {}), ...(messages.length ? { messages } : {}) };
   const net = uniq((Array.isArray(m.net) ? (m.net as unknown[]) : []).flatMap((h) => { const x = host(h); return x ? [x] : []; }), (h) => h).slice(0, PLUGIN_LIMITS.netHosts);
   // A slot whose hosts aren't all in `net` is malformed (§2), so it isn't offered. A §2 URL slot [automapal-orcie-be] is exactly
   // `"url": true` with no `hosts`: the owner's URL gives the host. Past `PLUGIN_LIMITS.urlSlots` of them the rest are left out, as the
@@ -3903,6 +3981,23 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
     const hosts = Array.isArray(x.hosts) ? (x.hosts as unknown[]).filter((h): h is string => typeof h === "string") : [];
     return hosts.length > 0 && hosts.every((h) => net.includes(h)) ? [{ name: x.name, label, hosts: uniq(hosts, (h) => h) }] : [];
   }), (x) => x.name).slice(0, PLUGIN_LIMITS.secrets);
+  // #1662 slice 5 [automapal-orcie-fe-3] (d1662 §2): `channels` entries. A `hook` must name one of the parsed hooks, and a
+  // per-binding slot's hosts must all be in `net`, or the entry is left out (the server refuses such a manifest).
+  const channels = uniq(list(p.channels).flatMap((e): PluginChatChannelEntry[] => {
+    const label = str(e.label, PLUGIN_CHAT_CHANNEL_LIMITS.channelLabelChars);
+    if (typeof e.id !== "string" || !PLUGIN_PORT_ID.test(e.id) || e.id.length > 32 || !label) return [];
+    if ("hook" in e && !(typeof e.hook === "string" && hooks.some((h) => h.path === e.hook))) return [];
+    const slots = list(e.secrets).flatMap((x) => {
+      const l = str(x.label, PLUGIN_LIMITS.labelChars);
+      const hs = Array.isArray(x.hosts) ? (x.hosts as unknown[]).filter((h): h is string => typeof h === "string") : [];
+      return typeof x.name === "string" && PLUGIN_SECRET_NAME.test(x.name) && l && hs.length > 0 && hs.every((h) => net.includes(h))
+        ? [{ name: x.name, label: l, hosts: uniq(hs, (h) => h) }] : [];
+    });
+    if (Array.isArray(e.secrets) && slots.length !== (e.secrets as unknown[]).length) return [];
+    const secretsOk = uniq(slots, (x) => x.name).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.channelSecrets);
+    return [{ id: e.id, label, ...(typeof e.hook === "string" ? { hook: e.hook } : {}), ...(secretsOk.length ? { secrets: secretsOk } : {}) }];
+  }), (e) => e.id).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.channelsEntries);
+  if (channels.length) ports.channels = channels;
   const runtime = m.runtime === "node20" ? m.runtime : "node20";
   return {
     pendingId: o.pendingId,

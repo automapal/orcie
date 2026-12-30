@@ -36,7 +36,8 @@ export type AssignInput = {
   src: string;
   /** Whether the agent is a visible member of `src`. */
   inRoom: boolean;
-  /** The person behind the turn (A), or undefined when nobody resolves. */
+  /** The person behind the turn (A); undefined for a turn that serves nobody (a scheduled turn, d1669 §3), which skips
+   * check 2 and stores no on-behalf-of. An id that resolves to no person still fails check 2. [automapal-orcie-be-4] */
   aId: string | undefined;
   parsed: Parsed;
 };
@@ -130,8 +131,8 @@ export function createTodoService(d: TodoDeps) {
       if (!inRoom) return refuse(agentId, "not_in_room", 403);
       if (p.conversationId !== undefined && p.conversationId !== src) return refuse(agentId, "cross_room", 400);
       if (p.key !== undefined) { const r = d.todos.byKey(agentId, p.key); if (r) return { status: 200, body: { todoId: r.id, state: r.state } }; }
-      const a = mayAssign(aId, src);
-      if (!a) return refuse(agentId, "forbidden_perm", 403);
+      const a = aId === undefined ? undefined : mayAssign(aId, src);
+      if (aId !== undefined && !a) return refuse(agentId, "forbidden_perm", 403);
       if (!eligible(p.recipientId, src)) return refuse(agentId, "recipient_not_eligible", 403);
       if (p.key === undefined) { const r = d.todos.openByTitle(agentId, p.recipientId, p.title); if (r) return { status: 200, body: { todoId: r.id, state: r.state } }; }
       if (p.title.length > L.titleMax || (p.body?.length ?? 0) > L.bodyMax || (p.action?.length ?? 0) > L.actionMax) return refuse(agentId, "too_long", 400);
@@ -143,7 +144,7 @@ export function createTodoService(d: TodoDeps) {
       if (d.todos.countOpenByAgent(agentId) >= L.openPerAgent || d.todos.countOpenByRecipient(p.recipientId) >= L.openPerRecipient
         || d.todos.countSince(agentId, new Date(d.clock.now().getTime() - 3_600_000).toISOString()) >= L.assignsPerHour) return refuse(agentId, "too_many_todos", 429);
       const row: TodoRow = {
-        workspace_id: "", id: `td_${randomBytes(12).toString("base64url")}`, conversation_id: src, agent_id: agentId, on_behalf_of: a.id,
+        workspace_id: "", id: `td_${randomBytes(12).toString("base64url")}`, conversation_id: src, agent_id: agentId, on_behalf_of: a?.id ?? null,
         recipient_id: p.recipientId, state: "open", title: p.title, body: p.body ?? null, action: p.action ?? null,
         links: p.links ? JSON.stringify(p.links.map((l) => ({ label: l.label, url: l.url }))) : null, due: p.due ?? null,
         idem_key: p.key ?? null, tainted: 0, created_at: iso(), handled_by: null, handled_at: null, note: null,

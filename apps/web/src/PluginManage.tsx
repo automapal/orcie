@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { PluginChannels } from "./PluginChannels";
 import { ApiError, PluginUpdateRefusedError, type Api, type PluginPackage, type PluginRow } from "./api";
 import type { ConversationView, MessageView, PluginGrants, PluginMessagesEntry } from "./contract";
 import { useFocusAfter } from "./focusAfter";
@@ -46,8 +47,10 @@ export function unionGrants(a: PluginGrants, b: PluginGrants, keep: (key: string
   const signin = by(a.ports.signin, b.ports.signin, (p) => p.id, "port:signin:");
   const notify = by(a.ports.notify, b.ports.notify, (p) => p.id, "port:notify:");
   const hooks = by(a.ports.hooks, b.ports.hooks, (p) => p.path, "port:hooks:");
+  // #1662 §11 [automapal-orcie-fe-3]: channel entries, by id.
+  const channels = by(a.ports.channels, b.ports.channels, (p) => p.id, "port:channels:");
   return {
-    ports: { ...(signin ? { signin } : {}), ...(notify ? { notify } : {}), ...(hooks ? { hooks } : {}) },
+    ports: { ...(signin ? { signin } : {}), ...(notify ? { notify } : {}), ...(hooks ? { hooks } : {}), ...(channels ? { channels } : {}) },
     net: words(a.net, b.net, "net:"), secrets: words(a.secrets, b.secrets, "secret:"),
     people: words(a.people, b.people, "people:") as PluginGrants["people"],
   };
@@ -73,6 +76,7 @@ export function grantLines(id: string, g: PluginGrants, secrets: readonly Secret
   for (const p of g.ports.signin ?? []) out.push({ key: `port:signin:${str(p.id)}`, text: tr("plugins.grant.signin", { label: str(p.label) }) });
   for (const p of g.ports.notify ?? []) out.push({ key: `port:notify:${str(p.id)}`, text: tr(p.link ? "plugins.grant.notifyLink" : "plugins.grant.notify", { label: str(p.label) }) });
   for (const h of g.ports.hooks ?? []) out.push({ key: `port:hooks:${str(h.path)}`, text: rich(tr("plugins.grant.hook"), { path: <code>{`/plugins/${id}/hook/${str(h.path)}`}</code> }) });
+  for (const c of g.ports.channels ?? []) out.push({ key: `port:channels:${str(c.id)}`, text: tr("plugins.grant.channels", { label: str(c.label) }) });
   for (const host of g.net) out.push({ key: `net:${host}`, text: rich(tr("plugins.grant.net"), { host: <code>{host}</code> }) });
   if (noNet && g.net.length === 0) out.push({ key: "net:", text: tr("plugins.grant.noNet") });
   for (const name of g.secrets) {
@@ -351,6 +355,10 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
             <MessagesTarget key={e.id} api={api} row={row} entry={e} rowId={rowId} blocked={blocked} noteFor={noteFor} onNote={onNote} onRow={onRow}
               signedOut={signedOut} fail2fa={fail2fa} markBusy={markBusy} isBusy={isBusy} conversations={conversations} loadThreads={loadThreads} />
           ))}
+          {(row.grants.ports.channels ?? []).length ? (
+            <PluginChannels api={api} row={row} rowId={rowId} blocked={blocked} noteFor={noteFor} onNote={onNote} signedOut={signedOut}
+              fail2fa={fail2fa} markBusy={markBusy} isBusy={isBusy} conversations={conversations} />
+          ) : null}
           {row.slots.map((s) => (
             <SecretSlot key={s.name} api={api} row={row} slot={s} rowId={rowId} blocked={blocked} noteFor={noteFor} onNote={onNote} onRow={onRow}
               signedOut={signedOut} fail2fa={fail2fa} markBusy={markBusy} />

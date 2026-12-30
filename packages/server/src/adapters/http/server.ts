@@ -83,6 +83,7 @@ import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js
 import { createHirePlans } from "../../domain/hire-plan.js";
 import { isFileId, cleanFileName, contentDisposition, detectType, isInlineImage, ORPHAN_BYTES_MIN_AGE_MS, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
+import { devicesPage, devicesQuery } from "../../domain/external-devices.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
 import { DiskTooSmall } from "../agent-disks.js";
 import { DiskBusy } from "../../domain/agent-containers.js";
@@ -210,7 +211,7 @@ import { pluginFetcher } from "../plugin-fetch.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
 import { createNotifier } from "../../domain/notifications.js";
 import { agentRequestView, answerMessage, APPROVAL_TTL_MS, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
-import type { RequestTools } from "../../domain/agent-tools.js";
+import type { RequestTools, TodoTools } from "../../domain/agent-tools.js";
 import { openSqliteControl } from "../sqlite-control.js";
 import { openSqliteActivity } from "../sqlite-activity.js";
 import { openSqliteDelivery } from "../sqlite-delivery.js";
@@ -2763,6 +2764,40 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       return JSON.stringify({ used: true });
     },
   };
+  // #1669 slice 3 [automapal-orcie-be-4]: the built-in to-do tools call the same service as /x/v1/todos (d1669 §2, §4).
+  // The source room is the turn's conversation; A is the latest human in the turn, else the person who hired the agent.
+  const todoTools: TodoTools = {
+    call(ctx, name, args) {
+      const svc = todoService;
+      if (!svc) throw new Error("to-dos are not available on this Orcie");
+      const src = ctx.conversationId;
+      const fail = (r: { body: unknown }): never => {
+        const b = r.body as { error?: string; code?: string };
+        throw new Error(`${b.code ?? "refused"}: ${b.error ?? "refused"}`);
+      };
+      const done = (r: { status: number; body: unknown }) => (r.status === 200 ? JSON.stringify(r.body) : fail(r));
+      if (name === "list_todo_recipients") {
+        const c = toolArgs(args, ["conversationId"])["conversationId"];
+        if (c !== undefined && c !== src) fail({ body: { error: "list recipients for the room you are working in", code: "cross_room" } });
+        return JSON.stringify({ recipients: svc.recipients(src) });
+      }
+      if (name === "assign_todo") {
+        const p = svc.parse(toolArgs(args, ["recipientId", "title", "body", "action", "links", "due", "key", "conversationId"]), undefined);
+        if ("status" in p) return fail(p);
+        const agent = store.agent(ctx.agentId);
+        if (!agent) throw new Error("unknown agent");
+        const inRoom = delivery.members(src).some((m) => m.id === ctx.agentId);
+        return done(svc.assign({ agentId: ctx.agentId, src, inRoom, aId: ctx.onBehalfOf, parsed: p }));
+      }
+      const id = toolArgs(args, ["todoId"])["todoId"];
+      if (typeof id !== "string" || !/^td_[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error("bad_body: todoId is a to-do id (td_...)");
+      if (name === "check_todo") {
+        const t = svc.get(ctx.agentId, id);
+        return t ? JSON.stringify({ todo: t }) : fail({ body: { error: "not found", code: "not_found" } });
+      }
+      return done(svc.withdraw(ctx.agentId, id));
+    },
+  };
   // D63: fetch_file and share_file. The secret check is the redactor's list (every vault secret, granted or not) and live tokens.
   const fileTools = createFileTools({
     clock, audit, disk: fileDisk, store, uploads,
@@ -2792,7 +2827,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const r = store.appendRoomNote?.(roomId, line, ROOM_NOTE_MAX);
       if (r === "ok") { audit.record({ kind: "room.note_added", agentId, conversationId: roomId, detail: `${roomId}: ${[...line].length} characters` }, clock.now()); roomChanged(roomId); }
       return r;
-    });
+    }, todoTools);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
@@ -3765,6 +3800,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "POST /api/me/notifications/:id/link", "DELETE /api/me/notifications/:id/link", "GET /api/me/pins", "PUT /api/me/pins", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
     "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
     "GET /api/usage", "GET /api/agents/activity", "GET /api/audit",
+    // #1661 [automapal-orcie-fe-2]: the handler lists only the devices of in-scope agents (external agents are never in a scope today, so the list is empty).
+    "GET /api/external/devices",
     // #1669 [automapal-orcie-be]: a to-do belongs to the person it is assigned to, like their notifications; the handler reads and acts on the caller's own only.
     "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject",
   ]);
@@ -8012,6 +8049,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         // External agents (spec 07.5, milestone X).
         case "GET /api/external": return send(res, 200, { listener: externalApi ? { host: externalApi.host, port: externalApi.port } : null });
+        case "GET /api/external/devices": {
+          // #1661 slice 3 [automapal-orcie-fe-2]: the owner's external devices, a page of the closed ExternalDeviceItem (d1661 §5).
+          const q = devicesQuery(url.searchParams);
+          if (!q) return send(res, 400, { error: "bad_query" });
+          const sc = scopeOf(session!.person), held = sc ? scopeSet(sc) : undefined, now = clock.now();
+          const ext = store.agents().filter((a) => a.providerId === EXTERNAL_PROVIDER && (!held || held.has(a.id)));
+          const names = new Map(ext.map((a) => [a.id, a.name]));
+          const records = ext.flatMap((a) => external.registry(a.id, now, opts.external?.client?.recommendedVersion).devices);
+          return send(res, 200, devicesPage(records, q, {
+            agentName: (id) => names.get(id) ?? id,
+            conversationTitle: (cid) => { const c = store.conversation(cid); return c?.title || (c?.kind === "owner-dm" ? `DM with ${names.get(c.memberIds[0] ?? "") ?? "agent"}` : "Conversation"); },
+          }));
+        }
         case "POST /api/agents/external": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });

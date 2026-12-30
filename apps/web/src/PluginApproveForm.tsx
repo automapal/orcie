@@ -159,6 +159,18 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
     ...(m.ports.notify ?? []).map((p) => grant(portKey("notify", p.id), rich(tr(p.link ? "plugins.grant.notifyLink" : "plugins.grant.notify"), { label: p.label }))),
     ...(m.ports.hooks ?? []).map((h) => grant(portKey("hooks", h.path), rich(tr("plugins.grant.hook"), { path: code(`/plugins/${m.id}/hook/${h.path}`) }))),
     ...messageRows,
+    // #1662 §11 [automapal-orcie-fe-3]: a channel entry. With a `hook` it is tied to that hook (unticking the hook unticks it);
+    // without one, the card says the plugin alone checks where events come from.
+    ...(m.ports.channels ?? []).map((e) => {
+      const k = portKey("channels", e.id);
+      const why = grants.autoOff.get(k);
+      const noteId = `${id}-ch-${e.id}`;
+      return grant(k, rich(tr("plugins.grant.channels"), { label: e.label }), {
+        described: why || !e.hook ? noteId : undefined,
+        children: why ? <p className="admin-sub" id={noteId} data-testid="plugins-channel-why" data-entry={e.id}>{rich(tr("plugins.grant.channelNeedsHook"), { path: code(`/plugins/${m.id}/hook/${why}`) })}</p>
+          : !e.hook ? <p className="admin-sub" role="note" id={noteId} data-testid="plugins-channel-nohook" data-entry={e.id}>{tr("plugins.grant.channelNoHook")}</p> : null,
+      });
+    }),
   ];
   const peopleOff = peopleOffNote(m, grants);
   const sep = tr("common.listSep");

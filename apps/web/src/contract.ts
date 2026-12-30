@@ -89,9 +89,14 @@ export { PLUGIN_PEOPLE_GRANTS, type PluginBadge, type PluginGrants } from "@orci
 export { PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginManifest, type PluginPorts, type PluginSecretSlot } from "@orcie/contract";
 // #1601 slice 4a [automapal-orcie-fe-3]: slice 1's `ports.messages` and `tools` (docs/design/plugin-agent-ports.md §2).
 export { PLUGIN_AGENT_LIMITS, PLUGIN_ID_MAX, PLUGIN_MESSAGE_AS, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME, type PluginMessageAs, type PluginMessagesEntry, type PluginToolDecl, type PluginToolLabel } from "@orcie/contract";
+// #1661 slice 3 [automapal-orcie-fe-2]: the owner's external devices (d1661-external-registry.md §5).
+export type { ExternalDeviceItem, ExternalOfflineReason } from "@orcie/contract";
+export { EXTERNAL_DEVICE_ITEM_KEYS, EXTERNAL_DEVICE_LIMITS } from "@orcie/contract";
 // #1660 slice 2 [automapal-orcie-fe-3]: the session policy (d1660 §2).
 export { SESSION_BUILTIN_SOURCES, SESSION_POLICY_DEFAULTS, SESSION_POLICY_LIMITS, validateSessionPolicy, effectiveSessionPolicy, isPluginSessionSource, isSessionOverrideSource } from "@orcie/contract";
 export type { SessionPolicy, SessionPolicyWorkspace, SessionPolicyOverride, SessionPolicySettings } from "@orcie/contract";
+// #1662 slice 5 [automapal-orcie-fe-3]: slice 1's `ports.channels` (docs/design/d1662-chat-channels.md §2, §3, §11).
+export { PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_CHANNEL_PAIR_ERRORS, PLUGIN_HOOK_KEY, type PluginChannelPairError, type PluginChatChannelEntry } from "@orcie/contract";
 // #1669 [automapal-orcie-fe-2]: personal to-dos (d1669 §2).
 export type { TodoCard, TodoAction, TodoState, TodoLink, TodoListBody, TodoBody, TodoActionBody } from "@orcie/contract";
 export { TODO_STATES, TODO_ACTIONS, TODO_LIMITS } from "@orcie/contract";

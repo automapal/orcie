@@ -122,6 +122,10 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "POST /api/conversations/:id/mirror/agents",
   "POST /api/rooms/:id/external-agents/answer", // byo-agents §9.6: lets a bring-your-own agent of another Orcie in
   "PUT /api/agents/:id/rooms/:roomId/grant", // byo-agents §9.6: lets a bring-your-own agent run tools in a network room
+  // #1659 slice 1 [automapal-orcie-be-4]: sharing an agent and appointing room admins give other people access.
+  "PUT /api/agents/:id/sharing",
+  "PUT /api/rooms/:id/admins/:personId",
+  "DELETE /api/rooms/:id/admins/:personId",
   "POST /api/conversations/:id/mirror/leave",
   "POST /api/conversations/:id/orcies",
   "POST /api/conversations/:id/peers",
@@ -187,6 +191,9 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
 export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/rooms/:id/external-agents",
   "GET /api/agents/:id/rooms/:roomId/grant",
+  "GET /api/agents/:id/sharing", // #1659 slice 1 [automapal-orcie-be-4]
+  "GET /api/agents/shared-with-me",
+  "GET /api/rooms/:id/admins",
   "GET /api/plugins", // #1440: no secret values in these three
   "GET /api/plugins/packages/:pendingId",
   "GET /api/plugins/:id/audit",
@@ -308,6 +315,7 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/agents/:id/deny",
   "GET /api/agents/:id/link-code",
   "GET /api/external",
+  "GET /api/external/devices",
   "GET /api/agents/:id/limits",
   "GET /api/usage",
   "GET /api/agents/activity",
