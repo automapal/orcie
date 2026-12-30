@@ -1,6 +1,6 @@
 // #1659 slice 1 [automapal-orcie-be-4] (docs/design/d1659-agent-sharing.md §10): agent sharing and room admins, bodies
 // only. A share is a set of policy rows `(person|room|workspace, allow, agent.view|agent.talk|agent.execute, agent:A)`
-// (§5.1); the API shows them as one row per principal with three cells. Nothing in the server reads these yet (slice 2).
+// (§5.1); the API shows them as one row per principal with three cells. Slice 2 [automapal-orcie-be-4] serves them.
 // Names avoid shared-agents.ts (C3 peer shares), which is a different feature.
 
 /** One principal's cells. `see` is agent.view; talk needs see and execute needs talk (§3). */

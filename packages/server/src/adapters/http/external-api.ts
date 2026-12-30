@@ -34,6 +34,11 @@ export interface ExternalApiDeps {
   todos?: () => TodoService | undefined;
   /** byo-agents §9.6 [automapal-orcie-be-2]: the owner's grant for a room shared by another Orcie; undefined for every other conversation. */
   grant?(agentId: string, conversationId: string): "discuss" | "execute" | undefined;
+  /**
+   * #1659 slice 2 [automapal-orcie-be-4] (d1659 §7): `wakes` and, where `grant` gave none, the sharing grant for one batch.
+   * Absent, items carry neither (the old shape).
+   */
+  inboxFlags?(agentId: string, conversationId: string, messages: readonly DeliveredMessage[]): { wakes: boolean; grant?: "discuss" | "execute" } | undefined;
   /** #1661: the client versions hello checks; EXTERNAL_CLIENT unless a test raises them. */
   client?: { readonly minVersion: string; readonly recommendedVersion: string };
 }
@@ -114,9 +119,15 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
   const inbox = (agentId: string): ExternalInboxItem[] => mine(agentId).flatMap((c) => {
     if (live(d.external.openClaim(agentId, c.id))) return [];
     const ms = d.delivery.unseen(agentId, c.id, EXTERNAL_LIMITS.inboxBatch);
-    return ms.length ? [{ conversationId: c.id, kind: d.delivery.kind(c.id)!, title: d.delivery.title(c.id) ?? c.id, messages: ms.map(msgView), ...grantOf(agentId, c.id) }] : [];
+    return ms.length ? [{ conversationId: c.id, kind: d.delivery.kind(c.id)!, title: d.delivery.title(c.id) ?? c.id, messages: ms.map(msgView), ...grantOf(agentId, c.id, ms) }] : [];
   });
-  const grantOf = (agentId: string, cid: string) => { const g = d.grant?.(agentId, cid); return g ? { grant: g } : {}; };
+  /** byo §9.6: the C4 grant wins; otherwise the d1659 §7 sharing grant, if the server gives one. */
+  const grantOf = (agentId: string, cid: string, ms: readonly DeliveredMessage[]) => {
+    const g = d.grant?.(agentId, cid);
+    const x = d.inboxFlags?.(agentId, cid, ms);
+    const grant = g ?? x?.grant;
+    return { ...(x ? { wakes: x.wakes } : {}), ...(grant ? { grant } : {}) };
+  };
   const lastOwn = (agentId: string, conversationId: string, after: number) => {
     const ms = d.delivery.messagesAfter(conversationId, after, 500).filter((m) => m.senderId === agentId);
     return ms.length ? msgView(ms[ms.length - 1]!) : null;

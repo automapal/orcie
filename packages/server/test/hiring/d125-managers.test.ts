@@ -383,7 +383,9 @@ describe("D125 the member walk, run as a manager", () => {
     // #1317 decision 3 and Usage (lead #349).
     "POST /api/tasks/:id/cancel", "GET /api/usage",
     // #1669 [automapal-orcie-be]: a person's own to-do queue and its actions (d1669 §3; handlers in slice 2).
-    "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject"]);
+    "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject",
+    // #1659 slice 2 [automapal-orcie-be-4]: a manager is a sharer (d1659 §2), and anyone lists what is shared with them (d1659-s2-sharing.test.ts).
+    "GET /api/agents/:id/sharing", "PUT /api/agents/:id/sharing", "GET /api/agents/shared-with-me"]);
   const OPEN = new Set(["public", "health", "session"]);
   it("every owner-only route, the managed agent's own included, answers like an unknown route", async () => {
     const { person, agent, setManager, call } = await boot();

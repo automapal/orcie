@@ -70,8 +70,8 @@ export interface RolePermsUpdate {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // #1672 slice 1 [automapal-orcie-be-3] (docs/design/d1672-policies.md §2-§4, §8): IAM-style policies, contract only.
-// A policy is (principal, effect, permission, resource). Nothing in the server reads these types yet (slice 2): the
-// route check above still uses PermissionKey and role_perms_off, so behaviour is unchanged.
+// A policy is (principal, effect, permission, resource). Slice 2 (the server's evaluator) reads these; #1659 slice 2
+// [automapal-orcie-be-4] adds the sharer-written agent rows.
 
 /** §3: today's workspace keys stay as they are; `rooms.*` and `agents.*` split into per-resource verbs. */
 export const PERMISSION_VERBS = [

@@ -1,9 +1,12 @@
 // #1672 slice 2 [automapal-orcie-be-3] (docs/design/d1672-policies.md §5-§7): the policy evaluator, pure.
 // evaluate(rows, subject, perm, target): ceilings, then identity, then deny wins over allow, else default deny; then canSend.
 // The built-in role defaults live here, in code (§7), so the store holds only what the owner wrote (and the migration's denies).
+// #1659 slice 2 [automapal-orcie-be-4] (docs/design/d1659-agent-sharing.md §3, §4): `room` and `workspace` principals,
+// the optional check context (a `room:<id>` row and the `agent:in-room` scope match only in that room), talk and execute
+// each needing the verb before it (GRANT_NEEDS), and the member talk defaults.
 import {
-  OWNER_ONLY_VERBS, isPermission, parseResource, parsePrincipal, resourceFits,
-  type EditableRole, type Permission, type Resource,
+  GRANT_NEEDS, OWNER_ONLY_VERBS, isPermission, parseResource, parsePrincipal, principalInContext, resourceFits,
+  type CheckContext, type EditableRole, type Permission, type Resource,
 } from "@orcie/contract";
 
 /** One stored policy row (§7 `policies`), as read. Rows that do not parse are ignored, never trusted. */
@@ -25,6 +28,11 @@ export interface Subject {
   readonly grantedRooms: readonly string[];
   readonly grantedAgents: readonly string[];
   readonly managedAgents: readonly string[];
+  /**
+   * d1659 §4 `agent:in-room`: the built-in agents that are members of the context room, filled by the caller only for a
+   * room the subject reads. Read only when the check's context is a room; absent means none.
+   */
+  readonly inRoomAgents?: readonly string[];
 }
 
 /** What the check is about. `dm` marks a direct conversation: §5 ceiling 1, no policy reaches it. */
@@ -44,6 +52,10 @@ export const BUILTIN_DEFAULTS: Readonly<Record<EditableRole, ReadonlyArray<{ rea
     { perm: "room.read", resource: "room:granted" }, { perm: "room.post", resource: "room:granted" },
     { perm: "agent.view", resource: "agent:managed" }, { perm: "agent.view", resource: "agent:granted" },
     { perm: "agent.configure", resource: "agent:managed" }, { perm: "agent.run", resource: "agent:managed" },
+    // d1659 §4 items 1 and 2: D116 grants and D125 managers keep talking to their agents; a reader of a room talks to the
+    // built-in agents in it. `agent.view agent:in-room` is there because talk needs view (GRANT_NEEDS).
+    { perm: "agent.talk", resource: "agent:granted" }, { perm: "agent.talk", resource: "agent:managed" },
+    { perm: "agent.view", resource: "agent:in-room" }, { perm: "agent.talk", resource: "agent:in-room" },
   ],
   viewer: [
     { perm: "room.read", resource: "room:granted" },
@@ -52,7 +64,7 @@ export const BUILTIN_DEFAULTS: Readonly<Record<EditableRole, ReadonlyArray<{ rea
 };
 
 /** §6 step 4: what canSend off refuses even with an allow. */
-export const SEND_VERBS: readonly Permission[] = ["room.post", "agent.run", "agent.configure"];
+export const SEND_VERBS: readonly Permission[] = ["room.post", "agent.run", "agent.configure", "agent.talk", "agent.execute"];
 
 export type Refusal = "ceiling" | "identity" | "deny" | "no_allow" | "cannot_send";
 /**
@@ -61,13 +73,15 @@ export type Refusal = "ceiling" | "identity" | "deny" | "no_allow" | "cannot_sen
  */
 export type Verdict = { readonly ok: true; readonly reach: true } | { readonly ok: false; readonly reason: Refusal; readonly reach: boolean };
 
-const fits = (s: Subject, resource: string, t: Target): boolean => {
+const fits = (s: Subject, resource: string, t: Target, ctx?: CheckContext): boolean => {
   const r = parseResource(resource);
   if (!r) return false;
   if (r.kind === "all") return true;
   if (r.kind !== t.kind) return false;
   if ("id" in r) return r.id === t.id;
   if (r.kind === "room") return s.grantedRooms.includes(t.id);
+  // d1659 §4 item 2: nothing with no context or in a DM.
+  if (r.scope === "in-room") return ctx?.conversation?.kind === "room" && (s.inRoomAgents ?? []).includes(t.id);
   return (r.scope === "managed" ? s.managedAgents : s.grantedAgents).includes(t.id);
 };
 
@@ -79,34 +93,49 @@ const usable = (row: PolicyRow): row is PolicyRow & { perm: Permission } => {
   return !!p && p.kind !== "group" && !(p.kind === "role" && p.id === "owner");
 };
 
-const names = (s: Subject, row: PolicyRow): boolean =>
-  (row.principalKind === "person" && row.principalId === s.id) || (row.principalKind === "role" && row.principalId === s.role);
+/**
+ * d1659 §4: `workspace:*` names every approved non-owner (owners never reach here); `room:<id>` names whoever asks in
+ * that room. The caller passes a room context only for a room the subject reads, so a room row is "every reader of R".
+ */
+const names = (s: Subject, row: PolicyRow, ctx?: CheckContext): boolean =>
+  (row.principalKind === "person" && row.principalId === s.id) || (row.principalKind === "role" && row.principalId === s.role)
+  || (row.principalKind === "workspace" && row.principalId === "*" && s.approved)
+  || (row.principalKind === "room" && principalInContext(`room:${row.principalId}`, ctx));
 
-/** The rows that apply to this subject and permission (any resource). */
-export const applicable = (rows: readonly PolicyRow[], s: Subject, perm: Permission): PolicyRow[] =>
-  rows.filter((r) => r.perm === perm && usable(r) && names(s, r));
+/** The rows that apply to this subject and permission (any resource), in this context. */
+export const applicable = (rows: readonly PolicyRow[], s: Subject, perm: Permission, ctx?: CheckContext): PolicyRow[] =>
+  rows.filter((r) => r.perm === perm && usable(r) && names(s, r, ctx));
 
-const defaultAllows = (s: Subject, perm: Permission, t: Target): boolean =>
-  (s.role === "member" || s.role === "viewer") && BUILTIN_DEFAULTS[s.role].some((d) => d.perm === perm && fits(s, d.resource, t));
+const defaultAllows = (s: Subject, perm: Permission, t: Target, ctx?: CheckContext): boolean =>
+  (s.role === "member" || s.role === "viewer") && BUILTIN_DEFAULTS[s.role].some((d) => d.perm === perm && fits(s, d.resource, t, ctx));
 
-export function evaluate(rows: readonly PolicyRow[], s: Subject, perm: Permission, t: Target): Verdict {
+export function evaluate(rows: readonly PolicyRow[], s: Subject, perm: Permission, t: Target, ctx?: CheckContext): Verdict {
+  const v = evaluateOne(rows, s, perm, t, ctx);
+  const need = GRANT_NEEDS[perm];
+  if (!v.ok || !need) return v;
+  // d1659 §3: talk without view (or execute without talk) has no effect. The reach stays this verb's.
+  const before = evaluate(rows, s, need, t, ctx);
+  return before.ok ? v : { ok: false, reason: before.reason, reach: v.reach };
+}
+
+function evaluateOne(rows: readonly PolicyRow[], s: Subject, perm: Permission, t: Target, ctx?: CheckContext): Verdict {
   if (s.role === "owner") return { ok: true, reach: true }; // §5 ceiling 5: owners are fixed (ownerScope is the caller's, §6 step 5)
   if (OWNER_ONLY_VERBS.includes(perm) || t.dm) return { ok: false, reason: "ceiling", reach: false };
   if (!s.approved) return { ok: false, reason: "identity", reach: false };
-  const mine = applicable(rows, s, perm);
+  const mine = applicable(rows, s, perm, ctx);
   const explicitAllow = mine.some((r) => r.effect === "allow");
-  const dflt = defaultAllows(s, perm, t);
+  const dflt = defaultAllows(s, perm, t, ctx);
   const reach = dflt || explicitAllow;
-  if (mine.some((r) => r.effect === "deny" && fits(s, r.resource, t))) return { ok: false, reason: "deny", reach };
-  if (!dflt && !mine.some((r) => r.effect === "allow" && fits(s, r.resource, t))) return { ok: false, reason: "no_allow", reach };
+  if (mine.some((r) => r.effect === "deny" && fits(s, r.resource, t, ctx))) return { ok: false, reason: "deny", reach };
+  if (!dflt && !mine.some((r) => r.effect === "allow" && fits(s, r.resource, t, ctx))) return { ok: false, reason: "no_allow", reach };
   if (SEND_VERBS.includes(perm) && !s.canPost) return { ok: false, reason: "cannot_send", reach };
   return { ok: true, reach: true };
 }
 
 /** Whether an explicit deny covers the target (used where the default allow comes from a grant check, not a policy). */
-export const denied = (rows: readonly PolicyRow[], s: Subject, perm: Permission, t: Target): boolean =>
-  s.role !== "owner" && applicable(rows, s, perm).some((r) => r.effect === "deny" && fits(s, r.resource, t));
+export const denied = (rows: readonly PolicyRow[], s: Subject, perm: Permission, t: Target, ctx?: CheckContext): boolean =>
+  s.role !== "owner" && applicable(rows, s, perm, ctx).some((r) => r.effect === "deny" && fits(s, r.resource, t, ctx));
 
 /** Whether an explicit allow covers the target. */
-export const explicitlyAllowed = (rows: readonly PolicyRow[], s: Subject, perm: Permission, t: Target): boolean =>
-  s.role !== "owner" && !t.dm && !OWNER_ONLY_VERBS.includes(perm) && applicable(rows, s, perm).some((r) => r.effect === "allow" && fits(s, r.resource, t));
+export const explicitlyAllowed = (rows: readonly PolicyRow[], s: Subject, perm: Permission, t: Target, ctx?: CheckContext): boolean =>
+  s.role !== "owner" && !t.dm && !OWNER_ONLY_VERBS.includes(perm) && applicable(rows, s, perm, ctx).some((r) => r.effect === "allow" && fits(s, r.resource, t, ctx));

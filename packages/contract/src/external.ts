@@ -61,6 +61,11 @@ export interface ExternalInboxItem {
   /** byo-agents §9.6: set for a C4 room (shared by another Orcie). `discuss`: a turn the remote side started runs with tools off;
    * `execute`: the owner allowed local tools. Only the agent's own owner sets it. */
   readonly grant?: "discuss" | "execute";
+  /**
+   * #1659 slice 2 [automapal-orcie-be-4] (d1659 §7, byo §3 rule 5): whether the batch should wake the agent. True when an unseen
+   * message is from the owner, an agent or the system, or from a person who may talk to this agent here. Absent: the old rule.
+   */
+  readonly wakes?: boolean;
 }
 /**
  * GET /x/v1/inbox?wait=0..30 (long poll). While Pause all, its own pause or a daily limit holds it, `conversations` is empty and

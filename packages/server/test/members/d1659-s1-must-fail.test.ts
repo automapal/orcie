@@ -1,9 +1,8 @@
 // #1659 slice 1 [automapal-orcie-be-4] (docs/design/d1659-agent-sharing.md §14, §15 item 1): the must-fail test.
-// Ann (member, managerPerson of external Ada) shares Ada with Ben; Ben's DM wakes Ada and Ada answers. Slice 1 ships the
-// contract only, so the flow is `it.fails` here: on main an external agent takes no managerPerson (400
-// bad_manager_person), the sharing route has no handler (member 404, owner 501), and a member's DM never wakes an external
-// agent (byo §3 rule 5, `ownerWakesOnly`). Slice 2 (the evaluator) turns `it.fails` into `it`. The second test pins what
-// the route answers until then, so the route entries can't silently grant anything.
+// Ann (member, managerPerson of external Ada) shares Ada with Ben; Ben's DM wakes Ada and Ada answers. On main this fails:
+// an external agent takes no managerPerson (400 bad_manager_person), the sharing route has no handler (member 404, owner
+// 501), and a member's DM never wakes an external agent (byo §3 rule 5, `ownerWakesOnly`). Slice 2 [automapal-orcie-be-4]
+// serves the routes, so the flow is a plain `it`; the second test pins that the routes answer only a sharer.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,12 +46,14 @@ async function boot() {
 const share = (benId: string) => ({ people: [{ id: benId, see: true, talk: true, execute: false }], rooms: [], workspace: null });
 
 describe("#1659 §14: Ann shares external Ada with Ben", () => {
-  it.fails("Ben's DM is delivered, wakes Ada with grant discuss, and Ada's answer reaches Ben", async () => {
+  it("Ben's DM is delivered, wakes Ada with grant discuss, and Ada's answer reaches Ben", async () => {
     const { owner, call, person, x, ada } = await boot();
     const ann = await person("ann@example.com"), ben = await person("ben@example.com");
     const a = await ada();
 
     // The owner makes Ann Ada's manager (D125 two-step). Main: 400 bad_manager_person for an external agent.
+    // Ada starts out of shared rooms (byo §3), which D125 keeps unmanageable: the owner lets her into rooms first.
+    expect((await call(owner, "PATCH", `/api/agents/${a.id}`, { sharedRooms: true })).status).toBe(200);
     const first = await call(owner, "PATCH", `/api/agents/${a.id}`, { org: { managerPerson: ann.id } });
     if (first.status === 409) {
       const agents = ((await j(first)).agents as Array<{ id: string }>).map((v) => v.id);
@@ -81,20 +82,18 @@ describe("#1659 §14: Ann shares external Ada with Ben", () => {
     expect(msgs.map((m) => [m.senderId, m.text])).toContainEqual([a.id, "hi Ben"]);
   });
 
-  it("until slice 2 the sharing routes grant nothing: members 404, owners 501, and Ben has no DM with Ada", async () => {
+  it("the routes answer only a sharer: Ben may not read or write Ada's shares, and has no DM with her unshared", async () => {
     const { owner, call, person, ada } = await boot();
     const ann = await person("ann@example.com"), ben = await person("ben@example.com");
     const a = await ada();
-    for (const [method, path, body] of [
-      ["PUT", `/api/agents/${a.id}/sharing`, share(ben.id)],
-      ["GET", `/api/agents/${a.id}/sharing`, undefined],
-      ["GET", "/api/agents/shared-with-me", undefined],
-    ] as const) {
-      expect((await call(ann, method, path, body)).status, `member ${method} ${path}`).toBe(404);
-      const r = await call(owner, method, path, body);
-      expect(r.status, `owner ${method} ${path}`).toBe(501);
-      expect(await j(r)).toMatchObject({ error: "not_implemented" });
+    // Ann is not Ada's manager yet and Ada is shared with nobody: Ada is unknown to both members.
+    for (const s of [ann, ben]) {
+      expect((await call(s, "PUT", `/api/agents/${a.id}/sharing`, share(ben.id))).status).toBe(404);
+      expect((await call(s, "GET", `/api/agents/${a.id}/sharing`)).status).toBe(404);
+      expect(await j(await call(s, "GET", "/api/agents/shared-with-me"))).toEqual({ agents: [] });
     }
+    // The owner, a sharer of every agent, reads the empty set.
+    expect(await j(await call(owner, "GET", `/api/agents/${a.id}/sharing`))).toEqual({ people: [], rooms: [], workspace: null, peers: [], canEdit: true });
     const dms = ((await j(await call(ben, "GET", "/api/conversations"))).conversations as Array<{ kind: string; title: string }>).filter((c) => c.kind === "member-dm" && c.title === "Ada");
     expect(dms).toEqual([]);
   });

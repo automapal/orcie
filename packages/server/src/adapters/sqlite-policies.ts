@@ -6,14 +6,18 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { LEGACY_KEY, isPermissionKey, type EditableRole, type Permission, type PermissionKey } from "@orcie/contract";
+import { LEGACY_KEY, SHARER_WRITABLE_VERBS, isPermissionKey, type EditableRole, type Permission, type PermissionKey } from "@orcie/contract";
 import { beginSetup } from "./sqlite-setup.js";
 import type { PolicyRow } from "../domain/policies.js";
 import type { RolePermsStore } from "../domain/role-perms.js";
 
+const SHARE_VERBS: readonly string[] = SHARER_WRITABLE_VERBS;
+
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
-export interface PolicyInput { principalKind: "person" | "role" | "group"; principalId: string; effect: "allow" | "deny"; perm: Permission; resource: string; createdBy: string }
+// #1659 slice 2 [automapal-orcie-be-4] (d1659 §4, §5.1): `room` and `workspace` principals, and replaceAgentShares, the
+// sharer's one-transaction write of an agent's share rows.
+export interface PolicyInput { principalKind: "person" | "role" | "group" | "room" | "workspace"; principalId: string; effect: "allow" | "deny"; perm: Permission; resource: string; createdBy: string }
 
 export interface PoliciesStore extends RolePermsStore {
   /** Every row of the workspace, fresh as of the current version. */
@@ -23,6 +27,12 @@ export interface PoliciesStore extends RolePermsStore {
   add(p: PolicyInput, at: Date): string;
   /** Deletes by id and bumps the version. False when no such row. */
   remove(id: string): boolean;
+  /**
+   * d1659 §5.1: replaces the sharer-writable rows of `agent:<agentId>` (person, room and workspace principals; allow;
+   * view, talk, execute) with `next`, in one transaction and one version bump. Other rows on the agent are kept.
+   * Returns what was added and removed, for the audit.
+   */
+  replaceAgentShares(agentId: string, next: readonly Omit<PolicyInput, "createdBy" | "effect">[], by: string, at: Date): { added: PolicyRow[]; removed: PolicyRow[] };
   close(): void;
 }
 
@@ -35,7 +45,7 @@ export function openSqlitePolicies(dataDir: string, workspaceId: string): Polici
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS policies (
       workspace_id TEXT NOT NULL, id TEXT NOT NULL,
-      principal_kind TEXT NOT NULL CHECK (principal_kind IN ('person','role','group')), principal_id TEXT NOT NULL,
+      principal_kind TEXT NOT NULL CHECK (principal_kind IN ('person','role','group','room','workspace')), principal_id TEXT NOT NULL,
       effect TEXT NOT NULL CHECK (effect IN ('allow','deny')), perm TEXT NOT NULL, resource TEXT NOT NULL,
       created_by TEXT NOT NULL, created_at INTEGER NOT NULL,
       PRIMARY KEY (workspace_id, id),
@@ -47,6 +57,26 @@ export function openSqlitePolicies(dataDir: string, workspaceId: string): Polici
     CREATE TABLE IF NOT EXISTS role_perms_off (workspace_id TEXT NOT NULL, role TEXT NOT NULL, perm TEXT NOT NULL, updated_at TEXT NOT NULL,
       PRIMARY KEY (workspace_id, role, perm));
   `);
+  // d1659 §4: a table made before the room and workspace kinds has the narrower CHECK; SQLite can't alter one, so copy it.
+  // The check runs again inside the write lock, so two stores opening at once copy it once.
+  const made = () => (db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='policies'").get() as { sql: string } | undefined)?.sql ?? "";
+  if (!made().includes("'workspace'")) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!made().includes("'workspace'")) db.exec(`
+        CREATE TABLE policies_new (
+          workspace_id TEXT NOT NULL, id TEXT NOT NULL,
+          principal_kind TEXT NOT NULL CHECK (principal_kind IN ('person','role','group','room','workspace')), principal_id TEXT NOT NULL,
+          effect TEXT NOT NULL CHECK (effect IN ('allow','deny')), perm TEXT NOT NULL, resource TEXT NOT NULL,
+          created_by TEXT NOT NULL, created_at INTEGER NOT NULL,
+          PRIMARY KEY (workspace_id, id),
+          UNIQUE (workspace_id, principal_kind, principal_id, effect, perm, resource));
+        INSERT INTO policies_new SELECT workspace_id, id, principal_kind, principal_id, effect, perm, resource, created_by, created_at FROM policies;
+        DROP TABLE policies;
+        ALTER TABLE policies_new RENAME TO policies;`);
+      db.exec("COMMIT");
+    } catch (e) { db.exec("ROLLBACK"); throw e; }
+  }
   const getVersion = db.prepare("SELECT version FROM policy_version WHERE workspace_id=?");
   const setVersion = db.prepare("INSERT INTO policy_version (workspace_id, version) VALUES (?, ?) ON CONFLICT(workspace_id) DO UPDATE SET version=excluded.version");
   const bump = db.prepare("INSERT INTO policy_version (workspace_id, version) VALUES (?, 1) ON CONFLICT(workspace_id) DO UPDATE SET version=version+1");
@@ -97,6 +127,25 @@ export function openSqlitePolicies(dataDir: string, workspaceId: string): Polici
     rows,
     version,
     add: (p, at) => tx(() => { const id = put(p, at); bump.run(workspaceId); return id; }),
+    replaceAgentShares: (agentId, next, by, at) => tx(() => {
+      const resource = `agent:${agentId}`;
+      const share = (r: { principalKind: string; perm: string }) =>
+        (r.principalKind === "person" || r.principalKind === "room" || r.principalKind === "workspace") && SHARE_VERBS.includes(r.perm);
+      const key = (r: { principalKind: string; principalId: string; perm: string }) => `${r.principalKind}:${r.principalId}:${r.perm}`;
+      const have = rows().filter((r) => r.resource === resource && r.effect === "allow" && share(r));
+      const want = new Map(next.filter((r) => share(r)).map((r) => [key(r), r] as const));
+      const removed = have.filter((r) => !want.has(key(r)));
+      for (const r of removed) del.run(workspaceId, r.id!);
+      const haveKeys = new Set(have.map(key));
+      const added: PolicyRow[] = [];
+      for (const r of want.values()) {
+        if (haveKeys.has(key(r))) continue;
+        const id = put({ ...r, resource, effect: "allow", createdBy: by }, at);
+        added.push({ id, principalKind: r.principalKind, principalId: r.principalId, effect: "allow", perm: r.perm, resource });
+      }
+      if (added.length || removed.length) bump.run(workspaceId);
+      return { added, removed };
+    }),
     remove: (id) => tx(() => { const n = Number(del.run(workspaceId, id).changes); if (n) bump.run(workspaceId); return n > 0; }),
     // §7 shim: /api/roles reads and writes its keys as role denies on `*`.
     off: (role: EditableRole) => { const rs = rows(); return (Object.keys(LEGACY_KEY) as PermissionKey[]).filter((k) => keyOff(role, k, rs)); },
