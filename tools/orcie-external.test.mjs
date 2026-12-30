@@ -94,7 +94,9 @@ if (session && gone.includes(session)) { rec({ gone: true }); process.stderr.wri
 if (session && existsSync(join(dir, "held.txt"))) { rec({ held: true }); process.stderr.write("Error: Session Is In Use by another process\\n"); process.exit(1); }
 await new Promise((r) => setTimeout(r, 300));
 rec({});
-console.log(JSON.stringify({ result: "answer", session_id: session ?? "fresh" + Math.random().toString(36).slice(2, 10) }));
+// rotate.txt: answer with a new session id even when resuming (a CLI that forks the session on resume).
+const rotate = existsSync(join(dir, "rotate.txt"));
+console.log(JSON.stringify({ result: "answer", session_id: (!rotate && session) || "fresh" + Math.random().toString(36).slice(2, 10) }));
 `);
   chmodSync(f, 0o755);
   const adapter = join(dir, "adapter.json");
@@ -118,6 +120,11 @@ function start(t, srv, args, extraEnv = {}) {
   p.done = new Promise((r) => child.on("close", (code) => r(code)));
   p.stop = async () => { child.kill("SIGTERM"); await p.done; };
   return p;
+}
+/** The runner's exit code, or a failure after `ms`: a runner that should have exited but runs on fails the test instead of hanging it. */
+function exited(p, ms = 10_000) {
+  let t; const timeout = new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`the runner did not exit within ${ms} ms: ${p.err}`)), ms); });
+  return Promise.race([p.done, timeout]).finally(() => clearTimeout(t));
 }
 async function until(cond, ms = 10_000) {
   const end = Date.now() + ms;
@@ -165,14 +172,14 @@ test("3. a bad session id is refused at start with exit 2 and the state file is 
     for (const bad of [";rm", "a".repeat(300), "-x", ""]) {
       const t = setup();
       const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", bad]);
-      assert.equal(await p.done, 2, `${bad.slice(0, 10)}: ${p.err}`);
+      assert.equal(await exited(p), 2, `${bad.slice(0, 10)}: ${p.err}`);
       assert.match(p.err, /--session/);
       assert.equal(existsSync(t.file), false, "no state file");
     }
     // A conversation the agent is not in is refused the same way.
     const t = setup();
     const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", "S3", "--conversation", "elsewhere"]);
-    assert.equal(await p.done, 2, p.err);
+    assert.equal(await exited(p), 2, p.err);
     assert.equal(existsSync(t.file), false);
   } finally { await srv.close(); }
 });
@@ -234,4 +241,18 @@ test("6. a held session waits (waiting_session) under the same claim, then answe
   assert.equal(p.err.match(/waiting_session/g)?.length, 1, p.err);
   assert.ok(!srv.working.some((w) => w.claimId && w.on === false), "the claim was never released while waiting");
   assert.ok(srv.working.every((w) => Object.keys(w).every((k) => ["conversationId", "on", "claimId"].includes(k))), "only the body today's server takes");
+});
+
+test("7. a bound conversation keeps its session when the CLI answers with another id", async () => {
+  const t = setup(), srv = await fakeServer();
+  writeFileSync(join(t.dir, "rotate.txt"), "");
+  srv.post("dm1", "one");
+  const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", "S7", "--conversation", "dm1"]);
+  try {
+    await until(() => srv.replies.length === 1);
+    srv.post("dm1", "two");
+    await until(() => srv.replies.length === 2);
+  } finally { await p.stop(); await srv.close(); }
+  assert.deepEqual(t.runs().map((r) => r.session), ["S7", "S7"], "the second turn resumes S7, not the id the CLI printed");
+  assert.equal(JSON.parse(readFileSync(t.file, "utf8")).sessions.dm1, "S7");
 });
