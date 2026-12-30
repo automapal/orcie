@@ -37,6 +37,7 @@ const PARAMS: Readonly<Record<NoticeReason, Record<string, string | number>>> = 
   "room.external_ask": { name: "Cody", org: "Beta" }, "room.external_refused_by_host": { host: "Acme", agent: "Cody" },
   "room.held_for_person": { count: 3 }, // byo §9.5 [automapal-orcie-be-4]
   "room.status_report": { name: "Ada", room: "Build" }, // byo §9.5 part 2 [automapal-orcie-be-4]
+  "claim.stalled": { name: "Ada", minutes: 5, room: "Build" }, // byo §9.5 stall guard [automapal-orcie-be-4]
 };
 const SERVER = "The server's English.";
 const zh = catalogs["zh-CN"] as Record<string, unknown>;

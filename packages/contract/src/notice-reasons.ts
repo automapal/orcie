@@ -42,6 +42,9 @@ export const NOTICE_REASONS = [
   // byo-agents §9.5 part 2 [automapal-orcie-be-4]: an agent's report_status (`name`) from room `room`, posted to the room's reportsTo.
   // The line holds the agent's own words, so it carries `noted: 1`.
   "room.status_report",
+  // byo-agents §9.5 stall guard [automapal-orcie-be-4]: agent `name` made no progress for `minutes` under its claim in `room`;
+  // posted once per stall, to the room's reportsTo (or the room itself).
+  "claim.stalled",
 ] as const;
 export type NoticeReason = (typeof NOTICE_REASONS)[number];
 export type NoticeParams = Readonly<Record<string, string | number>>;

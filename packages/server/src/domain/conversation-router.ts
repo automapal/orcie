@@ -206,7 +206,9 @@ export interface RouterDeps {
 }
 
 /** byo-agents §9.7 [automapal-orcie-be-4]: the status card's claim and stored times, sent on an external agent's typing events. */
-export interface TypingCard { readonly claimId: string; readonly claimAt?: string; readonly step?: string; readonly stepAt?: string }
+export interface TypingCard { readonly claimId: string; readonly claimAt?: string; readonly step?: string; readonly stepAt?: string
+  /** §9.5 stall guard: the claim's last progress, and `stalled` while the sweep has it marked (no progress for stallMinutes). */
+  readonly progressAt?: string; readonly stalled?: true }
 
 export interface Router {
   /** What the router itself would restrict this conversation's turn with: the very hook it was given, so a test can prove the wiring. */
