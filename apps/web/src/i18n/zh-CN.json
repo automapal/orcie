@@ -4350,7 +4350,7 @@
  "access.who.ceiling": "仅所有者可拥有此权限",
  "access.who.fixedRole": "所有者始终拥有所有权限。",
  "access.who.exists": "该权限已设置。",
- "access.who.needs2fa": "更改权限需要先设置并通过两步登录。请在“两步登录”中设置后重试。",
+ "access.who.needs2fa": "更改权限需要先设置并通过双重验证。请在“双重验证”中设置后重试。",
  "access.who.readOnly": "只有所有者可以更改这些。",
  "access.who.add": "添加权限",
  "access.who.addPerson": "人员",
