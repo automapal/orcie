@@ -7349,10 +7349,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const target = byMember ? (inConv && canSee(me, inConv) ? inConv : store.ensureMemberDm(r.agentId, me.id)) : inConv ?? agent?.dmId;
             if (target && isExternal(r.agentId)) {
               // byo-agents §9.4 [automapal-orcie-be-4]: an external agent's ask is answered in the conversation it asked from (its
-              // DM if that is gone), as one system line naming who answered. Its sender `answer:<agent>` is delivered to the asker only.
+              // DM if that is gone), as one system line naming who answered. Its sender `answer:<agent>` is delivered to the asker only;
+              // that unseen line is what puts the conversation in the asker's /x/v1/inbox (nothing runs here for an external agent).
               const who = byMember ? memberLabel(me) : ownerName(session!.person);
               store.append({ conversationId: inConv ?? agent!.dmId, senderId: `answer:${r.agentId}`, senderName: "System", senderRole: "system", text: `${answerMessage(r, a)}\n(answered by ${who})`, ...(r.tainted ? { tainted: true } : {}) });
-              router.wakeAgent(r.agentId);
             } else if (target) {
               // #1317: a manager's answer is their own message (a member's, so tainted), never the owner's
               if (byMember) store.append({ conversationId: target, senderId: me.id, senderName: memberLabel(me), senderRole: "member", text: answerMessage(r, a), tainted: true });

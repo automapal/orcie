@@ -134,6 +134,19 @@ describe("ask (byo-agents §9.4)", () => {
     expect(line2.text).toContain("Lisbon");
     expect(line2.text).toMatch(/\(answered by /);
     expect(line2.text).not.toMatch(/kit/i);
+
+    // A third agent with a manager, whose task a rightless member made: the owner gets the card, not the manager nor the member.
+    sent.length = 0;
+    const c = await hire(owner, "mid");
+    const lee = await member(owner, "lee@example.com", [], c.agent.id);
+    const kai = await member(owner, "kai@example.com", []);
+    await task(c.agent.id, kai.id);
+    const r3 = await j(await ask(c.token, { conversationId: c.agent.dmId, kind: "fyi", title: "FYI" }));
+    expect(r3.requestId).toEqual(expect.any(Number));
+    await until(async () => sent.length > 0, 5000);
+    await srv.idle();
+    expect(sent.map((e) => e.personId)).toEqual([owner.id]);
+    expect(sent.map((e) => e.personId)).not.toContain(lee.id);
   });
 
   it("3. the answer is posted in the room it was asked from, wakes only the asker, and the asker's next claim holds it", async () => {
