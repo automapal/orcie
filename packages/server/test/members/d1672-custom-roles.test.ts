@@ -166,6 +166,33 @@ describe("#1672 slice 4 custom roles (§12 item 4)", () => {
     expect((await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "ops", canSend: true, rooms: [w.room] })).status).toBe(400);
   });
 
+  // #1672 slice 4 [automapal-orcie-be-3] (d1672 §8, lead review item 3): DELETE drops the role's policies, so it must tell the
+  // streams. This fails if the publish in DELETE /api/roles/:role is dropped; a refused DELETE publishes nothing.
+  it("DELETE /api/roles/:role sends policy.changed for the role with a newer version; a refused DELETE sends none", async () => {
+    const w = await world();
+    expect((await call(w.owner, "POST", "/api/roles", ops)).status).toBe(201);
+    await w.set("role:ops", "allow", "agent.configure", `agent:${w.B}`);
+    const own = await stream(w.owner), mia = await stream(w.mia);
+    try {
+      await settle();
+      const opsChanged = () => own.of("policy.changed").filter((e) => e.role === "ops");
+      const before = opsChanged().length;
+      const version = Math.max(0, ...own.of("policy.changed").map((e) => e.version as number));
+      expect((await call(w.owner, "PUT", "/api/settings/default-role", { role: "ops" })).status).toBe(200);
+      expect((await call(w.owner, "DELETE", "/api/roles/ops")).status).toBe(409); // the default
+      expect((await call(w.owner, "DELETE", "/api/roles/member")).status).toBe(409); // built-in
+      expect((await call(w.owner, "PUT", "/api/settings/default-role", { role: "viewer" })).status).toBe(200);
+      await settle();
+      expect(opsChanged().length).toBe(before);
+      expect((await call(w.owner, "DELETE", "/api/roles/ops")).status).toBe(204);
+      await until(() => opsChanged().length === before + 1);
+      const ev = opsChanged().at(-1)!;
+      expect(ev).toMatchObject({ type: "policy.changed", role: "ops" });
+      expect(ev.version).toBeGreaterThan(version);
+      expect(mia.of("policy.changed").filter((e) => e.role === "ops")).toEqual([]); // Mia never held ops
+    } finally { own.stop(); mia.stop(); }
+  });
+
   it("the default role: GET/PUT; owner and unknown roles refused; an approve with no role takes it", async () => {
     const w = await world();
     expect(await json(await call(w.owner, "GET", "/api/settings/default-role"))).toEqual({ role: "viewer" });
