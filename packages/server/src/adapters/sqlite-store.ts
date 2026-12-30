@@ -221,6 +221,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!convCols.includes("note")) db.exec("ALTER TABLE conversations ADD COLUMN note TEXT NOT NULL DEFAULT ''");
   if (!convCols.includes("note_updated_at")) db.exec("ALTER TABLE conversations ADD COLUMN note_updated_at TEXT");
   if (!convCols.includes("archived")) db.exec("ALTER TABLE conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
+  // #1659 slice 3 [automapal-orcie-be-4] (d1659 §6): who made the room, a room admin until an owner removes them; '' once removed.
+  if (!convCols.includes("created_by")) db.exec("ALTER TABLE conversations ADD COLUMN created_by TEXT NOT NULL DEFAULT 'owner'");
   const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
   seed.run(workspaceId, "general", "room", "General");
   if (opts.seedEcho ?? true) {
@@ -500,12 +502,12 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       if (existing) return existing;
       return this.createAgent({ name: "HR", providerId, model: model ?? providerId, role: "hr" });
     },
-    createRoom({ title, agentIds, replyMode }) {
+    createRoom({ title, agentIds, replyMode, createdBy }) {
       for (const a of agentIds) if (!this.agent(a)) return "no-agent";
       const id = uniqueId("conversations", slug(title) || "room");
       db.exec("BEGIN IMMEDIATE");
       try {
-        q("INSERT INTO conversations (workspace_id, id, kind, title, reply_mode) VALUES (?,?,?,?,?)").run(workspaceId, id, "room", title, replyMode ?? "parallel");
+        q("INSERT INTO conversations (workspace_id, id, kind, title, reply_mode, created_by) VALUES (?,?,?,?,?,?)").run(workspaceId, id, "room", title, replyMode ?? "parallel", createdBy ?? "owner");
         for (const a of new Set(agentIds)) q("INSERT INTO room_members (workspace_id, room_id, agent_id) VALUES (?,?,?)").run(workspaceId, id, a);
         db.exec("COMMIT");
       } catch (e) {
@@ -577,6 +579,13 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       if (patch.replyMode !== undefined) q("UPDATE conversations SET reply_mode=? WHERE workspace_id=? AND id=?").run(patch.replyMode, workspaceId, roomId);
       if (patch.archived !== undefined) q("UPDATE conversations SET archived=? WHERE workspace_id=? AND id=?").run(patch.archived ? 1 : 0, workspaceId, roomId);
       return this.conversation(roomId);
+    },
+    roomCreator(roomId) {
+      const by = (q("SELECT created_by FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId) as { created_by: string } | undefined)?.created_by;
+      return by ? by : undefined;
+    },
+    setRoomCreator(roomId, by) {
+      q("UPDATE conversations SET created_by=? WHERE workspace_id=? AND id=? AND kind='room'").run(by ?? "", workspaceId, roomId);
     },
     roomNote(roomId) {
       return (q("SELECT note FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId) as { note: string } | undefined)?.note ?? "";

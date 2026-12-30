@@ -126,11 +126,15 @@ controls are shown disabled with `sharing.notSharer`).
   reads and can post in R (the D125 path: today's manager add, unchanged for a member who manages A). In both cases every
   reader of R must already be able to `agent.talk` A in R: true at once for a `room:R` or `workspace` share, else checked
   person by person. A isn't in R yet, so `agent:in-room` never counts here; for a built-in agent this is exactly today's
-  `memberDmGranted` check. This generalises `room_members_not_granted` (D125); the 403 becomes `agent_not_shared
-  {members}` with the same list of names. Owners skip the reader check, as today.
+  `memberDmGranted` check. This generalises `room_members_not_granted` (D125): `POST /api/rooms/:id/members` refuses
+  403 `agent_not_shared {members}`, while `POST /api/rooms/:id/agents` keeps 403 `room_members_not_granted`, because the
+  web and the contract read it (lead, #7828); both carry the same list of names. Owners skip the reader check, as today.
   A connected agent still needs the owner's consent (#229), and a C4 room is still 409 `room_shared`.
 - **Remove** a person or agent: `room.manage room:R`. An agent's sharer may also remove their agent from any room.
 - **Admins**: `PUT` / `DELETE /api/rooms/:id/admins/:personId`, `room.manage room:R`. A viewer can't be an admin.
+- **Scoped owners (D153)** add and remove agents in a room they see, but people and admins are full-owner-only: adding a
+  person and `PUT` / `DELETE …/admins/:personId` answer 403 `full_owner_only`, even in a room they made, and the admins
+  list says `canManage: false` (lead, #7854). A scope names agents, not people, so it gives no say over who reads a room.
 - **Creator:** `conversations.created_by` (new column; `owner` for rooms made before it). `POST /api/rooms` stays
   owner-only in v1 (§13 choice 2); the column is there so opening it later needs no migration.
 
@@ -271,10 +275,16 @@ admins now write. `room.admin ±<person> <room>`, `room.member ±<person|agent> 
 - Execute: Ben with talk only gets `grant: "discuss"`; with execute, `"execute"`; dropping execute re-marks unclaimed items.
 - C3 and C4 unchanged: the existing C3 and §9.6 suites pass; a C4 mirror item still takes its grant from the grant route.
 - No sharing rows: every d1672, D125, D116 and member-access test passes unchanged (the new defaults in §4), except
-  d1672's test that a granted member holds `room.manage`, which §4 item 3 reverses.
+  d1672's test that a granted member holds `room.manage`, which §4 item 3 reverses. D125's behaviour is unchanged,
+  except the §6 additions (an agent's sharer may remove their agent from any room).
+- A refused member remove (`DELETE /api/rooms/:id/members/:agentId` without `room.manage room:R` and not the agent's
+  sharer) stays 404, as today, rather than 403 (lead, #7828).
 - Built-in in a room: an owner adds built-in Kai to #ops; member Ben (reads #ops, Kai not in his `grants.agents`) posts
   `@Kai` and Kai wakes; Ben's DM to Kai is still 404. A member who reads #ops but isn't its admin gets 403 on
   `PUT /api/rooms/:id/admins/:personId` and on adding a person.
+- Admin deny: Rae, an appointed admin denied `room.manage room:#ops`, gets 403 `forbidden_perm room.manage` on appointing
+  and on adding a person, and `canManage: false`. A scoped owner gets 403 `full_owner_only` on adding a person and on
+  both admin routes, and `canManage: false`.
 - D125 path: member Mo manages built-in Kai and reads #ops, every reader has a grant for Kai; Mo's
   `POST /api/rooms/:id/agents` is 201 without any `room.manage`.
 - Contract: closed bodies; i18n test has every key in en and zh-CN; audit lines hold no message text.

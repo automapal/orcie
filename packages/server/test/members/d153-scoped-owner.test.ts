@@ -161,6 +161,16 @@ describe("D153 a scoped owner's routes", () => {
     const rid = room.id as string;
     expect((await call(w.max, "POST", `/api/rooms/${rid}/members`, { agentId: w.ids.out })).status).toBe(404);
     expect((await call(w.max, "POST", `/api/rooms/${rid}/members`, { agentId: w.ids.bo })).status).toBeLessThan(300);
+    // #1659 slice 3 [automapal-orcie-be-4] (lead #7854): people and admins are full-owner-only, even in a room the scoped owner
+    // made: adding a person, appointing or removing an admin answer 403 full_owner_only; the admins list says canManage false.
+    for (const r of [
+      await call(w.max, "POST", `/api/rooms/${rid}/members`, { personId: w.maxId }),
+      await call(w.max, "PUT", `/api/rooms/${rid}/admins/${w.maxId}`),
+      await call(w.max, "DELETE", `/api/rooms/${rid}/admins/${w.maxId}`),
+    ]) expect([r.status, (await j(r)).code]).toEqual([403, "full_owner_only"]);
+    const admins = await call(w.max, "GET", `/api/rooms/${rid}/admins`);
+    expect([admins.status, (await j(admins)).canManage]).toEqual([200, false]);
+    expect((await j(await call(w.owner, "GET", `/api/rooms/${rid}/admins`))).canManage).toBe(true);
   });
 
   it("scope data: bad ids are bad_scope; only a full owner sets or clears it with PATCH people", async () => {

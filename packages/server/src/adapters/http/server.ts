@@ -3768,6 +3768,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const SCOPED_CONVERSATION_ROUTES = new Set([
     "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "POST /api/conversations/:id/messages", "DELETE /api/conversations/:id/messages/:seq",
     "PATCH /api/rooms/:id", "DELETE /api/rooms/:id", "POST /api/rooms/:id/members", "DELETE /api/rooms/:id/members/:agentId",
+    // #1659 slice 3 [automapal-orcie-be-4]: a room's admins, listed for a room the scoped owner sees. Appointing and removing
+    // them is full-owner-only, as adding a person is (d1659 §6, lead #7854): the PUT and DELETE are in no list, so 403 full_owner_only.
+    "GET /api/rooms/:id/admins",
   ]);
   /** D153: routes whose handler filters or checks for a scoped owner itself. */
   /** #1317 decision 6: audit kinds a scoped owner never reads, even about an in-scope agent: people, invites, sign-in, secrets, the vault. */
@@ -4188,6 +4191,83 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** D88a: whether a person's messages can wake agents at all: an approved member with can-send (never a viewer). */
   const canPost = (p: Person): boolean => p.role === "member" && p.state === "approved" && p.canSend;
+  /**
+   * #1659 slice 3 [automapal-orcie-be-4] (d1659 §2, §6): a room admin of room `rid`: an owner who sees it, or an approved member
+   * (never a viewer) who reads it, isn't denied `room.manage` there, and holds an explicit allow or created it. Per request only.
+   */
+  const roomAdmin = (p: Person, rid: string): boolean => {
+    const c = store.conversation(rid);
+    if (!c || c.kind !== "room") return false;
+    if (p.role === "owner") return canSee(p, rid);
+    if (p.role !== "member" || p.state !== "approved" || !readsRoom(p, rid)) return false;
+    const rows = policiesStore.rows(), sub = subjectOf(p), rt: Target = { kind: "room", id: rid };
+    if (denied(rows, sub, "room.manage", rt)) return false;
+    return explicitlyAllowed(rows, sub, "room.manage", rt) || store.roomCreator?.(rid) === p.id;
+  };
+  /** d1659 §6: whether reader p may already talk to agent A in room `rid`, before A is in it (so never through `agent:in-room`). */
+  const readerTalks = (p: Person, agentId: string, rid: string): boolean =>
+    isExternal(agentId) ? talksTo(p, agentId, { conversation: { id: rid, kind: "room" } }) : memberDmGranted(p, agentId);
+  /** d1659 §6 `agent_not_shared {members}`: the readers (by the names they see) who couldn't talk to A here; `skip` is the caller. */
+  const notSharedReaders = (rid: string, agentId: string, skip?: string): string[] =>
+    roomReaders(rid).filter((x) => x.p.id !== skip && !readerTalks(x.p, agentId, rid)).map((x) => x.name);
+  /** d1659 §6: the external agents in room `rid` shared with people only, that person p couldn't talk to (by name). */
+  const blockedAgentsFor = (p: Person, rid: string): string[] =>
+    (store.conversation(rid)?.memberIds ?? []).filter((aid) => {
+      if (!isExternal(aid)) return false;
+      const rs = shareRows(aid);
+      return rs.length > 0 && rs.every((r) => r.principalKind === "person") && !talksTo(p, aid, { conversation: { id: rid, kind: "room" } });
+    }).map((aid) => store.agent(aid)?.name ?? aid);
+  /** d1659 §6: the appointed-admin rows of room `rid`, `(person, allow, room.manage, room:rid)`. */
+  const roomAdminRows = (rid: string) => policiesStore.rows().filter((r) =>
+    r.principalKind === "person" && r.effect === "allow" && r.perm === "room.manage" && r.resource === `room:${rid}`);
+  const forbiddenRoom = (rid: string) => ({ error: "forbidden_perm", code: "forbidden_perm", perm: "room.manage", resource: `room:${rid}` });
+  /**
+   * d1659 §6, a member adds agent A to room R (POST …/members with {agentId}, and D125's POST …/agents): a room admin, or the D125
+   * path (reads and posts in R, and may configure A). Then the connected, archived and shared checks, and every reader of R must
+   * already talk to A here (the caller too, unless they share A). Returns the refusal, or undefined once A is in R.
+   */
+  const memberAddAgent = (me: Person, room: ConversationView, agentId: string, code: "agent_not_shared" | "room_members_not_granted" = "agent_not_shared"): { status: number; body: unknown } | undefined => {
+    const admin = roomAdmin(me, room.id), nf = { status: 404, body: { error: "not_found" } };
+    if (!admin) {
+      const rows = policiesStore.rows(), sub = subjectOf(me), rt: Target = { kind: "room", id: room.id };
+      if (!canSee(me, room.id)) return nf;
+      const av = evaluate(rows, sub, "agent.configure", { kind: "agent", id: agentId });
+      if (!av.reach) return nf;
+      if (denied(rows, sub, "room.manage", rt)) return { status: 403, body: forbiddenRoom(room.id) };
+      if (!av.ok && av.reason !== "cannot_send") return { status: 403, body: { error: "forbidden_perm", code: "forbidden_perm", perm: "agent.configure", resource: `agent:${agentId}` } };
+    } else if (!store.agent(agentId)) return nf;
+    if (store.agent(agentId)?.providerId === CONNECTED_PROVIDER) return { status: 403, body: { error: "a connected agent sends the room's messages to another service; ask an owner to add it", code: "consent_required" } };
+    if (!admin && !canPost(me)) return { status: 403, body: { error: "you can read this room but not post in it", code: "cannot_send" } };
+    if (room.archived) return { status: 409, body: { error: "the room is archived", code: "archived" } };
+    if (mirrors.byConversation(room.id) || roomIsShared(room.id)) return { status: 409, body: { error: "the room is shared with another Orcie", code: "room_shared" } };
+    if (room.memberIds.includes(agentId)) return undefined;
+    // D125 (08cee766): under D93 the agent carries the owner's context, so everyone who reads the room would reach it. The
+    // refusal names who would gain it, by the names the caller already sees in the room (d1659 §6 generalises D125's check).
+    const names = notSharedReaders(room.id, agentId, admin && !isSharer(me, agentId) ? undefined : me.id);
+    if (names.length) return { status: 403, body: { error: "some people in this room can't already talk to this agent; share it with them first", code, members: names } };
+    if (store.addRoomMember(room.id, agentId) !== "ok") return nf;
+    if (!admin) audit.record({ kind: "room.agent_added_by_manager", agentId, detail: `${room.id} ${agentId} (manager ${me.id})` }, clock.now());
+    audit.record({ kind: "room.member", agentId, detail: `+${agentId} ${room.id} (by ${me.id})` }, clock.now());
+    // QA on 13ac9ff7: a trusted room (#87) would let the agent take member text untainted; a member's add is not the owner's choice.
+    clearTrust(room.id, "manager_added_agent");
+    agentJoinedRoom(room.id, agentId);
+    return undefined;
+  };
+  /** d1659 §6: an owner or room admin adds person p to room R; undefined once R is in p's grants. */
+  const addPersonToRoom = (session: Parameters<typeof recordSensitive>[0] & { person: Person }, rid: string, personId: string): { status: number; body: unknown } | undefined => {
+    const p = people.get(personId);
+    if (!p || p.state !== "approved" || (p.role !== "member" && p.role !== "viewer")) return { status: 404, body: { error: "not_found" } };
+    const g = people.grants(p.id);
+    if (g.rooms.includes(rid)) return undefined;
+    const agents = blockedAgentsFor(p, rid);
+    if (agents.length) return { status: 403, body: { error: "an agent in this room isn't shared with this person", code: "agent_not_shared", agents } };
+    const before = { state: p.state, canSend: p.canSend, rooms: g.rooms }, rooms = [...g.rooms, rid];
+    setAccessAudited(p.id, { role: p.role, canSend: p.canSend, rooms, agents: g.agents });
+    reportWidening(session, p, before, { state: p.state, canSend: p.canSend, rooms });
+    audit.record({ kind: "room.member", detail: `+${p.id} ${rid} (by ${session.person.id})` }, clock.now());
+    recheckTodos();
+    return undefined;
+  };
   // #1669 slice 2 [automapal-orcie-be]: the to-do service (d1669 §4–§7); fireDue runs its expiry sweep, so run it once now too.
   todoService = createTodoService({ todos, store, router, audit, clock, people, roles, canSee, canPost, pluginTargetOk,
     personName: (p) => (p.role === "owner" ? ownerName(p) : memberLabel(p)) });
@@ -9099,7 +9179,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const missingConsent = connectedIds.filter((x) => !(parsed.value.connectorConsent ?? []).includes(x));
           if (missingConsent.length > 0) return send(res, 409, { error: `Adding ${missingConsent.map((x) => store.agent(x)?.name ?? x).join(", ")} sends the room's messages to another service. List them in connectorConsent to agree.`, code: "consent_required" });
           const { connectorConsent: _consent, ...roomBody } = parsed.value;
-          const room = store.createRoom(roomBody);
+          const room = store.createRoom({ ...roomBody, createdBy: session!.person.id }); // #1659 slice 3 (d1659 §6): the creator is a room admin
           if (room === "no-agent") return notFound(res);
           for (const aid of connectedIds) {
             connectors.consent(aid, room.id, session?.person.id ?? "owner", clock.now());
@@ -9114,6 +9194,25 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseAddMember(body.value);
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          // #1659 slice 3 [automapal-orcie-be-4] (d1659 §6): add a person, as an owner or room admin; a member adds an agent by the merged rule.
+          if ("personId" in parsed.value) {
+            const me = session!.person, room = store.conversation(id!);
+            if (me.role === "owner" && scopeOf(me)) return send(res, 403, { error: "full_owner_only", code: "full_owner_only" });
+            if (!room || room.kind !== "room") return notFound(res);
+            if (!roomAdmin(me, room.id)) return me.role !== "owner" && readsRoom(me, room.id) ? send(res, 403, forbiddenRoom(room.id)) : notFound(res);
+            if (room.archived) return send(res, 409, { error: "the room is archived", code: "archived" });
+            const refused = addPersonToRoom(session!, room.id, parsed.value.personId);
+            if (refused) return send(res, refused.status, refused.body);
+            const c = store.conversation(room.id)!;
+            return send(res, 200, me.role === "owner" ? c : memberRoomView(me, c));
+          }
+          if (session!.person.role !== "owner") {
+            const me = session!.person, room = store.conversation(id!);
+            if (!room || room.kind !== "room") return notFound(res);
+            const refused = memberAddAgent(me, room, parsed.value.agentId);
+            if (refused) return send(res, refused.status, refused.body);
+            return send(res, 200, memberRoomView(me, store.conversation(room.id)!));
+          }
           { const msc = scopeOf(session!.person); if (msc && !scopeSet(msc).has(parsed.value.agentId)) return notFound(res); } // D153: in-scope agents only
           const wasMember = store.conversation(id!)?.memberIds.includes(parsed.value.agentId) ?? false;
           // D119: an agent set to "Don't add to shared rooms" joins no room another Orcie is in or invited to.
@@ -9148,33 +9247,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "agentId" || !isValidId(b["agentId"])) return send(res, 400, { error: "send {agentId}" });
           const agentId = b["agentId"] as string;
           const room = store.conversation(id!);
-          // #1672 slice 2 [automapal-orcie-be-3]: room.manage on the room (reached through the room grant, as before, or an explicit
-          // allow; a deny is 403) and agent.configure on the agent (the managed default, or an allow; a miss within reach is 403).
           if (!room || room.kind !== "room") return notFound(res);
           // The owner adds agents on the owner routes; here, as before, only an agent the owner manages (none) is reached.
           if (me.role === "owner" && (!canSee(me, room.id) || !managedBy(me.id).includes(agentId))) return notFound(res);
-          const rows = policiesStore.rows(), sub = subjectOf(me), rt: Target = { kind: "room", id: room.id };
-          if (!canSee(me, room.id) && !explicitlyAllowed(rows, sub, "room.manage", rt)) return notFound(res);
-          const av = evaluate(rows, sub, "agent.configure", { kind: "agent", id: agentId });
-          if (!av.reach) return notFound(res);
-          if (denied(rows, sub, "room.manage", rt)) return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "room.manage", resource: `room:${room.id}` });
-          if (!av.ok && av.reason !== "cannot_send") return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "agent.configure", resource: `agent:${agentId}` });
-          if (store.agent(agentId)?.providerId === CONNECTED_PROVIDER) return send(res, 403, { error: "a connected agent sends the room's messages to another service; ask an owner to add it", code: "consent_required" });
-          if (!canPost(me)) return send(res, 403, { error: "you can read this room but not post in it", code: "cannot_send" });
-          if (room.archived) return send(res, 409, { error: "the room is archived", code: "archived" });
-          if (mirrors.byConversation(room.id) || roomIsShared(room.id)) return send(res, 409, { error: "the room is shared with another Orcie", code: "room_shared" });
-          // D125 (08cee766, QA on 13ac9ff7): under D93 the agent carries the owner's context, so everyone who reads the room would
-          // reach it. Only a room whose every human reader may already DM that agent: owners, the agent's managers, a D116 grant. A
-          // viewer never may. The refusal names who would gain it, by the names the manager already sees in the room.
-          const gainers = room.memberIds.includes(agentId) ? [] : roomReaders(room.id).filter((x) => x.p.id !== me.id && !memberDmGranted(x.p, agentId));
-          if (gainers.length) return send(res, 403, { error: "some people in this room can't already talk to this agent; ask an owner to add it", code: "room_members_not_granted", members: gainers.map((x) => x.name) });
-          if (!room.memberIds.includes(agentId)) {
-            if (store.addRoomMember(room.id, agentId) !== "ok") return notFound(res);
-            audit.record({ kind: "room.agent_added_by_manager", agentId, detail: `${room.id} ${agentId} (manager ${me.id})` }, clock.now());
-            // QA on 13ac9ff7: a trusted room (#87) would let the agent take member text untainted; a manager's add is not the owner's choice.
-            clearTrust(room.id, "manager_added_agent");
-            agentJoinedRoom(room.id, agentId);
-          }
+          // #1659 slice 3 [automapal-orcie-be-4] (d1659 §6): one rule with POST …/members (memberAddAgent): a room admin, or
+          // #1672 slice 2's D125 path (room.manage reached through the room grant, a deny is 403; agent.configure on the agent).
+          const refused = memberAddAgent(me, room, agentId, "room_members_not_granted"); // D125's code, which the web reads
+          if (refused) return send(res, refused.status, refused.body);
           return send(res, 201, memberRoomView(me, store.conversation(room.id)!));
         }
         // Trust (owner's request #87, option C). Owner only, CSRF (every non-GET). A DM, an agent chat, a mirror or an unknown id is a 404.
@@ -9351,9 +9430,26 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "DELETE /api/rooms/:id/members/:agentId": {
           const agentId = hit.params["agentId"] ?? "";
           if (!isValidId(agentId)) return notFound(res);
+          // #1659 slice 3 [automapal-orcie-be-4] (d1659 §6): room.manage removes a person or an agent; an agent's sharer removes it from any room.
+          const me = session!.person, room = store.conversation(id!), person = people.get(agentId);
+          // A refused remove stays the 404 it was when the route was owner-only (D125's tests, d1659 §14 "unchanged").
+          const refuse = () => notFound(res);
+          if (person && person.role !== "owner") {
+            if (!room || room.kind !== "room") return notFound(res);
+            if (!roomAdmin(me, room.id)) return refuse();
+            const g = people.grants(person.id);
+            if (!g.rooms.includes(room.id)) return send(res, 404, { error: "not a member of this room", code: "not_a_member" });
+            setAccessAudited(person.id, { role: person.role, canSend: person.canSend, rooms: g.rooms.filter((r) => r !== room.id), agents: g.agents });
+            audit.record({ kind: "room.member", detail: `-${person.id} ${room.id} (by ${me.id})` }, clock.now());
+            recheckTodos();
+            res.writeHead(204).end();
+            return;
+          }
+          if (me.role !== "owner" && !(room?.kind === "room" && (roomAdmin(me, room.id) || isSharer(me, agentId)))) return refuse();
           const r = removeFromRoom(id!, agentId);
           if (r === "no-room") return notFound(res);
           if (r === "not-member") return send(res, 404, { error: "not a member of this room", code: "not_a_member" });
+          audit.record({ kind: "room.member", agentId, detail: `-${agentId} ${id} (by ${me.id})` }, clock.now());
           res.writeHead(204).end();
           return;
         }
@@ -9815,6 +9911,51 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           const out: SharedWithMe = { agents };
           return send(res, 200, out);
+        }
+        // #1659 slice 3 [automapal-orcie-be-4] (d1659 §6, §10): a room's admins. Its readers list them; room.manage appoints and
+        // removes. The creator is an admin without a row; only an owner removes them (the creator mark is cleared).
+        case "GET /api/rooms/:id/admins": {
+          const me = session!.person, room = store.conversation(id!);
+          if (!room || room.kind !== "room" || !canSee(me, room.id)) return notFound(res);
+          const label = (p: Person) => (p.role === "owner" ? ownerName(p) : memberLabel(p));
+          const admins: Array<{ personId: string; name: string; creator: boolean }> = [];
+          const creator = store.roomCreator?.(room.id), cp = creator ? people.get(creator) : undefined;
+          if (cp) admins.push({ personId: cp.id, name: label(cp), creator: true });
+          for (const pid of roomAdminRows(room.id).map((r) => r.principalId)) {
+            const p = people.get(pid);
+            if (p && p.id !== cp?.id && !admins.some((a) => a.personId === p.id)) admins.push({ personId: p.id, name: label(p), creator: false });
+          }
+          return send(res, 200, { admins, canManage: roomAdmin(me, room.id) && !scopeOf(me) });
+        }
+        case "PUT /api/rooms/:id/admins/:personId":
+        case "DELETE /api/rooms/:id/admins/:personId": {
+          const me = session!.person, room = store.conversation(id!), pid = hit.params["personId"] ?? "";
+          if (!room || room.kind !== "room" || !isValidId(pid)) return notFound(res);
+          if (!roomAdmin(me, room.id)) return me.role !== "owner" && readsRoom(me, room.id) ? send(res, 403, forbiddenRoom(room.id)) : notFound(res);
+          const p = people.get(pid);
+          if (!p) return notFound(res);
+          const line = (sign: "+" | "-") => audit.record({ kind: "room.admin", detail: `${sign}${p.id} ${room.id} (by ${me.id})` }, clock.now());
+          const isCreator = store.roomCreator?.(room.id) === p.id;
+          if (method === "PUT") {
+            if (p.role === "viewer") return send(res, 400, { error: "a viewer can't be a room admin", code: "viewer_cannot_admin" });
+            if (p.role === "owner" || isCreator) { res.writeHead(204).end(); return; }
+            if (p.state !== "approved" || !readsRoom(p, room.id)) return notFound(res);
+            if (!roomAdminRows(room.id).some((r) => r.principalId === p.id)) {
+              policiesStore.add({ principalKind: "person", principalId: p.id, effect: "allow", perm: "room.manage", resource: `room:${room.id}`, createdBy: me.id }, clock.now());
+              line("+");
+            }
+            res.writeHead(204).end();
+            return;
+          }
+          if (isCreator) {
+            if (me.role !== "owner") return send(res, 409, { error: "only an owner removes the room's creator as admin", code: "creator" });
+            store.setRoomCreator?.(room.id, null);
+          }
+          const rows = roomAdminRows(room.id).filter((r) => r.principalId === p.id);
+          for (const r of rows) policiesStore.remove(r.id!);
+          if (isCreator || rows.length) line("-");
+          res.writeHead(204).end();
+          return;
         }
         default: return send(res, 501, { error: "not_implemented" });
       }
