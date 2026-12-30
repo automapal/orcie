@@ -11,6 +11,7 @@ import type { Notifier } from "./notifications.js";
 import { buildPluginChannel, pluginChannelId } from "./plugin-channel.js";
 import { createPluginRpc, PluginRpcError, type PluginRpcPeer } from "./plugin-rpc.js";
 import { httpsHost } from "./vault-egress.js";
+import type { PluginChannelsCtx } from "./plugin-chat-channels.js";
 
 /** One installed plugin as the supervisor needs it: the owner's grants, never the manifest's wishes alone. */
 export interface InstalledPlugin {
@@ -99,6 +100,12 @@ export interface PluginHostDeps {
    *  answers `not_implemented`. */
   readonly fetcher?: (p: InstalledPlugin) => PluginFetcher;
   readonly messages?: PluginMessagesDeps;
+  /** #1662 slice 2 [automapal-orcie-be-2]: `channel.pair`, `channel.deliver` and `hook.verify`; unset, they answer `not_implemented`. */
+  readonly channels?: {
+    call(ctx: PluginChannelsCtx, method: string, params: unknown): Promise<unknown>;
+    /** On remove: every binding revoked "by plugin remove", then its rows dropped. */
+    removePlugin(pluginId: string): void;
+  };
 }
 
 export interface PluginHost {
@@ -139,6 +146,8 @@ export interface PluginHost {
    * ends or restarts fails with `closed`, so a route never reaches a newer run it didn't look up.
    */
   mounted(): MountedRun[];
+  /** #1662 slice 2 [automapal-orcie-be-2]: a call into the plugin's current run; `closed` when it isn't running. */
+  callPlugin(pluginId: string, method: string, params: unknown): Promise<unknown>;
   /**
    * #1632 slice 2 [automapal-orcie-be-4]: every granted `signin` entry of an added plugin the owner hasn't disabled, with the granted
    * label. `ok` when the current run said `ready` and registered it; otherwise (starting, stopped, failing, never registered) `unavailable`.
@@ -504,6 +513,15 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
         return postMessage(s, r, p);
       }
+      case "channel.pair": case "channel.deliver": case "hook.verify": {
+        if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
+        if (!deps.channels) throw new PluginRpcError("not_implemented");
+        const pid = s.plugin.pluginId;
+        return deps.channels.call({
+          pluginId: pid, installId: deps.store.installId(pid), grants: s.plugin.grants, ...(s.plugin.name !== undefined ? { name: s.plugin.name } : {}),
+          registered: r.chatChannels, running: s.status === "running", threadRef: (cid, seq) => threadRef(pid, cid, seq),
+        }, method, p);
+      }
       default:
         throw new PluginRpcError("unknown_method");
     }
@@ -622,6 +640,8 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     disable(pluginId) { stop(slotOf(pluginId), "disabled"); },
     remove(pluginId) {
       const s = slotOf(pluginId);
+      // #1662: before the stop, so `channel.unbound` may still reach the run.
+      try { deps.channels?.removePlugin(pluginId); } catch { /* the rows go with the install below or on the next remove */ }
       stop(s, "disabled");
       for (const e of s.plugin.grants.ports.notify ?? []) {
         try { deps.prefs.forgetChannel(pluginChannelId(pluginId, e.id)); } catch { /* not a valid id, so never registered */ }
@@ -785,6 +805,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         });
       }
       return out;
+    },
+    callPlugin(pluginId, method, params) {
+      const s = slots.get(pluginId);
+      const r = s?.run;
+      if (!s || !r || r.rpc.closed || s.status !== "running") return Promise.reject(new PluginRpcError("closed"));
+      return r.rpc.call(method, params);
     },
   };
 }

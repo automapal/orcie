@@ -33,6 +33,8 @@ import { GROUP_MAX_LEN, GROUPS_MAX } from "../domain/group-roles.js";
 
 export const PLUGIN_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/plugins/:id/hook/:path", access: "public" },
+  // #1662 slice 2 (d1662 §3.4) [automapal-orcie-be-2]: a chat channel's hook, keyed per binding.
+  { method: "POST", pattern: "/plugins/:id/hook/:path/:key", access: "public" },
   { method: "GET", pattern: "/plugins/:id/signin/start", access: "public" },
   { method: "GET", pattern: "/plugins/:id/signin/callback", access: "public" },
 ];
@@ -223,6 +225,16 @@ export interface PluginRoutesOptions {
    * dropped from a hook's request on top of the usual ones. A plugin never learns who is asking from where.
    */
   readonly ipHeaders?: readonly string[];
+  /**
+   * #1662 slice 2 (d1662 §3.4) [automapal-orcie-be-2]: chat-channel hooks. A channel's hook path answers only on
+   * `/plugins/<id>/hook/<path>/<key>` with a live binding's key; a missing, unknown or revoked key is a 404 before the body is read
+   * and the plugin never wakes. Every hook request gets a `requestId` (for `hook.verify`), a keyed one also its `bindingRef`.
+   */
+  readonly channelHooks?: {
+    isChannelHook(pluginId: string, path: string): boolean;
+    lookup(pluginId: string, path: string, key: string): { bindingId: string; bindingRef: string } | undefined;
+    openRequest(pluginId: string, path: string, bindingId: string | undefined, headers: Readonly<Record<string, string>>, body: Buffer): string | undefined;
+  };
 }
 
 export interface PluginSourceState { readonly pluginId: string; readonly signinId: string; readonly enabled: boolean; readonly state: "ok" | "unavailable" }
@@ -298,10 +310,16 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
   };
   const sweep = () => { const t = now(); for (const [k, f] of flows) if (t - f.created > PLUGIN_ROUTE_LIMITS.stateTtlMs) flows.delete(k); };
 
-  async function hook(req: IncomingMessage, res: ServerResponse, id: string, path: string): Promise<boolean> {
+  async function hook(req: IncomingMessage, res: ServerResponse, id: string, path: string, key?: string): Promise<boolean> {
     const p = find(id);
     const entry = HOOK_PATH.test(path) ? p?.ports.hooks?.find((h) => h.path === path) : undefined;
     if (!p || !entry) return notFound(req, res);
+    const ch = o.channelHooks;
+    const channel = ch?.isChannelHook(p.id, path) === true;
+    // A channel hook only with a live key, and a key only on a channel hook: else 404, body unread, plugin asleep.
+    if (channel !== (key !== undefined)) return notFound(req, res);
+    const bound = channel && ch && key !== undefined ? ch.lookup(p.id, path, key) : undefined;
+    if (channel && !bound) return notFound(req, res);
     const max = Math.min(entry.maxBody ?? PLUGIN_ROUTE_LIMITS.hookDefaultBody, PLUGIN_ROUTE_LIMITS.hookMaxBody);
     const answer = (status: number, body: Buffer = Buffer.alloc(0)) => {
       audit("plugin.hook", `${p.id} ${path} ${status}`);
@@ -332,9 +350,14 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
       if (v === undefined || STRIPPED.has(name) || ipHeaders.has(name) || name.startsWith("proxy-") || name.startsWith("x-forwarded-") || name === "forwarded") continue;
       headers[name] = Array.isArray(v) ? v.join(", ") : v;
     }
+    const raw = Buffer.concat(chunks);
+    const requestId = ch?.openRequest(p.id, path, bound?.bindingId, headers, raw);
     let reply: unknown;
     try {
-      reply = await callWithTimeout(p, "hook.request", { path, headers, body: Buffer.concat(chunks).toString("base64") }, timeoutMs);
+      reply = await callWithTimeout(p, "hook.request", {
+        path, headers, body: raw.toString("base64"),
+        ...(requestId !== undefined ? { requestId } : {}), ...(bound ? { bindingRef: bound.bindingRef } : {}),
+      }, timeoutMs);
     } catch (e) {
       return answer(e instanceof PluginPortError && e.code === "timeout" ? 504 : 502);
     }
@@ -446,6 +469,7 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
       const id = hit.params["id"] ?? "";
       switch (`${hit.policy.method} ${hit.policy.pattern}`) {
         case "POST /plugins/:id/hook/:path": return hook(req, res, id, hit.params["path"] ?? "");
+        case "POST /plugins/:id/hook/:path/:key": return hook(req, res, id, hit.params["path"] ?? "", hit.params["key"] ?? "");
         case "GET /plugins/:id/signin/start": return start(req, res, id, url);
         default: return callback(req, res, id, url);
       }

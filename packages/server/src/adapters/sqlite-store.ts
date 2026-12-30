@@ -26,8 +26,18 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 
 type MsgRow = {
   conversation_id: string; seq: number; sender_id: string; sender_name: string; sender_role: string;
-  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number; notice_code?: string | null; notice_agent_id?: string | null; notice_reason?: string | null; notice_params?: string | null; sender_org?: string | null; delivery?: string | null; delivery_failure?: string | null; via_plugin?: string | null; via_plugin_name?: string | null; steps?: string | null; meta?: string | null;
+  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number; notice_code?: string | null; notice_agent_id?: string | null; notice_reason?: string | null; notice_params?: string | null; sender_org?: string | null; delivery?: string | null; delivery_failure?: string | null; via_plugin?: string | null; via_plugin_name?: string | null; steps?: string | null; meta?: string | null; channel?: string | null;
 };
+
+/** A stored channel column (#1662 §6); a bad value shows none. */
+function channelOf(json: string): Pick<MessageView, "channel"> {
+  try {
+    const v = JSON.parse(json) as Record<string, unknown>;
+    if (typeof v.bindingId !== "string") return {};
+    return { channel: { bindingId: v.bindingId, ...(typeof v.groupLabel === "string" ? { groupLabel: v.groupLabel } : {}),
+      ...(typeof v.entryLabel === "string" ? { entryLabel: v.entryLabel } : {}), ...(v.removed === true ? { removed: true } : {}) } };
+  } catch { return {}; }
+}
 
 /** A stored steps column; a bad value shows no steps rather than failing the read. */
 function stepsOf(json: string): MessageStep[] {
@@ -111,6 +121,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "steps")) db.exec("ALTER TABLE messages ADD COLUMN steps TEXT");
   // #1669 [automapal-orcie-be]: a to-do result's {todoId, state} (JSON), system messages only. Older rows have none.
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "meta")) db.exec("ALTER TABLE messages ADD COLUMN meta TEXT");
+  // #1662 §6 [automapal-orcie-be-2]: a guest line's binding {bindingId, groupLabel?, entryLabel?, removed?} (JSON). Older rows have none.
+  if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "channel")) db.exec("ALTER TABLE messages ADD COLUMN channel TEXT");
   // D128: delivery columns and the view agents read through (sqlite-visible.ts); made again here, after every column above exists.
   ensureVisibleMessages(db);
   // Databases made before roles and resource limits existed: every agent is a worker with the default 1 CPU and 2 GB.
@@ -253,6 +265,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     ...(r.sender_role === "system" ? todoMetaOf(r.meta) : {}),
     ...(r.via_plugin ? { viaPlugin: r.via_plugin, ...(r.via_plugin_name ? { viaPluginName: r.via_plugin_name } : {}) } : {}),
     ...(r.steps ? { steps: stepsOf(r.steps) } : {}),
+    ...(r.channel && r.sender_role === "guest" ? channelOf(r.channel) : {}),
     ...(r.delivery ? { delivery: r.delivery as MessageDelivery } : {}),
     ...(r.delivery && r.delivery_failure ? { deliveryFailure: r.delivery_failure as DeliveryFailure } : {}),
     ...(extra && r.parent_seq === null ? extra : {}),
@@ -734,14 +747,15 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         }
         const next = (q("SELECT COALESCE(MAX(seq),0)+1 AS n FROM messages WHERE workspace_id=? AND conversation_id=?").get(workspaceId, m.conversationId) as { n: number }).n;
         const createdAt = clock.now().toISOString();
-        const tainted = m.tainted === true || m.senderRole === "member" || m.senderOrg !== undefined || m.viaPlugin !== undefined || (m.taintOrgs?.length ?? 0) > 0;
+        const tainted = m.tainted === true || m.senderRole === "member" || m.senderRole === "guest" || m.senderOrg !== undefined || m.viaPlugin !== undefined || (m.taintOrgs?.length ?? 0) > 0;
         const orgs = tainted && m.senderRole === "agent" && m.taintOrgs && m.taintOrgs.length > 0 ? JSON.stringify([...new Set(m.taintOrgs)].sort()) : null;
-        q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id, tainted, notice_code, sender_org, sender_peer, taint_orgs, taint_local, notice_agent_id, delivery, notice_reason, notice_params, via_plugin, via_plugin_name, steps, meta) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id, tainted, notice_code, sender_org, sender_peer, taint_orgs, taint_local, notice_agent_id, delivery, notice_reason, notice_params, via_plugin, via_plugin_name, steps, meta, channel) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
           .run(workspaceId, m.conversationId, next, m.senderId, m.senderName, m.senderRole, m.text, createdAt, parent ?? null, m.clientMessageId ?? null, tainted ? 1 : 0, m.senderRole === "system" ? m.noticeCode ?? null : null, m.senderOrg ?? null, m.senderOrg !== undefined ? m.senderPeer ?? null : null, orgs, tainted && m.senderRole === "agent" && m.taintLocal === true ? 1 : 0, m.senderRole === "system" && m.noticeCode ? m.noticeAgentId ?? null : null, m.delivery ?? null,
             m.senderRole === "system" ? m.noticeReason ?? null : null, m.senderRole === "system" && m.noticeReason ? jsonParams(m.noticeParams) : null,
             m.viaPlugin ?? null, m.viaPlugin !== undefined ? m.viaPluginName ?? null : null,
             m.steps && m.steps.length > 0 ? JSON.stringify(m.steps) : null,
-            m.senderRole === "system" && m.meta ? JSON.stringify({ todoId: m.meta.todoId, state: m.meta.state }) : null);
+            m.senderRole === "system" && m.meta ? JSON.stringify({ todoId: m.meta.todoId, state: m.meta.state }) : null,
+            m.senderRole === "guest" && m.channel ? JSON.stringify({ bindingId: m.channel.bindingId, ...(m.channel.groupLabel !== undefined ? { groupLabel: m.channel.groupLabel } : {}), ...(m.channel.entryLabel !== undefined ? { entryLabel: m.channel.entryLabel } : {}) }) : null);
         for (const fid of ids) q("UPDATE files SET message_seq=? WHERE workspace_id=? AND id=?").run(next, workspaceId, fid);
         const row = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(workspaceId, m.conversationId, next) as MsgRow;
         const thread: ThreadSummary | undefined = parent !== undefined ? { parentSeq: parent, ...counts(m.conversationId, parent) } : undefined;
@@ -757,6 +771,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
         throw e;
       }
+    },
+    markChannelRemoved(bindingId: string): number {
+      return Number(q("UPDATE messages SET channel=json_set(channel, '$.removed', json('true')) WHERE workspace_id=? AND sender_role='guest' AND channel IS NOT NULL AND json_extract(channel, '$.bindingId')=?")
+        .run(workspaceId, bindingId).changes);
     },
     /** D128: moves a mirror post along its delivery states. Becoming `delivered` is published as a message event, so members get the line then. */
     setDelivery(cid: string, seq: number, st: DeliveryState): MessageView | undefined {
@@ -827,7 +845,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     fileOrigin(id) {
       const r = q(`SELECT m.sender_role, m.tainted FROM files f JOIN messages m ON m.workspace_id=f.workspace_id AND m.conversation_id=f.conversation_id AND m.seq=f.message_seq
                    WHERE f.workspace_id=? AND f.id=?`).get(workspaceId, id) as { sender_role: string; tainted: number } | undefined;
-      return r && { senderRole: r.sender_role as "owner" | "member" | "agent" | "system", tainted: r.tainted === 1 };
+      return r && { senderRole: r.sender_role as "owner" | "member" | "agent" | "system" | "guest", tainted: r.tainted === 1 };
     },
     agentFileBytes() {
       return Number((q(`SELECT COALESCE(SUM(f.size),0) AS n FROM files f JOIN messages m ON m.workspace_id=f.workspace_id AND m.conversation_id=f.conversation_id AND m.seq=f.message_seq
