@@ -31,9 +31,12 @@ const isOffMark = (p: Policy, role: string) => !p.builtin && p.principal === `ro
 /** A built-in role's name is taken, so typing one says so rather than showing the format rule. */
 const BUILTIN_NAMES: readonly string[] = ["owner", "member", "viewer"];
 
-export function RolesPoliciesSection({ api, onSignedOut, onSetUpTwoFactor, rooms, agents }: {
+export function RolesPoliciesSection({ api, onSignedOut, twoFactor, onSetUpTwoFactor, rooms, agents }: {
   api: Api;
   onSignedOut: () => void;
+  /** #1775 follow-up: false, this owner has no second step set up, so the section says so without asking the server (which
+   *  only refuses, and the refused call is a console error on People). undefined: not known; the server's refusal decides. */
+  twoFactor?: boolean | undefined;
   onSetUpTwoFactor?: (() => void) | undefined;
   rooms?: readonly { id: string; title: string }[] | undefined;
   agents?: readonly { id: string; name: string }[] | undefined;
@@ -41,7 +44,7 @@ export function RolesPoliciesSection({ api, onSignedOut, onSetUpTwoFactor, rooms
   const tr = useT();
   const ids = useId();
   const [data, setData] = useState<Data | undefined>(undefined);
-  const [state, setState] = useState<"loading" | "ready" | "needs2fa" | "failed">("loading");
+  const [state, setState] = useState<"loading" | "ready" | "needs2fa" | "failed">(twoFactor === false ? "needs2fa" : "loading");
   const [loadError, setLoadError] = useState("");
   const [tab, setTab] = useState<string>("member");
   const [busy, setBusy] = useState<string | undefined>(undefined);
@@ -71,7 +74,9 @@ export function RolesPoliciesSection({ api, onSignedOut, onSetUpTwoFactor, rooms
   }, [api]);
 
   useEffect(() => {
+    if (twoFactor === false) { setState("needs2fa"); return; }
     let live = true;
+    setState((cur) => (cur === "needs2fa" ? "loading" : cur));
     // Promise.resolve: a throw inside the client becomes this section's error, never a crash of the People page around it.
     Promise.resolve().then(load).then((d) => { if (!live) return; setData(d); setState("ready"); }).catch((e: unknown) => {
       if (!live) return;
@@ -79,7 +84,7 @@ export function RolesPoliciesSection({ api, onSignedOut, onSetUpTwoFactor, rooms
       if (text !== undefined) { setLoadError(text); setState("failed"); }
     });
     return () => { live = false; };
-  }, [load, fail]);
+  }, [load, fail, twoFactor]);
 
   /** One write at a time; afterwards the list is read again so it shows what the server stored. */
   async function write(key: string, run: () => Promise<unknown>, done: string, onError?: (e: unknown) => string | undefined): Promise<boolean> {

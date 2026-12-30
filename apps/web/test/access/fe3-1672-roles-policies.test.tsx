@@ -139,6 +139,21 @@ describe("#1672 slice 5 Settings → People → Roles & policies", () => {
     expect(api.deletePolicy).toHaveBeenCalledWith("pol_1");
   });
 
+  it("a deny on one room for a built-in verb is a stored row, not Off on the built-in row", async () => {
+    const api = fake({ policies: [
+      builtin("member", "room.post", "room:granted"),
+      { id: "pol_7", principal: "role:member", effect: "deny", perm: "room.post", resource: "room:r1" },
+    ] });
+    render(<RolesPoliciesSection api={api} onSignedOut={() => {}} rooms={[{ id: "r1", title: "General" }]} />);
+    const row = await screen.findByTestId("roles-policies-row-pol_7");
+    expect(row.textContent).toContain("Room General");
+    expect(screen.getByTestId("roles-policies-remove-pol_7")).toBeTruthy();
+    expect(screen.queryByTestId("roles-policies-stored-empty")).toBeNull();
+    expect(screen.getByTestId("roles-policies-builtin-room.post").getAttribute("data-off")).toBeNull();
+    expect(screen.getByTestId("roles-policies-off-room.post")).toBeTruthy();
+    expect(screen.queryByTestId("roles-policies-on-room.post")).toBeNull();
+  });
+
   it("adds a row for a room, lists it, and removes it", async () => {
     const api = fake();
     render(<RolesPoliciesSection api={api} onSignedOut={() => {}} rooms={[{ id: "r1", title: "General" }]} />);
@@ -191,6 +206,21 @@ describe("#1672 slice 5 Settings → People → Roles & policies", () => {
     expect(screen.queryByTestId("roles-policies-tabs")).toBeNull();
     fireEvent.click(screen.getByTestId("roles-policies-setup-2fa"));
     expect(onSetUp).toHaveBeenCalled();
+  });
+
+  it("known to have no second step, it says so without asking the server; once set up it loads", async () => {
+    // #1775 follow-up [automapal-orcie-fe-3]: the refused GET was a console error on People (screens.spec)
+    const api = fake();
+    const { rerender } = render(<RolesPoliciesSection api={api} onSignedOut={() => {}} twoFactor={false} onSetUpTwoFactor={() => {}} />);
+    expect(screen.getByTestId("roles-policies-needs2fa").getAttribute("role")).toBe("note");
+    expect(screen.getByTestId("roles-policies-setup-2fa")).toBeTruthy();
+    await act(async () => { await Promise.resolve(); });
+    expect(api.policies).not.toHaveBeenCalled();
+    expect(api.customRoles).not.toHaveBeenCalled();
+    rerender(<RolesPoliciesSection api={api} onSignedOut={() => {}} twoFactor={true} onSetUpTwoFactor={() => {}} />);
+    await screen.findByTestId("roles-policies-tabs");
+    expect(api.policies).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("roles-policies-needs2fa")).toBeNull();
   });
 
   it("when the second step needs passing again the app's prompt asks; the section adds no error", async () => {
