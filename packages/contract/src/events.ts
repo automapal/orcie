@@ -34,7 +34,7 @@ export interface MessageView {
    * replaced. Clients render it as plain text and never derive a name from anything else.
    */
   readonly senderName: string;
-  readonly senderRole: "owner" | "member" | "agent" | "system";
+  readonly senderRole: "owner" | "member" | "agent" | "system" | "guest";
   /**
    * C4: set only on a reply from another Orcie's agent (`senderRole: "agent"`), to that Orcie's org label, stamped by the host
    * from the pairing record, never from the frame. Clients show "name · org" and never link the name.
@@ -48,6 +48,14 @@ export interface MessageView {
   readonly viaPlugin?: string;
   /** #1601 §3.3: the plugin's manifest name, for the "via" mark; plain text, cut to 40 characters. Clients fall back to `viaPlugin`. */
   readonly viaPluginName?: string;
+  /**
+   * #1662 §6 (d1662-chat-channels.md) [automapal-orcie-be-2]: set on a guest's post that came in through a chat-channel binding
+   * (`senderRole: "guest"`, always tainted). `groupLabel` and `entryLabel` are plain text the owner set or approved; `removed` once the
+   * binding is gone. A guest never answers approvals, is never a member and has no `as`.
+   */
+  readonly channel?: { readonly bindingId: string; readonly groupLabel?: string; readonly entryLabel?: string; readonly removed?: boolean };
+  /** #1662 §7 [automapal-orcie-be-2]: on an agent's reply in a channel thread whose send back to the group failed or was rate-limited. */
+  readonly channelReply?: { readonly state: "failed" | "limited"; readonly groupLabel?: string };
   /** Raw markdown. Clients render it as text and sanitize; the server never sends HTML. */
   readonly text: string;
   readonly createdAt: string;

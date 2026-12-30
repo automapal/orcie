@@ -45,7 +45,7 @@ export interface ExternalMessage {
   readonly seq: number;
   readonly senderId: string;
   readonly senderName: string;
-  readonly senderRole: "owner" | "member" | "agent" | "system";
+  readonly senderRole: "owner" | "member" | "agent" | "system" | "guest";
   readonly text: string;
   readonly createdAt: string;
   readonly tainted?: true;

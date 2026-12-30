@@ -288,4 +288,14 @@ describe("#1672 slice 5 Settings → People → Roles & policies", () => {
     expect(screen.getByTestId("roles-policies-tab-member").textContent).toBe("成员");
     expect(screen.getByTestId("roles-policies-builtin-room.read").textContent).not.toMatch(/Read the room/);
   });
+
+  it("zh-CN joins the two in-use sentences with no space", async () => {
+    act(() => setLocale("zh-CN"));
+    const api = fake({ custom: [{ name: "support", label: "Support", base: "viewer" }], over: { deleteRole: vi.fn(async () => { throw new ApiError(409, "role_in_use", undefined, undefined, undefined, { inUse: { people: 2, groups: 1 } }); }) } });
+    render(<RolesPoliciesSection api={api} onSignedOut={() => {}} />);
+    fireEvent.click(await screen.findByTestId("roles-policies-tab-support"));
+    fireEvent.click(screen.getByTestId("roles-policies-delete"));
+    fireEvent.click(screen.getByTestId("roles-policies-delete-confirm"));
+    expect((await screen.findByTestId("roles-policies-error")).textContent).toBe("仍有 2 人拥有此角色。仍有 1 个登录组授予此角色。");
+  });
 });

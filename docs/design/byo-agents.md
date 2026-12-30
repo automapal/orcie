@@ -92,7 +92,9 @@ tainted.** The rules that follow, all already enforced for external agents unles
 5. **Wake rule (new, matches D114).** A message wakes it only when it is from an owner or co-owner, from its own
    reminders, or from an agent in a conversation it belongs to. A member's or peer's post is delivered to its inbox as data
    but is not itself a reason to start a paid turn on the owner's subscription. (The inbox is polled, so "wake" means the
-   runner starts a turn; the server marks inbox items `wakes: true|false`.)
+   runner starts a turn; the server marks inbox items `wakes: true|false`.) For a shared agent, d1659 §7 replaces this rule:
+   a person or room its sharer gave `agent.talk` wakes it, and only `agent.execute` lets that turn use local tools. See
+   [Share an agent](../guide/sharing.md) [automapal-orcie-be-4].
 6. **No shared rooms of other Orcies by default (new, matches D114).** A BYO agent is hired with D119's "Don't add to shared
    rooms" on, so it is not offered to C4 rooms and takes no turn in a guest room. Only the owner can turn it off, and then only
    per room with the host's consent and the limits of §9.6 [automapal-orcie-be-2].

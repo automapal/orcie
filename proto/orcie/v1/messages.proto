@@ -13,7 +13,7 @@ message MessageMemberView {
   string sender_id = 3 [(rules).required = true];
   // Server-sanitized display name; clients render it as plain text.
   string sender_name = 4 [(rules).required = true];
-  string sender_role = 5 [(rules) = {allowed: ["owner", "member", "agent", "system"], required: true}];
+  string sender_role = 5 [(rules) = {allowed: ["owner", "member", "agent", "system", "guest"], required: true}];
   // Raw markdown; never HTML.
   string text = 6 [(rules).required = true];
   string created_at = 7 [(rules).required = true];
@@ -33,7 +33,7 @@ message MessageOwnerView {
   uint32 seq = 2 [(rules) = {min: 1, required: true}];
   string sender_id = 3 [(rules).required = true];
   string sender_name = 4 [(rules).required = true];
-  string sender_role = 5 [(rules) = {allowed: ["owner", "member", "agent", "system"], required: true}];
+  string sender_role = 5 [(rules) = {allowed: ["owner", "member", "agent", "system", "guest"], required: true}];
   string text = 6 [(rules).required = true];
   string created_at = 7 [(rules).required = true];
   optional string client_message_id = 8 [(rules).pattern = "^[A-Za-z0-9_-]{1,64}$"];

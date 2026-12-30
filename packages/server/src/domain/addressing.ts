@@ -54,7 +54,7 @@ export function addressing(text: string, from: "owner" | "agent", members: reado
  * Who a new message wakes. An owner message naming agents wakes only them; one naming nobody wakes every member. An agent
  * message wakes only the agents it asks (never itself). Everyone else sees it on their next turn.
  */
-export function wakeTargets(msg: { text: string; senderId: string; senderRole: "owner" | "member" | "agent" | "system" }, members: readonly Member[], opts: { atOnly?: boolean; scope?: OrgScope } = {}): { woken: string[]; asked: ReadonlySet<string> } {
+export function wakeTargets(msg: { text: string; senderId: string; senderRole: "owner" | "member" | "agent" | "system" | "guest" }, members: readonly Member[], opts: { atOnly?: boolean; scope?: OrgScope } = {}): { woken: string[]; asked: ReadonlySet<string> } {
   if (msg.senderRole === "system") return { woken: [], asked: new Set() };
   if (msg.senderRole === "agent") {
     const a = addressing(msg.text, "agent", members.filter((m) => m.id !== msg.senderId), opts);

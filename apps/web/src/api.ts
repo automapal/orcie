@@ -8,9 +8,11 @@ import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract";
 import { SIGNIN_UNAVAILABLE_HEADER, sessionEndedCode, type SessionEndedCode } from "./contract";
+import type { AgentSharing, AgentSharingUpdate, SharedWithMe } from "./contract";
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
+import type { RoomAdmin, RoomAdmins } from "./contract"; // #1659 slice 5
 import { urlSlotReasonOf, type UrlSlotReason } from "./pluginUrlSlot";
 import { messagesEntriesOf, toolEntriesOf, type PluginAgentPortsApproval } from "./pluginAgentPorts";
 import { channelBindingCreatedOf, channelBindingOf, isPairCode, pluginChannelsOf, roomChannelsOf, type ChannelBinding, type ChannelBindingCreated, type ChannelGrant, type ChannelSenders, type NewChannelBinding, type PluginChannelsView, type RoomChannel } from "./channelBindings";
@@ -43,6 +45,7 @@ import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
 import { externalDevicesPageOf, type ExternalDevicesPage } from "./externalDevices";
+import { agentSharingOf, sharedWithMeOf } from "./sharing";
 import { normalizeServerDrain, type ServerDrain } from "./drain";
 import { RUNBOOK_LIMITS, isRunbookName, isSelfEditField, runbookBytes, type HeldProposal, type HeldProposalReason, type HeldProposalState, type ProfileVersion, type Runbook, type RunbookSummary, type SelfEditField } from "./contract";
 import { BROWSER_LIMITS, type BrowserView } from "./contract";
@@ -556,6 +559,8 @@ export class ApiError extends Error {
       readonly headers?: readonly string[]; readonly tools?: readonly string[];
       /** #642 slice 3: with 409 `env_unmapped`, the env names of a local connector still without a vault entry. */
       readonly env?: readonly string[];
+      /** #1659 slice 5 [automapal-orcie-fe-3]: with 403 `agent_not_shared`, the agents in the room a person can't talk to (`agents`), or the readers an agent isn't shared with (`members`). */
+      readonly agents?: readonly string[];
       /** #150: why, as a contract code (the server's `reason`; anything else is dropped): with 409 `connector_refused`, and with 502 `connector_failed`. */
       readonly refusedReason?: McpServerRefusedCode; readonly failedReason?: ConnectorFailedCode;
       /** #1364 slice 6: with 400 `bad_spec`, why the spec can't be read; with 400 `bad_ops`, why the picked operations can't be imported. */
@@ -795,7 +800,7 @@ function inUseOf(body: Record<string, unknown>): { inUse: { people: number; grou
   const n = (v: unknown) => (Array.isArray(v) ? Math.min(v.length, 100_000) : 0);
   return { inUse: { people: n(body["people"]), groups: n(body["groups"]) } };
 }
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason; urlSlot?: { name: string; reason: UrlSlotReason }; policyField?: string; inUse?: { people: number; groups: number } } }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; agents?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason; urlSlot?: { name: string; reason: UrlSlotReason }; policyField?: string; inUse?: { people: number; groups: number } } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -811,6 +816,8 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
     const extra = code === "manager_confirm" ? { confirm: managerConfirmOf(body as Record<string, unknown>) }
       : code === "scope_confirm" ? { scopeConfirm: scopeConfirmOf(body as Record<string, unknown>) }
       : code === "room_members_not_granted" ? { members: namesOf(body?.members) }
+      // #1659 slice 5 [automapal-orcie-fe-3] (d1659 §6): adding a person names the agents, adding an agent names the readers.
+      : code === "agent_not_shared" ? { members: namesOf(body?.members), agents: namesOf((body as { agents?: unknown }).agents) }
       : code === "skills_refused" ? { refused: skillRefusalsOf((body as { refused?: unknown }).refused) }
       : code === "header_unmapped" ? { headers: wordsOf((body as { headers?: unknown }).headers) }
       : code === "tool_unknown" ? { tools: wordsOf((body as { tools?: unknown }).tools) }
@@ -2922,6 +2929,27 @@ export class Api {
     return normalizeConversation(await this.call<ConversationView>("PATCH", `/api/rooms/${Api.id(roomId)}`, body));
   }
 
+  /** #1659 slice 5 [automapal-orcie-fe-3] (d1659 §10): the room's admins, creator first, and whether the caller may change them. */
+  async roomAdmins(roomId: string): Promise<RoomAdmins> {
+    const r = await this.call<{ admins?: unknown; canManage?: unknown }>("GET", `/api/rooms/${Api.id(roomId)}/admins`);
+    const admins = (Array.isArray(r?.admins) ? r.admins : []).filter((a): a is RoomAdmin => !!a && typeof a === "object"
+      && isValidId((a as RoomAdmin).personId) && typeof (a as RoomAdmin).name === "string")
+      .map((a) => ({ personId: a.personId, name: a.name.slice(0, 80), creator: a.creator === true }));
+    return { admins, canManage: r?.canManage === true };
+  }
+  /** #1659 slice 5: make a person a room admin (204). 400 `viewer_cannot_admin`; 403 `forbidden_perm` without room.manage. */
+  async setRoomAdmin(roomId: string, personId: string): Promise<void> {
+    await this.call<unknown>("PUT", `/api/rooms/${Api.id(roomId)}/admins/${Api.id(personId)}`, {});
+  }
+  /** #1659 slice 5: stop a person being a room admin (204). 409 `creator` when a non-owner removes the creator. */
+  async removeRoomAdmin(roomId: string, personId: string): Promise<void> {
+    await this.call<unknown>("DELETE", `/api/rooms/${Api.id(roomId)}/admins/${Api.id(personId)}`);
+  }
+  /** #1659 slice 5 (d1659 §6): add a member or viewer to the room. 403 `agent_not_shared {agents}`. Removing is removeRoomMember. */
+  async addRoomPerson(roomId: string, personId: string): Promise<void> {
+    await this.call<unknown>("POST", `/api/rooms/${Api.id(roomId)}/members`, { personId: Api.id(personId) });
+  }
+
   /** #229 slice 2 (stub): `consent` is sent only for a connected agent, after the owner allowed this room's messages to go to it. */
   async addRoomMember(roomId: string, agentId: string, opts: { readonly consent?: true } = {}): Promise<void> {
     return this.call("POST", `/api/rooms/${Api.id(roomId)}/members`, { agentId: Api.id(agentId), ...(opts.consent ? { consent: true } : {}) });
@@ -3680,6 +3708,18 @@ export class Api {
     const codes = (Array.isArray(r?.codes) ? r.codes : []).map(normalizePendingCode).filter((c): c is PendingCodeView => c !== undefined);
     const nameDomain = domainOf(r?.nameDomain);
     return { ...(nameDomain ? { nameDomain } : {}), peers, codes };
+  }
+  /** #1659 slice 5: who an agent is shared with (GET /api/agents/:id/sharing, d1659 §10). Malformed rows are left out. */
+  async agentSharing(agentId: string): Promise<AgentSharing> {
+    return agentSharingOf(await this.call<unknown>("GET", `/api/agents/${Api.id(agentId)}/sharing`));
+  }
+  /** #1659 slice 5: replace the agent's whole share set (PUT). Adding execute needs the second factor (403 2fa_setup_required). */
+  async putAgentSharing(agentId: string, body: AgentSharingUpdate): Promise<void> {
+    await this.call<unknown>("PUT", `/api/agents/${Api.id(agentId)}/sharing`, body);
+  }
+  /** #1659 slice 5: the agents other people share with me (GET /api/agents/shared-with-me), one row per agent. */
+  async sharedWithMe(): Promise<SharedWithMe> {
+    return sharedWithMeOf(await this.call<unknown>("GET", "/api/agents/shared-with-me"));
   }
   /** C3 (D82): this Orcie's own agents and whether each is shared with the peer. Rows that don't look right are dropped. */
   async ownSharedAgents(peerId: string): Promise<OwnSharedAgentsView> {

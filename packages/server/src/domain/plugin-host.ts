@@ -8,9 +8,11 @@ import {
   type PluginSigninCheckReason, type PluginGrants, type PluginNotifyEntry, type PluginToolDecl } from "@orcie/contract";
 import type { AuditLog, MemberNotification, NotificationPrefs, PluginProcess, PluginProcessFactory, PluginStore } from "../ports.js";
 import type { Notifier } from "./notifications.js";
+import type { ChannelReplyHost, ChannelReplyRequest } from "./channel-replies.js";
 import { buildPluginChannel, pluginChannelId } from "./plugin-channel.js";
 import { createPluginRpc, PluginRpcError, type PluginRpcPeer } from "./plugin-rpc.js";
 import { httpsHost } from "./vault-egress.js";
+import type { PluginChannelsCtx } from "./plugin-chat-channels.js";
 
 /** One installed plugin as the supervisor needs it: the owner's grants, never the manifest's wishes alone. */
 export interface InstalledPlugin {
@@ -70,6 +72,7 @@ export const LINK_STATE = { ttlMs: 10 * 60_000, max: 1000 } as const;
 const PERSON_REF_PURPOSE = "orcie-plugin-person-ref/v1";
 const THREAD_REF_PURPOSE = "orcie-plugin-thread-ref/v1";
 const AGENT_REF_PURPOSE = "orcie-plugin-agent-ref/v1";
+const BINDING_REF_PURPOSE = "orcie-plugin-binding-ref/v1";
 /** §3.3: a `self` post's name is the manifest name cut to this many code points ("…" included). */
 const PLUGIN_NAME_CHARS = 40;
 export const pluginSenderName = (name: string): string => {
@@ -99,6 +102,12 @@ export interface PluginHostDeps {
    *  answers `not_implemented`. */
   readonly fetcher?: (p: InstalledPlugin) => PluginFetcher;
   readonly messages?: PluginMessagesDeps;
+  /** #1662 slice 2 [automapal-orcie-be-2]: `channel.pair`, `channel.deliver` and `hook.verify`; unset, they answer `not_implemented`. */
+  readonly channels?: {
+    call(ctx: PluginChannelsCtx, method: string, params: unknown): Promise<unknown>;
+    /** On remove: every binding revoked "by plugin remove", then its rows dropped. */
+    removePlugin(pluginId: string): void;
+  };
 }
 
 export interface PluginHost {
@@ -139,6 +148,8 @@ export interface PluginHost {
    * ends or restarts fails with `closed`, so a route never reaches a newer run it didn't look up.
    */
   mounted(): MountedRun[];
+  /** #1662 slice 2 [automapal-orcie-be-2]: a call into the plugin's current run; `closed` when it isn't running. */
+  callPlugin(pluginId: string, method: string, params: unknown): Promise<unknown>;
   /**
    * #1632 slice 2 [automapal-orcie-be-4]: every granted `signin` entry of an added plugin the owner hasn't disabled, with the granted
    * label. `ok` when the current run said `ready` and registered it; otherwise (starting, stopped, failing, never registered) `unavailable`.
@@ -151,6 +162,20 @@ export interface PluginHost {
    * The result is the plugin's answer as it came (the caller checks its shape and size); a refusal is a PluginRpcError.
    */
   callTool(pluginId: string, name: string, input: Record<string, unknown>, ctx: PluginToolCallCtx): Promise<unknown>;
+  /** #1662 [automapal-orcie-be]: a binding as its plugin sees it, HMAC(server key, install id, binding id), base64url (design §2). */
+  bindingRef(pluginId: string, bindingId: string): string;
+  /**
+   * #1662 §7: sends `channel.reply {bindingRef, group, replyTo, threadRef, text, key}` (30 s). One reply per plugin at a time, so the
+   * binding in scope for `fetch` (§7.3) is exactly the one being answered. `live` is asked right before the write: false is `dropped`
+   * and the plugin is never asked. A run that isn't live, didn't register the channel, or ends mid-call is `stopped`.
+   */
+  channelReply: ChannelReplyHost["channelReply"];
+  /** #1662 §9 step 4: `channel.unbound {bindingRef}`, queued (kept in the store) while the plugin can't take it, sent at its next `ready`. */
+  channelUnbound(pluginId: string, bindingId: string): void;
+  /** The same, for a ref already made (slice 2's revoke hands its `channel.unbound` here so a stopped plugin gets it at its next start). */
+  channelUnboundRef(pluginId: string, bindingRef: string): void;
+  /** #1662 §7.3: the one binding a `channel.reply` is running for, else undefined. The fetcher fills only its channel's slots. */
+  bindingScope(pluginId: string): { readonly bindingId: string; readonly channelId: string } | undefined;
   /**
    * #1660 §3 [automapal-orcie-be-4]: asks the current run `signin.check {id, personRef, sub}` (3 s). `unsupported` when the run's
    * `initialize` answered an api below 1.1 (it is never called); `unavailable` when no run is live, the entry isn't registered,
@@ -252,6 +277,15 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     const sub = createHmac("sha256", key).update(AGENT_REF_PURPOSE).digest();
     return createHmac("sha256", sub).update(`${pluginId}\n${deps.store.installId(pluginId)}\n${agentId}`).digest("base64url");
   };
+  const bindingRef = (pluginId: string, bindingId: string): string => {
+    const key = deps.serverKey.load(true);
+    if (!key) throw new Error("no server key");
+    const sub = createHmac("sha256", key).update(BINDING_REF_PURPOSE).digest();
+    return createHmac("sha256", sub).update(`${pluginId}\n${deps.store.installId(pluginId)}\n${bindingId}`).digest("base64url");
+  };
+  /** #1662 §7: the reply line per plugin, and the binding in scope while one runs. */
+  const replyLine = new Map<string, Promise<unknown>>();
+  const scopes = new Map<string, { readonly bindingId: string; readonly channelId: string }>();
   const personRef = (pluginId: string, personId: string): string => {
     const key = deps.serverKey.load(true);
     if (!key) throw new Error("no server key");
@@ -304,6 +338,23 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       const code = errCode(e);
       deps.store.queueForget(id, ref);
       audit("plugin.forget", code === "timeout" || code === "closed" ? `${id} queued` : `${id} failed ${code}`);
+    }
+  };
+
+  /** #1662 §9 step 4, like sendForget: kept in the store until the plugin answers. A store without the queue keeps nothing. */
+  const sendUnbound = async (s: Slot, ref: string, queued: boolean): Promise<void> => {
+    const id = s.plugin.pluginId;
+    const r = s.run;
+    const keep = () => deps.store.queueUnbound?.(id, ref);
+    if (!r || r.rpc.closed || (!queued && !r.ready)) { keep(); if (!queued) audit("channel.unbound", `${id} queued`); return; }
+    try {
+      await r.rpc.call("channel.unbound", { bindingRef: ref });
+      deps.store.unqueueUnbound?.(id, ref);
+      audit("channel.unbound", `${id} ok`);
+    } catch (e) {
+      const code = errCode(e);
+      keep();
+      audit("channel.unbound", code === "timeout" || code === "closed" ? `${id} queued` : `${id} failed ${code}`);
     }
   };
 
@@ -469,6 +520,8 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         if (r.readyTimer) clearTimeout(r.readyTimer);
         // §4: the queued forgets go after `register` and before the host accepts `ready`.
         await Promise.all(deps.store.queuedForgets(s.plugin.pluginId).map((ref) => sendForget(s, ref, true)));
+        // #1662 §9 step 4: so are the unbounds queued while it was stopped, so no revoked group is acknowledged again.
+        await Promise.all((deps.store.queuedUnbounds?.(s.plugin.pluginId) ?? []).map((ref) => sendUnbound(s, ref, true)));
         if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
         r.ready = true;
         s.status = "running";
@@ -503,6 +556,15 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       case "messages.post": {
         if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
         return postMessage(s, r, p);
+      }
+      case "channel.pair": case "channel.deliver": case "hook.verify": {
+        if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
+        if (!deps.channels) throw new PluginRpcError("not_implemented");
+        const pid = s.plugin.pluginId;
+        return deps.channels.call({
+          pluginId: pid, installId: deps.store.installId(pid), grants: s.plugin.grants, ...(s.plugin.name !== undefined ? { name: s.plugin.name } : {}),
+          registered: r.chatChannels, running: s.status === "running", threadRef: (cid, seq) => threadRef(pid, cid, seq),
+        }, method, p);
       }
       default:
         throw new PluginRpcError("unknown_method");
@@ -622,6 +684,8 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     disable(pluginId) { stop(slotOf(pluginId), "disabled"); },
     remove(pluginId) {
       const s = slotOf(pluginId);
+      // #1662: before the stop, so `channel.unbound` may still reach the run.
+      try { deps.channels?.removePlugin(pluginId); } catch { /* the rows go with the install below or on the next remove */ }
       stop(s, "disabled");
       for (const e of s.plugin.grants.ports.notify ?? []) {
         try { deps.prefs.forgetChannel(pluginChannelId(pluginId, e.id)); } catch { /* not a valid id, so never registered */ }
@@ -634,6 +698,8 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       deps.store.dropKeys(pluginId);
       deps.store.dropQueue(pluginId);
       deps.store.dropInstall(pluginId);
+      scopes.delete(pluginId);
+      replyLine.delete(pluginId);
       slots.delete(pluginId);
     },
     stopAll() { for (const s of slots.values()) stop(s, "disabled"); },
@@ -755,6 +821,49 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         throw e instanceof PluginRpcError && e.code !== "closed" && s.run === r && !r.rpc.closed ? e : new PluginRpcError("stopped");
       }
     },
+    bindingRef,
+    bindingScope: (pluginId) => scopes.get(pluginId),
+    channelUnbound(pluginId, bindingId) {
+      const s = slots.get(pluginId);
+      if (!s) return;
+      let ref: string;
+      try { ref = bindingRef(pluginId, bindingId); } catch { return; }
+      void sendUnbound(s, ref, false);
+    },
+    channelUnboundRef(pluginId, ref) {
+      const s = slots.get(pluginId);
+      if (s && typeof ref === "string" && ref) void sendUnbound(s, ref, false);
+    },
+    channelReply(pluginId, req: ChannelReplyRequest, live) {
+      const run = async (): Promise<"ok" | "dropped" | { code: string }> => {
+        const s = slots.get(pluginId);
+        const r = s?.run;
+        if (!live()) return "dropped";
+        if (!s || !r || !r.ready || r.rpc.closed || s.status !== "running" || !r.chatChannels.has(req.channelId)) return { code: "stopped" };
+        const params = {
+          bindingRef: bindingRef(pluginId, req.bindingId), group: req.group, replyTo: req.replyTo,
+          threadRef: `${req.threadSeq}.${threadRef(pluginId, req.conversationId, req.threadSeq)}`, text: req.text, key: req.key,
+        };
+        // Revoke wins: asked again right before the write, after everything above.
+        if (!live()) return "dropped";
+        scopes.set(pluginId, { bindingId: req.bindingId, channelId: req.channelId });
+        try {
+          await r.rpc.call("channel.reply", params, PLUGIN_AGENT_LIMITS.toolTimeoutMs);
+          return "ok";
+        } catch (e) {
+          if (!(e instanceof PluginRpcError) || e.code === "closed" || s.run !== r || r.rpc.closed) return { code: "stopped" };
+          return { code: e.code };
+        } finally {
+          if (scopes.get(pluginId)?.bindingId === req.bindingId) scopes.delete(pluginId);
+        }
+      };
+      const prev = replyLine.get(pluginId) ?? Promise.resolve();
+      const next = prev.then(run, run);
+      const tail = next.catch(() => undefined);
+      replyLine.set(pluginId, tail);
+      void tail.then(() => { if (replyLine.get(pluginId) === tail) replyLine.delete(pluginId); });
+      return next;
+    },
     async signinCheck({ pluginId, signinId, personId, sub, timeoutMs = PLUGIN_SIGNIN_CHECK_TIMEOUT_MS }) {
       const s = slots.get(pluginId);
       const r = s?.run;
@@ -785,6 +894,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         });
       }
       return out;
+    },
+    callPlugin(pluginId, method, params) {
+      const s = slots.get(pluginId);
+      const r = s?.run;
+      if (!s || !r || r.rpc.closed || s.status !== "running") return Promise.reject(new PluginRpcError("closed"));
+      return r.rpc.call(method, params);
     },
   };
 }

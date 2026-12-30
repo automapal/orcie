@@ -26,7 +26,7 @@ export interface ProfileRoom { readonly id: string; readonly title: string; read
 export const MANAGER_FIELDS = { role: "profile.mf.role", description: "profile.mf.description", skills: "profile.mf.skills", startingMemory: "profile.mf.startingMemory", instructions: "profile.mf.instructions", team: "profile.mf.team" } as const;
 export type ManagerField = keyof typeof MANAGER_FIELDS;
 
-export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, profileBy, personName, peerBudget, peerConversations, access, skills, agentId, api, proposalChanges = 0, onSignedOut, onProfileChanged, onSave, onCancel }: {
+export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, profileBy, personName, peerBudget, peerConversations, access, sharing, skills, agentId, api, proposalChanges = 0, onSignedOut, onProfileChanged, onSave, onCancel }: {
   /** D125, owner only: which fields a manager wrote (person ids). The agent treats them as a member's words until the owner saves them. */
   profileBy?: Partial<Record<ManagerField, string>> | undefined;
   /** D125: a person's name for the note; "a manager" when unknown. */
@@ -46,6 +46,8 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
   peerConversations?: ReactNode;
   /** #1672 slice 5 [automapal-orcie-fe-2]: "who can do what here" for this agent (owner). */
   access?: ReactNode;
+  /** #1659 slice 5 [automapal-orcie-fe-2]: the Sharing panel (SharingPanel); given only to someone who can read the agent's sharing. */
+  sharing?: ReactNode;
   /** #642: the owner's Claude Code skills picker (SkillsSection); given only for the owner on a container agent whose runtime loads skills. */
   skills?: ReactNode;
   /** #576: the agent id and API for the owner-only Runbooks and History tabs; omitted when the viewer isn't the owner. */
@@ -236,6 +238,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
       ) : null}
       {peerConversations}
       {access}
+      {sharing}
       <h2 className="form-section">{tr("profile.use")}</h2>
       {hostAgent ? <p className="hint" data-testid="profile-host-tools">{tr("profile.hostTools", { name })}</p> : <>
       <label className="check web-toggle">
