@@ -117,8 +117,9 @@ for an owner) and `blocked` (refused, with a code). `failed` keeps its meaning (
    `instanceBytes`. Else `quota`. Guest files don't count against any agent's `agentBytesPerDay`.
 3. **Size.** The claimed size and then the real one are under the cap: the smallest of `files.maxBytes`, the binding's cap (default
    10 MB) and 25 MB. A real size that differs from a claimed one is refused `size_mismatch`, as in #484.
-4. **Type from the bytes.** `detectType` on the first bytes; the name and the claimed type are never used. Then by the binding's
-   type list:
+4. **Type from the bytes.** `detectType` on the first bytes; the name and the claimed type are never used. The lists match on the
+   media type alone, with parameters dropped and lower-cased: `detectType` gives text as `text/plain; charset=utf-8`, which matches
+   `text/plain`. Then by the binding's type list:
    - **let in** (the default list): `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `application/pdf`, `text/plain`;
    - **held** for the owner: `application/zip` and `application/gzip` (which includes office files). The owner can move these to
      "let in" per binding;
@@ -172,12 +173,14 @@ A file goes to the group only when **all** of these hold, checked at the moment 
    own tables; the plugin never names a file.
 4. The file is `ready`, its size is under the cap of §4.2 step 3, and its type is on the binding's "let in" list. `held` or `blocked`
    files never go out.
-5. A `text/plain` file passes the vault check (`holdsSecret`, as `share_file` does today). Else `holds_secret`.
+5. A `text/plain` file passes the vault check (`holdsSecret`, as `share_file` does today). Else `holds_secret`. Only text is
+   checked: images, PDFs, and zip or gzip files an owner moved to "let in" are not scanned for vault secrets in v1. The card and
+   the **Files to the group** two-step say so, and choice 2 (b) is where a deeper check would plug in.
 6. Rate: 20 files an hour and 200 MB a day per binding. Over it, `limited`.
 
-In a guest turn the agent can't make a new file (`share_file` is refused in a tainted turn, D63), so in v1 files go out from
-member or owner turns in the routed thread, or with an answer that re-attaches a file the agent shared earlier into the same
-room. Choice 5 covers a narrow "send a file already in this room" for guest turns.
+In a guest turn the agent can't make a new file (`share_file` is refused in a tainted turn, D63) and has no tool to re-attach one,
+so in v1 no file goes out from a guest turn: files go out only from member or owner turns in the routed thread. Choice 5 (b) is
+the follow-up for a narrow "send a file already in this room" from guest turns.
 
 ### 6.2 The call
 
@@ -247,13 +250,13 @@ typecheck locally.
    `PLUGIN_AGENT_LIMITS`.
 2. **Server: inbound.** Quarantine, the host-side download, the §4.2 checks, held and let in, the guest file origin and the §5 taint
    and text rules, the turn wait. Tests: a file over the cap stops at cap + 1 and leaves nothing behind; a PDF named `.png` is stored
-   as a PDF; markup and unknown bytes are blocked and can't be let in; a zip is held, let in by the owner and still tainted; a
-   `saveRef` is one-use and binding-scoped; binding A's call can't fill B's slot; a guest image inlined into a member turn taints it;
+   as a PDF; a text file detected as `text/plain; charset=utf-8` is let in by the `text/plain` entry; markup and unknown bytes
+   are blocked and can't be let in; a zip is held, let in by the owner and still tainted; a `saveRef` is one-use and binding-scoped; binding A's call can't fill B's slot; a guest image inlined into a member turn taints it;
    no quarantine path is reachable by any route or tool; dedupe makes one download for two copies of an event.
 3. **Server: outbound and revoke.** The §6.1 checks, `fileRef` scope, upload limits, retries and marks; the §7 table. Tests: a file
    also attached in another room is `not_bound_room`; a file on a member's post never goes; **Files to the group** off sends text
-   only; a secret in a text file is `holds_secret`; revoke during a download and during an upload cuts both within 5 s and empties
-   quarantine.
+   only; a secret in a text file is `holds_secret`; a guest turn's answer carries no file; revoke during a download and during an
+   upload cuts both within 5 s and empties quarantine.
    **Acceptance, generic protocol:** a second fake channel plugin, `chat-relay-two`, with a different host (`files.relay.example`),
    a different file key format and a different upload shape (one `bodyFile` PUT instead of `multipart`), uses the same calls with
    no core change. The test runs the inbound and outbound cases above for both `chat-bridge` and `chat-relay-two` through the same
