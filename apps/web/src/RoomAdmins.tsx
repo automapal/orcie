@@ -1,7 +1,7 @@
 // #1659 slice 5 web part 2 (d1659 §6, §11) [automapal-orcie-fe-3]: Room settings → Admins and members. The room's admins
 // (creator first, with a badge), making a person an admin or not, the people in the room (owner only: /api/people is the only
 // place person ids come from), and the add-agent picker. An agent the server refuses with 403 `agent_not_shared` stays listed
-// but greyed (aria-disabled, described by sharing.notSharedRoom and who it isn't shared with), so the reason stays readable.
+// but greyed (aria-disabled, described by roomAdmins.agentNotShared and who it isn't shared with), so the reason stays readable.
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, type Api } from "./api";
 import { SHARING_ERRORS, type PersonView, type RoomAdmins as RoomAdminsView } from "./contract";
@@ -195,7 +195,7 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
                             {missing ? (
                               <span className="pop-hint" data-testid="room-agent-not-shared">
                                 {/* Two ids in aria-describedby, so a screen reader hears a space between the sentences. */}
-                                <span id={why}>{tr("sharing.notSharedRoom")}</span>
+                                <span id={why}>{tr("roomAdmins.agentNotShared")}</span>
                                 {missing.length > 0 ? <>{" "}<span id={`${why}-who`} data-testid="room-agent-missing">{tr("roomAdmins.missing", { names: missing.join(", ") })}</span></> : null}
                               </span>
                             ) : null}

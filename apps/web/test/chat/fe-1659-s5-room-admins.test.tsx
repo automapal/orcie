@@ -2,7 +2,7 @@
 // GET /api/rooms/:id/admins, shows the creator's badge, makes and unmakes admins (PUT/DELETE /admins/:personId), says a 409
 // `creator` and a 400 `viewer_cannot_admin` in words, adds a person (POST /members {personId}) and says a 403 `agent_not_shared`
 // with the agents' names, and greys an agent the server refused with 403 `agent_not_shared` (aria-disabled, described by
-// sharing.notSharedRoom and the readers it isn't shared with). The routes are mocked. en + zh-CN.
+// roomAdmins.agentNotShared and the readers it isn't shared with). The routes are mocked. en + zh-CN.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { Api, ApiError } from "../../src/api";
@@ -134,7 +134,7 @@ describe.each(["en", "zh-CN"] as const)("#1659 slice 5: Admins and members (%s)"
     const scout = within(agents).getByRole("button", { name: t("roomAdmins.addAgentFor", { name: "Scout" }) });
     fireEvent.click(scout);
     await waitFor(() => expect(scout).toHaveAttribute("aria-disabled", "true"));
-    expect(scout).toHaveAccessibleDescription(`${t("sharing.notSharedRoom")} ${t("roomAdmins.missing", { names: "Bo" })}`);
+    expect(scout).toHaveAccessibleDescription(`${t("roomAdmins.agentNotShared")} ${t("roomAdmins.missing", { names: "Bo" })}`);
     expect(within(panel).queryByRole("alert")).toBeNull();
     const posts = () => calls.filter((c) => c.method === "POST").length;
     expect(posts()).toBe(1);

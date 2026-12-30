@@ -989,7 +989,7 @@
  "roomAdmins.done.personAdded": "{name} 已加入此房间。",
  "roomAdmins.done.personRemoved": "{name} 已被移出此房间。",
  "roomAdmins.readOnly": "只有房间管理员可以更改此项。",
- "sharing.notSharedRoom": "未共享给此房间的所有人",
+ "roomAdmins.agentNotShared": "未共享给此房间的所有人",
  "room.menu.button": "房间设置",
  "room.menu.title": "房间设置：重命名、用途、备注、归档",
  "room.menu.name": "名称",
