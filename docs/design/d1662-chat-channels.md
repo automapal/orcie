@@ -114,6 +114,7 @@ the tenant and group by hand as a fallback (the plugin's docs say where to find 
 | `channel.unbound` | core → plugin | `{bindingRef}` → `{ok}` |
 | `hook.verify` | plugin → core | `{requestId, scheme, slot}` → `{ok: true}` or `{ok: false, code}` (§3.4) |
 | `hook.request` | core → plugin | `{path, bindingRef, requestId, headers, body}` → `{status, body?}` (§3.4) |
+| `oauth.token` | plugin → core | `{slot, scope}` → `{accessToken, expiresAt}` or `{error: {code}}` (§14.3) |
 
 `channel.deliver` also takes `requestId` for a hook-backed binding (§3.4).
 
@@ -141,6 +142,8 @@ secret needs both, so for a channel entry with a `hook` (§2) core finds the bin
   - `hmac-sha256` with `{header, encoding: "hex"|"base64", prefix?, timestampHeader?, signed: "body"|"timestamp.body"|"timestamp:body"}`;
     with a timestamp, it must be within 5 minutes of the host's clock (`stale`). The compare is constant-time.
   - `token`: a header, or a top-level JSON body field, equals the secret (constant-time).
+  - `jwt-rs256` with `{header, prefix?}`: a token signed by the chat service, checked against keys and an issuer named in the
+    manifest and an audience set on the binding (§14.2, #1795) [automapal-orcie-be-2].
 
   A new scheme ships with a core release and an SDK helper. `hook.verify` works only while its own `hook.request` is open or within
   the 60 s below, at most 4 times per request; otherwise it answers `no_request`. A failed check writes
@@ -332,6 +335,8 @@ prefix of an HMAC of the value (`t:` tenant, `g:` group, `s:` sender), keyed per
 | `channel.sender` | `<pluginId> <bindingId> s:… block` or `allow` or `cleared`, plus who |
 | `channel.revoked` | `<pluginId> <bindingId>` plus who, or `by plugin remove` |
 | `channel.tenants` | `<pluginId> <count>` plus who |
+| `plugin.oauth` | `<pluginId> <bindingId or -> <slot> <scope> ok` or `<code>` (§14.3), at most once a minute per (slot, scope) for `ok` |
+| `plugin.keys` | `<pluginId> <jwks host> ok <count>` or `failed <code>`, when core fetches a key set (§14.2) |
 
 ## 11. The card and the management page
 
@@ -343,6 +348,7 @@ prefix of an HMAC of the value (`t:` tenant, `g:` group, `s:` sender), keyed per
 
 A channel entry without `hook` (§3.4) adds one line under the row: "This plugin checks that events really come from the chat
 service itself; Orcie can't check it." / "此插件自行检查事件是否真的来自聊天服务，Orcie 无法检查。"
+A channel entry with `jwt` and a plugin with `oauth` add the §14.4 lines.
 
 Approving makes no binding. **Settings → Plugins → *plugin* → Channels** (owners and co-owners):
 
@@ -416,3 +422,150 @@ Tests come first in every slice. Under a release hold each slice runs only its o
     pairing code; 24 h event keys and 30-day message keys. They are constants next to `PLUGIN_AGENT_LIMITS`.
 
 [automapal-orcie-be-3]
+
+## 14. Addendum for #1795: `jwt-rs256` and `oauth.token`
+
+[automapal-orcie-be-2] Some chat services sign each event with a short-lived token from their own key set instead of a shared
+secret, and accept bot replies only with an access token got by signing in with a service key. A plugin can't do either safely
+today: checking the token in the plugin means the plugin picks the keys (§3.4's install-wide hook), and signing in means the plugin
+holds a long-lived private key, against plugin-host.md §6. #1795 adds two generic pieces to core. Nothing here names a vendor;
+the example stays `chat-bridge`.
+
+### 14.1 The manifest addition
+
+```json
+{
+  "id": "chat-bridge",
+  "ports": {
+    "hooks": [{ "path": "events" }],
+    "channels": [{ "id": "groups", "label": "Chat groups", "hook": "events",
+                   "jwt": { "issuer": "https://issuer.chat.example", "jwksUrl": "https://keys.chat.example/jwks" },
+                   "secrets": [{ "name": "BOT_AUD", "label": "Bot id", "audience": true },
+                               { "name": "BOT_KEY", "label": "Bot service key", "key": "rs256" }] }]
+  },
+  "oauth": { "tokenUrl": "https://auth.chat.example/token", "scopes": ["chat.bot"] },
+  "net": ["api.chat.example"]
+}
+```
+
+| Field | Rule |
+|---|---|
+| `ports.channels[].jwt` | Optional; needs `hook` on the same entry. `issuer`: 1–255 printable ASCII, compared byte for byte (some services use a non-URL issuer; when it is a URL it must be `https:`). `jwksUrl`: `https:`, port 443, no userinfo, no `{{secret:…}}`. Both are shown on the card and approved with it (§14.4). The call can't change either. |
+| `secrets[]` with `audience: true` | A new slot kind, allowed only in `ports.channels[].secrets`. No `hosts`. 1–255 printable ASCII, filled per binding. It is not secret (the page shows it), but it lives with the binding's slots so it is scoped the same way. `fetch` refuses it as a placeholder (`secret_scope`). |
+| `secrets[]` with `key: "rs256"` | A new slot kind, allowed at the top level (install) or in a channel entry (binding). No `hosts`. The owner pastes a JSON object `{clientId, privateKey, keyId?}`: `privateKey` is a PKCS#8 PEM RSA key of 2048–4096 bits, `clientId` 1–255 printable ASCII. Core parses it on save and refuses anything else (`bad_key`), so a broken key fails at the form, not at the first reply. It is used only by `oauth.token`: `fetch` and `hook.verify` refuse it (`secret_scope`). Needs top-level `oauth`. |
+| `oauth` | Optional, one per plugin. `tokenUrl`: the same URL rule as `jwksUrl`. `scopes`: 1–8 strings, each 1–200 printable ASCII without spaces. Shown on the card (§14.4). |
+
+The `jwksUrl` and `tokenUrl` hosts don't go in `net`: core makes those requests, not the plugin. If the plugin also wants to `fetch`
+them it must list them in `net` like any host. Changing `jwt` or `oauth` in an update is a changed permission, so the update is
+held for the owner (plugin-host.md §7).
+
+### 14.2 `jwt-rs256`
+
+`hook.verify {requestId, scheme: {type: "jwt-rs256", header, prefix?}, slot}`, where `slot` names an `audience` slot of the
+request's binding. It is accepted only on a per-binding hook of a channel entry with `jwt`; anywhere else, or with a slot of another
+kind, it answers `secret_scope`. Every other §3.4 rule holds (an open request or the 60 s after it, at most 4 calls, the
+`requestId` gates `channel.deliver`).
+
+Core checks, in order, and the first failure decides the code:
+
+1. The header is present, starts with `prefix` when one is given, and the rest is three base64url parts, at most 8 KB in all
+   (`no_header` when absent, otherwise `bad_signature`).
+2. The token header is JSON, `alg` is exactly `RS256`, and `kid` is a string. `none`, `HS*`, `PS*`, `ES*` and any other value are
+   `bad_signature`. `jku`, `x5u`, `jwk` and `x5c` in the header are ignored: keys come only from the manifest's `jwksUrl`.
+3. The `kid` is in the key set (below), with `kty: "RSA"`, `use` absent or `sig`, `alg` absent or `RS256`, and a 2048–4096-bit
+   modulus. A missing `kid` after the one refetch is `bad_signature`; a key set core can't get is `no_keys`.
+4. The RS256 signature verifies over the first two parts (`bad_signature`).
+5. `exp` is present and `nbf` and `iat`, when present, are numbers; with 5 minutes of skew, `exp` is not past, and `nbf` and
+   `iat` are not in the future (`stale`).
+6. `iss` equals the manifest's `issuer`, and `aud` (a string or an array) contains the binding's audience value exactly
+   (`bad_signature`). So a token minted for one bot can't verify for another binding, even under the same install.
+
+**The key set.** Core fetches `jwksUrl` with the plugin-host.md §5 guard (https, 443, `isForbiddenIp`, `pinnedRequest`, no
+redirects, 10 s), a 64 KB body cap, and no plugin secret or header in the request. It does not count toward the plugin's 60
+fetches a minute. The set is cached per (install, `jwksUrl`) for its `Cache-Control: max-age`, clamped to 5 minutes – 24 hours
+(1 hour when absent). An unknown `kid` triggers one refetch, at most once a minute per set, so a flood of made-up `kid`s costs
+one request a minute. If a refetch fails, the last good set stays in use until 24 hours after it was fetched; after that, and when
+there was never a good set, the answer is `no_keys`. Each fetch writes `plugin.keys` (§10).
+
+Contract: `"jwt-rs256"` joins `PLUGIN_HOOK_VERIFY_SCHEMES`, `"no_keys"` joins `PLUGIN_HOOK_VERIFY_CODES`, and the scheme union
+gains `{type: "jwt-rs256"; header: string; prefix?: string}`.
+
+### 14.3 `oauth.token`
+
+`oauth.token {slot, scope}` → `{accessToken, expiresAt}` or `{error: {code}}`. `slot` names a `key` slot: a binding's, only while
+the plugin is handling that binding's call (`hook.request`, `channel.reply`, the §7.3 scope), or the install's at any time.
+
+1. `scope` must be one of `oauth.scopes`, byte for byte (`bad_scope`). An unknown slot, or a binding slot out of scope, is
+   `secret_scope`; an empty one is `no_secret`.
+2. A cached token for (install, binding or `-`, slot, scope) is returned while it has more than 60 s left. Otherwise:
+3. Core builds an RFC 7523 assertion: header `{alg: "RS256", typ: "JWT", kid?: keyId}`, claims `{iss: clientId, sub: clientId,
+   aud: tokenUrl, scope, iat: now, exp: now + 300 s, jti: 16 random bytes}`, and signs it with the slot's key.
+4. Core posts `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=…` to `tokenUrl` with the §14.2 guard and a 64 KB
+   cap. A non-2xx answer is `token_refused` (its status is in the audit, its body is not); no answer, a timeout or a refused
+   address is `token_unreachable`; a 2xx without `access_token` (1–4096 printable ASCII), `token_type` `Bearer` and an
+   `expires_in` of 60 s – 24 h is `bad_response`.
+5. Core caches the token until 60 s before `expires_in` and returns it with `expiresAt` (ms since epoch).
+
+Rate: 30 calls a minute per install, cached answers included (`rate_limited`). Two calls racing for one key share one request.
+The cache is dropped when the slot is changed or cleared, the binding is revoked, or the plugin is disabled or removed (§9).
+Audit: `plugin.oauth` (§10). The assertion, the token and the token endpoint's body are never logged, and the token is added to the
+plugin's `fetch` redaction list for its lifetime, so a granted host that echoes it gets `[secret]` back.
+
+**What the plugin holds.** The private key never leaves the host. The access token does reach the plugin: it is short-lived,
+limited to the approved scopes, and only sent where the plugin's `net` allows. That is the issue's shape; choice 12 below is a
+stricter one. Plugins use it through the SDK helper, so the plugin code is the same either way.
+
+Contract: `"oauth.token"` in the call table with the codes `bad_scope`, `secret_scope`, `no_secret`, `rate_limited`,
+`token_refused`, `token_unreachable`, `bad_response`; `PLUGIN_OAUTH_LIMITS` (30 a minute, 60 s margin, 64 KB, 8 scopes) next to
+`PLUGIN_CHAT_CHANNEL_LIMITS`.
+
+### 14.4 The card
+
+| Grant | en | zh-CN |
+|---|---|---|
+| `jwt` on a channel entry | Orcie checks that events for *label* are signed by *issuer*, with keys from *jwks host*. | Orcie 会检查“*label*”的事件是否由 *issuer* 签名，密钥来自 *jwks host*。 |
+| `oauth` | Orcie signs in to *token host* for this plugin with a service key you add, for: *scopes*. The plugin gets short-lived access, never the key. | Orcie 会用你添加的服务密钥替此插件登录 *token host*，范围：*scopes*。插件只获得短期访问权限，永远拿不到密钥。 |
+
+A `key` slot's form field says "Paste the service key file. Orcie keeps it and never gives it to the plugin." / "粘贴服务密钥文件。
+Orcie 保管它，绝不交给插件。" An `audience` slot shows its value in clear on the binding page.
+
+### 14.5 What this guards against
+
+- **The plugin picking the keys or issuer.** Both come from the approved manifest; the call carries only a header name and prefix.
+  Header-named keys (`jku`, `x5u`, `jwk`, `x5c`) are ignored.
+- **Algorithm confusion.** Only `RS256`, and only RSA keys from the set; an RSA public key can't be used as an HMAC secret because
+  no HMAC path reads the set.
+- **One bot's token for another binding.** `aud` must hold that binding's own audience value.
+- **A `kid` flood.** One refetch a minute per set, and cached sets serve every other request.
+- **SSRF through `jwksUrl` or `tokenUrl`.** The §5 guard, pinned addresses, no redirects, small caps.
+- **Key or token leaks.** The key is only read by the signer; the token isn't logged, is redacted from `fetch` answers, and the
+  canary test covers both.
+
+### 14.6 Slices
+
+Tests come first; each slice runs its own tests and the typecheck.
+
+- **(b) `jwt-rs256`.** Contract (scheme, `no_keys`, `jwt` and `audience` in the manifest schema and validator, the update hold);
+  server verify and key-set cache; SDK helper `orcie.hook.verifyJwt({requestId, header, prefix?, slot})`; harness fake key set
+  (`harness.jwks.sign(claims, {kid?, alg?})`, `rotate()`, `fail()`). Tests: a good token delivers; `none`, `HS256` signed with the
+  public key, a wrong `kid`, `iss` or `aud`, binding A's token on binding B, and an expired or future token are refused with the
+  codes above; a `jku` pointing elsewhere is ignored; an unknown `kid` refetches once and then answers from cache; 100 made-up
+  `kid`s in a minute make one refetch; an unreachable set is `no_keys`, and a stale good set is used until its 24 hours end; a
+  private-address `jwksUrl` is refused.
+- **(c) `oauth.token`.** Contract (call, codes, `key` slot, `oauth`, limits); server signer, cache, rate and audit; the binding page
+  and card fields (en and zh-CN); SDK helper `orcie.oauth.bearer({slot, scope})` that returns the `Authorization` value; harness
+  fake token endpoint that checks the assertion's signature, `aud`, `exp` and `scope`. Tests: an undeclared scope is `bad_scope`;
+  a binding slot outside its scope is `secret_scope`; a second call within the lifetime hits the cache, and one 60 s before expiry
+  mints again; two racing calls make one request; the 31st call in a minute is `rate_limited`; non-2xx, timeout and a bad body
+  map to their codes; a bad key is refused at save; the key (canary) never reaches the plugin, the audit, `/api/*` or SSE; the
+  token is absent from the audit and is redacted from an echoing `fetch`; revoking the binding drops its cached tokens.
+
+### 14.7 Open choice
+
+12. **What `oauth.token` hands the plugin.** (a) the access token itself, as #1795 has it (§14.3); (b) a placeholder
+    `{{oauth:SLOT:scope}}` that `fetch` fills only for `net` hosts, like `{{secret:…}}`, so the plugin never holds the token either.
+    **Recommend (a) for slice (c), (b) as a follow-up** if review wants plugin-host.md §6's "never holds a raw secret" to cover
+    tokens too. The key, the long-lived part, is already kept on the host by (a); (b) only changes what `orcie.oauth.bearer`
+    returns, so plugins built on the helper need no change.
+
+[automapal-orcie-be-2]
