@@ -97,8 +97,11 @@ describe("externalDevicesPageOf: the closed item shape", () => {
   // #1745: the server's "All conversations" session has conversationId "" (ALL_CONVERSATIONS); only that empty value is let through.
   it("keeps the All conversations session (conversationId \"\") and still drops other bad ids", () => {
     const all = { conversationId: "", conversationTitle: "All conversations", adapter: "codex", lastClaimAt: null };
-    const got = externalDevicesPageOf({ items: [{ ...B, sessions: [all, { ...all, conversationId: " " }, { ...all, conversationId: null }, A.sessions[0]] }] });
+    // Each bad id gets its own title, so a kept one can't pass for the real "" session (#7817: a " " special case must fail here).
+    const bad = [" ", "  ", "\t", null, undefined].map((conversationId, i) => ({ ...all, conversationId, conversationTitle: `bad ${i}` }));
+    const got = externalDevicesPageOf({ items: [{ ...B, sessions: [all, ...bad, A.sessions[0]] }] });
     expect(got.items[0]!.sessions).toEqual([all, A.sessions[0]]);
+    expect(got.items[0]!.sessions.map((s) => s.conversationTitle)).toEqual(["All conversations", A.sessions[0]!.conversationTitle]);
   });
 });
 
