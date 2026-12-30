@@ -1,4 +1,4 @@
-import { clashNotice, guestWake, nameKey } from "../../domain/addressing.js";
+import { atPlain, clashNotice, guestWake, nameKey } from "../../domain/addressing.js";
 import type { DeviceSignIns } from "../chatgpt-login.js";
 import { guarded } from "../../domain/taint-guard.js";
 import { findCredential, scrubTokens } from "../../domain/scrub-tokens.js";
@@ -38,6 +38,8 @@ import { openSqliteTodos } from "../sqlite-todos.js";
 import { createTodoService, type TodoService } from "../../domain/todos.js";
 import { TODO_LIMITS, type TodoAction } from "@orcie/contract";
 import { LEGACY_KEY, type Permission } from "@orcie/contract"; // #1672 slice 2 [automapal-orcie-be-3]
+// #1659 slice 2 [automapal-orcie-be-4]: agent sharing (d1659 §5, §7, §10).
+import { SHARER_WRITABLE_VERBS, SHARING_ERRORS, addsExecute, parseAgentSharingUpdate, type AgentSharing, type AgentSharingUpdate, type CheckContext, type Grants, type SharedWithMe, type SharedWithMeAgent } from "@orcie/contract";
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
@@ -201,7 +203,7 @@ import { createSelfEdit } from "../../domain/self-edit.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
 import { openSqliteNotificationPrefs } from "../sqlite-notification-prefs.js";
 import { openSqlitePolicies } from "../sqlite-policies.js";
-import { evaluate, denied, explicitlyAllowed, type Subject, type Target } from "../../domain/policies.js";
+import { evaluate, denied, explicitlyAllowed, type PolicyRow, type Subject, type Target } from "../../domain/policies.js";
 import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
 import { MEMBER_AGENT_ROUTES, MEMBER_BROWSER_ROUTES, memberOpenRoute } from "../../domain/member-reach.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
@@ -219,7 +221,7 @@ import { createReview } from "../../domain/review.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { VmEngine, VmReading } from "../colima-vm.js";
-import { ContainersLeftRunning, reasonFields, type AgentRow, type AiProvider, type Clock, type CredentialStore, type NoticeReasonOf, type PairingStore, type ProviderRegistry, type Store } from "../../ports.js";
+import { ContainersLeftRunning, reasonFields, type AgentRow, type AiProvider, type Clock, type CredentialStore, type DeliveredMessage, type NoticeReasonOf, type PairingStore, type ProviderRegistry, type Store } from "../../ports.js";
 import { createRoomPending } from "../../domain/room-pending.js";
 import { inviteRefusal, invitesWaiting, ownerInviteView } from "../../domain/invite-routes.js";
 import { openSqliteMirrors } from "../sqlite-mirrors.js";
@@ -1717,7 +1719,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -3638,10 +3640,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** D116: the owner can grant a worker agent; HR (and, with D114, a host agent) can't be shared. */
   const grantableAgent = (agentId: string, agents: readonly AgentRow[] = store.agents()) => { const a = agents.find((x) => x.id === agentId); return a !== undefined && a.role === "worker" && a.providerId !== HOST_PROVIDER; }; // a host agent runs as the owner: it is never shared with a member
   /**
-   * D125: an agent a person may manage (and so DM): a worker that is not HR, a host agent, an external agent or out of shared rooms
+   * D125: an agent a person may manage (and so DM): a worker that is not HR, a host agent, a connected agent or out of shared rooms
    * (D119). One that is not stays in the chart, and the chain below it still counts.
+   * #1659 slice 2 [automapal-orcie-be-4] (d1659 §2): an external agent may have a managerPerson, who is then its sharer.
    */
-  const managerEligible = (a: AgentRow) => a.role === "worker" && a.providerId !== HOST_PROVIDER && !noBox(a) && a.noSharedRooms !== true;
+  const managerEligible = (a: AgentRow) => a.role === "worker" && a.providerId !== HOST_PROVIDER && a.providerId !== CONNECTED_PROVIDER && a.noSharedRooms !== true;
   /** D125: only an approved member manages anyone; an owner, a viewer, a pending or a disabled person reaches nothing through the chart. */
   const managerPersonOk = (personId: string) => { const p = people.get(personId); return p !== undefined && p.role === "member" && p.state === "approved"; };
   /**
@@ -3748,6 +3751,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     "GET /api/agents/:id/browser", "GET /api/agents/:id/browser/downloads", "GET /api/agents/:id/browser/live", "GET /api/agents/:id/browser/screenshot",
     "POST /api/agents/:id/browser/decline", "POST /api/agents/:id/browser/downloads/clear", "POST /api/agents/:id/browser/release", "POST /api/agents/:id/browser/restart",
     "POST /api/agents/:id/browser/take", "POST /api/agents/:id/browser/type",
+    // #1659 slice 2 [automapal-orcie-be-4] (d1659 §2): a scoped owner shares an in-scope agent.
+    "GET /api/agents/:id/sharing", "PUT /api/agents/:id/sharing",
   ]);
   /** #1780: the agent browser routes (the live view among them). Who reaches them for an agent: `browserAllowed`. */
   const BROWSER_AGENT_ROUTES = MEMBER_BROWSER_ROUTES;
@@ -3775,6 +3780,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     "GET /api/external/devices",
     // #1669 [automapal-orcie-be]: a to-do belongs to the person it is assigned to, like their notifications; the handler reads and acts on the caller's own only.
     "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject",
+    // #1659 slice 2 [automapal-orcie-be-4]: the caller's own shares.
+    "GET /api/agents/shared-with-me",
   ]);
   /**
    * D153: the one gate for a scoped owner, before the handlers. "ok" lets the handler run; "hidden" answers 404 (an id outside
@@ -3802,10 +3809,119 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** D125: one managed agent as its manager sees it (ManagedAgentView): nothing owner-only. `ids` is the caller's managed set. */
   const managedView = (a: AgentRow, ids: readonly string[]) => ({ id: a.id, name: a.name, role: a.profile.role, team: a.org.team, manager: ids.includes(a.org.manager) ? a.org.manager : "" });
-  /** D116 + D125: the agents a member may DM, granted by the owner or derived from the chart. Read fresh on every call. */
-  const memberDmAgents = (p: Person): string[] => p.role !== "member" ? [] : [...new Set([...people.grants(p.id).agents.filter((a) => grantableAgent(a)), ...(p.state === "approved" ? managedBy(p.id) : [])])];
-  const memberDmGranted = (p: Person, agentId: string, pass: Pass = newPass()) => p.role === "member" && grantableAgent(agentId, pass.agents()) && (people.grants(p.id).agents.includes(agentId) || (p.state === "approved" && pass.managedBy(p.id).includes(agentId)));
+  // #1659 slice 2 [automapal-orcie-be-4] (d1659 §4, §5.1, §7): the sharer-writable rows, indexed by agent once per policy
+  // version (rows() returns the same array until the version moves), so a workspace with no shares pays one map lookup.
+  const shareIx = new WeakMap<readonly PolicyRow[], Map<string, PolicyRow[]>>();
+  const SHARE_VERBS: readonly string[] = SHARER_WRITABLE_VERBS;
+  const shareIndex = (): Map<string, PolicyRow[]> => {
+    const rows = policiesStore.rows();
+    let ix = shareIx.get(rows);
+    if (!ix) {
+      ix = new Map();
+      for (const r of rows) {
+        if (r.effect !== "allow" || !SHARE_VERBS.includes(r.perm) || !r.resource.startsWith("agent:")) continue;
+        if (r.principalKind !== "person" && r.principalKind !== "room" && r.principalKind !== "workspace") continue;
+        const id = r.resource.slice("agent:".length), l = ix.get(id) ?? [];
+        l.push(r);
+        ix.set(id, l);
+      }
+      shareIx.set(rows, ix);
+    }
+    return ix;
+  };
+  const shareRows = (agentId: string): readonly PolicyRow[] => shareIndex().get(agentId) ?? [];
+  const memberDmIdOf = (agentId: string, personId: string) => `dm-${agentId}-m-${createHash("sha256").update(personId).digest("hex").slice(0, 12)}`;
+  /** A subject without the D125 chart walk: a share row names a person, room or workspace, never `agent:managed`. */
+  const lightSubject = (p: Person): Subject => ({ id: p.id, role: p.role, approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
+    grantedRooms: people.grants(p.id).rooms, grantedAgents: [], managedAgents: [] });
+  /** Whether p reads room `rid` as a member does (canSee's room branch, without the DM and owner paths). */
+  const readsRoom = (p: Person, rid: string): boolean => {
+    if (!evaluate(policiesStore.rows(), lightSubject(p), "room.read", { kind: "room", id: rid }).ok) return false;
+    const c = store.conversation(rid);
+    return c?.kind === "room" && !c.archived && !mirrors.byConversation(rid);
+  };
+  /** d1659 §7: a member has a DM with an agent shared to them by person or workspace row, or by a row on a room they read. */
+  const dmShared = (p: Person, agentId: string, pass: Pass = newPass()): boolean => {
+    if (p.role !== "member" || p.state !== "approved") return false;
+    const rs = shareRows(agentId);
+    if (!rs.length || !grantableAgent(agentId, pass.agents())) return false;
+    const all = policiesStore.rows(), s = lightSubject(p), t: Target = { kind: "agent", id: agentId };
+    if (evaluate(all, s, "agent.view", t, { conversation: { id: memberDmIdOf(agentId, p.id), kind: "dm" } }).ok) return true;
+    return rs.some((r) => r.principalKind === "room" && r.perm === "agent.view" && readsRoom(p, r.principalId)
+      && evaluate(all, s, "agent.view", t, { conversation: { id: r.principalId, kind: "room" } }).ok);
+  };
+  /** D116 + D125: the agents a member may DM, granted by the owner or derived from the chart. Read fresh on every call. #1659: or shared (d1659 §7). */
+  const memberDmAgents = (p: Person): string[] => p.role !== "member" ? [] : [...new Set([...people.grants(p.id).agents.filter((a) => grantableAgent(a)), ...(p.state === "approved" ? managedBy(p.id) : []),
+    ...[...shareIndex().keys()].filter((id) => dmShared(p, id))])];
+  const memberDmGranted = (p: Person, agentId: string, pass: Pass = newPass()) => p.role === "member" && grantableAgent(agentId, pass.agents()) && (people.grants(p.id).agents.includes(agentId) || (p.state === "approved" && pass.managedBy(p.id).includes(agentId)) || dmShared(p, agentId, pass));
   const ensureMemberDms = (p: Person) => { if (p.role === "member" && p.state === "approved") for (const a of memberDmAgents(p)) store.ensureMemberDm(a, p.id); };
+  /**
+   * d1659 §2: who shares agent A: a full owner, a scoped owner holding A, or A's own `managerPerson` (an approved member, A
+   * eligible). Not an ancestor's managerPerson: sharing is the direct manager's.
+   */
+  const isSharer = (p: Person, agentId: string): boolean => {
+    if (p.role === "owner") { const sc = scopeOf(p); return !sc || scopeSet(sc).has(agentId); }
+    const a = store.agent(agentId);
+    return p.role === "member" && a !== undefined && a.org.managerPerson === p.id && managerPersonOk(p.id) && managerEligible(a);
+  };
+  /** d1659 §3, §7: per request (a post, an inbox batch), never in canSee. The full subject: a D116 grant or D125 manager talks by default. */
+  const talksTo = (p: Person, agentId: string, ctx: CheckContext): boolean => evaluate(policiesStore.rows(), subjectOf(p), "agent.talk", { kind: "agent", id: agentId }, ctx).ok;
+  const executes = (p: Person, agentId: string, ctx: CheckContext): boolean => isSharer(p, agentId) || evaluate(policiesStore.rows(), subjectOf(p), "agent.execute", { kind: "agent", id: agentId }, ctx).ok;
+  /** d1659 §7 `agent_rooms_only`: A is shared with a room p reads, and not with p or the workspace. */
+  const roomsOnly = (p: Person, agentId: string): boolean => {
+    const rs = shareRows(agentId);
+    return !rs.some((r) => (r.principalKind === "person" && r.principalId === p.id) || r.principalKind === "workspace")
+      && rs.some((r) => r.principalKind === "room" && readsRoom(p, r.principalId));
+  };
+  const isExternal = (agentId: string) => store.agent(agentId)?.providerId === EXTERNAL_PROVIDER;
+  /**
+   * d1659 §7 for an external agent's inbox batch: it wakes for a post from the owner, an agent or the system, or from a member
+   * who may talk to it here. The grant is "discuss" when a waking member may not execute, "execute" when every waking
+   * member may; with no waking member it is left unset (the owner's own turn, as before).
+   */
+  const externalInboxFlags = (agentId: string, cid: string, ms: readonly DeliveredMessage[]): { wakes: boolean; grant?: "discuss" | "execute" } | undefined => {
+    if (!isExternal(agentId)) return undefined;
+    const md = store.memberDmOf(cid);
+    const ctx: CheckContext = { conversation: { id: cid, kind: md ? "dm" : "room" } };
+    const memo = new Map<string, { talk: boolean; exec: boolean }>();
+    let wakes = false, member = false, discuss = false;
+    for (const m of ms) {
+      if (m.senderRole !== "member") { wakes = true; continue; }
+      let v = memo.get(m.senderId);
+      if (!v) {
+        const p = people.get(m.senderId);
+        const here = p !== undefined && p.role === "member" && p.state === "approved" && (md ? md.personId === p.id : readsRoom(p, cid));
+        const talk = here && talksTo(p!, agentId, ctx);
+        v = { talk, exec: talk && executes(p!, agentId, ctx) };
+        memo.set(m.senderId, v);
+      }
+      if (v.talk) { wakes = true; member = true; if (!v.exec) discuss = true; }
+    }
+    return { wakes, ...(member ? { grant: discuss ? "discuss" as const : "execute" as const } : {}) };
+  };
+  /** d1659 §10: whether p may name agent A in the sharing routes (else 404): an owner in scope, a sharer, or a member who sees A. */
+  const seesAgent = (p: Person, agentId: string): boolean => p.role === "owner" ? isSharer(p, agentId)
+    : p.state === "approved" && (isSharer(p, agentId) || check(p, "agent.view", { kind: "agent", id: agentId }).ok || dmShared(p, agentId));
+  /** d1659 §5.1: a room row needs a room the sharer reads (an owner: any live room in scope). */
+  const sharerReadsRoom = (p: Person, rid: string): boolean => {
+    if (p.role !== "owner") return readsRoom(p, rid);
+    const c = store.conversation(rid), v = viewerFor(p);
+    return c?.kind === "room" && !c.archived && !mirrors.byConversation(rid) && !(v.role === "owner" && v.hides?.(rid));
+  };
+  /** The stored share rows of A as the PUT body: one row per principal, cells from the verbs (talk needs see, §3). */
+  const storedSharing = (agentId: string): AgentSharingUpdate => {
+    const by = new Map<string, Set<string>>();
+    for (const r of shareRows(agentId)) {
+      const k = `${r.principalKind}:${r.principalId}`;
+      by.set(k, (by.get(k) ?? new Set()).add(r.perm));
+    }
+    const g = (s: Set<string>): Grants => { const see = s.has("agent.view"), talk = see && s.has("agent.talk"); return { see, talk, execute: talk && s.has("agent.execute") }; };
+    const list = (kind: string) => [...by].filter(([k]) => k.startsWith(`${kind}:`)).map(([k, s]) => ({ id: k.slice(kind.length + 1), ...g(s) }));
+    const ws = by.get("workspace:*");
+    return { people: list("person"), rooms: list("room"), workspace: ws ? g(ws) : null };
+  };
+  /** d1659 §7: `sharing.wontAnswer` once per agent, room and local day; in memory, so a restart may show it once more. */
+  const wontAnswerShown = new Set<string>();
   /**
    * D125: after an owner's write, what the chart lets each manager reach is compared with before: a `managerPerson` that no longer
    * names an approved member is cleared (`grant.manager_cleared`, the agent then reports to the owner), and every change in a
@@ -3939,6 +4055,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * #1672 slice 2 [automapal-orcie-be-3]: who asks, for evaluate() (d1672 §6), read fresh per call: grants and D125 managers.
    * `managedAgents` is lazy (lead #7792): only an agent target with a `managed` scope reads it, so a room check never walks the chart.
    */
+  // d1659 [automapal-orcie-be-4] (lead #7846): `inRoomAgents` is never filled here, so the `agent:in-room` default never
+  // fires. Harmless for now: only external agents reach talksTo, and built-in room agents are reached by room.post.
   const subjectOf = (p: Person, pass: Pass = newPass()): Subject => {
     const g = people.grants(p.id);
     let managed: readonly string[] | undefined;
@@ -6553,6 +6671,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 audit.record({ kind: "owner.refused", detail: `POST /api/conversations/:id/messages (no perm room.post room:${id})` }, clock.now());
                 return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "room.post", resource: `room:${id}` });
               }
+            } else {
+              // #1659 slice 2 [automapal-orcie-be-4] (d1659 §7): a DM she sees by a view-only share (or a room share) is not one she
+              // may talk in. Refused before anything is stored. A D116 grant or D125 manager talks by default, so nothing changes there.
+              const aid = store.memberDmOf(id!)!.agentId;
+              if (!talksTo(me, aid, { conversation: { id: id!, kind: "dm" } })) {
+                req.resume();
+                const code = roomsOnly(me, aid) ? SHARING_ERRORS.agentRoomsOnly : SHARING_ERRORS.agentNotShared;
+                return send(res, 403, { error: code, code });
+              }
             }
           }
           const body = await readJson(req);
@@ -6606,7 +6733,21 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (r.status === "created" && !limitReached) router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }) });
           if (r.status === "created" && !isOwner) audit.record({ kind: "member.posted", detail: `${me.id} in ${id}` }, clock.now());
-          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}), ...(limitReached ? { limitReached: true } : {}) });
+          // #1659 slice 2 [automapal-orcie-be-4] (d1659 §7): an @ in a room to an external agent she may not talk to is stored and
+          // wakes nothing; she is told once per agent, room and day. Built-in agents keep the router's rules.
+          const notices: { key: "sharing.wontAnswer"; agent: string; agentId: string }[] = [];
+          if (r.status === "created" && !isOwner && md === undefined) {
+            const day = localDay(clock.now());
+            for (const aid of store.conversation(id!)?.memberIds ?? []) {
+              const a = store.agent(aid);
+              if (!a || a.providerId !== EXTERNAL_PROVIDER || !atPlain(parsed.value.text, a.name)) continue;
+              const k = `${aid}|${id}|${day}`;
+              if (wontAnswerShown.has(k) || talksTo(me, aid, { conversation: { id: id!, kind: "room" } })) continue;
+              wontAnswerShown.add(k);
+              notices.push({ key: "sharing.wontAnswer", agent: a.name, agentId: aid });
+            }
+          }
+          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}), ...(limitReached ? { limitReached: true } : {}), ...(notices.length ? { notices } : {}) });
         }
         case "GET /api/conversations/:id/hire-plan": {
           const p = hirePlans.latest(id!);
@@ -8553,7 +8694,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const target = store.agent(id!);
             if (!target) return notFound(res);
             const person = people.get(org.managerPerson!);
-            if (!person || !managerPersonOk(person.id) || !managerEligible(target)) return send(res, 400, { error: "a person manager is an approved member, of a worker agent that is not HR, on this Mac, external or out of shared rooms", code: "bad_manager_person" });
+            if (!person || !managerPersonOk(person.id) || !managerEligible(target)) return send(res, 400, { error: "a person manager is an approved member, of a worker agent that is not HR, on this Mac, connected or out of shared rooms", code: "bad_manager_person" });
           }
           if (org?.manager) {
             // The manager must be another active agent, and the chain upwards must never come back to this one.
@@ -9599,6 +9740,81 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // #157 (spec 04.5b): a member's readable conversations go into the query, so rooms they cannot see never use up the scan.
           const within = v.role === "owner" || only !== undefined ? undefined : store.conversations().map((c) => c.id).filter(canSee);
           return send(res, 200, store.search(qtext, { limit, ...(before !== undefined ? { before } : {}), ...(only !== undefined ? { conversationId: only } : {}), ...(within ? { within } : {}), showTaint: v.role === "owner", canSee }));
+        }
+        // #1659 slice 2 [automapal-orcie-be-4] (d1659 §5.1, §10): an agent's share rows, read and replaced by its sharer.
+        case "GET /api/agents/:id/sharing": {
+          const me = session!.person;
+          if (!store.agent(id!) || !seesAgent(me, id!)) return notFound(res);
+          if (!isSharer(me, id!)) return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "agent.share", resource: `agent:${id}` });
+          const s = storedSharing(id!);
+          const out: AgentSharing = {
+            people: s.people.map((r) => { const p = people.get(r.id); return { ...r, name: p ? memberLabel(p) : r.id }; }),
+            rooms: s.rooms.map((r) => ({ ...r, name: store.conversation(r.id)?.title ?? r.id })),
+            workspace: s.workspace, peers: [], canEdit: true,
+          };
+          return send(res, 200, out);
+        }
+        case "PUT /api/agents/:id/sharing": {
+          const me = session!.person;
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_request", code: "bad_request" });
+          const parsed = parseAgentSharingUpdate(body.value);
+          if (!parsed.ok) return send(res, 400, { error: "bad_request", code: "bad_request", reason: parsed.reason });
+          const a = store.agent(id!);
+          if (!a || !seesAgent(me, id!)) return notFound(res);
+          if (!isSharer(me, id!)) return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "agent.share", resource: `agent:${id}` });
+          const u = parsed.value;
+          // §5.1: a person row names an approved non-owner; a room row a room the sharer reads. Anything else looks missing.
+          if (u.people.some((r) => { const p = people.get(r.id); return !p || p.role === "owner" || p.state !== "approved"; })) return notFound(res);
+          if (u.rooms.some((r) => !sharerReadsRoom(me, r.id))) return notFound(res);
+          const before = storedSharing(id!);
+          if (addsExecute(before, u) && !secondStepPassed(session!)) return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
+          const next: Array<{ principalKind: "person" | "room" | "workspace"; principalId: string; perm: Permission; resource: string }> = [];
+          const cells = (kind: "person" | "room" | "workspace", pid: string, g: Grants) => {
+            for (const [on, perm] of [[g.see, "agent.view"], [g.talk, "agent.talk"], [g.execute, "agent.execute"]] as const) if (on) next.push({ principalKind: kind, principalId: pid, perm, resource: `agent:${id}` });
+          };
+          for (const r of u.people) cells("person", r.id, r);
+          for (const r of u.rooms) cells("room", r.id, r);
+          if (u.workspace) cells("workspace", "*", u.workspace);
+          const { added, removed } = policiesStore.replaceAgentShares(id!, next, me.id, clock.now());
+          const line = (sign: "+" | "-", r: PolicyRow) => audit.record({ kind: "policy.set", agentId: id!, detail: `${sign}allow ${r.perm} agent:${id} ${r.principalKind}:${r.principalId} (by ${me.id})` }, clock.now());
+          for (const r of removed) line("-", r);
+          for (const r of added) line("+", r);
+          // §7: a newly shared member gets the DM at once. A room or workspace row reaches every reader, so all are checked.
+          const changed = [...added, ...removed];
+          const wide = changed.some((r) => r.principalKind !== "person");
+          for (const p of people.list()) if (wide || changed.some((r) => r.principalId === p.id)) ensureMemberDms(p);
+          res.writeHead(204).end();
+          return;
+        }
+        case "GET /api/agents/shared-with-me": {
+          const me = session!.person;
+          const agents: SharedWithMeAgent[] = [];
+          if (me.role !== "owner" && me.state === "approved") {
+            for (const [aid, rs] of shareIndex()) {
+              const a = store.agent(aid);
+              if (!a || !grantableAgent(aid)) continue;
+              // Lead #7846: the grants combine every row that names me (as talksTo does); `via` is the kind that gives
+              // the most, ties going person, then workspace, then room.
+              const viaRooms = [...new Set(rs.filter((r) => r.principalKind === "room" && readsRoom(me, r.principalId)).map((r) => r.principalId))];
+              const byKind: Array<[SharedWithMeAgent["via"], typeof rs]> = [
+                ["person", rs.filter((r) => r.principalKind === "person" && r.principalId === me.id)],
+                ["workspace", rs.filter((r) => r.principalKind === "workspace")],
+                ["room", rs.filter((r) => r.principalKind === "room" && viaRooms.includes(r.principalId))],
+              ];
+              const grantsOf = (rows: typeof rs): Grants => {
+                const has = (perm: string) => rows.some((r) => r.perm === perm);
+                return { see: has("agent.view"), talk: has("agent.view") && has("agent.talk"), execute: has("agent.view") && has("agent.talk") && has("agent.execute") };
+              };
+              const level = (g: Grants) => (g.see ? 1 : 0) + (g.talk ? 1 : 0) + (g.execute ? 1 : 0);
+              const grants = grantsOf(byKind.flatMap(([, rows]) => rows));
+              if (!grants.see) continue;
+              const [via] = byKind.reduce((best, k) => (level(grantsOf(k[1])) > level(grantsOf(best[1])) ? k : best));
+              agents.push({ id: aid, name: a.name, role: a.profile.role, grants, via, ...(via === "room" ? { rooms: viaRooms } : {}) });
+            }
+          }
+          const out: SharedWithMe = { agents };
+          return send(res, 200, out);
         }
         default: return send(res, 501, { error: "not_implemented" });
       }

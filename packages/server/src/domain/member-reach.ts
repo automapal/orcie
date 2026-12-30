@@ -31,6 +31,8 @@ const MEMBER_OPEN_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/tasks/:id/cancel", "PATCH /api/org/agents/:id", "POST /api/org/agents",
   // #1669 [automapal-orcie-be]: a person's own to-dos; the handler answers only the recipient.
   "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject",
+  // #1659 slice 2 [automapal-orcie-be-4] (d1659 §10): the handlers answer a sharer, or the caller's own shares, only.
+  "GET /api/agents/:id/sharing", "PUT /api/agents/:id/sharing", "GET /api/agents/shared-with-me",
 ]);
 
 /** The gate's plain list (not the per-agent or browser routes, which have their own checks). */

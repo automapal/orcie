@@ -287,9 +287,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/agents/:id/rooms/:roomId/grant", access: "owner" },
   { method: "PUT", pattern: "/api/agents/:id/rooms/:roomId/grant", access: "owner" },
   /**
-   * #1659 slice 1 [automapal-orcie-be-4] (docs/design/d1659-agent-sharing.md §10): agent sharing and room admins. Entries
-   * only: the handlers come in slice 2, so until then a member gets 404 (not member-reachable) and the owner 501.
-   * Bodies are in sharing.ts. shared-with-me is `viewer` because a viewer can be shared see-only.
+   * #1659 slice 1 [automapal-orcie-be-4] (docs/design/d1659-agent-sharing.md §10): agent sharing and room admins.
+   * Slice 2 [automapal-orcie-be-4] adds the three sharing handlers (the room-admin routes still answer 501). Bodies are
+   * in sharing.ts. shared-with-me is `viewer` because a viewer can be shared see-only.
    */
   { method: "GET", pattern: "/api/agents/:id/sharing", access: "viewer", perm: "agents.view", resource: "agent:id" },
   { method: "PUT", pattern: "/api/agents/:id/sharing", access: "member", perm: "agents.manage", verb: "agent.share", resource: "agent:id" },
