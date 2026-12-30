@@ -217,6 +217,7 @@ import { CHANNEL_SWEEP_MS, ChannelOpError, createPluginChatChannels } from "../.
 import { createPluginHost as createPluginRuntime, type InstalledPlugin, type PluginSigninCheck } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
 import { pluginFetcher } from "../plugin-fetch.js";
+import { createPluginOAuth } from "../plugin-oauth.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
 import { createNotifier } from "../../domain/notifications.js";
 import { agentRequestView, answerMessage, APPROVAL_TTL_MS, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
@@ -1849,16 +1850,33 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     },
     recentAudit: (pid) => audit.page({ limit: 500, kind: "channel." }).filter((e) => e.detail.startsWith(`${pid} `))
       .map((e) => ({ at: e.at, kind: e.kind, detail: e.detail })),
+    oauthDrop: (pid, bid) => { pluginOAuth.drop(pid, bid); },
   });
+  // #1795 slice (c) [automapal-orcie-be-4]: `oauth.token` (d1662 §14.3). The key slots are the approved manifest's, as granted; an install
+  // slot's value is the plugin store's, a binding's is its sealed channel secret (only while the binding is on).
+  const pluginOAuth = createPluginOAuth({ audit, resolve: pluginResolve,
+    plugin: (pid) => {
+      const v = pluginStore.get(pid)?.current;
+      if (!v?.grants) return undefined;
+      const g = v.grants;
+      const installKeys = (v.manifest.secrets ?? []).filter((s) => s.key === "rs256" && g.secrets.includes(s.name)).map((s) => s.name);
+      const channelKeys = Object.fromEntries((g.ports.channels ?? []).map((e) => [e.id, (e.secrets ?? []).filter((s) => s.key === "rs256").map((s) => s.name)]));
+      return { ...(v.manifest.oauth ? { oauth: v.manifest.oauth } : {}), installKeys, channelKeys };
+    },
+    secretValue: (pid, name) => { try { return pluginStore.secret(pid, name); } catch { return undefined; } },
+    bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name) });
   setInterval(() => { try { channels.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS).unref();
   const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(), channels,
+    oauth: pluginOAuth,
     processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
     // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
     // so a `{{secret:..}}` answers secret_not_set.
     fetcher: pluginFetcher({ audit, secretValue: () => undefined,
       resolve: pluginResolve,
       // #1662 §7.3 [automapal-orcie-be]: during a channel.reply, only that binding's own `{{secret:..}}` slots are filled.
-      bindingScope: (pid) => pluginHost.bindingScope(pid), bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name) }),
+      bindingScope: (pid) => pluginHost.bindingScope(pid), bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name),
+      // #1795 §14.3 [automapal-orcie-be-4]: a token the plugin was given is taken out of its fetch answers while it lives.
+      extraRedactions: (pid) => pluginOAuth.liveTokens(pid) }),
     // #1601 §3 [automapal-orcie-be-2]: `messages.post` posts like a member: the room checks, the member POST's text and person checks,
     // then the append and the wake. Closures, since the store, router and canSee are made further down.
     messages: {
@@ -1950,7 +1968,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const at = clock.now().toISOString();
         for (const tool of held) mcpStore.setLabel(pid, tool, "write", LABEL_HELD_BY, at);
       },
-      roomTitle: (cid) => store.conversation(cid)?.title } });
+      roomTitle: (cid) => store.conversation(cid)?.title,
+      // #1795 §14.3 [automapal-orcie-be-4]: an install slot set or cleared forgets the plugin's cached tokens.
+      secretChanged: (pid) => { pluginOAuth.drop(pid); } } });
   // #1538 [automapal-orcie-be]: the plugin store's index and its 6-hour refresh (domain/plugin-store-index.ts).
   const storeConf = pluginStoreConfig(opts.pluginStoreIndex, process.env, loopback);
   const storeIndex = createPluginStoreIndex({

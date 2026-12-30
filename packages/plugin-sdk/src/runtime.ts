@@ -60,6 +60,13 @@ export interface Orcie {
     /** §3.4: check the current hook request against a secret slot; the secret never reaches the plugin. */
     verify(p: PluginPluginCalls["hook.verify"][0]): Promise<PluginPluginCalls["hook.verify"][1]>;
   };
+  /** #1795 §14.3 [automapal-orcie-be-4]: an access token minted by the host with an RS256 key slot; the key never reaches the plugin. */
+  readonly oauth: {
+    /** The host's answer as is: `{accessToken, expiresAt}` or `{error: {code}}`. */
+    token(p: PluginPluginCalls["oauth.token"][0]): Promise<PluginPluginCalls["oauth.token"][1]>;
+    /** `"Bearer <token>"` for an Authorization header; a refusal throws PluginError with its code. */
+    bearer(p: PluginPluginCalls["oauth.token"][0]): Promise<string>;
+  };
 }
 
 export type HookRequest = PluginHostCalls["hook.request"][0];
@@ -253,6 +260,14 @@ export function definePlugin(def: PluginDefinition): Plugin {
         },
       },
       hook: { verify: (p) => call("hook.verify", p) },
+      oauth: {
+        token: (p) => call("oauth.token", p),
+        async bearer(p) {
+          const r = await call("oauth.token", p);
+          if ("error" in r) throw new PluginError(r.error.code);
+          return `Bearer ${r.accessToken}`;
+        },
+      },
     };
 
     function channelDef(id: string | undefined): ChannelDefinition | undefined {

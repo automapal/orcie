@@ -23,7 +23,7 @@ export interface InstalledPlugin {
   /** #1440 slice 3: the hosts each granted secret slot may go to (the manifest's `secrets[].hosts`, as the owner approved them). A slot
    *  named here but not in `grants.secrets` is never filled. #1440 slice 3b [automapal-orcie-be]: a `"url": true` slot has no hosts and
    *  `urlHost`, the host the owner approved for its URL; `fetch` reaches it only as the whole URL `{{secret:NAME}}`. */
-  readonly secretSlots?: readonly { readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string }[];
+  readonly secretSlots?: readonly { readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string; readonly key?: true }[];
   /** #1601 §3.3 [automapal-orcie-be-2]: the manifest's `name`, for a `self` post's sender name (else the id). */
   readonly name?: string;
   /** #1601 §4 [automapal-orcie-be-3]: the manifest's tools, as the owner approved them. A `register {port:"tools"}` names one of these. */
@@ -107,6 +107,11 @@ export interface PluginHostDeps {
     call(ctx: PluginChannelsCtx, method: string, params: unknown): Promise<unknown>;
     /** On remove: every binding revoked "by plugin remove", then its rows dropped. */
     removePlugin(pluginId: string): void;
+  };
+  /** #1795 §14.3 [automapal-orcie-be-4]: `oauth.token`; unset, it answers `not_implemented`. `drop` forgets cached tokens. */
+  readonly oauth?: {
+    token(pluginId: string, params: unknown, scope?: { readonly bindingId: string; readonly channelId: string }): Promise<unknown>;
+    drop(pluginId: string, bindingId?: string): void;
   };
 }
 
@@ -541,6 +546,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         if (!f) throw new PluginRpcError("not_implemented");
         return f(params);
       }
+      case "oauth.token": {
+        // #1795 §14.3 [automapal-orcie-be-4]: a binding's key slot only while this plugin works for that binding (the fetch scope).
+        if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
+        if (!deps.oauth) throw new PluginRpcError("not_implemented");
+        return deps.oauth.token(s.plugin.pluginId, params, scopes.get(s.plugin.pluginId));
+      }
       case "kv.get": case "kv.put": case "kv.delete": {
         // [automapal-orcie-be-4] §4: one store per plugin, 1 MB in total (keys and values, UTF-8), wiped by remove (§7).
         if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
@@ -564,6 +575,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         return deps.channels.call({
           pluginId: pid, installId: deps.store.installId(pid), grants: s.plugin.grants, ...(s.plugin.name !== undefined ? { name: s.plugin.name } : {}),
           registered: r.chatChannels, running: s.status === "running", threadRef: (cid, seq) => threadRef(pid, cid, seq),
+          keySlots: (s.plugin.secretSlots ?? []).filter((x) => x.key === true).map((x) => x.name),
         }, method, p);
       }
       default:
@@ -681,7 +693,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       if (r.ready) return Promise.resolve();
       return new Promise((ok, fail) => { r.waiters.push({ ok, fail }); });
     },
-    disable(pluginId) { stop(slotOf(pluginId), "disabled"); },
+    disable(pluginId) { stop(slotOf(pluginId), "disabled"); deps.oauth?.drop(pluginId); },
     remove(pluginId) {
       const s = slotOf(pluginId);
       // #1662: before the stop, so `channel.unbound` may still reach the run.
@@ -699,6 +711,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       deps.store.dropQueue(pluginId);
       deps.store.dropInstall(pluginId);
       scopes.delete(pluginId);
+      deps.oauth?.drop(pluginId);
       replyLine.delete(pluginId);
       slots.delete(pluginId);
     },

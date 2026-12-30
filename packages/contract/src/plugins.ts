@@ -175,6 +175,18 @@ export const PLUGIN_HOOK_VERIFY_CODES = ["bad_signature", "stale", "no_header", 
 export type PluginHookVerifyCode = (typeof PLUGIN_HOOK_VERIFY_CODES)[number];
 /** §3.4: the schemes `hook.verify` checks. */
 export const PLUGIN_HOOK_VERIFY_SCHEMES = ["hmac-sha256", "token"] as const;
+/** #1795 §14.3 [automapal-orcie-be-4]: `oauth.token`, an access token minted with an RS256 key slot (JWT bearer grant, RFC 7523). */
+export const PLUGIN_OAUTH_LIMITS = {
+  perMinute: 30, marginMs: 60_000, responseMaxBytes: 64 * 1024, scopes: 8, scopeChars: 200, tokenChars: 4096,
+  assertionSeconds: 300, expiresInMin: 60, expiresInMax: 86_400,
+} as const;
+/** §14.3: the codes `oauth.token` answers `{error: {code}}` with. */
+export const PLUGIN_OAUTH_CODES = ["bad_scope", "secret_scope", "no_secret", "rate_limited", "token_refused", "token_unreachable", "bad_response"] as const;
+export type PluginOAuthCode = (typeof PLUGIN_OAUTH_CODES)[number];
+/** §14.1: a scope is printable ASCII with no space. */
+export const PLUGIN_OAUTH_SCOPE = /^[\x21-\x7e]{1,200}$/;
+/** §14.1: the manifest's one token endpoint and the scopes the plugin may ask it for. */
+export interface PluginOAuthDecl { readonly tokenUrl: string; readonly scopes: readonly string[] }
 /** §3.1/§3.2: a vendor's tenant, group, event, message or sender id is printable ASCII. */
 export const PLUGIN_CHANNEL_VENDOR_ID = /^[\x21-\x7e]+$/;
 export const isChannelVendorId = (v: unknown, max: number): v is string =>
@@ -233,17 +245,20 @@ export interface PluginToolDecl {
   readonly inputSchema: { readonly type: "object" } & Readonly<Record<string, unknown>>;
 }
 /** A secret sent only to fixed hosts. */
-export interface PluginHostSecretSlot { readonly name: string; readonly label: string; /** Each one also in `net`. */ readonly hosts: readonly string[]; readonly url?: undefined }
+export interface PluginHostSecretSlot { readonly name: string; readonly label: string; /** Each one also in `net`. */ readonly hosts: readonly string[]; readonly url?: undefined; readonly key?: undefined }
 /** #1440 slice 3b: an owner-set URL (§2 "Owner-set URL slots"). The owner's URL is the secret; its host is approved for this slot only,
  *  and `fetch` reaches it only with `url: "{{secret:NAME}}"`. At most `PLUGIN_LIMITS.urlSlots` per plugin. */
-export interface PluginUrlSecretSlot { readonly name: string; readonly label: string; readonly url: true; readonly hosts?: undefined }
-export type PluginSecretSlot = PluginHostSecretSlot | PluginUrlSecretSlot;
+export interface PluginUrlSecretSlot { readonly name: string; readonly label: string; readonly url: true; readonly hosts?: undefined; readonly key?: undefined }
+/** #1795 §14.1 [automapal-orcie-be-4]: an RS256 key the owner pastes as `{clientId, privateKey, keyId?}`. Only `oauth.token` uses it;
+ *  `fetch` and `hook.verify` refuse it with `secret_scope`. Needs the manifest's top-level `oauth`. */
+export interface PluginKeySecretSlot { readonly name: string; readonly label: string; readonly key: "rs256"; readonly hosts?: undefined; readonly url?: undefined }
+export type PluginSecretSlot = PluginHostSecretSlot | PluginUrlSecretSlot | PluginKeySecretSlot;
 /** #1662 §2: one chat channel. `hook` is a `ports.hooks` path; `secrets` are per-binding host slots (no URL slots). */
 export interface PluginChatChannelEntry {
   readonly id: string;
   readonly label: string;
   readonly hook?: string;
-  readonly secrets?: readonly PluginHostSecretSlot[];
+  readonly secrets?: readonly (PluginHostSecretSlot | PluginKeySecretSlot)[];
 }
 /** #1662 §3.4: how `hook.verify` checks a request. A token scheme names a header or a body field, not both. */
 export type PluginHookVerifyScheme =
@@ -269,6 +284,8 @@ export interface PluginManifest {
   readonly people?: readonly PluginPeopleGrant[];
   /** #1601 §2: tools for agents. */
   readonly tools?: readonly PluginToolDecl[];
+  /** #1795 §14.1: the token endpoint `oauth.token` mints at, one per plugin. */
+  readonly oauth?: PluginOAuthDecl;
 }
 
 // ---- Signatures (§8) ----
@@ -353,6 +370,8 @@ export interface PluginPluginCalls {
   "kv.put": [{ key: string; value: string }, { ok: true }];
   "kv.delete": [{ key: string }, { ok: true }];
   "log": [{ level: "debug" | "info" | "warn" | "error"; text: string }, { ok: true }];
+  /** #1795 §14.3: an access token from the manifest's `oauth.tokenUrl`, minted with a key slot. The key never reaches the plugin. */
+  "oauth.token": [{ slot: string; scope: string }, { accessToken: string; expiresAt: number } | { error: { code: PluginOAuthCode } }];
 }
 export type PluginHostMethod = keyof PluginHostCalls;
 export type PluginPluginMethod = keyof PluginPluginCalls;
