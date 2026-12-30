@@ -170,7 +170,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** D128: the owner deletes their own failed post in a shared room (this Orcie's copy only). */
   { method: "DELETE", pattern: "/api/conversations/:id/messages/:seq", access: "owner" },
   /** #1662 slice 2 [automapal-orcie-be-2]: the room's chat channels {channels: [{bindingId, pluginId, pluginName, groupLabel, state}]}. */
-  { method: "GET", pattern: "/api/conversations/:id/channels", access: "viewer", perm: "rooms.read" },
+  { method: "GET", pattern: "/api/conversations/:id/channels", access: "viewer", perm: "rooms.read", resource: "conv:id" },
   /** #1662 slice 2: from a guest line, by binding id alone: block or allow a guest (body as the plugin route's), and revoke. */
   { method: "POST", pattern: "/api/channels/bindings/:bid/senders", access: "owner" },
   { method: "DELETE", pattern: "/api/channels/bindings/:bid", access: "owner" },
