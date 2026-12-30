@@ -82,6 +82,15 @@ describe.each(["en", "zh-CN"] as const)("#1672 slice 5: the App wiring (%s)", (l
     expect(await screen.findByTestId("managed-profile")).toBeInTheDocument();
   });
 
+  it("d1672-app-managed-profile-fallback: when /me can't answer, the button keeps showing", async () => {
+    act(() => setLocale(locale));
+    const api = memberApi(DM, () => undefined);
+    mount(api, DM);
+    await screen.findByTestId("member-dm-note");
+    await settled(api, "agent:a1");
+    expect(await screen.findByTestId("managed-profile")).toBeInTheDocument();
+  });
+
   it.each([
     ["agent.run granted", ["agent.view", "agent.run"], [], true],
     ["agent.run missing, even with agents.manage", ["agent.view"], ["agents.manage"], false],
