@@ -44,7 +44,7 @@ const manifest = {
   ports: { notify: [{ id: "chat", label: "Chat" }] }, net: ["api.example.com"], oauth: { tokenUrl: "https://login.example.com/token", scopes: ["chat.bot"] },
   secrets: [{ name: "SA_KEY", label: "Service key", key: "rs256" }, { name: "SPARE_KEY", label: "Spare key", key: "rs256" }],
 };
-const pkg = () => tar([["orcie-plugin.json", JSON.stringify(manifest)], ["dist/", null], ["dist/main.js", "// 1.0.0\n"]]);
+const pkg = (m: Record<string, unknown> = manifest) => tar([["orcie-plugin.json", JSON.stringify(m)], ["dist/", null], ["dist/main.js", `// ${String(m.version)}\n`]]);
 
 type Msg = Record<string, unknown> & { result?: Record<string, unknown>; error?: { data?: { code?: string } } };
 class FakePlugin implements PluginProcess {
@@ -105,18 +105,22 @@ async function setup() {
     plugins: { processes: (spec) => { const p = new FakePlugin(spec); procs.push(p); return p; }, resolve: async (h: string) => { asked.push(h); return ["127.0.0.1"]; } },
   });
   const o = await ownerSession(srv.url, dataDir, true);
-  const bytes = pkg();
   const { privateKey } = generateKeyPairSync("ed25519");
-  const fd = new FormData();
-  fd.append("file", new Blob([bytes as Uint8Array<ArrayBuffer>]), "plugin.tgz");
-  fd.append("sig", new Blob([Buffer.from(encodeSignatureFile(signPackage({ id: "acme-oauth", version: "1.0.0", bytes, privateKey })))]), "plugin.sig");
-  const up = await fetch(`${srv.url}/api/plugins/packages`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf }, body: fd });
-  if (up.status >= 300) throw new Error(`upload ${up.status} ${await up.text()}`);
-  const ap = await call(o, "POST", "/api/plugins/acme-oauth/approve", { pendingId: (await j(up)).pendingId, grants: { secrets: ["SA_KEY"] } });
+  const upload = async (m: Record<string, unknown>): Promise<string> => {
+    const bytes = pkg(m);
+    const fd = new FormData();
+    fd.append("file", new Blob([bytes as Uint8Array<ArrayBuffer>]), "plugin.tgz");
+    fd.append("sig", new Blob([Buffer.from(encodeSignatureFile(signPackage({ id: "acme-oauth", version: String(m.version), bytes, privateKey })))]), "plugin.sig");
+    const up = await fetch(`${srv!.url}/api/plugins/packages`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf }, body: fd });
+    if (up.status >= 300) throw new Error(`upload ${up.status} ${await up.text()}`);
+    return (await j(up)).pendingId as string;
+  };
+  const row = async () => ((await j(await call(o, "GET", "/api/plugins"))).plugins as any[]).find((p) => p.id === "acme-oauth");
+  const ap = await call(o, "POST", "/api/plugins/acme-oauth/approve", { pendingId: await upload(manifest), grants: { secrets: ["SA_KEY"] } });
   expect(ap.status).toBe(200);
-  expect(await until(async () => ((await j(await call(o, "GET", "/api/plugins"))).plugins as any[]).find((p) => p.id === "acme-oauth")?.state, (s) => s === "running")).toBe("running");
+  expect(await until(async () => (await row())?.state, (s) => s === "running")).toBe("running");
   const audits = async () => ((await j(await call(o, "GET", "/api/audit?kind=plugin."))).entries as Array<{ kind: string; detail: string }>);
-  return { o, plugin: procs.at(-1)!, audits, asked };
+  return { o, plugin: procs.at(-1)!, audits, asked, upload, row };
 }
 const answer = (m: Msg) => (m.result as { error?: { code?: string } } | undefined)?.error?.code ?? m.error?.data?.code ?? "ok";
 
@@ -149,6 +153,25 @@ describe("#1795 §14.3 oauth.token through the server", () => {
     const slot = ((await j(await call(o, "GET", "/api/plugins"))).plugins as any[]).find((p) => p.id === "acme-oauth")
       ?.slots?.find((s: { name: string }) => s.name === "SA_KEY");
     expect(slot).toMatchObject({ name: "SA_KEY", key: "rs256", set: true });
+  });
+
+  // #1795 §14.1 [automapal-orcie-be-4] (lead #8080): `oauth` is no grant, so only isHeld's own oauth comparison holds these updates.
+  it("an update with a changed or dropped oauth is held for the owner; the same oauth is not", async () => {
+    const { upload, row, audits } = await setup();
+    // Within the approved grants: SPARE_KEY was not granted, so the updates leave it out.
+    const base = { ...manifest, secrets: [manifest.secrets[0]] };
+    await upload({ ...base, version: "1.0.1" });
+    expect((await row()).held).toBeUndefined();
+    await upload({ ...base, version: "1.0.2", oauth: { ...manifest.oauth, scopes: ["chat.bot", "chat.admin"] } });
+    expect((await row()).held).toMatchObject({ version: "1.0.2" });
+    await upload({ ...base, version: "1.0.3", oauth: { ...manifest.oauth, tokenUrl: "https://other.example.com/token" } });
+    expect((await row()).held).toMatchObject({ version: "1.0.3" });
+    // A key slot needs `oauth`, so the version without it leaves SA_KEY out too: fewer grants, held only for the oauth.
+    const { oauth: _dropped, ...noOauth } = base;
+    await upload({ ...noOauth, secrets: [], version: "1.0.4" });
+    expect((await row()).held).toMatchObject({ version: "1.0.4" });
+    const updated = (await audits()).filter((e) => e.kind === "plugin.updated").map((e) => e.detail);
+    for (const v of ["1.0.2", "1.0.3", "1.0.4"]) expect(updated.some((d) => d.startsWith(`acme-oauth ${v} `) && d.includes(" held"))).toBe(true);
   });
 });
 

@@ -92,6 +92,8 @@ describe("#1795 §14.3 oauth.token", () => {
     expect(tok(a)).not.toBe(tok(b));
     expect(s.sent).toHaveLength(2);
     expect(s.audit).toContain("plugin.oauth acme b1 BIND_KEY chat.bot ok");
+    // The ok line is throttled per binding: b2's own line within the same minute.
+    expect(s.audit).toContain("plugin.oauth acme b2 BIND_KEY chat.bot ok");
   });
 
   it("a cached token while it has more than 60 s left, then a fresh one; ok is audited at most once a minute", async () => {
