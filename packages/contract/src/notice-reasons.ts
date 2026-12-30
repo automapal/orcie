@@ -37,6 +37,8 @@ export const NOTICE_REASONS = [
   // byo-agents §9.4 [automapal-orcie-be-4]: an external agent's ask was answered (`id`, `name` who answered). The line holds the
   // answer itself, so it carries `noted: 1` and keeps the server's English.
   "request.answered",
+  // #1659 §9 [automapal-orcie-be]: a share was withdrawn (`agent` is the agent's name)
+  "sharing.revoked", "sharing.removed_from_room",
   // byo-agents §9.5 [automapal-orcie-be-4]: the room's maxRounds hold (`count` agent-only turns in a row); a person's post resumes it.
   "room.held_for_person",
   // byo-agents §9.5 part 2 [automapal-orcie-be-4]: an agent's report_status (`name`) from room `room`, posted to the room's reportsTo.

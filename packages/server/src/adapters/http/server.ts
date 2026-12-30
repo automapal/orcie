@@ -1691,13 +1691,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     connectors.revokeConsent(agentId, cid);
     if (ref) void connectorFor(agentId)?.end(ref).catch(() => undefined);
   };
-  const removeFromRoom = (cid: string, agentId: string): "ok" | "no-room" | "not-member" => {
+  /** `unshared` (d1659 §9.4): it left because a share was withdrawn and the room no longer passes §6's add rule. */
+  const removeFromRoom = (cid: string, agentId: string, unshared = false): "ok" | "no-room" | "not-member" => {
     const r = store.removeRoomMember(cid, agentId);
     if (r !== "ok") return r;
     if (store.agent(agentId)?.providerId === CONNECTED_PROVIDER) endConnectorConversation(agentId, cid);
     sessionStore.end(agentId, cid); // it loses that room's session; a turn still running there cannot post (router checks membership)
     audit.record({ kind: "room.member_removed", agentId, detail: cid }, clock.now());
-    roomLine(cid, `${store.agent(agentId)?.name ?? agentId} left the room.`, ["room.agent_left", { agent: store.agent(agentId)?.name ?? agentId }]);
+    const name = store.agent(agentId)?.name ?? agentId;
+    if (unshared) {
+      audit.record({ kind: "room.agent_removed", agentId, detail: `room ${cid}: agent ${agentId} removed (unshared)` }, clock.now());
+      roomLine(cid, `${name} left this room: it is no longer shared here.`, ["sharing.removed_from_room", { agent: name }]);
+    } else roomLine(cid, `${name} left the room.`, ["room.agent_left", { agent: name }]);
     pushRoster(cid); // #357: the room's roster changed for every Orcie it is shared with
     try { todoService?.agentLeft(agentId, cid); } catch (e) { console.error("to-do withdraw failed:", e instanceof Error ? e.message : "unknown error"); } // #1669 §7
     return "ok";
@@ -4441,6 +4446,62 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** d1659 §6 `agent_not_shared {members}`: the readers (by the names they see) who couldn't talk to A here; `skip` is the caller. */
   const notSharedReaders = (rid: string, agentId: string, skip?: string): string[] =>
     roomReaders(rid).filter((x) => x.p.id !== skip && !readerTalks(x.p, agentId, rid)).map((x) => x.name);
+  /**
+   * d1659 §9 [automapal-orcie-be]: called before a share edit; the function it returns, called after, acts on what was lost.
+   * In every conversation A is in, a requester (the member of A's member DM, or a member whose posts A has not read in a room)
+   * who talked to A before and doesn't now has their unread posts withdrawn (an open claim over them is revoked, a built-in
+   * agent's turn in the DM is stopped) and gets one `sharing.revoked` line there. An external A then leaves every room that
+   * passed §6's add rule before and fails it now. Losing only execute changes nothing here: the inbox re-marks it (§7).
+   */
+  const revokeSnapshot = (agentId: string): (() => void) => {
+    const ext = isExternal(agentId);
+    const convs = [
+      ...people.list().flatMap((p) => store.memberDmsOf(p.id).filter((d) => d.agentId === agentId).map((d) => ({ id: d.conversationId, kind: "member-dm" }))),
+      ...store.conversations().filter((c) => c.kind === "room" && c.memberIds.includes(agentId)),
+    ];
+    const can = (pid: string, cid: string, dm: boolean): boolean => {
+      const p = people.get(pid);
+      if (!p || p.role !== "member" || p.state !== "approved") return false;
+      return (dm || readsRoom(p, cid)) && talksTo(p, agentId, { conversation: { id: cid, kind: dm ? "dm" : "room" } });
+    };
+    const before = convs.map((c) => {
+      const md = store.memberDmOf(c.id), dm = md !== undefined && md.agentId === agentId;
+      const unseen = routerDelivery.unseen(agentId, c.id, 10_000).filter((m) => m.senderRole === "member");
+      const pids = new Set(dm ? [md!.personId] : unseen.map((m) => m.senderId));
+      const passed = ext && c.kind === "room" && notSharedReaders(c.id, agentId).length === 0;
+      return { cid: c.id, dm, unseen, talked: [...pids].filter((pid) => can(pid, c.id, dm)), readers: new Set(passed ? roomReaders(c.id).map((x) => x.p.id) : []), passed };
+    });
+    return () => {
+      const now = clock.now(), name = store.agent(agentId)?.name ?? agentId;
+      for (const b of before) {
+        const gone = b.talked.filter((pid) => !can(pid, b.cid, b.dm));
+        if (!gone.length) continue;
+        for (const pid of gone) {
+          const seqs = b.unseen.filter((m) => m.senderId === pid).map((m) => m.seq);
+          if (ext && seqs.length) {
+            const n = external.withdraw(agentId, b.cid, seqs, "revoked", now);
+            if (n > 0) audit.record({ kind: "sharing.withdrawn", agentId, conversationId: b.cid, detail: `${agentId} ${n} item(s) (person:${pid})` }, now);
+            const cl = external.openClaim(agentId, b.cid);
+            if (cl && seqs.some((q) => q <= cl.upto)) external.revokeClaim(cl.claimId);
+          }
+        }
+        if (!ext && b.dm) router.stopIn(agentId, b.cid);
+        roomLine(b.cid, `${name} is no longer shared with you.`, ["sharing.revoked", { agent: name }]);
+      }
+      // Only a reader who was there and talked before counts: a reader who just gained the room (an access change) is §6's add check, not a revoke.
+      for (const b of before) if (b.passed && roomReaders(b.cid).some((x) => b.readers.has(x.p.id) && !readerTalks(x.p, agentId, b.cid))) removeFromRoom(b.cid, agentId, true);
+    };
+  };
+  /** d1659 §9 [automapal-orcie-be]: revokeSnapshot over several agents, for a change that isn't one agent's share edit. */
+  const revokeSnapshotOf = (agentIds: Iterable<string>): (() => void) => {
+    const after = [...new Set(agentIds)].filter((a) => store.agent(a)).map(revokeSnapshot);
+    return () => { for (const f of after) f(); };
+  };
+  /** d1659 §9: the agents a person's access change can take talk from: those in a room they read before or after, and their member DMs'. */
+  const agentsReachedBy = (personId: string, rooms: Iterable<string>): string[] => [
+    ...[...new Set([...people.grants(personId).rooms, ...rooms])].flatMap((r) => store.conversation(r)?.memberIds ?? []),
+    ...store.memberDmsOf(personId).map((d) => d.agentId),
+  ];
   /** d1659 §6: the external agents in room `rid` shared with people only, that person p couldn't talk to (by name). */
   const blockedAgentsFor = (p: Person, rid: string): string[] =>
     (store.conversation(rid)?.memberIds ?? []).filter((aid) => {
@@ -6256,6 +6317,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             audit.record({ kind: "owner.refused", detail: `${routeKey} needs_2fa` }, clock.now());
             return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
           }
+          /** d1659 §9: the agents a row on `resource` can take talk from: that agent, that room's, or (all, `*`) every agent. */
+          const policyAgents = (resource: string): string[] => {
+            const t = parseResource(resource);
+            if (t && t.kind === "agent" && "id" in t) return [t.id];
+            if (t && t.kind === "room" && "id" in t) return [...(store.conversation(t.id)?.memberIds ?? [])];
+            return store.agents().map((a) => a.id);
+          };
           const principalOf = (r: PolicyRow) => `${r.principalKind}:${r.principalId}`;
           const shown = (r: PolicyRow) => ({ id: r.id, principal: principalOf(r), effect: r.effect, perm: r.perm, resource: r.resource });
           const changed = (r: PolicyRow, sign: "+" | "-") => {
@@ -6272,8 +6340,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (method === "DELETE") {
             const row = policiesStore.rows().find((r) => r.id === hit.params["id"]);
-            if (!row || !policiesStore.remove(row.id!)) return notFound(res);
+            if (!row) return notFound(res);
+            const lost = revokeSnapshotOf(policyAgents(row.resource)); // d1659 §9: a revoke made here acts as the sharing PUT's does
+            if (!policiesStore.remove(row.id!)) return notFound(res);
             changed(row, "-");
+            lost();
             res.writeHead(204); return void res.end();
           }
           const body = await readJson(req);
@@ -6299,8 +6370,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           const want = { principalKind: pr.kind, principalId: pr.id, effect, perm, resource };
           if (policiesStore.rows().some((r) => r.principalKind === want.principalKind && r.principalId === want.principalId && r.effect === effect && r.perm === perm && r.resource === resource)) return send(res, 409, { error: "exists", code: "exists" });
+          const lost = revokeSnapshotOf(policyAgents(resource));
           const id = policiesStore.add({ ...want, createdBy: session!.person.id }, clock.now());
           changed({ ...want, id }, "+");
+          lost();
           return send(res, 201, { id, principal: `${pr.kind}:${pr.id}`, effect, perm, resource });
         }
         // #1672 slice 3 [automapal-orcie-be-3] (d1672 §8): who may do what on one agent or room, and why. The owner, a scoped owner
@@ -6373,7 +6446,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!agentIds.every((a) => known.has(a))) return send(res, 400, { error: "bad_request", detail: "unknown agent" });
           const role = b!["role"] as string, can = b!["canSend"] === true && given.base === "member"; // a viewer never sends
           const before = { state: person.state, canSend: person.canSend, rooms: people.grants(person.id).rooms };
+          const lost = revokeSnapshotOf(agentsReachedBy(person.id, rooms)); // d1659 §9: a lost room grant (or role) withdraws as a lost share does
           setAccessAudited(person.id, { role: given.base, customRole: given.custom, canSend: can, rooms, agents: agentIds });
+          lost();
           if (role !== (person.customRole ?? person.role)) people.setRoleMarks(person.id, { byHand: true }); // #1632 slice 4: a co-owner's demotion too (person.role was owner)
           reportWidening(session!, person, before, { state: person.state, canSend: can, rooms });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
@@ -9864,7 +9939,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (!roomAdmin(me, room.id)) return refuse();
             const g = people.grants(person.id);
             if (!g.rooms.includes(room.id)) return send(res, 404, { error: "not a member of this room", code: "not_a_member" });
+            const lost = revokeSnapshotOf(room.memberIds); // d1659 §9
             setAccessAudited(person.id, { role: person.role, canSend: person.canSend, rooms: g.rooms.filter((r) => r !== room.id), agents: g.agents });
+            lost();
             audit.record({ kind: "room.member", detail: `-${person.id} ${room.id} (by ${me.id})` }, clock.now());
             recheckTodos();
             res.writeHead(204).end();
@@ -10339,6 +10416,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           for (const r of u.people) cells("person", r.id, r);
           for (const r of u.rooms) cells("room", r.id, r);
           if (u.workspace) cells("workspace", "*", u.workspace);
+          const lost = revokeSnapshot(id!);
           const { added, removed } = policiesStore.replaceAgentShares(id!, next, me.id, clock.now());
           const line = (sign: "+" | "-", r: PolicyRow) => audit.record({ kind: "policy.set", agentId: id!, detail: `${sign}allow ${r.perm} agent:${id} ${r.principalKind}:${r.principalId} (by ${me.id})` }, clock.now());
           for (const r of removed) line("-", r);
@@ -10347,6 +10425,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const changed = [...added, ...removed];
           const wide = changed.some((r) => r.principalKind !== "person");
           for (const p of people.list()) if (wide || changed.some((r) => r.principalId === p.id)) ensureMemberDms(p);
+          if (removed.length) lost();
           res.writeHead(204).end();
           return;
         }
