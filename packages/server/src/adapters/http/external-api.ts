@@ -95,6 +95,8 @@ function parseHello(b: Record<string, unknown>): HelloBody | undefined {
   return { id: deviceId.toLowerCase(), name: typeof deviceName === "string" ? label(deviceName) : "", clientVersion, adapters: ads, capabilities: capabilities as string[], sessions: ses };
 }
 
+const REVOKED = { error: "this agent is no longer shared with the person who asked; stop, nothing will be posted", code: "revoked" } as const;
+
 export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi> {
   if (!allowedExternalHost(d.host)) throw new Error(`external agents' listener: refusing to bind ${d.host}; use loopback or a private-network address (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7)`);
   if (d.port !== 0 && d.port === d.uiPort) throw new Error("external agents' listener: its port must differ from the UI's");
@@ -121,9 +123,20 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
   const anyTainted = (agentId: string) => mine(agentId).some((c) => d.delivery.unhandledMember(agentId, c.id));
   /** byo-agents §9.2: the open claim that has not lapsed. A lapsed one stays open until it is claimed again or answered. */
   const live = (cl: Claim | undefined) => (cl && Date.parse(cl.expiresAt) > now().getTime() ? cl : undefined);
+  /** d1659 §9 [automapal-orcie-be]: unseen messages less the ones withdrawn when a share was revoked. A leading run of withdrawn
+   *  ones is marked read, so they never come back; the rest are skipped until the agent reads past them. */
+  const unseen = (agentId: string, c: string, n: number): DeliveredMessage[] => {
+    const w = d.external.withdrawnSeqs(agentId, c);
+    if (!w.size) return d.delivery.unseen(agentId, c, n);
+    const all = d.delivery.unseen(agentId, c, n + w.size);
+    let lead = 0;
+    while (lead < all.length && w.has(all[lead]!.seq)) lead++;
+    if (lead) d.delivery.advance(agentId, c, all[lead - 1]!.seq);
+    return all.filter((x) => !w.has(x.seq)).slice(0, n);
+  };
   const inbox = (agentId: string): ExternalInboxItem[] => mine(agentId).flatMap((c) => {
     if (live(d.external.openClaim(agentId, c.id))) return [];
-    const ms = d.delivery.unseen(agentId, c.id, EXTERNAL_LIMITS.inboxBatch);
+    const ms = unseen(agentId, c.id, EXTERNAL_LIMITS.inboxBatch);
     return ms.length ? [{ conversationId: c.id, kind: d.delivery.kind(c.id)!, title: d.delivery.title(c.id) ?? c.id, messages: ms.map(msgView), ...grantOf(agentId, c.id, ms) }] : [];
   });
   /** byo §9.6: the C4 grant wins; otherwise the d1659 §7 sharing grant, if the server gives one. */
@@ -267,11 +280,11 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if (open) {
         // Lapsed: offered again with the same id and upto, so a restarted runner resumes the same unit of work. Not a new claim: no audit.
         // The dead turn's steps (§9.3) are dropped, so the next reply shows only the steps of the turn that wrote it.
-        const ms = d.delivery.unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch).filter((x) => x.seq <= open.upto);
+        const ms = open.revoked ? [] : unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch).filter((x) => x.seq <= open.upto);
         if (ms.length) { d.external.reofferClaim(open.claimId, expiresAt); if (device) d.external.markClaim(agentId, device, c, now()); return out(200, { claimId: open.claimId, upto: open.upto, ttlMs, messages: ms.map(msgView) }); }
         d.external.finishClaim(open.claimId, null, now()); // already read past it (an old-style ack): nothing left to resume
       }
-      const ms = d.delivery.unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch);
+      const ms = unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch);
       if (!ms.length) return out(200, { claimId: null, upto: d.delivery.position(agentId, c), ttlMs, messages: [] });
       const upto = ms[ms.length - 1]!.seq;
       const cl = d.external.createClaim(agentId, c, upto, expiresAt);
@@ -287,6 +300,8 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if ("claimId" in body) {
         const cl = d.external.getClaim(body["claimId"] as string);
         if (!cl || cl.agentId !== agentId || cl.conversationId !== c || cl.state !== "open") return out(404, { error: "no open claim with that id here", code: "not_found" });
+        // d1659 §9: the person who asked no longer talks to this agent. The claim stays open so the turn's reply can be kept back.
+        if (cl.revoked) { d.router.externalWorking(agentId, c, false); return out(409, REVOKED); }
         if (body["on"]) d.external.renewClaim(cl.claimId, new Date(now().getTime() + EXTERNAL_LIMITS.claimTtlMs).toISOString());
         // The turn ended without an answer (the CLI failed): nothing was posted under this id, so it is dropped and the messages
         // stay unseen; the next claim is a new one that can take newer messages too.
@@ -357,6 +372,17 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
         claim = d.external.getClaim(body["claimId"] as string);
         if (!claim || claim.agentId !== agentId || claim.conversationId !== c) return out(404, { error: "no claim with that id here", code: "not_found" });
         // A repeat: the same answer, nothing posted again.
+        if (claim.revoked) {
+          // d1659 §9: the reply is kept for the agent's sharer, not posted; the batch is marked read. A repeat is the same answer.
+          if (claim.state === "open") {
+            const tr = isReply ? text(body["text"]) : undefined;
+            d.external.finishClaim(claim.claimId, typeof tr === "string" && tr !== "NO_REPLY" && tr !== "long" ? JSON.stringify({ withheld: true, text: tr }) : null, now());
+            const h = d.delivery.unseen(agentId, c, 10_000).filter((x) => x.seq <= claim!.upto);
+            if (h.length) d.delivery.advance(agentId, c, h[h.length - 1]!.seq);
+          }
+          d.router.externalWorking(agentId, c, false);
+          return out(409, REVOKED);
+        }
         if (claim.state === "done") { d.router.externalWorking(agentId, c, false); return out(200, isReply ? { posted: claim.posted === null ? null : JSON.parse(claim.posted) as unknown } : { ok: true }); }
       }
       const upto = claim ? claim.upto : body["upto"] as number;
@@ -368,7 +394,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if (b && isReply && tx !== "NO_REPLY") { refuse(agentId, `reply while ${b}`); return out(423, { error: `this agent is stopped (${b}); nothing was posted`, code: "blocked" }); }
       // Only what was actually delivered can be marked read: never past the conversation's newest message.
       if (upto > (d.store.conversation(c)?.lastSeq ?? 0)) return out(400, { error: "upto is past the newest message", code: "bad_body" });
-      const handled = d.delivery.unseen(agentId, c, 10_000).filter((x) => x.seq <= upto);
+      const handled = unseen(agentId, c, 10_000).filter((x) => x.seq <= upto);
       const before = d.delivery.position(agentId, c);
       if (handled.length) d.delivery.advance(agentId, c, handled[handled.length - 1]!.seq);
       d.router.externalWorking(agentId, c, false);

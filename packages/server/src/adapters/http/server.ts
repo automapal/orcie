@@ -1684,13 +1684,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     connectors.revokeConsent(agentId, cid);
     if (ref) void connectorFor(agentId)?.end(ref).catch(() => undefined);
   };
-  const removeFromRoom = (cid: string, agentId: string): "ok" | "no-room" | "not-member" => {
+  /** `unshared` (d1659 §9.4): it left because a share was withdrawn and the room no longer passes §6's add rule. */
+  const removeFromRoom = (cid: string, agentId: string, unshared = false): "ok" | "no-room" | "not-member" => {
     const r = store.removeRoomMember(cid, agentId);
     if (r !== "ok") return r;
     if (store.agent(agentId)?.providerId === CONNECTED_PROVIDER) endConnectorConversation(agentId, cid);
     sessionStore.end(agentId, cid); // it loses that room's session; a turn still running there cannot post (router checks membership)
     audit.record({ kind: "room.member_removed", agentId, detail: cid }, clock.now());
-    roomLine(cid, `${store.agent(agentId)?.name ?? agentId} left the room.`, ["room.agent_left", { agent: store.agent(agentId)?.name ?? agentId }]);
+    const name = store.agent(agentId)?.name ?? agentId;
+    if (unshared) {
+      audit.record({ kind: "room.agent_removed", agentId, detail: `room ${cid}: agent ${agentId} removed (unshared)` }, clock.now());
+      roomLine(cid, `${name} left this room: it is no longer shared here.`, ["sharing.removed_from_room", { agent: name }]);
+    } else roomLine(cid, `${name} left the room.`, ["room.agent_left", { agent: name }]);
     pushRoster(cid); // #357: the room's roster changed for every Orcie it is shared with
     try { todoService?.agentLeft(agentId, cid); } catch (e) { console.error("to-do withdraw failed:", e instanceof Error ? e.message : "unknown error"); } // #1669 §7
     return "ok";
@@ -4329,6 +4334,50 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** d1659 §6 `agent_not_shared {members}`: the readers (by the names they see) who couldn't talk to A here; `skip` is the caller. */
   const notSharedReaders = (rid: string, agentId: string, skip?: string): string[] =>
     roomReaders(rid).filter((x) => x.p.id !== skip && !readerTalks(x.p, agentId, rid)).map((x) => x.name);
+  /**
+   * d1659 §9 [automapal-orcie-be]: called before a share edit; the function it returns, called after, acts on what was lost.
+   * In every conversation A is in, a requester (the member of A's member DM, or a member whose posts A has not read in a room)
+   * who talked to A before and doesn't now has their unread posts withdrawn (an open claim over them is revoked, a built-in
+   * agent's turn in the DM is stopped) and gets one `sharing.revoked` line there. An external A then leaves every room that
+   * passed §6's add rule before and fails it now. Losing only execute changes nothing here: the inbox re-marks it (§7).
+   */
+  const revokeSnapshot = (agentId: string): (() => void) => {
+    const ext = isExternal(agentId);
+    const convs = [
+      ...people.list().flatMap((p) => store.memberDmsOf(p.id).filter((d) => d.agentId === agentId).map((d) => ({ id: d.conversationId, kind: "member-dm" }))),
+      ...store.conversations().filter((c) => c.kind === "room" && c.memberIds.includes(agentId)),
+    ];
+    const can = (pid: string, cid: string, dm: boolean): boolean => {
+      const p = people.get(pid);
+      if (!p || p.role !== "member" || p.state !== "approved") return false;
+      return (dm || readsRoom(p, cid)) && talksTo(p, agentId, { conversation: { id: cid, kind: dm ? "dm" : "room" } });
+    };
+    const before = convs.map((c) => {
+      const md = store.memberDmOf(c.id), dm = md !== undefined && md.agentId === agentId;
+      const unseen = routerDelivery.unseen(agentId, c.id, 10_000).filter((m) => m.senderRole === "member");
+      const pids = new Set(dm ? [md!.personId] : unseen.map((m) => m.senderId));
+      return { cid: c.id, dm, unseen, talked: [...pids].filter((pid) => can(pid, c.id, dm)), passed: ext && c.kind === "room" && notSharedReaders(c.id, agentId).length === 0 };
+    });
+    return () => {
+      const now = clock.now(), name = store.agent(agentId)?.name ?? agentId;
+      for (const b of before) {
+        const gone = b.talked.filter((pid) => !can(pid, b.cid, b.dm));
+        if (!gone.length) continue;
+        for (const pid of gone) {
+          const seqs = b.unseen.filter((m) => m.senderId === pid).map((m) => m.seq);
+          if (ext && seqs.length) {
+            const n = external.withdraw(agentId, b.cid, seqs, "revoked", now);
+            if (n > 0) audit.record({ kind: "sharing.withdrawn", agentId, conversationId: b.cid, detail: `${agentId} ${n} item(s) (person:${pid})` }, now);
+            const cl = external.openClaim(agentId, b.cid);
+            if (cl && seqs.some((q) => q <= cl.upto)) external.revokeClaim(cl.claimId);
+          }
+        }
+        if (!ext && b.dm) router.stopIn(agentId, b.cid);
+        roomLine(b.cid, `${name} is no longer shared with you.`, ["sharing.revoked", { agent: name }]);
+      }
+      for (const b of before) if (b.passed && notSharedReaders(b.cid, agentId).length > 0) removeFromRoom(b.cid, agentId, true);
+    };
+  };
   /** d1659 §6: the external agents in room `rid` shared with people only, that person p couldn't talk to (by name). */
   const blockedAgentsFor = (p: Person, rid: string): string[] =>
     (store.conversation(rid)?.memberIds ?? []).filter((aid) => {
@@ -10222,6 +10271,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           for (const r of u.people) cells("person", r.id, r);
           for (const r of u.rooms) cells("room", r.id, r);
           if (u.workspace) cells("workspace", "*", u.workspace);
+          const lost = revokeSnapshot(id!);
           const { added, removed } = policiesStore.replaceAgentShares(id!, next, me.id, clock.now());
           const line = (sign: "+" | "-", r: PolicyRow) => audit.record({ kind: "policy.set", agentId: id!, detail: `${sign}allow ${r.perm} agent:${id} ${r.principalKind}:${r.principalId} (by ${me.id})` }, clock.now());
           for (const r of removed) line("-", r);
@@ -10230,6 +10280,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const changed = [...added, ...removed];
           const wide = changed.some((r) => r.principalKind !== "person");
           for (const p of people.list()) if (wide || changed.some((r) => r.principalId === p.id)) ensureMemberDms(p);
+          if (removed.length) lost();
           res.writeHead(204).end();
           return;
         }

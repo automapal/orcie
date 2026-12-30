@@ -89,7 +89,8 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // POST /x/v1/claim {conversationId}           -> ExternalClaim (§9.2). The inbox lists only conversations with no open claim.
 // POST /x/v1/working {conversationId, on, claimId?} -> {ok: true}. Shows the typing line and "working" status; with an open
 //      claim's id, on:true renews the claim's TTL and on:false releases it unread (the turn failed; the next claim is a new
-//      one). 404 when the claim is done or not this agent's or conversation's.
+//      one). 404 when the claim is done or not this agent's or conversation's. 409 revoked when the person who asked no longer
+//      talks to the agent (d1659 §9): stop the turn; nothing it would post is posted.
 // POST /x/v1/progress {conversationId, claimId, step, status, ms?, publicNote?} -> {ok: true} (§9.3). `step` 1-80 characters on
 //      one line, `status` running|done|failed|skipped, `ms` an integer 0 to 24 h, `publicNote` at most 500; anything else 400.
 //      The same step under one claim updates its row and keeps its place; a 31st is 429 too_many_steps; at most 60 a minute per
@@ -97,7 +98,8 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 //      under the claim carries them as MessageView.steps; ack, NO_REPLY and release drop them. 404 when the claim is not open.
 // POST /x/v1/reply {conversationId, text, claimId} -> {posted: ExternalMessage | null}. Marks the claim's messages read, then
 //      posts `text`; "NO_REPLY" only marks read. Always stored tainted (D43). A repeat with the same claimId posts nothing and
-//      returns the same `posted`; another agent's or conversation's claimId is 404.
+//      returns the same `posted`; another agent's or conversation's claimId is 404. Under a revoked claim (d1659 §9) the reply is
+//      kept for the agent's sharer, not posted, the batch is marked read and the answer is 409 revoked (a repeat too).
 // POST /x/v1/ack {conversationId, claimId}     -> {ok: true}. Marks the claim read without posting; idempotent the same way.
 //      The older bodies with `upto` instead of `claimId` stay for one release (an `upto` past the newest message is 400);
 //      a body with both, or neither, is 400.
@@ -130,7 +132,7 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // POST /x/v1/bye {deviceId, reason: "exit" | "upgrade"} -> 204. Does not release claims.
 // Header X-Orcie-Device: <deviceId> on any /x/v1 call marks the device seen (written at most once per seenWriteMs); an unknown or
 //      another agent's device is ignored and the call answers as without it. With the header, claim sets the session's lastClaimAt.
-export type ExternalRefusal = "too_many_steps" | "claimed" | "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container" | "too_many_devices" | "upgrade_required";
+export type ExternalRefusal = "too_many_steps" | "claimed" | "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container" | "too_many_devices" | "upgrade_required" | "revoked";
 
 /** #1661: capability names a client may announce in hello. Unknown names are ignored (a newer client talks to an older server). */
 export const EXTERNAL_CAPABILITIES = ["claim", "progress", "ask", "session"] as const;

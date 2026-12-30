@@ -35,6 +35,7 @@ const PARAMS: Readonly<Record<NoticeReason, Record<string, string | number>>> = 
   "todo.withdrawn_access": { ...A, id: "td_1", name: "Kim" }, "todo.withdrawn_requester": { ...A, id: "td_1" }, "todo.withdrawn_agent_left": { ...A, id: "td_1" },
   "todo.expired": { ...A, id: "td_1", count: 30 },
   "room.external_ask": { name: "Cody", org: "Beta" }, "room.external_refused_by_host": { host: "Acme", agent: "Cody" },
+  "sharing.revoked": A, "sharing.removed_from_room": A,
 };
 const SERVER = "The server's English.";
 const zh = catalogs["zh-CN"] as Record<string, unknown>;

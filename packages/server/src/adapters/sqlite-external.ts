@@ -42,6 +42,12 @@ export interface ExternalStore {
   reofferClaim(claimId: string, expiresAt: string): void;
   /** Drops an open claim without reading anything (the turn failed before any reply). */
   releaseClaim(claimId: string): void;
+  /** #1659 §9 [automapal-orcie-be]: the requester lost talk. The claim stays open; its next renewal or reply is told to stop (409 revoked). */
+  revokeClaim(claimId: string): void;
+  /** #1659 §9: queued items (by seq) taken out of the agent's work; never handed out again. Returns how many were newly withdrawn. */
+  withdraw(agentId: string, conversationId: string, seqs: readonly number[], reason: "revoked", now: Date): number;
+  /** The seqs withdrawn from the agent's work in the conversation. */
+  withdrawnSeqs(agentId: string, conversationId: string): Set<number>;
   /** Marks the claim done, keeping what the reply returned (JSON, or null) so a repeat returns the same. */
   finishClaim(claimId: string, posted: string | null, now: Date): void;
   /**
@@ -99,9 +105,11 @@ const jsonArray = <T>(s: string): T[] => { try { const v = JSON.parse(s) as unkn
 export interface Claim {
   readonly claimId: string; readonly agentId: string; readonly conversationId: string; readonly upto: number;
   readonly expiresAt: string; readonly state: "open" | "done"; readonly posted: string | null;
+  /** #1659 §9: the requester no longer talks to the agent; the claim's work is to stop. */
+  readonly revoked?: true;
 }
-type ClaimRow = { claim_id: string; agent_id: string; conversation_id: string; upto: number; expires_at: string; state: "open" | "done"; posted: string | null };
-const claimOf = (r: ClaimRow | undefined): Claim | undefined => r && { claimId: r.claim_id, agentId: r.agent_id, conversationId: r.conversation_id, upto: Number(r.upto), expiresAt: r.expires_at, state: r.state, posted: r.posted };
+type ClaimRow = { claim_id: string; agent_id: string; conversation_id: string; upto: number; expires_at: string; state: "open" | "done"; posted: string | null; revoked?: number | null };
+const claimOf = (r: ClaimRow | undefined): Claim | undefined => r && { claimId: r.claim_id, agentId: r.agent_id, conversationId: r.conversation_id, upto: Number(r.upto), expiresAt: r.expires_at, state: r.state, posted: r.posted, ...(r.revoked ? { revoked: true as const } : {}) };
 
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
 const normCode = (c: string) => c.toUpperCase().replace(/[\s-]/g, "");
@@ -121,12 +129,14 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     CREATE UNIQUE INDEX IF NOT EXISTS external_token ON external_agents (token_hash) WHERE token_hash IS NOT NULL;
     CREATE TABLE IF NOT EXISTS external_claims (workspace_id TEXT NOT NULL, claim_id TEXT NOT NULL PRIMARY KEY, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, upto INTEGER NOT NULL, expires_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open', posted TEXT, done_at TEXT);
     CREATE UNIQUE INDEX IF NOT EXISTS external_claim_open ON external_claims (workspace_id, agent_id, conversation_id) WHERE state = 'open';
+    CREATE TABLE IF NOT EXISTS external_withdrawn (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, message_seq INTEGER NOT NULL, reason TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id, conversation_id, message_seq));
     CREATE TABLE IF NOT EXISTS external_devices (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', client_version TEXT NOT NULL, adapters_json TEXT NOT NULL DEFAULT '[]', capabilities_json TEXT NOT NULL DEFAULT '[]', first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, last_hello_at TEXT, offline_reason TEXT, offline_at TEXT, PRIMARY KEY (workspace_id, agent_id, id));
     CREATE INDEX IF NOT EXISTS external_devices_seen ON external_devices (workspace_id, last_seen_at);
     CREATE TABLE IF NOT EXISTS external_device_sessions (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, device_id TEXT NOT NULL, conversation_id TEXT NOT NULL, adapter TEXT NOT NULL, last_claim_at TEXT, PRIMARY KEY (workspace_id, agent_id, device_id, conversation_id));
   `);
   try { db.exec("ALTER TABLE external_agents ADD COLUMN linked_at TEXT"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE external_claims ADD COLUMN steps TEXT"); } catch { /* already there */ }
+  try { db.exec("ALTER TABLE external_claims ADD COLUMN revoked INTEGER"); } catch { /* already there */ }
   const q = (sql: string) => db.prepare(sql);
   const readSteps = (id: string): MessageStep[] => {
     const r = q("SELECT steps FROM external_claims WHERE workspace_id=? AND claim_id=?").get(workspaceId, id) as { steps: string | null } | undefined;
@@ -218,6 +228,16 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     renewClaim(id, expiresAt) { q("UPDATE external_claims SET expires_at=? WHERE workspace_id=? AND claim_id=? AND state='open'").run(expiresAt, workspaceId, id); },
     reofferClaim(id, expiresAt) { q("UPDATE external_claims SET expires_at=?, steps=NULL WHERE workspace_id=? AND claim_id=? AND state='open'").run(expiresAt, workspaceId, id); },
     releaseClaim(id) { q("DELETE FROM external_claims WHERE workspace_id=? AND claim_id=? AND state='open'").run(workspaceId, id); },
+    revokeClaim(id) { q("UPDATE external_claims SET revoked=1 WHERE workspace_id=? AND claim_id=? AND state='open'").run(workspaceId, id); },
+    withdraw(a, c, seqs, reason, now) {
+      const ins = q("INSERT OR IGNORE INTO external_withdrawn (workspace_id, agent_id, conversation_id, message_seq, reason, at) VALUES (?,?,?,?,?,?)");
+      let n = 0;
+      for (const seq of seqs) n += Number(ins.run(workspaceId, a, c, seq, reason, now.toISOString()).changes);
+      return n;
+    },
+    withdrawnSeqs(a, c) {
+      return new Set((q("SELECT message_seq FROM external_withdrawn WHERE workspace_id=? AND agent_id=? AND conversation_id=?").all(workspaceId, a, c) as Array<{ message_seq: number }>).map((r) => Number(r.message_seq)));
+    },
     // Finished with no reply (ack, NO_REPLY): the steps go with it.
     finishClaim(id, posted, now) { q(`UPDATE external_claims SET state='done', posted=?, done_at=?${posted === null ? ", steps=NULL" : ""} WHERE workspace_id=? AND claim_id=? AND state='open'`).run(posted, now.toISOString(), workspaceId, id); },
     addStep(id, st) {

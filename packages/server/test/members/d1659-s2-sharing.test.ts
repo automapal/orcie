@@ -119,6 +119,9 @@ describe("#1659 slice 2: the sharing routes", () => {
 
     // See only on the room: the @ is stored and wakes nothing, and Ben is told once for this agent, room and day.
     expect((await put(owner, { people: [], rooms: [{ id: room.id, ...g(true, false, false) }], workspace: null })).status).toBe(204);
+    // #1659 slice 4 [automapal-orcie-be] (§9.4): Ben no longer talks to Ada here, so she left the room; the owner (who skips the
+    // §6 reader check) puts her back.
+    expect((await call(owner, "POST", `/api/rooms/${room.id}/members`, { agentId: ada.id })).status).toBeLessThan(300);
     const first = await j(await post(ben, room.id, "@Ada again", "r2"));
     expect(first.notices).toEqual([{ key: "sharing.wontAnswer", agent: "Ada", agentId: ada.id }]);
     expect((await j(await post(ben, room.id, "@Ada and again", "r3"))).notices).toBeUndefined();
