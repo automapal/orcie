@@ -98,20 +98,23 @@ The table shows each binding's group, room, agent, grant, senders, state, last m
 ## 2. What Orcie checks on each message
 
 When someone in G1 @-mentions the bot, the chat app calls the plugin, and the plugin hands the message to Orcie. Orcie runs these
-checks in order. The first one that fails refuses the message, nothing is posted, and the refusal is audited:
+checks in order. The first one that fails refuses the message, nothing is posted, and the refusal is audited. In **Recent channel
+activity** the line shows `channel.refused` and the reason's code, for example `wrong_tenant`:
 
 1. **The signature.** For a plugin with an address per bot, Orcie finds the binding from the address and checks the chat app's
    signature itself, with that binding's secret. An unknown or revoked address gets "not found" and the plugin never sees it. A
-   message whose signature is wrong or more than 5 minutes old is refused as **unverified**, and one signed for another binding's
-   bot as **wrong binding**. With one shared address, the plugin checks the signature itself, and the card says so.
-2. **The tenant** must be on the tenant list (**wrong tenant**).
-3. **The group** must have a **Connected** binding (**unbound group**, **revoked**). If the room or the agent was deleted, the
-   binding shows **Room removed** or **Agent removed** and refuses messages. So does a binding whose agent has left the room.
-4. **The sender** must not be blocked, and must be listed if the binding takes only listed senders.
+   message whose signature is wrong or more than 5 minutes old is refused as `unverified`, and one signed for another binding's
+   bot as `wrong_binding`. With one shared address, the plugin checks the signature itself, and the card says so.
+2. **The tenant** must be on the tenant list (`wrong_tenant`).
+3. **The group** must have a **Connected** binding (`unbound_group`, `revoked`). If the room or the agent was deleted, the
+   binding shows **Room removed** or **Agent removed** and refuses messages (`no_room`, `no_agent`). So does a binding whose
+   agent has left the room.
+4. **The sender** must not be blocked (`sender_blocked`), and must be listed if the binding takes only listed senders
+   (`sender_not_allowed`).
 5. **Repeats.** Chat apps retry and sometimes send one message twice. A message Orcie has already posted is not posted again,
    even when two copies arrive at the same moment.
-6. **Rate.** At most 30 messages a minute per binding and 6 a minute per sender.
-7. **The text** must not be empty, too long, or hold a secret from the vault.
+6. **Rate.** At most 30 messages a minute per binding and 6 a minute per sender (`rate_limited`).
+7. **The text** must not be empty (`empty`), too long (`too_long`), or hold a secret from the vault (`holds_secret`).
 
 The tenant, group and sender come from the plugin. These checks make sure a message can only land where you bound that exact
 group. They can't make a dishonest plugin honest: approving the plugin is that trust decision.
@@ -173,7 +176,7 @@ If the agent can't answer without tools, Orcie warns "This agent can't answer wi
 Choose **Revoke** on the binding (with two-step), and confirm with **Revoke *group***. Or choose the room header badge, then
 **Revoke** on the group, and confirm with **Yes, revoke**. Both ask in place, and **Esc** keeps the binding. Within 5 seconds:
 
-- the next message from the group is refused as **revoked**;
+- the next message from the group is refused as `revoked`;
 - answers waiting to go out are dropped, and a turn already running finishes inside Orcie but its answer is not sent;
 - the plugin is told the group is unbound, so it can stop answering there. If the plugin is stopped, it is told at its next start.
   Messages stay refused either way;
