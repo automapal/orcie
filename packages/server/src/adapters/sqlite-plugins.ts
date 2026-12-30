@@ -21,6 +21,8 @@ export function openSqlitePlugins(dataDir: string, workspaceId: string): PluginS
       PRIMARY KEY (workspace_id, plugin_id));
     CREATE TABLE IF NOT EXISTS plugin_forget_queue (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, person_ref TEXT NOT NULL,
       PRIMARY KEY (workspace_id, plugin_id, person_ref));
+    CREATE TABLE IF NOT EXISTS plugin_unbound_queue (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, binding_ref TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, plugin_id, binding_ref));
     CREATE TABLE IF NOT EXISTS plugin_link (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, entry_id TEXT NOT NULL, person_ref TEXT NOT NULL,
       PRIMARY KEY (workspace_id, plugin_id, entry_id, person_ref));
     CREATE TABLE IF NOT EXISTS plugin_kv (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL,
@@ -40,6 +42,11 @@ export function openSqlitePlugins(dataDir: string, workspaceId: string): PluginS
   const queued = db.prepare("SELECT person_ref FROM plugin_forget_queue WHERE workspace_id=? AND plugin_id=? ORDER BY rowid");
   const unqueue = db.prepare("DELETE FROM plugin_forget_queue WHERE workspace_id=? AND plugin_id=? AND person_ref=?");
   const dropQueue = db.prepare("DELETE FROM plugin_forget_queue WHERE workspace_id=? AND plugin_id=?");
+  // #1662 slice 3 [automapal-orcie-be]: `channel.unbound` for a stopped plugin waits here, like `person.forget` (§9 step 4).
+  const queueU = db.prepare("INSERT OR IGNORE INTO plugin_unbound_queue (workspace_id, plugin_id, binding_ref) VALUES (?,?,?)");
+  const queuedU = db.prepare("SELECT binding_ref FROM plugin_unbound_queue WHERE workspace_id=? AND plugin_id=? ORDER BY rowid");
+  const unqueueU = db.prepare("DELETE FROM plugin_unbound_queue WHERE workspace_id=? AND plugin_id=? AND binding_ref=?");
+  const dropQueueU = db.prepare("DELETE FROM plugin_unbound_queue WHERE workspace_id=? AND plugin_id=?");
   const addLink = db.prepare("INSERT OR IGNORE INTO plugin_link (workspace_id, plugin_id, entry_id, person_ref) VALUES (?,?,?,?)");
   const hasLink = db.prepare("SELECT 1 AS x FROM plugin_link WHERE workspace_id=? AND plugin_id=? AND entry_id=? AND person_ref=?");
   const dropLink = db.prepare("DELETE FROM plugin_link WHERE workspace_id=? AND plugin_id=? AND entry_id=? AND person_ref=?");
@@ -81,7 +88,10 @@ export function openSqlitePlugins(dataDir: string, workspaceId: string): PluginS
     queueForget: (pluginId, ref) => { queue.run(workspaceId, pluginId, ref); },
     queuedForgets: (pluginId) => (queued.all(workspaceId, pluginId) as Array<{ person_ref: string }>).map((r) => r.person_ref),
     unqueueForget: (pluginId, ref) => { unqueue.run(workspaceId, pluginId, ref); },
-    dropQueue: (pluginId) => { dropQueue.run(workspaceId, pluginId); },
+    dropQueue: (pluginId) => { dropQueue.run(workspaceId, pluginId); dropQueueU.run(workspaceId, pluginId); },
+    queueUnbound: (pluginId, ref) => { queueU.run(workspaceId, pluginId, ref); },
+    queuedUnbounds: (pluginId) => (queuedU.all(workspaceId, pluginId) as Array<{ binding_ref: string }>).map((r) => r.binding_ref),
+    unqueueUnbound: (pluginId, ref) => { unqueueU.run(workspaceId, pluginId, ref); },
     setLink: (pluginId, entryId, ref) => { addLink.run(workspaceId, pluginId, entryId, ref); },
     hasLink: (pluginId, entryId, ref) => hasLink.get(workspaceId, pluginId, entryId, ref) !== undefined,
     dropLink: (pluginId, entryId, ref) => { dropLink.run(workspaceId, pluginId, entryId, ref); },

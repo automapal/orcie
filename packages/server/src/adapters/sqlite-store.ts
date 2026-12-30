@@ -26,7 +26,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 
 type MsgRow = {
   conversation_id: string; seq: number; sender_id: string; sender_name: string; sender_role: string;
-  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number; notice_code?: string | null; notice_agent_id?: string | null; notice_reason?: string | null; notice_params?: string | null; sender_org?: string | null; delivery?: string | null; delivery_failure?: string | null; via_plugin?: string | null; via_plugin_name?: string | null; steps?: string | null; meta?: string | null; channel?: string | null;
+  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number; notice_code?: string | null; notice_agent_id?: string | null; notice_reason?: string | null; notice_params?: string | null; sender_org?: string | null; delivery?: string | null; delivery_failure?: string | null; via_plugin?: string | null; via_plugin_name?: string | null; steps?: string | null; meta?: string | null; channel?: string | null; channel_reply?: string | null;
 };
 
 /** A stored channel column (#1662 §6); a bad value shows none. */
@@ -36,6 +36,15 @@ function channelOf(json: string): Pick<MessageView, "channel"> {
     if (typeof v.bindingId !== "string") return {};
     return { channel: { bindingId: v.bindingId, ...(typeof v.groupLabel === "string" ? { groupLabel: v.groupLabel } : {}),
       ...(typeof v.entryLabel === "string" ? { entryLabel: v.entryLabel } : {}), ...(v.removed === true ? { removed: true } : {}) } };
+  } catch { return {}; }
+}
+
+/** #1662 §7 [automapal-orcie-be]: a stored channel_reply column on an agent line; a bad value shows none. */
+function channelReplyOf(json: string): Pick<MessageView, "channelReply"> {
+  try {
+    const v = JSON.parse(json) as Record<string, unknown>;
+    if (v.state !== "failed" && v.state !== "limited") return {};
+    return { channelReply: { state: v.state, ...(typeof v.groupLabel === "string" ? { groupLabel: v.groupLabel } : {}) } };
   } catch { return {}; }
 }
 
@@ -123,6 +132,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "meta")) db.exec("ALTER TABLE messages ADD COLUMN meta TEXT");
   // #1662 §6 [automapal-orcie-be-2]: a guest line's binding {bindingId, groupLabel?, entryLabel?, removed?} (JSON). Older rows have none.
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "channel")) db.exec("ALTER TABLE messages ADD COLUMN channel TEXT");
+  if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "channel_reply")) db.exec("ALTER TABLE messages ADD COLUMN channel_reply TEXT");
   // D128: delivery columns and the view agents read through (sqlite-visible.ts); made again here, after every column above exists.
   ensureVisibleMessages(db);
   // Databases made before roles and resource limits existed: every agent is a worker with the default 1 CPU and 2 GB.
@@ -266,6 +276,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     ...(r.via_plugin ? { viaPlugin: r.via_plugin, ...(r.via_plugin_name ? { viaPluginName: r.via_plugin_name } : {}) } : {}),
     ...(r.steps ? { steps: stepsOf(r.steps) } : {}),
     ...(r.channel && r.sender_role === "guest" ? channelOf(r.channel) : {}),
+    ...(r.channel_reply && r.sender_role === "agent" ? channelReplyOf(r.channel_reply) : {}),
     ...(r.delivery ? { delivery: r.delivery as MessageDelivery } : {}),
     ...(r.delivery && r.delivery_failure ? { deliveryFailure: r.delivery_failure as DeliveryFailure } : {}),
     ...(extra && r.parent_seq === null ? extra : {}),
@@ -775,6 +786,16 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     markChannelRemoved(bindingId: string): number {
       return Number(q("UPDATE messages SET channel=json_set(channel, '$.removed', json('true')) WHERE workspace_id=? AND sender_role='guest' AND channel IS NOT NULL AND json_extract(channel, '$.bindingId')=?")
         .run(workspaceId, bindingId).changes);
+    },
+    /** #1662 §7 [automapal-orcie-be]: marks an agent line "not delivered to <group>" or "not sent: limit", and publishes it again. */
+    setChannelReply(cid: string, seq: number, m: { state: "failed" | "limited"; groupLabel?: string }): MessageView | undefined {
+      const ch = q("UPDATE messages SET channel_reply=? WHERE workspace_id=? AND conversation_id=? AND seq=? AND sender_role='agent'")
+        .run(JSON.stringify({ state: m.state, ...(m.groupLabel !== undefined ? { groupLabel: m.groupLabel } : {}) }), workspaceId, cid, seq).changes;
+      if (!ch) return undefined;
+      const row = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(workspaceId, cid, seq) as MsgRow;
+      const message = view(row, counts(cid, seq));
+      publish({ type: "message", message });
+      return message;
     },
     /** D128: moves a mirror post along its delivery states. Becoming `delivered` is published as a message event, so members get the line then. */
     setDelivery(cid: string, seq: number, st: DeliveryState): MessageView | undefined {
