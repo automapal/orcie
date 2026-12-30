@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, type Api } from "./api";
 import { SHARING_ERRORS, type PersonView, type RoomAdmins as RoomAdminsView } from "./contract";
 import { roomErrorText, usePopover, type RoomAgent } from "./RoomControls";
+import { Icon } from "./Icons";
 import { useT, t } from "./i18n";
 
 /** What a refusal from this panel says. `names` are the server's list (agents or readers) when it sent one. */
@@ -91,7 +92,7 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
     <div className="hdr-pop" ref={pop.box}>
       <button type="button" className="hdr-btn" data-testid="room-admins" aria-label={tr("roomAdmins.openFor", { title })} title={tr("roomAdmins.open")}
         aria-expanded={pop.open} onClick={() => pop.setOpen((o) => !o)}>
-        <span aria-hidden="true" className="hdr-word">{tr("roomAdmins.open")}</span>
+        <span aria-hidden="true" className="hdr-icon"><Icon name="people" /></span><span aria-hidden="true" className="hdr-word">{tr("roomAdmins.open")}</span>
       </button>
       {pop.open ? (
         <div className="pop" role="dialog" aria-label={tr("roomAdmins.openFor", { title })} data-testid="room-admins-panel">
