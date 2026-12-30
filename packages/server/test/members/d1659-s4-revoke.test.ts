@@ -138,4 +138,58 @@ describe("#1659 slice 4: revoking a share", () => {
     const q = await j(await call(owner, "GET", `/api/conversations/${quiet.id}`));
     expect(q.conversation?.memberIds ?? q.memberIds).toContain(ada.id);
   });
+  // Lead review on PR 1781: §9 covers revokes made outside the sharing PUT too.
+  const claimed = async (w: Awaited<ReturnType<typeof boot>>, ben: P, cid: string) => {
+    expect((await w.post(ben, cid, "@Ada please look", "p1")).status).toBe(201);
+    const cl = await j(await w.x("POST", "/claim", { conversationId: cid }));
+    expect(cl.claimId).toEqual(expect.any(String));
+    expect((await w.post(ben, cid, "@Ada and this", "p2")).status).toBe(201);
+    return cl.claimId as string;
+  };
+  const revoked = async (w: Awaited<ReturnType<typeof boot>>, ben: P, cid: string, claimId: string, n: number) => {
+    expect(await w.audit("sharing.withdrawn")).toEqual([`${w.ada.id} ${n} item(s) (person:${ben.id})`]);
+    const renew = await w.x("POST", "/working", { conversationId: cid, on: true, claimId });
+    expect([renew.status, (await j(renew)).code]).toEqual([409, "revoked"]);
+    expect((await w.messages(w.owner, cid)).filter((m) => m.noticeReason === "sharing.revoked")).toHaveLength(1);
+  };
+
+  it("the Policy API deleting the talk row withdraws as the sharing PUT does", async () => {
+    const w = await boot();
+    const ben = await w.person("ben@example.com");
+    expect((await w.share(ben, true, true, false)).status).toBe(204);
+    const dm = (await w.dmOf(ben))!;
+    const claimId = await claimed(w, ben, dm.id);
+    const rows = (await j(await w.call(w.owner, "GET", `/api/policies?principal=person:${ben.id}&resource=agent:${w.ada.id}`))).policies as Array<{ id: string; perm: string }>;
+    const talk = rows.find((r) => r.perm === "agent.talk")!;
+    expect((await w.call(w.owner, "DELETE", `/api/policies/${talk.id}`)).status).toBe(204);
+    await revoked(w, ben, dm.id, claimId, 2);
+    expect(await w.inbox(dm.id, 0)).toBeUndefined();
+  });
+
+  it("the Policy API adding a talk deny withdraws as the sharing PUT does", async () => {
+    const w = await boot();
+    const ben = await w.person("ben@example.com");
+    expect((await w.share(ben, true, true, false)).status).toBe(204);
+    const dm = (await w.dmOf(ben))!;
+    const claimId = await claimed(w, ben, dm.id);
+    expect((await w.call(w.owner, "POST", "/api/policies", { principal: `person:${ben.id}`, effect: "deny", perm: "agent.talk", resource: `agent:${w.ada.id}` })).status).toBe(201);
+    await revoked(w, ben, dm.id, claimId, 2);
+  });
+
+  it("a person losing the room grant has their posts there withdrawn (access PUT, and removal from the room)", async () => {
+    const w = await boot();
+    const ops = await j(await w.call(w.owner, "POST", "/api/rooms", { title: "Ops", agentIds: [w.ada.id] }));
+    const ben = await w.person("ben@example.com", [ops.id]);
+    expect((await w.share(ben, true, true, false)).status).toBe(204);
+    const claimId = await claimed(w, ben, ops.id);
+    expect((await w.call(w.owner, "PUT", `/api/people/${ben.id}/access`, { role: "member", canSend: true, rooms: [] })).status).toBe(200);
+    await revoked(w, ben, ops.id, claimId, 2);
+    expect(await w.inbox(ops.id, 0)).toBeUndefined();
+
+    const cy = await w.person("cy@example.com", [ops.id]);
+    expect((await w.share(cy, true, true, false)).status).toBe(204);
+    expect((await w.post(cy, ops.id, "@Ada from cy", "c1")).status).toBe(201);
+    expect((await w.call(w.owner, "DELETE", `/api/rooms/${ops.id}/members/${cy.id}`)).status).toBe(204);
+    expect(await w.audit("sharing.withdrawn")).toContain(`${w.ada.id} 1 item(s) (person:${cy.id})`);
+  });
 });

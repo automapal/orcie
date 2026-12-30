@@ -4378,6 +4378,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       for (const b of before) if (b.passed && notSharedReaders(b.cid, agentId).length > 0) removeFromRoom(b.cid, agentId, true);
     };
   };
+  /** d1659 §9 [automapal-orcie-be]: revokeSnapshot over several agents, for a change that isn't one agent's share edit. */
+  const revokeSnapshotOf = (agentIds: Iterable<string>): (() => void) => {
+    const after = [...new Set(agentIds)].filter((a) => store.agent(a)).map(revokeSnapshot);
+    return () => { for (const f of after) f(); };
+  };
+  /** d1659 §9: the agents a person's access change can take talk from: those in a room they read before or after, and their member DMs'. */
+  const agentsReachedBy = (personId: string, rooms: Iterable<string>): string[] => [
+    ...[...new Set([...people.grants(personId).rooms, ...rooms])].flatMap((r) => store.conversation(r)?.memberIds ?? []),
+    ...store.memberDmsOf(personId).map((d) => d.agentId),
+  ];
   /** d1659 §6: the external agents in room `rid` shared with people only, that person p couldn't talk to (by name). */
   const blockedAgentsFor = (p: Person, rid: string): string[] =>
     (store.conversation(rid)?.memberIds ?? []).filter((aid) => {
@@ -6193,6 +6203,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             audit.record({ kind: "owner.refused", detail: `${routeKey} needs_2fa` }, clock.now());
             return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
           }
+          /** d1659 §9: the agents a row on `resource` can take talk from: that agent, that room's, or (all, `*`) every agent. */
+          const policyAgents = (resource: string): string[] => {
+            const t = parseResource(resource);
+            if (t && t.kind === "agent" && "id" in t) return [t.id];
+            if (t && t.kind === "room" && "id" in t) return [...(store.conversation(t.id)?.memberIds ?? [])];
+            return store.agents().map((a) => a.id);
+          };
           const principalOf = (r: PolicyRow) => `${r.principalKind}:${r.principalId}`;
           const shown = (r: PolicyRow) => ({ id: r.id, principal: principalOf(r), effect: r.effect, perm: r.perm, resource: r.resource });
           const changed = (r: PolicyRow, sign: "+" | "-") => {
@@ -6209,8 +6226,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (method === "DELETE") {
             const row = policiesStore.rows().find((r) => r.id === hit.params["id"]);
-            if (!row || !policiesStore.remove(row.id!)) return notFound(res);
+            if (!row) return notFound(res);
+            const lost = revokeSnapshotOf(policyAgents(row.resource)); // d1659 §9: a revoke made here acts as the sharing PUT's does
+            if (!policiesStore.remove(row.id!)) return notFound(res);
             changed(row, "-");
+            lost();
             res.writeHead(204); return void res.end();
           }
           const body = await readJson(req);
@@ -6236,8 +6256,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           const want = { principalKind: pr.kind, principalId: pr.id, effect, perm, resource };
           if (policiesStore.rows().some((r) => r.principalKind === want.principalKind && r.principalId === want.principalId && r.effect === effect && r.perm === perm && r.resource === resource)) return send(res, 409, { error: "exists", code: "exists" });
+          const lost = revokeSnapshotOf(policyAgents(resource));
           const id = policiesStore.add({ ...want, createdBy: session!.person.id }, clock.now());
           changed({ ...want, id }, "+");
+          lost();
           return send(res, 201, { id, principal: `${pr.kind}:${pr.id}`, effect, perm, resource });
         }
         // #1672 slice 3 [automapal-orcie-be-3] (d1672 §8): who may do what on one agent or room, and why. The owner, a scoped owner
@@ -6310,7 +6332,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!agentIds.every((a) => known.has(a))) return send(res, 400, { error: "bad_request", detail: "unknown agent" });
           const role = b!["role"] as string, can = b!["canSend"] === true && given.base === "member"; // a viewer never sends
           const before = { state: person.state, canSend: person.canSend, rooms: people.grants(person.id).rooms };
+          const lost = revokeSnapshotOf(agentsReachedBy(person.id, rooms)); // d1659 §9: a lost room grant (or role) withdraws as a lost share does
           setAccessAudited(person.id, { role: given.base, customRole: given.custom, canSend: can, rooms, agents: agentIds });
+          lost();
           if (role !== (person.customRole ?? person.role)) people.setRoleMarks(person.id, { byHand: true }); // #1632 slice 4: a co-owner's demotion too (person.role was owner)
           reportWidening(session!, person, before, { state: person.state, canSend: can, rooms });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
@@ -9796,7 +9820,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (!roomAdmin(me, room.id)) return refuse();
             const g = people.grants(person.id);
             if (!g.rooms.includes(room.id)) return send(res, 404, { error: "not a member of this room", code: "not_a_member" });
+            const lost = revokeSnapshotOf(room.memberIds); // d1659 §9
             setAccessAudited(person.id, { role: person.role, canSend: person.canSend, rooms: g.rooms.filter((r) => r !== room.id), agents: g.agents });
+            lost();
             audit.record({ kind: "room.member", detail: `-${person.id} ${room.id} (by ${me.id})` }, clock.now());
             recheckTodos();
             res.writeHead(204).end();
