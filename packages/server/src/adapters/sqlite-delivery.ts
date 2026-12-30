@@ -184,8 +184,8 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       return out;
     },
     recentWithNotices(c, beforeSeq, limit) {
-      const rows = q("SELECT sender_role, text FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq<? ORDER BY seq DESC LIMIT ?").all(workspaceId, c, beforeSeq, Math.max(1, limit)) as Array<{ sender_role: string; text: string }>;
-      return rows.reverse().map((r) => ({ senderRole: r.sender_role, text: r.text }));
+      const rows = q("SELECT seq, sender_id, sender_role, text FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq<? ORDER BY seq DESC LIMIT ?").all(workspaceId, c, beforeSeq, Math.max(1, limit)) as Array<{ seq: number; sender_id: string; sender_role: string; text: string }>;
+      return rows.reverse().map((r) => ({ senderRole: r.sender_role, text: r.text, seq: Number(r.seq), senderId: r.sender_id }));
     },
     recentNotices(c, window) {
       const rows = q("SELECT sender_role, text FROM messages_visible WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT ?").all(workspaceId, c, Math.max(1, window)) as Array<{ sender_role: string; text: string }>;

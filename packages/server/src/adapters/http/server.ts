@@ -1,4 +1,4 @@
-import { atPlain, clashNotice, guestWake, nameKey } from "../../domain/addressing.js";
+import { addressing, atPlain, clashNotice, guestWake, nameKey } from "../../domain/addressing.js";
 import type { DeviceSignIns } from "../chatgpt-login.js";
 import { guarded } from "../../domain/taint-guard.js";
 import { findCredential, scrubTokens } from "../../domain/scrub-tokens.js";
@@ -236,7 +236,7 @@ import { cleanPeerName } from "../peer-link.js";
 import { createRoomGuest } from "../../domain/room-guest.js";
 import { guestRestricted } from "../../domain/guest-restricted.js";
 import { createRoomHost } from "../../domain/room-host.js";
-import { agentOnlyRun, assignAllows, holds, runWindow } from "../../domain/room-policy.js";
+import { ASSIGNER_CAPPED_PREFIX, agentOnlyRun, assignAllows, assignerCappedText, holds, runWindow } from "../../domain/room-policy.js";
 import { connectErrorText, isRoomLabel, parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
 
 /** #1440 slice 5: a plugin upload's whole multipart body: the package, its signature and the part headers. */
@@ -1735,7 +1735,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, taskOf: externalTaskOf, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, taskOf: externalTaskOf, startedBy: externalStartedBy, assignerCap: externalAssignerCap, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -4038,20 +4038,76 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     }
     return { status: 200, body: { requestId: r.request.id, state: r.request.state } };
   };
+  // byo-agents §9.5 [automapal-orcie-be-4]: the room's policy, as the router applies it. A post whose sender `assign` does not
+  // allow and an agent's post in a run that holds are delivered with wakes:false. The hold line itself never reaches an inbox:
+  // unseen() leaves out "system" lines.
+  const roomPolicyOf = (cid: string) => store.memberDmOf(cid) ? {} : store.roomPolicy?.(cid) ?? {};
+  const heldIn = (cid: string, policy: ReturnType<typeof roomPolicyOf>) => (m: Pick<DeliveredMessage, "seq" | "senderRole" | "text">) =>
+    m.senderRole === "agent" && typeof policy.maxRounds === "number"
+      && holds(policy, agentOnlyRun(delivery.recentWithNotices?.(cid, m.seq + 1, runWindow(policy.maxRounds)) ?? [m]).count);
+  /**
+   * §9.5 assigner wake [automapal-orcie-be-4]: whose post in a claimed batch started the work. Newest first, skipping held posts
+   * and posts `assign` does not allow: a person, or an agent whose post asks this one. Kept on the claim (startedBy).
+   */
+  const externalStartedBy = (agentId: string, cid: string, ms: readonly DeliveredMessage[]): string | undefined => {
+    const policy = roomPolicyOf(cid), heldAt = heldIn(cid, policy);
+    let names: Array<{ id: string; name: string }> | undefined;
+    for (let i = ms.length - 1; i >= 0; i--) {
+      const m = ms[i]!;
+      if (m.senderId === agentId || heldAt(m) || !assignAllows(policy, { id: m.senderId, role: m.senderRole })) continue;
+      if (m.senderRole === "owner" || m.senderRole === "member") return m.senderId;
+      if (m.senderRole === "agent" && addressing(m.text, "agent", names ??= delivery.members(cid)).asked.has(agentId)) return m.senderId;
+    }
+    return undefined;
+  };
+  /** §9.5: the agent a worker's post wakes as its assigner: the post is a claim's reply, the claim was started by another agent, and the post does not name it (then the usual rules apply). */
+  const assignerOf = (cid: string, m: { seq: number; senderId: string; senderRole: string; text: string }): string | undefined => {
+    if (m.senderRole !== "agent") return undefined;
+    const cl = external.claimByPosted?.(cid, m.seq);
+    const a = cl && cl.agentId === m.senderId ? cl.startedBy : undefined;
+    if (!a || a === m.senderId || !store.agent(a)) return undefined;
+    return addressing(m.text, "agent", delivery.members(cid)).asked.has(a) ? undefined : a;
+  };
+  /**
+   * §9.5: with maxRounds null, the assigner wakes for `assigner` in the agent-only run before m (system lines skipped, a person's
+   * post ends it), and whether they are capped: EXTERNAL_LIMITS.assignerWakes already, or the cap line is in the run. maxRounds set: never.
+   */
+  const assignerRun = (cid: string, m: { seq: number }, assigner: string): { count: number; capped: boolean; lined: boolean } => {
+    const max = EXTERNAL_LIMITS.assignerWakes;
+    if (typeof roomPolicyOf(cid).maxRounds === "number") return { count: 0, capped: false, lined: false };
+    const rs = delivery.recentWithNotices?.(cid, m.seq, max * 4 + 10) ?? [];
+    let count = 0, lined = false;
+    for (let i = rs.length - 1; i >= 0; i--) {
+      const r = rs[i]!;
+      if (r.senderRole === "system") { if (r.text.startsWith(ASSIGNER_CAPPED_PREFIX)) lined = true; continue; }
+      if (r.senderRole !== "agent") break;
+      if (r.seq !== undefined && r.senderId !== undefined && assignerOf(cid, { seq: r.seq, senderId: r.senderId, senderRole: r.senderRole, text: r.text }) === assigner) count++;
+    }
+    return { count, lined, capped: lined || count >= max };
+  };
+  /** §9.5: after a worker's reply posts, the one line saying its replies stopped waking the assigner, when this reply is the first capped one. */
+  const externalAssignerCap = (agentId: string, cid: string, posted: { seq: number; text: string }): void => {
+    const a = assignerOf(cid, { seq: posted.seq, senderId: agentId, senderRole: "agent", text: posted.text });
+    if (!a) return;
+    const r = assignerRun(cid, posted, a);
+    if (!r.capped || r.lined) return;
+    const max = EXTERNAL_LIMITS.assignerWakes;
+    store.append({ conversationId: cid, senderId: "system", senderName: "System", senderRole: "system", text: assignerCappedText(max),
+      ...reasonFields(["room.assigner_wakes_capped", { count: max }]) });
+  };
   const externalInboxFlags = (agentId: string, cid: string, ms: readonly DeliveredMessage[]): { wakes: boolean; grant?: "discuss" | "execute" } | undefined => {
     if (!isExternal(agentId)) return undefined;
     const md = store.memberDmOf(cid);
     const ctx: CheckContext = { conversation: { id: cid, kind: md ? "dm" : "room" } };
     const memo = new Map<string, { talk: boolean; exec: boolean }>();
     let wakes = false, member = false, discuss = false;
-    // byo-agents §9.5 [automapal-orcie-be-4]: the room's policy, as the router applies it. A post whose sender `assign` does not
-    // allow and an agent's post in a run that holds are delivered with wakes:false. The hold line itself never reaches an inbox:
-    // unseen() leaves out "system" lines.
-    const policy = md ? {} : store.roomPolicy?.(cid) ?? {};
-    const heldAt = (m: DeliveredMessage) => m.senderRole === "agent" && typeof policy.maxRounds === "number"
-      && holds(policy, agentOnlyRun(delivery.recentWithNotices?.(cid, m.seq + 1, runWindow(policy.maxRounds)) ?? [m]).count);
+    const policy = roomPolicyOf(cid), heldAt = heldIn(cid, policy);
     for (const m of ms) {
-      if (!assignAllows(policy, { id: m.senderId, role: m.senderRole }) || heldAt(m)) continue;
+      if (heldAt(m)) continue;
+      // §9.5 assigner wake: a worker's reply to a claim this agent started wakes it without naming it, even where `assign` leaves
+      // the worker out; with maxRounds null, at most EXTERNAL_LIMITS.assignerWakes in a row before a person posts.
+      if (assignerOf(cid, m) === agentId) { if (!assignerRun(cid, m, agentId).capped) wakes = true; continue; }
+      if (!assignAllows(policy, { id: m.senderId, role: m.senderRole })) continue;
       if (m.senderRole !== "member") { wakes = true; continue; }
       let v = memo.get(m.senderId);
       if (!v) {

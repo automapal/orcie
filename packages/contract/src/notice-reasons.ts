@@ -45,6 +45,9 @@ export const NOTICE_REASONS = [
   // byo-agents §9.5 stall guard [automapal-orcie-be-4]: agent `name` made no progress for `minutes` under its claim in `room`;
   // posted once per stall, to the room's reportsTo (or the room itself).
   "claim.stalled",
+  // byo-agents §9.5 assigner wake [automapal-orcie-be-4]: `count` worker replies in a row woke the agent that asked for them, with no
+  // person posting (maxRounds null); the next one did not. A person's post resets it.
+  "room.assigner_wakes_capped",
 ] as const;
 export type NoticeReason = (typeof NOTICE_REASONS)[number];
 export type NoticeParams = Readonly<Record<string, string | number>>;

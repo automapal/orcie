@@ -814,7 +814,7 @@ export interface DeliveryStore {
   /** System notices posted after the last message that isn't one (newest first), at most 50. */
   noticesSinceLastPost?(conversationId: string): string[];
   /** byo §9.5: the last `limit` messages before `beforeSeq`, system notices included (oldest first): sender role and text only. */
-  recentWithNotices?(conversationId: string, beforeSeq: number, limit: number): Array<{ senderRole: string; text: string }>;
+  recentWithNotices?(conversationId: string, beforeSeq: number, limit: number): Array<{ senderRole: string; text: string; seq?: number; senderId?: string }>;
   /** Idle wake: wake lines (sender "wake") since the last owner message and since `dayStart`, the time of the last message, and whether the last agent message was tainted. */
   /** Pending still_working wakes, kept in the database so a restart does not lose them. */
   setWake?(agentId: string, dueAtMs: number, conversationId?: string): void;

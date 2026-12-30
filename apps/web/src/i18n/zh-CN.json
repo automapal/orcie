@@ -338,6 +338,7 @@
  "notice.reason.room.held_for_person": "智能体已连续发言 {count} 轮，房间正在等待有人发言。",
  "notice.reason.room.status_report": "{name} 从 {room} 发来了一份状态报告。",
  "notice.reason.claim.stalled": "{name} 在 {room} 已有 {minutes} 分钟没有进展。",
+ "notice.reason.room.assigner_wakes_capped": "已有 {count} 条回复接连唤醒了分派任务的智能体。房间在等一个人发言。",
  "notice.reason.room.org_joined": "{org}已加入房间。",
  "notice.reason.room.not_delivered": "消息未能送达{org}。",
  "notice.reason.guest.cannot_answer": "{agent} 现在无法在这里回复。没有运行任何操作。",
