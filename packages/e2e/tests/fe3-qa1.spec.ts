@@ -95,7 +95,9 @@ test.afterEach(async () => {
 });
 
 for (const lang of ["en", "zh-CN"] as const) {
-  test(`QA-1 roles: owner (2FA passed) narrows member in the browser; an open member page follows live, then back (${lang}, 390)`, async ({ browser }) => {
+  // [automapal-commander] test.fixme until #1805 ports it to Roles & policies (policy model, lead ruling #orcie-team 8077,
+  // question #8074): it still drives the RolesSection checkbox that #1783 removed. The port PR takes this fixme out.
+  test.fixme(`QA-1 roles: owner (2FA passed) narrows member in the browser; an open member page follows live, then back (${lang}, 390)`, async ({ browser }) => {
     const s = STR[lang];
     const member = await open(browser, ann.cookies, lang);
     await expect(member.getByRole("searchbox", { name: s.search })).toBeVisible();
