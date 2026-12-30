@@ -263,3 +263,102 @@ describe("byo §9.5 test 4: reportsTo", () => {
     expect(reports(await lines(call, a.id))).toEqual([]);
   });
 });
+
+// byo-agents §9.5 part 2 test 6 [automapal-orcie-be-4]: the stall guard. An open claim with no progress for the room's
+// stallMinutes (default 5) is marked stalled once: the card and GET /claims/:id say so, and one system line goes to reportsTo
+// (or the room). A renewal alone is not progress; one that changes waiting is. The claim stays open; a step clears the mark.
+describe("byo §9.5 test 6: the stall guard", () => {
+  it("marks a claim with no progress once, posts one line to reportsTo or the room, and a step clears it", async () => {
+    const call = await boot(true);
+    const h = await j(await call("POST", "/api/agents/external", { name: "Cody" })) as { agent: { id: string; dmId: string }; token: string };
+    expect((await call("PATCH", `/api/agents/${h.agent.id}`, { sharedRooms: true })).status).toBe(200);
+    const build = await j(await call("POST", "/api/rooms", { title: "Build", agentIds: [h.agent.id] }));
+    const fast = await j(await call("POST", "/api/rooms", { title: "Fast", agentIds: [h.agent.id] }));
+    expect((await call("PATCH", `/api/rooms/${build.id}`, { policy: { reportsTo: h.agent.dmId } })).status).toBe(200);
+    expect((await call("PATCH", `/api/rooms/${fast.id}`, { policy: { stallMinutes: 2 } })).status).toBe(200);
+    const x = (path: string, body?: unknown) => fetch(`${srv!.externalUrl}${path}`, {
+      method: body === undefined ? "GET" : "POST", headers: { "content-type": "application/json", authorization: `Bearer ${h.token}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const ctl = (body: unknown) => fetch(`${srv!.url}/api/test/clock`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify(body) });
+    const typing: any[] = [];
+    srv!.store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "typing") typing.push(e); });
+    const card = (cid: string) => typing.filter((e) => e.conversationId === cid).at(-1);
+    const stalls = async (cid: string) => ((await j(await call("GET", `/api/conversations/${cid}/messages`))).messages as any[])
+      .filter((m) => m.senderRole === "system" && m.noticeReason === "claim.stalled");
+    const claim = async (cid: string, n: number) => {
+      expect((await call("POST", `/api/conversations/${cid}/messages`, { text: "@Cody build it", clientMessageId: `s${n}` })).status).toBeLessThan(300);
+      await srv!.idle();
+      const r = await x("/claim", { conversationId: cid });
+      expect(r.status).toBe(200);
+      return (await j(r)).claimId as string;
+    };
+    const b = await claim(build.id, 1), f = await claim(fast.id, 2);
+    const renew = async (cid: string, claimId: string, waiting?: string) =>
+      expect((await x("/working", { conversationId: cid, on: true, claimId, ...(waiting ? { waiting } : {}) })).status).toBe(200);
+    const view = async (claimId: string) => j(await x(`/claims/${claimId}`));
+    const minute = async (fWaiting?: string) => { await ctl({ advanceMs: 60_000 }); await renew(build.id, b); await renew(fast.id, f, fWaiting); };
+
+    await minute("session"); // t1: F changes waiting, which is progress; B renews only
+    expect(card(fast.id)).toMatchObject({ claimId: f, waiting: "session", progressAt: expect.any(String) });
+    await minute("session"); // t2: the same waiting again changes nothing
+    expect(await stalls(fast.id)).toEqual([]);
+    await minute("session"); // t3: two minutes since F's last progress
+    const fLines = await stalls(fast.id);
+    expect(fLines).toHaveLength(1);
+    expect(fLines[0]).toMatchObject({ text: "Cody has made no progress for 2 min in Fast", noticeParams: { name: "Cody", minutes: 2, room: "Fast" } });
+    expect(await view(f)).toMatchObject({ claimId: f, state: "waiting_session", stalled: true });
+    expect(card(fast.id)).toMatchObject({ claimId: f, stalled: true });
+    await minute("session"); // t4: B is at four minutes of the default five
+    expect(await view(b)).not.toHaveProperty("stalled");
+    expect(card(build.id)).not.toHaveProperty("stalled");
+    expect(await stalls(h.agent.dmId)).toEqual([]);
+    await minute("session"); // t5: B stalls; its line goes to reportsTo, not to Build
+    const bLines = await stalls(h.agent.dmId);
+    expect(bLines).toHaveLength(1);
+    expect(bLines[0]).toMatchObject({ text: "Cody has made no progress for 5 min in Build", noticeParams: { name: "Cody", minutes: 5, room: "Build" } });
+    expect(await stalls(build.id)).toEqual([]);
+    expect(await view(b)).toMatchObject({ claimId: b, state: "open", stalled: true });
+    expect(card(build.id)).toMatchObject({ claimId: b, on: true, stalled: true });
+
+    // Two more minutes: still one line each, and renewals keep the mark on the card. The claims stay open.
+    await minute("session"); await minute("session");
+    expect(await stalls(h.agent.dmId)).toHaveLength(1);
+    expect(await stalls(fast.id)).toHaveLength(1);
+    expect(card(build.id)).toMatchObject({ stalled: true });
+    expect(card(fast.id)).toMatchObject({ stalled: true });
+
+    // A step on B clears its mark; F stays stalled.
+    expect((await x("/progress", { conversationId: build.id, claimId: b, step: "reading", status: "running" })).status).toBe(200);
+    expect(await view(b)).not.toHaveProperty("stalled");
+    expect(card(build.id)).toMatchObject({ claimId: b, step: "reading" });
+    expect(card(build.id)).not.toHaveProperty("stalled");
+    expect(await view(f)).toMatchObject({ stalled: true });
+    // And B's fresh progress counts from the step: one minute later it is not stalled again.
+    await minute("session");
+    expect(await view(b)).not.toHaveProperty("stalled");
+    expect(await stalls(h.agent.dmId)).toHaveLength(1);
+  });
+
+  it("a paused agent's open claim is not marked stalled: it was stopped, not stuck", async () => {
+    const call = await boot(true);
+    const h = await j(await call("POST", "/api/agents/external", { name: "Cody" })) as { agent: { id: string; dmId: string }; token: string };
+    expect((await call("PATCH", `/api/agents/${h.agent.id}`, { sharedRooms: true })).status).toBe(200);
+    const room = await j(await call("POST", "/api/rooms", { title: "Build", agentIds: [h.agent.id] }));
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { stallMinutes: 2 } })).status).toBe(200);
+    const x = (path: string, body?: unknown) => fetch(`${srv!.externalUrl}${path}`, {
+      method: body === undefined ? "GET" : "POST", headers: { "content-type": "application/json", authorization: `Bearer ${h.token}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const ctl = (body: unknown) => fetch(`${srv!.url}/api/test/clock`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify(body) });
+    const stalls = async () => ((await j(await call("GET", `/api/conversations/${room.id}/messages`))).messages as any[])
+      .filter((m) => m.senderRole === "system" && m.noticeReason === "claim.stalled");
+    expect((await call("POST", `/api/conversations/${room.id}/messages`, { text: "@Cody build it", clientMessageId: "p1" })).status).toBeLessThan(300);
+    await srv!.idle();
+    const id = (await j(await x("/claim", { conversationId: room.id }))).claimId as string;
+    expect((await call("POST", `/api/agents/${h.agent.id}/pause`, {})).status).toBe(200);
+    // Three minutes, past stallMinutes 2 and inside the claim's ttl: the claim is still open, and the sweep (run by each clock move) skips it.
+    for (let i = 0; i < 3; i++) expect((await ctl({ advanceMs: 60_000 })).status).toBe(200);
+    expect(await stalls()).toEqual([]);
+    expect(await j(await x(`/claims/${id}`))).toMatchObject({ claimId: id, state: "open" });
+    expect(await j(await x(`/claims/${id}`))).not.toHaveProperty("stalled");
+  });
+});

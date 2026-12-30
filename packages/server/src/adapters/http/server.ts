@@ -25,6 +25,7 @@ import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.
 import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type DoctorFacts, type LanTlsFacts, type ReachFacts, type VmFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
+import { ROOM_POLICY_LIMITS } from "@orcie/contract";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, PLUGIN_AGENT_LIMITS, PLUGIN_TOOL_ERROR_CODE, type PluginToolDecl, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint, ROOM_NOTE_MAX, MAX_PINS } from "@orcie/contract";
@@ -141,7 +142,7 @@ import { createRoomOutbox, type RoomOutbox } from "../../domain/room-outbox.js";
 import { createRoomFiles } from "../../domain/room-files.js";
 import { createOwnActivity, createRoomActivity } from "../../domain/room-activity.js";
 import { isWebTool } from "../../domain/activity.js";
-import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
+import { allowedExternalHost, claimCard, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { codeHostSudoTokenKind, type GitlabSudoCheck } from "@orcie/contract";
 import { createGitlabChecks } from "../../domain/gitlab-token-check.js";
@@ -3175,7 +3176,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error"),
     imagesBuilding: () => { try { return Date.now() - Date.parse(readFileSync(join(opts.dataDir, "images-building"), "utf8").trim()) < 30 * 60_000; } catch { return false; } } });
   // Due reminders (spec 03.4): checked every 5 s against the server clock, and at once when a test moves the clock.
-  const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } try { todoService?.sweep(); } catch (e) { console.error("to-do sweep failed:", e instanceof Error ? e.message : "unknown error"); } }; // #1669 [automapal-orcie-be]: the expiry sweep rides the reminder tick
+  /**
+   * byo-agents §9.5 stall guard [automapal-orcie-be-4]: an open external claim with no progress (a step, or a renewal that changed
+   * waiting_session) for the room's stallMinutes (default 5) is marked stalled: once, with one system line to the room's reportsTo
+   * (or the conversation itself) and the card republished with `stalled`. The claim is not ended; a step or the reply clears it.
+   * A blocked agent (paused, out of budget) is not stalled: it was stopped. DMs use the default minutes.
+   */
+  const externalStallSweep = () => {
+    const now = clock.now();
+    for (const cl of external.liveOpenClaims(now)) {
+      if (router.blocked(cl.agentId) !== undefined) continue;
+      const room = store.conversation(cl.conversationId);
+      if (!room) continue;
+      const policy = room.kind === "room" ? store.roomPolicy?.(room.id) ?? {} : {};
+      const minutes = policy.stallMinutes ?? ROOM_POLICY_LIMITS.stallMinutes.default;
+      const since = Date.parse(cl.progressAt ?? cl.createdAt ?? now.toISOString());
+      if (now.getTime() - since < minutes * 60_000 || !external.markStalled(cl.claimId, now)) continue;
+      const who = store.agent(cl.agentId)?.name ?? cl.agentId, to = policy.reportsTo;
+      const target = to && to !== room.id && reportTarget(to) ? to : room.id;
+      store.append({ conversationId: target, senderId: "system", senderName: "System", senderRole: "system", text: `${who} has made no progress for ${minutes} min in ${room.title}`,
+        ...reasonFields(["claim.stalled", { name: who, minutes, room: room.title }]) });
+      const after = external.getClaim(cl.claimId);
+      if (after) router.externalWorking(cl.agentId, cl.conversationId, true, claimCard(after));
+    }
+  };
+  const fireDue = () => { if (control.paused()) return; try { externalStallSweep(); } catch (e) { console.error("stall sweep failed:", e instanceof Error ? e.message : "unknown error"); } try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } try { todoService?.sweep(); } catch (e) { console.error("to-do sweep failed:", e instanceof Error ? e.message : "unknown error"); } }; // #1669 [automapal-orcie-be]: the expiry sweep rides the reminder tick
   const reminderTimer = setInterval(() => { fireDue(); try { refreshRequests(); } catch (e) { console.error("requests check failed:", e instanceof Error ? e.message : "unknown error"); } try { router.tick(); } catch (e) { console.error("limits check failed:", e instanceof Error ? e.message : "unknown error"); } }, 5000);
   reminderTimer.unref();
   fireDue(); // reminders that fell due while the server was down

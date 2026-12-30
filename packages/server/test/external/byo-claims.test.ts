@@ -69,7 +69,7 @@ describe("claims (byo-agents §9.7)", () => {
     const id = await claimed(s, a);
     expect((await working(a, { on: true, claimId: id, waiting: "session" })).status).toBe(200);
     const { id: _eventId, ...card } = typing.at(-1);
-    expect(card).toEqual({ type: "typing", conversationId: dm, agentId: a.agent.id, on: true, waiting: "session", queued: 0, claimId: id, claimAt: expect.any(String) });
+    expect(card).toEqual({ type: "typing", conversationId: dm, agentId: a.agent.id, on: true, waiting: "session", queued: 0, claimId: id, claimAt: expect.any(String), progressAt: expect.any(String) });
     expect(await j(await claimOf(a, id))).toMatchObject({ claimId: id, state: "waiting_session" });
     // A message after the claim's upto is queued behind it; the next waiting renewal counts it, same claim id.
     await say(s, dm, "and another thing");
@@ -88,7 +88,7 @@ describe("claims (byo-agents §9.7)", () => {
     expect((await working(a, { on: true, claimId: id })).status).toBe(200);
     expect((await j(await claimOf(a, id))).state).toBe("open");
     const { id: _e2, ...plain } = typing.at(-1);
-    expect(plain).toEqual({ type: "typing", conversationId: dm, agentId: a.agent.id, on: true, claimId: id, claimAt: card.claimAt, step: "reading", stepAt: expect.any(String) });
+    expect(plain).toEqual({ type: "typing", conversationId: dm, agentId: a.agent.id, on: true, claimId: id, claimAt: card.claimAt, step: "reading", stepAt: expect.any(String), progressAt: expect.any(String) });
     // And the reply: waiting again, then one reply posts and the claim is done.
     expect((await working(a, { on: true, claimId: id, waiting: "session" })).status).toBe(200);
     const r = await reply(a, id, "hi back");
@@ -137,7 +137,7 @@ describe("claims (byo-agents §9.7)", () => {
     await advance(60_000);
     expect((await working(a, { on: true, claimId: id })).status).toBe(200);
     const { id: _e, ...after } = typing.at(-1);
-    expect(after).toEqual({ type: "typing", conversationId: dm, agentId: a.agent.id, on: true, claimId: id, claimAt, step: "reading", stepAt });
+    expect(after).toEqual({ type: "typing", conversationId: dm, agentId: a.agent.id, on: true, claimId: id, claimAt, step: "reading", stepAt, progressAt: expect.any(String) });
     // A new step moves stepAt to its own start; claimAt stays.
     await advance(60_000);
     expect((await progress("writing", "running")).status).toBe(200);

@@ -97,6 +97,8 @@ export interface ExternalClaimView {
   readonly state: "open" | "waiting_session" | "done";
   readonly expiresAt: string;
   readonly posted?: ExternalMessage | null;
+  /** byo-agents §9.5 stall guard [automapal-orcie-be-4]: on an open claim with no progress for the room's stallMinutes. */
+  readonly stalled?: true;
 }
 export interface ExternalInbox { readonly conversations: readonly ExternalInboxItem[]; readonly blocked?: "pause_all" | "paused" | "tokens" | "actions" }
 
