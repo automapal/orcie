@@ -192,4 +192,30 @@ describe("#1659 slice 4: revoking a share", () => {
     expect((await w.call(w.owner, "DELETE", `/api/rooms/${ops.id}/members/${cy.id}`)).status).toBe(204);
     expect(await w.audit("sharing.withdrawn")).toContain(`${w.ada.id} 1 item(s) (person:${cy.id})`);
   });
+
+  // Lead review on PR 1781 (#8052): a room:<id> policy row and a member DM reached by an access PUT.
+  it("the Policy API adding a read deny on room:<id> withdraws the queued items for that room's agent", async () => {
+    const w = await boot();
+    const ops = await j(await w.call(w.owner, "POST", "/api/rooms", { title: "Ops", agentIds: [w.ada.id] }));
+    const ben = await w.person("ben@example.com", [ops.id]);
+    expect((await w.share(ben, true, true, false)).status).toBe(204);
+    const claimId = await claimed(w, ben, ops.id);
+    expect((await w.call(w.owner, "POST", "/api/policies", { principal: `person:${ben.id}`, effect: "deny", perm: "room.read", resource: `room:${ops.id}` })).status).toBe(201);
+    await revoked(w, ben, ops.id, claimId, 2);
+    expect(await w.inbox(ops.id, 0)).toBeUndefined();
+  });
+
+  it("an access PUT that drops an agent grant withdraws that agent's queued DM items and says so", async () => {
+    const w = await boot();
+    const ben = await w.person("ben@example.com");
+    expect((await w.call(w.owner, "PUT", `/api/people/${ben.id}/access`, { role: "member", canSend: true, rooms: [], agents: [w.ada.id] })).status).toBe(200);
+    const dm = (await w.dmOf(ben))!;
+    expect(dm).toBeDefined();
+    const claimId = await claimed(w, ben, dm.id);
+    expect((await w.call(w.owner, "PUT", `/api/people/${ben.id}/access`, { role: "member", canSend: true, rooms: [], agents: [] })).status).toBe(200);
+    await revoked(w, ben, dm.id, claimId, 2);
+    expect((await w.messages(w.owner, dm.id)).filter((m) => m.noticeReason === "sharing.revoked")).toEqual([
+      expect.objectContaining({ senderRole: "system", text: "Ada is no longer shared with you." })]);
+    expect(await w.inbox(dm.id, 0)).toBeUndefined();
+  });
 });
