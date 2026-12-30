@@ -253,14 +253,21 @@ describe("#1672 canSee cost", () => {
     const real = store.agents.bind(store);
     let reads = 0;
     store.agents = () => { reads++; return real(); };
+    // The server's own timers (the 3 s provider poll, the 5 s reminder tick) also read the agents, and under load one can land
+    // inside a request and add to its count. Background reads only ever add, so the fewest reads over a few tries is the request's own cost.
     const cost = async () => {
       const out: number[] = [];
       for (const path of ["/api/reminders", "/api/activity", "/api/conversations"]) {
-        reads = 0;
-        const r = await call(w.mia, "GET", path);
-        expect(r.status).toBe(200);
-        await r.arrayBuffer();
-        out.push(reads);
+        let least = Infinity;
+        for (let i = 0; i < 5; i++) {
+          reads = 0;
+          if (i === 0) setImmediate(() => store.agents()); // a stray timer read inside the first try, as the timers do under load
+          const r = await call(w.mia, "GET", path);
+          expect(r.status).toBe(200);
+          await r.arrayBuffer();
+          least = Math.min(least, reads);
+        }
+        out.push(least);
       }
       return out;
     };
