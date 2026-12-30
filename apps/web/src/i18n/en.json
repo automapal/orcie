@@ -786,6 +786,7 @@
  "external.session.noTurn": "no turn yet",
  "external.unnamed": "Unnamed device",
  "external.untitled": "Untitled conversation",
+ "external.allConversations": "All conversations",
  "devices.unknown": "Unknown browser",
  "devices.current": "This device",
  "devices.signedInWith": "Signed in with {how}, {when}",
