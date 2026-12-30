@@ -1,4 +1,5 @@
 // Conversation views. Spec 01 sections 1, 6 and 8.
+import type { RoomPolicy } from "./rooms.js";
 import type { InvitePendingView, MirrorInfo, RemoteMemberView, SharedWithView } from "./room-views.js";
 import type { MessageView } from "./events.js";
 
@@ -33,6 +34,8 @@ export interface ConversationView {
   readonly relaxed?: { readonly mode: "default" | "on" | "off"; readonly effective: boolean; /** Set "on" while the whole-Orcie switch is off: the setting is kept but nothing is relaxed. */ readonly inactive?: true };
   /** D116, a member's view of their own DM only: how many owners can read it (1, or more once there are co-owners). */
   readonly owners?: number;
+  /** byo-agents §9.5, the owner's view of a room only: the room policy. Absent when it is empty. */
+  readonly policy?: RoomPolicy;
   /** D106, the owner's view of a room only: the agent a post naming nobody wakes (set, or the earliest-joined agent member). Absent with no agent member. */
   readonly ownerFacing?: string;
   /** D116, the owners' view of a member DM only: whose chat it is, by cleaned display name (no email or id). */

@@ -46,6 +46,13 @@ export interface ExternalApiDeps {
   ask?(agentId: string, conversationId: string, body: Record<string, unknown>): { status: number; body: unknown };
   /** byo-agents §9.7 [automapal-orcie-be-4]: the id of the Orcie task the agent runs, when someone set it (§9.4 createdBy). */
   taskOf?(agentId: string): string | undefined;
+  /**
+   * byo-agents §9.5 assigner wake [automapal-orcie-be-4]: whose post in the claimed batch started the work (the newest person, or
+   * an agent whose post asks this one), kept on the claim so the reply can wake that agent.
+   */
+  startedBy?(agentId: string, conversationId: string, messages: readonly DeliveredMessage[]): string | undefined;
+  /** §9.5: after a reply posts, the line saying replies stopped waking their assigner, when that cap was just reached. */
+  assignerCap?(agentId: string, conversationId: string, posted: { seq: number; text: string }): void;
   /** #1661: the client versions hello checks; EXTERNAL_CLIENT unless a test raises them. */
   client?: { readonly minVersion: string; readonly recommendedVersion: string };
 }
@@ -55,12 +62,16 @@ const CLAIM_ID = /^[0-9a-f]{32}$/;
 /** §9.7 [automapal-orcie-be-4]: the typing event's card, from the stored claim (never the time of the call). */
 const cardOf = (cl: Claim): TypingCard => ({
   claimId: cl.claimId, ...(cl.createdAt ? { claimAt: cl.createdAt } : {}), ...(cl.step && cl.stepAt ? { step: cl.step, stepAt: cl.stepAt } : {}),
+  ...(cl.progressAt ? { progressAt: cl.progressAt } : {}), ...(cl.stalledAt ? { stalled: true as const } : {}),
 });
+export { cardOf as claimCard };
 /** byo-agents §9.7: a claim as its agent sees it; no message text but the posted message it already wrote. */
 const claimView = (cl: Claim): ExternalClaimView => ({
   claimId: cl.claimId, conversationId: cl.conversationId, ...(cl.taskId ? { taskId: cl.taskId } : {}),
   state: cl.state === "done" ? "done" : cl.waiting ? "waiting_session" : "open", expiresAt: cl.expiresAt,
   ...(cl.state === "done" ? { posted: cl.posted === null ? null : JSON.parse(cl.posted) as ExternalClaimView["posted"] } : {}),
+  // §9.5: stalled is a mark on an open claim, not a state, so a runner that switches on state is unchanged.
+  ...(cl.state === "open" && cl.stalledAt ? { stalled: true as const } : {}),
 });
 const STEP_STATUS = ["running", "done", "failed", "skipped"] as const;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -280,13 +291,13 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
         // Lapsed: offered again with the same id and upto, so a restarted runner resumes the same unit of work. Not a new claim: no audit.
         // The dead turn's steps (§9.3) are dropped, so the next reply shows only the steps of the turn that wrote it.
         const ms = d.delivery.unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch).filter((x) => x.seq <= open.upto);
-        if (ms.length) { d.external.reofferClaim(open.claimId, expiresAt); if (device) d.external.markClaim(agentId, device, c, now()); return out(200, { claimId: open.claimId, upto: open.upto, ttlMs, messages: ms.map(msgView) }); }
+        if (ms.length) { d.external.reofferClaim(open.claimId, expiresAt, now()); if (device) d.external.markClaim(agentId, device, c, now()); return out(200, { claimId: open.claimId, upto: open.upto, ttlMs, messages: ms.map(msgView) }); }
         d.external.finishClaim(open.claimId, null, now()); // already read past it (an old-style ack): nothing left to resume
       }
       const ms = d.delivery.unseen(agentId, c, EXTERNAL_LIMITS.inboxBatch);
       if (!ms.length) return out(200, { claimId: null, upto: d.delivery.position(agentId, c), ttlMs, messages: [] });
       const upto = ms[ms.length - 1]!.seq;
-      const cl = d.external.createClaim(agentId, c, upto, expiresAt, now(), d.taskOf?.(agentId));
+      const cl = d.external.createClaim(agentId, c, upto, expiresAt, now(), d.taskOf?.(agentId), d.startedBy?.(agentId, c, ms));
       d.audit.record({ kind: "external.claim", agentId, conversationId: c, detail: `upto ${upto}, ${ms.length} messages` }, now());
       if (device) d.external.markClaim(agentId, device, c, now());
       return out(200, { claimId: cl.claimId, upto, ttlMs, messages: ms.map(msgView) });
@@ -304,7 +315,8 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
         const cl = d.external.getClaim(body["claimId"] as string);
         if (!cl || cl.agentId !== agentId || cl.conversationId !== c || cl.state !== "open") return out(404, { error: "no open claim with that id here", code: "not_found" });
         wasWaiting = cl.waiting; upto = cl.upto;
-        if (body["on"]) { d.external.renewClaim(cl.claimId, new Date(now().getTime() + EXTERNAL_LIMITS.claimTtlMs).toISOString(), waiting); card = cardOf(cl); }
+        // The card is read after the renewal: one that changed waiting_session is progress and clears a stall (§9.5).
+        if (body["on"]) { d.external.renewClaim(cl.claimId, new Date(now().getTime() + EXTERNAL_LIMITS.claimTtlMs).toISOString(), waiting, now()); card = cardOf(d.external.getClaim(cl.claimId) ?? cl); }
         // The turn ended without an answer (the CLI failed): nothing was posted under this id, so it is dropped and the messages
         // stay unseen; the next claim is a new one that can take newer messages too.
         else d.external.releaseClaim(cl.claimId);
@@ -417,6 +429,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       d.audit.record({ kind: "external.reply", agentId, conversationId: c, detail: `${tx!.length} characters` }, now());
       const posted = lastOwn(agentId, c, before);
       if (claim) d.external.finishClaim(claim.claimId, JSON.stringify(posted), now());
+      if (claim && posted && typeof posted.seq === "number") d.assignerCap?.(agentId, c, posted);
       return out(200, { posted });
     }
     if ((m = route.match(/^\/conversations\/([^/]+)\/messages$/))) {

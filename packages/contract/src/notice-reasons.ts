@@ -37,6 +37,17 @@ export const NOTICE_REASONS = [
   // byo-agents §9.4 [automapal-orcie-be-4]: an external agent's ask was answered (`id`, `name` who answered). The line holds the
   // answer itself, so it carries `noted: 1` and keeps the server's English.
   "request.answered",
+  // byo-agents §9.5 [automapal-orcie-be-4]: the room's maxRounds hold (`count` agent-only turns in a row); a person's post resumes it.
+  "room.held_for_person",
+  // byo-agents §9.5 part 2 [automapal-orcie-be-4]: an agent's report_status (`name`) from room `room`, posted to the room's reportsTo.
+  // The line holds the agent's own words, so it carries `noted: 1`.
+  "room.status_report",
+  // byo-agents §9.5 stall guard [automapal-orcie-be-4]: agent `name` made no progress for `minutes` under its claim in `room`;
+  // posted once per stall, to the room's reportsTo (or the room itself).
+  "claim.stalled",
+  // byo-agents §9.5 assigner wake [automapal-orcie-be-4]: `count` worker replies in a row woke the agent that asked for them, with no
+  // person posting (maxRounds null); the next one did not. A person's post resets it.
+  "room.assigner_wakes_capped",
 ] as const;
 export type NoticeReason = (typeof NOTICE_REASONS)[number];
 export type NoticeParams = Readonly<Record<string, string | number>>;
