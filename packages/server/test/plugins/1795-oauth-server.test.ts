@@ -4,7 +4,7 @@
 //   - before a value is set: no_secret; a value that isn't a key: 400 bad_key, nothing stored;
 //   - a key: 200, then token_unreachable, audited `plugin.oauth acme-oauth - SA_KEY chat.bot token_unreachable`;
 //   - the key's text never reaches the audit or the Settings list.
-import { generateKeyPairSync } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,7 +41,7 @@ function tar(files: Array<[string, string | null]>): Uint8Array {
 }
 const manifest = {
   id: "acme-oauth", name: "Acme OAuth", version: "1.0.0", author: "Acme", orcieApi: "^1", entry: "dist/main.js", runtime: "node20",
-  ports: { notify: [{ id: "chat", label: "Chat" }] }, net: ["api.example.com"], oauth: { tokenUrl: "https://login.example.com/token", scopes: ["chat.bot"] },
+  ports: { notify: [{ id: "chat", label: "Chat" }], hooks: [{ path: "app" }] }, net: ["api.example.com"], oauth: { tokenUrl: "https://login.example.com/token", scopes: ["chat.bot"] },
   secrets: [{ name: "SA_KEY", label: "Service key", key: "rs256" }, { name: "SPARE_KEY", label: "Spare key", key: "rs256" }],
 };
 const pkg = (m: Record<string, unknown> = manifest) => tar([["orcie-plugin.json", JSON.stringify(m)], ["dist/", null], ["dist/main.js", `// ${String(m.version)}\n`]]);
@@ -52,12 +52,14 @@ class FakePlugin implements PluginProcess {
   private exit?: (c: number | null) => void;
   private next = 1;
   private waiting = new Map<number, (m: Msg) => void>();
+  readonly hooks: Array<Record<string, unknown>> = [];
   constructor(readonly spec: PluginProcessSpec) {}
   write(line: string) {
     const m = JSON.parse(line) as Msg;
     if (typeof m.method !== "string") { this.waiting.get(m.id as number)?.(m); return; }
-    this.send({ jsonrpc: "2.0", id: m.id, result: {} });
-    if (m.method === "initialize") void this.call("ready", {});
+    if (m.method === "hook.request") this.hooks.push(m.params as Record<string, unknown>);
+    this.send({ jsonrpc: "2.0", id: m.id, result: m.method === "hook.request" ? { status: 200 } : {} });
+    if (m.method === "initialize") void (async () => { await this.call("register", { port: "hooks", path: "app" }); await this.call("ready", {}); })();
   }
   private send(m: object) { this.out?.(`${JSON.stringify(m)}\n`); }
   call(method: string, params: unknown): Promise<Msg> {
@@ -172,6 +174,23 @@ describe("#1795 §14.3 oauth.token through the server", () => {
     expect((await row()).held).toMatchObject({ version: "1.0.4" });
     const updated = (await audits()).filter((e) => e.kind === "plugin.updated").map((e) => e.detail);
     for (const v of ["1.0.2", "1.0.3", "1.0.4"]) expect(updated.some((d) => d.startsWith(`acme-oauth ${v} `) && d.includes(" held"))).toBe(true);
+  });
+
+  // #1795 §14.1 [automapal-orcie-be-4] (lead #8087): plugin-host hands the channels port the install's key slots; without that, a
+  // hook signed with the granted key slot's text would verify. Through the real hook route, so the wiring is what's tested.
+  it("a hook signed with a granted rs256 slot's text is secret_scope at hook.verify", async () => {
+    const { o, plugin } = await setup();
+    const key = JSON.stringify({ clientId: "bot@example", privateKey: rsa.privateKey });
+    expect((await call(o, "PUT", "/api/plugins/acme-oauth/secrets/SA_KEY", { value: key })).status).toBe(200);
+    const body = '{"ping":1}';
+    const sig = createHmac("sha256", key).update(body).digest("hex");
+    const res = await fetch(`${srv!.url}/plugins/acme-oauth/hook/app`, { method: "POST", headers: { "content-type": "application/json", "x-sig": sig }, body });
+    expect(res.status).toBe(200);
+    expect(plugin.hooks).toHaveLength(1);
+    const requestId = plugin.hooks[0]!["requestId"];
+    expect(requestId).toEqual(expect.any(String));
+    const got = await plugin.call("hook.verify", { requestId, slot: "SA_KEY", scheme: { type: "hmac-sha256", header: "X-Sig", encoding: "hex", signed: "body" } });
+    expect(got.result).toEqual({ ok: false, code: "secret_scope" });
   });
 });
 
