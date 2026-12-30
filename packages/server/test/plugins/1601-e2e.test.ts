@@ -1,13 +1,16 @@
 // #1601 slice 5 [automapal-orcie-be-2]: the e2e of docs/design/plugin-agent-ports.md §8 item 5. A signed test plugin with
 // hooks, messages, notify and sign-in goes through the §0 loop on the real server (the vendor calls the hook, the plugin posts
 // into the room, the agent's turn wakes tainted and replies), then is removed: nothing in §5's Remove column is left, while the
-// room's history and the audit stay. The tool step (§4, `mcp__<plugin>__send_reply`) waits for be-3's tools PR (be3/1601-slice2-tools); see the todo.
+// room's history and the audit stay. The second case adds the tool step (§0 step 4, §4): the woken turn answers through
+// `mcp__acme-chat__send_reply` without asking, and remove takes the tool from the agent and denies its pending approval.
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { encodeSignatureFile, signPackage } from "@orcie/plugin-sdk";
+import type { PluginToolDecl } from "@orcie/contract";
+import { openSqliteMcpConnectors } from "../../src/adapters/sqlite-mcp-connectors.js";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { createProviderRegistry } from "../../src/domain/provider-registry.js";
 import { FakeProvider } from "../../src/adapters/fake-provider.js";
@@ -38,21 +41,22 @@ function tar(files: Array<[string, string | null]>): Uint8Array {
   parts.push(new Uint8Array(1024));
   return Buffer.concat(parts);
 }
-const manifest = {
+const SEND: PluginToolDecl = { name: "send_reply", label: "write", description: "Replies in the thread", inputSchema: { type: "object" } };
+const manifestOf = (tools: PluginToolDecl[] = []) => ({
   id: "acme-chat", name: "Acme Chat", version: "1.0.0", author: "Acme", orcieApi: "^1", entry: "dist/main.js", runtime: "node20",
   ports: {
     signin: [{ id: "main", label: "Acme" }], notify: [{ id: "dm", label: "Acme DM" }], hooks: [{ path: "inbound" }],
     messages: [{ id: "chat", label: "Acme chat", as: ["self"] }],
   },
-  net: ["login.acme.example"], people: ["link"],
-};
-const pkg = () => tar([["orcie-plugin.json", JSON.stringify(manifest)], ["dist/", null], ["dist/main.js", "// 1.0.0\n"]]);
+  net: ["login.acme.example"], people: ["link"], ...(tools.length ? { tools } : {}),
+});
+const pkg = (tools: PluginToolDecl[] = []) => tar([["orcie-plugin.json", JSON.stringify(manifestOf(tools))], ["dist/", null], ["dist/main.js", "// 1.0.0\n"]]);
 
 type Msg = Record<string, unknown> & { result?: Record<string, unknown>; error?: { data?: { code?: string } } };
 /**
  * The test plugin: registers every port on initialize, then ready. A `hook.request` whose body is `{"text": …}` posts that text
  * with `messages.post` (in the thread it was given, when it has one) and answers 202 with the post's seq; `signin.begin` answers
- * an https URL of its own.
+ * an https URL of its own; its tools (when it has some) are registered too, and `tool.call` answers `{text: "sent"}`, kept in `calls`.
  */
 class FakePlugin implements PluginProcess {
   private out?: (c: string) => void;
@@ -61,7 +65,8 @@ class FakePlugin implements PluginProcess {
   private waiting = new Map<number, (m: Msg) => void>();
   thread: string | undefined;
   killed = false;
-  constructor(readonly spec: PluginProcessSpec) {}
+  readonly calls: Array<Record<string, unknown>> = [];
+  constructor(readonly spec: PluginProcessSpec, private readonly tools: string[] = []) {}
   write(line: string) {
     const m = JSON.parse(line) as Msg;
     if (typeof m.method !== "string") { this.waiting.get(m.id as number)?.(m); return; }
@@ -75,12 +80,14 @@ class FakePlugin implements PluginProcess {
       })();
       return;
     }
-    this.send({ jsonrpc: "2.0", id: m.id, result: m.method === "signin.begin" ? { url: "https://login.acme.example/auth" } : {} });
+    if (m.method === "tool.call") this.calls.push(params);
+    this.send({ jsonrpc: "2.0", id: m.id, result: m.method === "signin.begin" ? { url: "https://login.acme.example/auth" } : m.method === "tool.call" ? { text: "sent" } : {} });
     if (m.method === "initialize") void (async () => {
       await this.call("register", { port: "signin", id: "main", label: "Acme" });
       await this.call("register", { port: "notify", id: "dm", label: "Acme DM" });
       await this.call("register", { port: "hooks", path: "inbound" });
       await this.call("register", { port: "messages", id: "chat" });
+      for (const name of this.tools) await this.call("register", { port: "tools", name });
       await this.call("ready", {});
     })();
   }
@@ -137,6 +144,8 @@ describe("#1601 slice 5: the §0 loop end to end, then remove", () => {
     expect(await j(first!)).toEqual({ seq: null, error: "no_target" });
     const channels = async () => ((await j(await call(o, "GET", "/api/me/notifications"))).channels as Array<{ id: string }>).map((c) => c.id);
     expect(await channels()).toContain("acme-chat--dm");
+    // A plugin's sign-in source starts off (#1632); the owner turns it on.
+    expect((await call(o, "PUT", "/api/settings/signin/acme-chat--main", { enabled: true })).status).toBe(200);
     const signin = () => fetch(`${srv!.url}/plugins/acme-chat/signin/start?entry=main`, { redirect: "manual" });
     expect((await signin()).headers.get("location")).toBe("https://login.acme.example/auth");
 
@@ -218,9 +227,72 @@ describe("#1601 slice 5: the §0 loop end to end, then remove", () => {
     expect((await again.call("messages.post", { entry: "chat", text: "x", thread: plugin.thread })).error?.data?.code).toBe("no_target");
   });
 
-  // §0 step 4 and §5's tool rows: be-3's tools PR (§4) adds the `tools` port. Once it lands this case installs the plugin with a
-  // `send_reply` tool, ticks it for Ada with "Answer its own messages", scripts `mcp__acme-chat__send_reply` in the woken turn and
-  // checks tool.call {name, input, call:{agent, thread}}, the reply, `plugin.tool.called … ok`, and after remove: the tool gone
-  // from the agent's tools, the turn offer and /host-mcp, pending approvals denied, `plugin.removed … ticks 1 targets 1`.
-  it.todo("the agent answers through the plugin's send_reply tool, and remove takes the tool from every agent");
+  it("the woken turn answers through the plugin's send_reply tool without asking; remove takes the tool from the agent and denies its pending approval", async () => {
+    const dataDir = tmp("orcie-1601e2e-"), keyDir = tmp("orcie-1601e2e-key-"), home = tmp("orcie-1601e2e-home-");
+    const claudeJson = join(home, ".claude.json");
+    writeFileSync(claudeJson, JSON.stringify({ mcpServers: {} }));
+    const claude = new FakeProvider("claude");
+    const providers = createProviderRegistry(); providers.register(claude);
+    const procs: FakePlugin[] = [];
+    srv = await startServer({
+      port: 0, dataDir, testLogin: true, providers, hrProviderId: "claude", serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), mcpClaudeJson: claudeJson,
+      plugins: { processes: (spec) => { const p = new FakePlugin(spec, ["send_reply"]); procs.push(p); return p; } },
+    });
+    const o = await ownerSession(srv.url, dataDir, true);
+    const bytes = pkg([SEND]);
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const fd = new FormData();
+    fd.append("file", new Blob([bytes as Uint8Array<ArrayBuffer>]), "plugin.tgz");
+    fd.append("sig", new Blob([Buffer.from(encodeSignatureFile(signPackage({ id: "acme-chat", version: "1.0.0", bytes, privateKey })))]), "plugin.sig");
+    const up = await fetch(`${srv.url}/api/plugins/packages`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf }, body: fd });
+    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { pendingId: (await j(up)).pendingId })).status).toBe(200);
+    let first: Response | undefined;
+    for (let i = 0; i < 100; i++) { first = await hook("too early"); if (first.status !== 404) break; await new Promise((r) => setTimeout(r, 20)); }
+    expect(first!.status).toBe(202);
+    const plugin = procs.at(-1)!;
+    const ada = (await j(await call(o, "POST", "/api/agents", { name: "Ada", providerId: "claude" }))).id as string;
+    const room = (await j(await call(o, "POST", "/api/rooms", { title: "Support", agentIds: [ada] }))).id as string;
+    expect((await call(o, "PUT", "/api/plugins/acme-chat/messages/chat/target", { target: { conversationId: room } })).status).toBe(200);
+    // The owner ticks send_reply on Ada with "Answer its own messages".
+    expect((await call(o, "PUT", `/api/agents/${ada}/mcp-connectors`, { connectors: [{ server: "acme-chat", tools: [{ name: "send_reply", ownReplies: true }] }] })).status).toBe(200);
+    const stored = () => { const db = openSqliteMcpConnectors(dataDir); try { return db.agent(ada); } finally { db.close(); } };
+    expect(stored()).toEqual([expect.objectContaining({ server: "acme-chat", tools: ["send_reply"] })]);
+    await srv.idle();
+    const audits = async (kind: string) => ((await j(await call(o, "GET", `/api/audit?kind=${kind}`))).entries as Array<{ detail: string }>).map((e) => e.detail);
+    const results = (marker: string) => claude.turns.filter((x) => x.agentId === ada && x.prompt.includes(marker)).at(-1)?.toolResults.filter((r) => r.name === "mcp__acme-chat__send_reply");
+
+    // 2-4. The vendor calls the hook, the plugin posts, Ada wakes on it and answers through send_reply in the post's thread, unasked.
+    claude.script([{ text: "ok", tools: [{ name: "mcp__acme-chat__send_reply", args: { text: "Resetting your password." } }] }], ada);
+    const h = await hook("Customer 7: reset please");
+    expect(h.status).toBe(202);
+    await srv.idle();
+    expect(results("Customer 7: reset please")).toEqual([expect.objectContaining({ ok: true, out: "sent" })]);
+    expect(plugin.calls).toEqual([{ name: "send_reply", input: { text: "Resetting your password." }, call: { agent: expect.any(String), thread: plugin.thread } }]);
+    expect(plugin.thread).toMatch(new RegExp(`^${(await j(h)).seq}\\.`));
+    expect((await audits("plugin.tool.called")).at(0)).toMatch(new RegExp(`^acme-chat\\.send_reply ${ada} ${room} ok \\d+ as reply$`));
+    const open = async () => (await j(await call(o, "GET", "/api/requests?state=open"))).requests as Array<Record<string, any>>;
+    expect(await open()).toEqual([]);
+
+    // An owner turn's call still asks: it waits for an approval.
+    claude.script([{ text: "ok", tools: [{ name: "mcp__acme-chat__send_reply", args: { text: "x" } }] }], ada);
+    expect((await call(o, "POST", `/api/conversations/${room}/messages`, { text: "@Ada tell them", clientMessageId: "m1" })).status).toBe(201);
+    await srv.idle();
+    expect(results("@Ada tell them")).toEqual([expect.objectContaining({ ok: false, out: expect.stringMatching(/waiting for owner approval #\d+/) })]);
+    const reqs = await open();
+    expect(reqs).toEqual([expect.objectContaining({ kind: "approval", agentId: ada, action: expect.stringMatching(/^mcp acme-chat\.send_reply /) })]);
+
+    // 5. Remove: the pending approval is denied, Ada no longer has the tool, and the audit counts the tick and the target.
+    expect((await call(o, "DELETE", "/api/plugins/acme-chat")).status).toBe(204);
+    expect(await open()).toEqual([]);
+    expect(await audits("request.answered")).toContain(`#${reqs[0]!.id} approval denied: plugin disabled`);
+    expect(stored()).toEqual([]);
+    expect(await audits("connector.removed")).toContain("acme-chat: plugin removed");
+    expect((await audits("plugin.removed"))).toEqual([expect.stringMatching(/^acme-chat 1\.0\.0 \S+ ticks 1 targets 1$/)]);
+    // A later turn that tries the tool is not offered it, and the plugin is not called again.
+    claude.script([{ text: "ok", tools: [{ name: "mcp__acme-chat__send_reply", args: { text: "late" } }] }], ada);
+    expect((await call(o, "POST", `/api/conversations/${room}/messages`, { text: "@Ada after remove", clientMessageId: "m2" })).status).toBe(201);
+    await srv.idle();
+    expect(results("@Ada after remove")).toEqual([expect.objectContaining({ ok: false })]);
+    expect(plugin.calls).toHaveLength(1);
+  });
 });
