@@ -80,7 +80,10 @@ describe("members on routes that aren't theirs", () => {
   // The routes an approved member may call (server.ts, L2.3 and GAPS 149); everything else in the table must look like nothing.
   const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id", "POST /api/org/agents",
     // #1669 [automapal-orcie-be]: a person's own to-do queue and its actions (d1669 §3; handlers in slice 2).
-    "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject"]);
+    "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject",
+    // #1659 slices 2-3 [automapal-orcie-be-4]: a sharer writes an agent's shares, a member lists what is shared with them, and a
+    // room admin adds people and agents (d1659 §5.1, §6); their own refusals are tested in test/members/d1659-s*.test.ts.
+    "PUT /api/agents/:id/sharing", "GET /api/agents/shared-with-me", "POST /api/rooms/:id/members"]);
   const OPEN = new Set(["public", "health", "session"]);
 
   it("every other route in the table answers exactly like an unknown route: 404 {error: not_found}", async () => {

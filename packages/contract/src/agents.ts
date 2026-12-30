@@ -379,6 +379,11 @@ export interface AddRoomMemberBody {
   readonly consent?: true;
 }
 
+/** #1659 slice 3 [automapal-orcie-be-4] (d1659 §6): POST /api/rooms/:id/members adding a person (a room admin only). Closed body. */
+export interface AddRoomPersonBody {
+  readonly personId: string;
+}
+
 export const AGENT_NAME_PATTERN = /^[A-Za-z0-9 _-]{1,40}$/;
 export const ROOM_TITLE_MAX = 60;
 /** D106: a room's purpose line, at most this many characters. */

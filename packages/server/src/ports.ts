@@ -174,7 +174,8 @@ export interface Store {
   agentPostCounts(sinceIso: string): Map<string, number>;
   /** #393: the text of agents' posts at or after `sinceIso` that contain `needle`. */
   agentPostsContaining(sinceIso: string, needle: string): Array<{ agentId: string; text: string }>;
-  createRoom(input: { title: string; agentIds: readonly string[]; replyMode?: ReplyMode }): ConversationView | "no-agent";
+  /** #1659 slice 3: `createdBy` is the creating person's id (default "owner", as for rooms made before the column). */
+  createRoom(input: { title: string; agentIds: readonly string[]; replyMode?: ReplyMode; createdBy?: string }): ConversationView | "no-agent";
   /** The one agent-pair conversation of two agents (spec 01: agents message each other), created on first use. */
   ensurePair(agentId: string, otherId: string): ConversationView | "no-agent" | "self";
   /** PATCH /api/rooms/:id (U2). Undefined when there is no such room (DMs are not rooms). */
@@ -188,6 +189,10 @@ export interface Store {
   updateRoom(roomId: string, patch: { title?: string; purpose?: string; replyMode?: ReplyMode; archived?: boolean; ownerFacing?: string | null; note?: string }): ConversationView | "not-member" | undefined;
   /** D91 point 4: the room's note ("" when none or not a room). Local to this Orcie: never put in a C4 frame. */
   roomNote?(roomId: string): string;
+  /** #1659 slice 3 (d1659 §6): the person who created the room (a room admin), or undefined (none, removed, or not a room). */
+  roomCreator?(roomId: string): string | undefined;
+  /** #1659 slice 3: sets or (null) clears the room's creator. */
+  setRoomCreator?(roomId: string, by: string | null): void;
   /** D91 point 4: adds one line to the room's note (the room_note tool). "full" when the note would pass `max` characters (nothing is changed); undefined when there is no such room. */
   appendRoomNote?(roomId: string, line: string, max: number): "ok" | "full" | undefined;
   /** The agent leaves the room; its messages stay. */

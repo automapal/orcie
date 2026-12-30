@@ -204,10 +204,12 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/agents/:id/stop", access: "owner", perm: "agents.manage", verb: "agent.run", resource: "agent:id" },
   { method: "PATCH", pattern: "/api/agents/:id", access: "owner" },
   { method: "POST", pattern: "/api/rooms", access: "owner" },
-  { method: "POST", pattern: "/api/rooms/:id/members", access: "owner" },
+  /** #1659 slice 3 [automapal-orcie-be-4] (d1659 §6): a room admin adds `{personId}` or `{agentId}`; an agent's sharer adds it to a room they read and post in. */
+  { method: "POST", pattern: "/api/rooms/:id/members", access: "member", perm: "agents.manage", verb: "room.manage", resource: "room:id" },
   /** D125: a manager adds a managed agent to a room they are granted with "can send" (org-managers.ts ManagerAddAgentBody). */
   { method: "POST", pattern: "/api/rooms/:id/agents", access: "member", perm: "agents.manage", verb: "room.manage", resource: "room:id" },
-  { method: "DELETE", pattern: "/api/rooms/:id/members/:agentId", access: "owner" },
+  /** #1659 slice 3 [automapal-orcie-be-4]: a room admin removes a person or an agent; a sharer removes their own agent. */
+  { method: "DELETE", pattern: "/api/rooms/:id/members/:agentId", access: "member", perm: "agents.manage", verb: "room.manage", resource: "room:id" },
   { method: "PATCH", pattern: "/api/rooms/:id", access: "owner" },
   { method: "DELETE", pattern: "/api/rooms/:id", access: "owner" },
   /** Trust (owner's request #87): PUT trusts the room, DELETE takes it back. Owner only, CSRF, body {}; a mirror or a DM is a 404. Answers { trusted }. */
@@ -288,8 +290,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/agents/:id/rooms/:roomId/grant", access: "owner" },
   /**
    * #1659 slice 1 [automapal-orcie-be-4] (docs/design/d1659-agent-sharing.md §10): agent sharing and room admins.
-   * Slice 2 [automapal-orcie-be-4] adds the three sharing handlers (the room-admin routes still answer 501). Bodies are
-   * in sharing.ts. shared-with-me is `viewer` because a viewer can be shared see-only.
+   * Slice 2 [automapal-orcie-be-4] adds the three sharing handlers, slice 3 [automapal-orcie-be-4] the room-admin ones
+   * (d1659 §6). Bodies are in sharing.ts. shared-with-me is `viewer` because a viewer can be shared see-only.
    */
   { method: "GET", pattern: "/api/agents/:id/sharing", access: "viewer", perm: "agents.view", resource: "agent:id" },
   { method: "PUT", pattern: "/api/agents/:id/sharing", access: "member", perm: "agents.manage", verb: "agent.share", resource: "agent:id" },

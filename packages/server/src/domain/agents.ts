@@ -1,5 +1,5 @@
 // Pure body parsing for agents and rooms. Closed bodies; no I/O.
-import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, ROOM_PURPOSE_MAX, ROOM_NOTE_MAX, isValidId, type AddRoomMemberBody, type AgentResources, type CreateAgentBody, type CreateRoomBody, type ReplyMode, type UpdateRoomBody, type UpdateAgentBody, type AgentOrg, ORG_LIMITS } from "@orcie/contract";
+import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, ROOM_PURPOSE_MAX, ROOM_NOTE_MAX, isValidId, type AddRoomMemberBody, type AddRoomPersonBody, type AgentResources, type CreateAgentBody, type CreateRoomBody, type ReplyMode, type UpdateRoomBody, type UpdateAgentBody, type AgentOrg, ORG_LIMITS } from "@orcie/contract";
 import type { Parsed } from "./messages.js";
 import { parseProfile } from "./profile.js";
 import { checkResources, type HostResources } from "./resources.js";
@@ -138,7 +138,14 @@ export function parseUpdateRoom(raw: unknown): Parsed<UpdateRoomBody> {
   return { ok: true, value: { ...(title !== undefined ? { title: title as string } : {}), ...(purpose !== undefined ? { purpose: (purpose as string).trim() } : {}), ...(replyMode !== undefined ? { replyMode } : {}), ...(archived !== undefined ? { archived } : {}), ...(ownerFacing !== undefined ? { ownerFacing: ownerFacing as string | null } : {}), ...(note !== undefined ? { note: cleanRoomNote(note as string) } : {}) } };
 }
 
-export function parseAddMember(raw: unknown): Parsed<AddRoomMemberBody> {
+export function parseAddMember(raw: unknown): Parsed<AddRoomMemberBody | AddRoomPersonBody> {
+  // #1659 slice 3 [automapal-orcie-be-4] (d1659 §6): `{personId}` adds a person to the room.
+  if (raw !== null && typeof raw === "object" && !Array.isArray(raw) && "personId" in raw) {
+    const p = closedObject(raw, ["personId"]);
+    if (typeof p === "string") return { ok: false, error: p };
+    if (!isValidId(p["personId"])) return { ok: false, error: "personId is not a valid id" };
+    return { ok: true, value: { personId: p["personId"] } };
+  }
   const o = closedObject(raw, ["agentId", "consent"]);
   if (typeof o === "string") return { ok: false, error: o };
   if (!isValidId(o["agentId"])) return { ok: false, error: "agentId is not a valid id" };
