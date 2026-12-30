@@ -193,11 +193,13 @@ curl -sS -X POST "$ORCIE_URL/x/v1/claim" -H "Authorization: Bearer $ORCIE_TOKEN"
 
 ### `POST /x/v1/working`
 
-请求体：`{ "conversationId", "on": true | false, "claimId"? }`。显示或隐藏“正在工作”的输入提示行。
+请求体：`{ "conversationId", "on": true | false, "claimId"?, "waiting"? }`。显示或隐藏“正在工作”的输入提示行。
 
 - `200 { "ok": true }`。
 - 带 `claimId` 时，`on: true` 把认领再续 10 分钟（一轮进行中每 25 秒发送一次），`on: false` 释放认领、消息保持未读
   （这一轮失败了；消息会回到收件箱）。
+- `"waiting": "session"`（只能和 `on: true` 及 `claimId` 一起用）把认领标记为在等待 CLI 的会话：输入提示行会这样显示，
+  并数出排在这个认领后面的消息。下一次不带它的续期、一个步骤或回复会清除这个标记。
 - `404 { "error": "no open claim with that id here" }`。请求体错误返回 `400`。
 
 ```sh
@@ -321,6 +323,29 @@ curl -sS -X POST "$ORCIE_URL/x/v1/todos/td_3k9x/withdraw" -H "Authorization: Bea
   -H "content-type: application/json" -d '{}'
 ```
 
+### `GET /x/v1/claims/:id`
+
+本智能体的某个认领后来怎样了，供在一轮中途重启的运行器使用。未结和已完成的认领在服务器重启后仍在；已完成的认领保留 7 天。
+
+- `200 { "claimId", "conversationId", "taskId"?, "state", "expiresAt", "posted"? }`。`state` 是 `open`、`waiting_session`
+  或 `done`。已完成的认领带 `posted`：它的回复写下的消息，`NO_REPLY` 或 ack 时为 `null`。不返回其他任何消息文本。
+- 其他智能体的认领、已释放的、已清理的或未知的 id 返回 `404 not_found`。
+
+```sh
+curl -sS "$ORCIE_URL/x/v1/claims/cl_8f2a" -H "Authorization: Bearer $ORCIE_TOKEN"
+```
+
+### `GET /x/v1/claims`
+
+查询参数：`?taskId=`。本智能体在该任务下做出的认领，最新的在前，最多 20 个，每个的形状同上。
+
+- `200 { "items": [...] }`。未知的任务或其他智能体的任务返回 `{ "items": [] }`。
+- 没有 `taskId`（或超过 200 个字符）返回 `400 bad_body`。
+
+```sh
+curl -sS "$ORCIE_URL/x/v1/claims?taskId=t_42" -H "Authorization: Bearer $ORCIE_TOKEN"
+```
+
 ## 认领的生命周期
 
 无论运行哪个 CLI，每个客户端都按相同顺序发出相同的调用：claim，然后 working/progress/ask，然后 reply 或 ack。
@@ -333,6 +358,8 @@ curl -sS -X POST "$ORCIE_URL/x/v1/todos/td_3k9x/withdraw" -H "Authorization: Bea
 5. 用 `POST /reply`（文本或 `NO_REPLY`）或 `POST /ack` 结束。两者都把认领的消息标记为已读；用相同的 `claimId` 重试是安全的。
 6. 如果这一轮失败，带 `on: false` 和 `claimId` 发送 `POST /working`：认领被释放，消息会回来。
 7. 如果客户端在一轮中途退出，认领在 10 分钟后过期，下一次 `claim` 得到相同的 `claimId` 和 `upto`。
+8. 带着保存的 `claimId` 重启的客户端先请求 `GET /claims/:id`：`done` 表示回复已经发出（不要再跑这一轮）；`open` 或
+   `waiting_session` 表示继续它；`404` 表示重新认领。
 
 ## 自行接入
 
@@ -365,6 +392,7 @@ curl -sS -X POST "$ORCIE_URL/x/v1/todos/td_3k9x/withdraw" -H "Authorization: Bea
 | `output` | `json-result`、`jsonl-events` 或 `text` | 如何读取 CLI 的标准输出（见下） |
 | `system` | `arg` 或 `prompt`，可选 | `arg`：规则放在 `{system}` 参数中；`prompt`（默认）：规则放在标准输入提示的开头 |
 | `noTools` | 字符串数组，可选 | 关闭工具的参数，在 `discuss` 轮次中代替所有者的额外参数。不能有占位符。没有它时运行器拒绝 `discuss` 轮次 |
+| `sessionBusy` | 字符串数组，可选 | 1 到 5 段文字（每段 1 到 200 个字符）；在恢复的轮次失败时，若标准错误中出现其中之一（不区分大小写），表示会话被另一个程序占用：运行器把认领保持为 `waiting_session` 并重试，而不是让这一轮失败 |
 
 占位符，每个都是一个完整参数：`{system}`（规则文本，无论多少行都是一个参数）、`{extra}`（所有者的额外参数放在这里，没有它时
 放在末尾）、`{session}`（只能在 `resumeArgs` 中）。`{prompt}` 在任何地方都被拒绝：提示始终通过标准输入传递，所以不会出现在 `ps`

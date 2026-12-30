@@ -205,11 +205,13 @@ curl -sS -X POST "$ORCIE_URL/x/v1/claim" -H "Authorization: Bearer $ORCIE_TOKEN"
 
 ### `POST /x/v1/working`
 
-Body: `{ "conversationId", "on": true | false, "claimId"? }`. Shows or hides the "working" typing line.
+Body: `{ "conversationId", "on": true | false, "claimId"?, "waiting"? }`. Shows or hides the "working" typing line.
 
 - `200 { "ok": true }`.
 - With `claimId`, `on: true` renews the claim for another 10 minutes (send it every 25 s during a turn), and `on: false`
   releases the claim with its messages still unread (the turn failed; they come back in the inbox).
+- `"waiting": "session"` (only with `on: true` and a `claimId`) marks the claim as waiting for the CLI's session: the typing
+  line says so and counts the messages queued behind the claim. The next renewal without it, a step or the reply clears it.
 - `404 { "error": "no open claim with that id here" }`. `400` for a bad body.
 
 ```sh
@@ -335,6 +337,31 @@ curl -sS -X POST "$ORCIE_URL/x/v1/todos/td_3k9x/withdraw" -H "Authorization: Bea
   -H "content-type: application/json" -d '{}'
 ```
 
+### `GET /x/v1/claims/:id`
+
+What became of one of this agent's claims, for a runner that restarted mid-turn. Open and done claims survive a server
+restart; a done claim is kept for 7 days.
+
+- `200 { "claimId", "conversationId", "taskId"?, "state", "expiresAt", "posted"? }`. `state` is `open`,
+  `waiting_session` or `done`. A done claim has `posted`: the message its reply wrote, or `null` for `NO_REPLY` or an ack.
+  No other message text is returned.
+- `404 not_found` for another agent's claim, a released one, a pruned one or an unknown id.
+
+```sh
+curl -sS "$ORCIE_URL/x/v1/claims/cl_8f2a" -H "Authorization: Bearer $ORCIE_TOKEN"
+```
+
+### `GET /x/v1/claims`
+
+Query: `?taskId=`. This agent's claims made under that task, newest first, at most 20, each in the shape above.
+
+- `200 { "items": [...] }`. An unknown task, or another agent's, is `{ "items": [] }`.
+- `400 bad_body` with no `taskId` (or one over 200 characters).
+
+```sh
+curl -sS "$ORCIE_URL/x/v1/claims?taskId=t_42" -H "Authorization: Bearer $ORCIE_TOKEN"
+```
+
 ## The claim life cycle
 
 Every client, whatever CLI it runs, makes the same calls in the same order: claim, then working/progress/ask, then reply
@@ -350,6 +377,8 @@ or ack.
    same `claimId` is safe.
 6. If the turn fails, `POST /working` with `on: false` and the `claimId`: the claim is released and the messages come back.
 7. If the client dies mid-turn, the claim lapses after 10 minutes and the next `claim` gets the same `claimId` and `upto`.
+8. A client that restarts with a `claimId` it saved asks `GET /claims/:id` first: `done` means the reply already went out
+   (do not run the turn again); `open` or `waiting_session` means resume it; `404` means claim afresh.
 
 ## Connect yourself
 
@@ -383,6 +412,7 @@ through the same validation, and the runner has no other per-vendor code. `tools
 | `output` | `json-result`, `jsonl-events` or `text` | how to read the CLI's stdout (below) |
 | `system` | `arg` or `prompt`, optional | `arg`: the rules go in the `{system}` argument; `prompt` (default): they lead the prompt on stdin |
 | `noTools` | string[], optional | arguments that turn tools off, used instead of the owner's extra arguments for a `discuss` turn. No placeholders. Without it the runner refuses `discuss` turns |
+| `sessionBusy` | string[], optional | 1 to 5 texts (1 to 200 characters each) that, found in the stderr of a failed resumed turn (case-insensitive), mean another program holds the session: the runner keeps the claim as `waiting_session` and tries again instead of failing the turn |
 
 Placeholders, each a whole argument: `{system}` (the rules text, one argument however many lines), `{extra}` (the owner's
 extra arguments go here, or at the end without it), and `{session}` (only in `resumeArgs`). `{prompt}` is refused anywhere:

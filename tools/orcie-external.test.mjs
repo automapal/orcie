@@ -104,7 +104,7 @@ console.log(JSON.stringify({ result: "answer", session_id: (!rotate && session) 
 `);
   chmodSync(f, 0o755);
   const adapter = join(dir, "adapter.json");
-  writeFileSync(adapter, JSON.stringify({ version: 1, cmd: f, output: "claude-json", args: [], resumeArgs: ["--resume", "{session}"], sessionBusy: ["session is in use"] }));
+  writeFileSync(adapter, JSON.stringify({ version: 1, cmd: f, output: "json-result", args: [], resumeArgs: ["--resume", "{session}"], sessionBusy: ["session is in use"] }));
   return adapter;
 }
 

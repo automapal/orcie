@@ -213,4 +213,6 @@ export type ExternalAdapter = {
   system?: "arg" | "prompt";
   /** Arguments that start a turn with tools off, in place of {extra} (byo-agents §9.6); without them a discuss turn is refused. */
   noTools?: string[];
+  /** byo-agents §9.7: 1 to 5 stderr texts (case-insensitive) meaning another program holds the session; the runner waits and retries. */
+  sessionBusy?: string[];
 };
