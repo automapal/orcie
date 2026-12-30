@@ -15,8 +15,12 @@ import { validateAdapter } from "./orcie-external.mjs";
 const TOOL = fileURLToPath(new URL("./orcie-external.mjs", import.meta.url));
 const TOKEN = "fake-test-token-0123456789abcdef";
 const AGENT = "agent-1";
-const root = mkdtempSync(join(tmpdir(), "orcie-external-test-"));
-after(() => rmSync(root, { recursive: true, force: true }));
+const root = mkdtempSync(join(tmpdir(), "orcie-external-test-")); // the fake CLI runs from here, so it must allow exec
+// The state dir holds <agent>.sock, and a unix socket path must fit in 104 bytes (macOS; 108 on Linux). The macOS tmpdir
+// (/var/folders/.../T/) is too long for that, so the state goes under /tmp, which only needs to allow sockets, not exec.
+const SOCK_MAX = 103;
+const stateRoot = mkdtempSync(join(process.platform !== "win32" && existsSync("/tmp") ? "/tmp" : tmpdir(), "oe-"));
+after(() => { rmSync(root, { recursive: true, force: true }); rmSync(stateRoot, { recursive: true, force: true }); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const children = new Set(); // every runner started, killed at the end so a failed assertion never leaves one running
 const servers = new Set(); // likewise every fake server
@@ -106,7 +110,9 @@ console.log(JSON.stringify({ result: "answer", session_id: (!rotate && session) 
 
 function setup() {
   const dir = mkdtempSync(join(root, "case-"));
-  const state = join(dir, "state");
+  const state = join(mkdtempSync(join(stateRoot, "s-")), "state");
+  const sock = join(state, `${AGENT}.sock`);
+  assert.ok(Buffer.byteLength(sock) <= SOCK_MAX, `the runner's socket path is ${Buffer.byteLength(sock)} bytes, over the unix limit: ${sock}`);
   return { dir, state, adapter: fakeCli(dir), file: join(state, `${AGENT}.json`),
     runs: () => (existsSync(join(dir, "runs.jsonl")) ? readFileSync(join(dir, "runs.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []) };
 }
