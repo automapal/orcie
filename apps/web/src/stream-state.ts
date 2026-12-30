@@ -275,6 +275,10 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       // #1669: this person's to-do queue changed (d1669 §6). The to-do list that refetches on it is fe-2's #1676; until it lands
       // the event is known and dropped. [automapal-orcie-be]
       return base;
+    case "policy.changed":
+      // #1672 slice 3 [automapal-orcie-be-3]: a policy naming this person or their role changed (d1672 §8). fe-3's web slice 5
+      // refetches /api/access/me on it; until then the event is known and dropped.
+      return base;
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

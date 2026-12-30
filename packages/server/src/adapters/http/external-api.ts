@@ -39,6 +39,11 @@ export interface ExternalApiDeps {
    * Absent, items carry neither (the old shape).
    */
   inboxFlags?(agentId: string, conversationId: string, messages: readonly DeliveredMessage[]): { wakes: boolean; grant?: "discuss" | "execute" } | undefined;
+  /**
+   * byo-agents §9.4 [automapal-orcie-be-4]: ask_owner for an external agent (parseAsk, the request limits and dedupe). The
+   * route has checked the body's shape, the conversation, the claim, a stop and tokens; this answers the status and body.
+   */
+  ask?(agentId: string, conversationId: string, body: Record<string, unknown>): { status: number; body: unknown };
   /** #1661: the client versions hello checks; EXTERNAL_CLIENT unless a test raises them. */
   client?: { readonly minVersion: string; readonly recommendedVersion: string };
 }
@@ -50,8 +55,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** #1661: a runner's device id is a random UUID (d1661 §2). */
 const DEVICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ADAPTER_OUTPUT = /^[a-z0-9-]{1,32}$/;
-/** #1661: what this server does with the capabilities a client may announce ("ask" is not built yet). */
-const SUPPORTED_CAPABILITIES: readonly ExternalCapability[] = ["claim", "progress", "session"];
+/** #1661: what this server does with the capabilities a client may announce. */
+const SUPPORTED_CAPABILITIES: readonly ExternalCapability[] = ["claim", "progress", "ask", "session"];
 /** A label shown to the owner: control characters removed, trimmed, at most nameMax. */
 const label = (v: string) => v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "").trim().slice(0, EXTERNAL_DEVICE_LIMITS.nameMax);
 type HelloBody = DeviceHello;
@@ -314,6 +319,27 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if (r === "full") return out(429, { error: `at most ${EXTERNAL_LIMITS.stepsPerClaim} steps under one claim`, code: "too_many_steps" });
       if (!blocked(agentId)) d.router.externalStep(agentId, c, st);
       return out(200, { ok: true });
+    }
+    if (req.method === "POST" && route === "/ask" && d.ask) {
+      // byo-agents §9.4 [automapal-orcie-be-4]: an approval is the built-in agents' alone (it gates an action this server runs).
+      if (body["kind"] === "approval") return out(400, { error: "an external agent cannot ask for an approval; ask a decision, an input or an fyi", code: "bad_body" });
+      if (!closed(["conversationId", "claimId", "kind", "title", "body", "options", "urgency"], ["conversationId", "kind", "title"])
+        || typeof body["conversationId"] !== "string"
+        || ("claimId" in body && (typeof body["claimId"] !== "string" || !CLAIM_ID.test(body["claimId"])))) {
+        return out(400, { error: "send {conversationId, claimId?, kind (decision|input|fyi), title, body?, options?, urgency?}", code: "bad_body" });
+      }
+      const c = body["conversationId"];
+      if (!visible(agentId, c)) return out(404, { error: "not found", code: "not_found" });
+      if ("claimId" in body) {
+        const cl = d.external.getClaim(body["claimId"] as string);
+        if (!cl || cl.agentId !== agentId || cl.conversationId !== c || cl.state !== "open") return out(404, { error: "no open claim with that id here", code: "not_found" });
+      }
+      const b = blocked(agentId);
+      if (b) { refuse(agentId, `ask while ${b}`); return out(423, { error: `this agent is stopped (${b}); nothing was asked`, code: "blocked" }); }
+      const texts = [body["title"], body["body"], ...(Array.isArray(body["options"]) ? body["options"] : [])].filter((x): x is string => typeof x === "string");
+      if (texts.some((x) => d.external.containsLiveToken(x))) { refuse(agentId, "an ask holding a live agent token; nothing was asked"); return out(400, { error: "the request holds a live agent token; nothing was asked", code: "contains_token" }); }
+      const r = d.ask(agentId, c, Object.fromEntries(Object.entries(body).filter(([k]) => k !== "claimId" && k !== "conversationId")));
+      return out(r.status, r.body);
     }
     if (req.method === "POST" && (route === "/reply" || route === "/ack")) {
       const isReply = route === "/reply";

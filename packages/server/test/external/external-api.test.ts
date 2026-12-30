@@ -478,7 +478,7 @@ describe("device registry (d1661)", () => {
     const id = randomUUID();
     const r = await hello(a.token, hb(id));
     expect(r.status).toBe(200);
-    expect(await j(r)).toEqual({ accepted: ["claim", "progress", "session"], minVersion: EXTERNAL_CLIENT.minVersion, recommendedVersion: EXTERNAL_CLIENT.recommendedVersion, heartbeatMs: EXTERNAL_DEVICE_LIMITS.heartbeatMs });
+    expect(await j(r)).toEqual({ accepted: ["claim", "progress", "ask", "session"], minVersion: EXTERNAL_CLIENT.minVersion, recommendedVersion: EXTERNAL_CLIENT.recommendedVersion, heartbeatMs: EXTERNAL_DEVICE_LIMITS.heartbeatMs });
     const d = dev(a.agent.id, id)!;
     expect(d).toMatchObject({ name: "studio", clientVersion: "1.4.0", state: "online", adapters: [{ name: "codex", output: "codex-jsonl" }], sessions: [{ conversationId: null, adapter: "codex", lastClaimAt: null }] });
     expect(d.offlineReason).toBeUndefined();

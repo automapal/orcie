@@ -114,7 +114,7 @@ describe("#1633 a plugin can't widen permissions", () => {
     // Every route a plugin is mounted on lives under /plugins/:id/; the role routes are the owner's, in the core table.
     for (const r of PLUGIN_ROUTES) expect(r.pattern.startsWith("/plugins/:id/")).toBe(true);
     const roleRoutes = M1_ROUTES.filter((r) => r.pattern.startsWith("/api/roles"));
-    expect(roleRoutes.map((r) => `${r.method} ${r.pattern}`).sort()).toEqual(["GET /api/roles", "PUT /api/roles/:role"]);
+    expect(roleRoutes.map((r) => `${r.method} ${r.pattern}`).sort()).toEqual(["DELETE /api/roles/:role", "GET /api/roles", "POST /api/roles", "PUT /api/roles/:role"]); // #1672 slice 4 [automapal-orcie-be-3]: plus create and delete, still owner-only
     for (const r of roleRoutes) expect(r.access).toBe("owner");
 
     const { send, tried, calls } = await boot({ "hook.request": () => ({ status: 200 }) }, async () => ({ ok: false, code: "not_available" }));

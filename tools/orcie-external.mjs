@@ -18,12 +18,14 @@
 //   orcie-external send <conversationId> <text...>   # or the text on standard input
 //   orcie-external progress <conversationId> <step> <running|done|failed|skipped> [--ms N] [--note text]
 //                                                    # inside a turn `run` started: a step shown under the reply (byo-agents §9.3)
+//   orcie-external ask <conversationId> <decision|input|fyi> <title> [--body text] [--option text]... [--urgency normal|urgent]
+//                                                    # a card for the owner, answered back in that conversation (byo-agents §9.4)
 //   orcie-external mcp                               # an MCP server on stdio (orcie_inbox, orcie_read_room, orcie_send_message, orcie_working,
-//                                                    # orcie_progress)
+//                                                    # orcie_progress, orcie_ask_owner)
 //                                                    # for an interactive agent you keep open; nothing is pushed, it reads when it chooses
 //                                                    # run `link` once first; do not put ORCIE_TOKEN in the session's MCP config, where the agent can read it
 //
-// The agent's own turns never see the token: `run` opens a local socket (mode 600) that forwards only read, send and progress for this
+// The agent's own turns never see the token: `run` opens a local socket (mode 600) that forwards only read, send, progress and ask for this
 // agent, and gives the child ORCIE_EXTERNAL_SOCKET instead (QA on 13edcd8). Use Tailscale, or loopback: on a plain LAN address
 // the listener speaks unencrypted HTTP and anyone on that network can read the token.
 //
@@ -46,6 +48,8 @@ let TOKEN = (env.ORCIE_TOKEN ?? "").trim();
 const SOCKET = env.ORCIE_EXTERNAL_SOCKET ?? "";
 const TEXT_MAX = 20_000;
 const STEP_STATUS = ["running", "done", "failed", "skipped"];
+/** byo-agents §9.4: an approval gates an action Orcie itself runs, so an external agent cannot ask one (the server says 400 too). */
+const ASK_KINDS = ["decision", "input", "fyi"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.error(new Date().toISOString(), ...a);
 /** #1661 §3.1: this runner's version, sent in hello. A test keeps it equal to EXTERNAL_CLIENT.recommendedVersion in @orcie/contract. */
@@ -88,16 +92,16 @@ function viaSocket(method, path, body) {
 }
 
 /**
- * Forwards only read_room, send_message and progress for this agent; everything else is 404. The socket file is mode 600 in a
+ * Forwards only read_room, send_message, progress and ask for this agent; everything else is 404. The socket file is mode 600 in a
  * 700 folder. `claimFor(conversationId)` is the runner's open claim there: progress goes under it (whatever claimId the turn sent),
- * and is 404 when no turn is running in that conversation.
+ * and is 404 when no turn is running in that conversation. An ask goes under it when there is one (byo-agents §9.4).
  */
 async function openSocket(agentId, claimFor = () => undefined) {
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 }); chmodSync(stateDir(), 0o700);
   const path = join(stateDir(), `${agentId}.sock`);
   rmSync(path, { force: true });
   const allowed = (method, p) => (method === "GET" && (/^\/conversations(\?.*)?$/.test(p) || /^\/conversations\/[^/?]+\/messages(\?.*)?$/.test(p)))
-    || (method === "POST" && (/^\/conversations\/[^/?]+\/messages$/.test(p) || p === "/progress"));
+    || (method === "POST" && (/^\/conversations\/[^/?]+\/messages$/.test(p) || p === "/progress" || p === "/ask"));
   const server = createServer(async (req, res) => {
     const reply = (status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
     if (!allowed(req.method, req.url ?? "")) { req.resume(); return reply(404, { error: "only read and send are available here", code: "not_found" }); }
@@ -108,6 +112,12 @@ async function openSocket(agentId, claimFor = () => undefined) {
       const claimId = body && typeof body === "object" && typeof body.conversationId === "string" ? claimFor(body.conversationId) : undefined;
       if (!claimId) return reply(404, { error: "no turn is running in that conversation", code: "not_found" });
       body = { ...body, claimId };
+    }
+    if (req.url === "/ask") {
+      if (!ACCEPTED.includes("ask")) return reply(404, { error: "this server did not accept ask from this runner", code: "not_found" });
+      const { claimId: _sent, ...rest } = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+      const claimId = typeof rest.conversationId === "string" ? claimFor(rest.conversationId) : undefined;
+      body = { ...rest, ...(claimId ? { claimId } : {}) };
     }
     try { reply(200, await api(req.method, req.url, body)); } catch (e) { reply(e instanceof Refused ? e.status : 502, e instanceof Refused ? e.body : { error: "could not reach Orcie" }); }
   });
@@ -433,12 +443,12 @@ export function deviceName(rest, host = hostname()) {
  * machine, byo-agents §9.1). */
 export function helloBody(deviceId, name, adapter, cli) {
   return { deviceId, ...(name ? { deviceName: name } : {}), clientVersion: CLIENT_VERSION,
-    adapters: [{ name: cli ?? "custom", output: adapter.output }], capabilities: ["claim", "progress", "session"] };
+    adapters: [{ name: cli ?? "custom", output: adapter.output }], capabilities: ["claim", "progress", "ask", "session"] };
 }
 
 const BUSY_RETRY_MS = Number(env.ORCIE_EXTERNAL_BUSY_RETRY_MS) > 0 ? Number(env.ORCIE_EXTERNAL_BUSY_RETRY_MS) : 30_000;
 const HELLO_RETRY_MS = Number(env.ORCIE_EXTERNAL_HELLO_RETRY_MS) > 0 ? Number(env.ORCIE_EXTERNAL_HELLO_RETRY_MS) : 600_000;
-let ACCEPTED = ["claim", "progress", "session"]; // until a hello answers; an old server without hello accepts what it always did
+let ACCEPTED = ["claim", "progress", "ask", "session"]; // until a hello answers; an old server without hello accepts what it always did
 
 /** #1661 §3.3: register the device. Returns the time to try again (429), or 0. 426 ends the runner with exit 3. */
 async function hello(body, said) {
@@ -624,6 +634,9 @@ const MCP_TOOLS = [
   { name: "orcie_progress", description: "Inside a turn that `orcie-external run` started: record one step of your work, shown to everyone as a collapsed list under your reply (not a message). The same step again updates its row; at most 30 steps a turn.",
     inputSchema: { type: "object", properties: { conversationId: { type: "string" }, step: { type: "string", minLength: 1, maxLength: 80 }, status: { type: "string", enum: STEP_STATUS },
       ms: { type: "integer", minimum: 0, maximum: 86_400_000 }, publicNote: { type: "string", maxLength: 500 } }, required: ["conversationId", "step", "status"], additionalProperties: false } },
+  { name: "orcie_ask_owner", description: "Ask the owner (or the person whose task you are doing) something: a decision between options, a short input, or an fyi. The answer arrives later as a message in this conversation; do not wait for it. At most 10 open at once; the same title again is the same request.",
+    inputSchema: { type: "object", properties: { conversationId: { type: "string" }, kind: { type: "string", enum: ASK_KINDS }, title: { type: "string", minLength: 1 },
+      body: { type: "string" }, options: { type: "array", items: { type: "string" } }, urgency: { type: "string", enum: ["normal", "urgent"] } }, required: ["conversationId", "kind", "title"], additionalProperties: false } },
 ];
 
 export async function mcpTool(name, args, shown = new Map()) {
@@ -663,7 +676,19 @@ export async function mcpTool(name, args, shown = new Map()) {
     await progress(id, step, a.status, ms, a.publicNote);
     return "Step recorded.";
   }
+  if (name === "orcie_ask_owner") {
+    const id = str("conversationId"); const title = str("title");
+    if (!ASK_KINDS.includes(a.kind)) throw new Error(`kind must be one of ${ASK_KINDS.join(", ")}`);
+    const r = await ask(id, a.kind, title, a.body, a.options, a.urgency);
+    return `Asked as request #${r.requestId} (${r.state}); the answer will come as a message in this conversation.`;
+  }
   throw new Error(`unknown tool: ${name}`);
+}
+
+/** byo-agents §9.4: POST /ask, with the token or through the runner's socket (which adds the turn's claim). */
+async function ask(conversationId, kind, title, body, options, urgency) {
+  if (!ASK_KINDS.includes(kind)) throw new Error(`kind must be one of ${ASK_KINDS.join(", ")}`);
+  return api("POST", "/ask", { conversationId, kind, title, ...(body !== undefined ? { body } : {}), ...(options !== undefined ? { options } : {}), ...(urgency !== undefined ? { urgency } : {}) });
 }
 
 /** byo-agents §9.3: only through the runner's socket, which knows the turn's claim; with a token there is no claim to post under. */
@@ -704,11 +729,11 @@ async function mcp() {
 
 async function main(argv) {
   const [cmd = "run", ...rest] = argv;
-  if (cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 30).map((l) => l.slice(3)).join("\n")); return 0; }
+  if (cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 32).map((l) => l.slice(3)).join("\n")); return 0; }
   if (cmd === "link") return link(rest);
   if (!TOKEN && !SOCKET) useSavedLink();
   if (cmd === "run") { try { ADAPTER = chooseAdapter(rest); CLI = adapterName(rest); } catch (e) { console.error(e.message.startsWith("adapter") || e.message.startsWith("--cli") ? e.message : `adapter: ${e.message}`); return 2; } }
-  const inTurn = !TOKEN && !!SOCKET && ["read", "send", "conversations", "progress"].includes(cmd);
+  const inTurn = !TOKEN && !!SOCKET && ["read", "send", "conversations", "progress", "ask"].includes(cmd);
   if (!inTurn) {
     if (!/^https?:\/\/[^/]+.*\/x\/v1$/.test(BASE)) { console.error("Set ORCIE_URL to the listener address shown with the token, ending in /x/v1."); return 2; }
     if (TOKEN.length < 20) { console.error("Set ORCIE_TOKEN to the agent's token (from an environment variable, never on the command line)."); return 2; }
@@ -738,6 +763,13 @@ async function main(argv) {
       if (!id || !step || !STEP_STATUS.includes(status) || (ms !== undefined && !/^\d+$/.test(ms))) { console.error("usage: orcie-external progress <conversationId> <step> <running|done|failed|skipped> [--ms N] [--note text]"); return 2; }
       await progress(id, step, status, ms !== undefined ? Number(ms) : undefined, note);
       console.log("step recorded"); return 0;
+    }
+    if (cmd === "ask") {
+      const [id, kind, title] = rest; const body = opt("--body"); const urgency = opt("--urgency");
+      const options = rest.flatMap((x, i) => (x === "--option" && rest[i + 1] !== undefined ? [rest[i + 1]] : []));
+      if (!id || !ASK_KINDS.includes(kind) || !title) { console.error("usage: orcie-external ask <conversationId> <decision|input|fyi> <title> [--body text] [--option text]... [--urgency normal|urgent]"); return 2; }
+      const r = await ask(id, kind, title, body, options.length ? options : undefined, urgency);
+      console.log(`request ${r.requestId}`); return 0;
     }
     console.error(`unknown command: ${cmd} (try help)`); return 2;
   } catch (e) {

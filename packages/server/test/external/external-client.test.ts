@@ -159,7 +159,7 @@ describe("orcie-external device registry (#1661 §9.2)", () => {
     expect(() => deviceName(["--device-name"])).toThrow(/at most 64/);
     const id = randomUUID();
     expect(helloBody(id, "studio", { output: "claude-json" }, "claude")).toEqual({ deviceId: id, deviceName: "studio", clientVersion: CLIENT_VERSION,
-      adapters: [{ name: "claude", output: "claude-json" }], capabilities: ["claim", "progress", "session"] });
+      adapters: [{ name: "claude", output: "claude-json" }], capabilities: ["claim", "progress", "ask", "session"] });
     expect(helloBody(id, undefined, { output: "text" }, undefined)).not.toHaveProperty("deviceName");
   });
 
@@ -171,7 +171,7 @@ describe("orcie-external device registry (#1661 §9.2)", () => {
     await until(async () => registry(c.agent.id).devices.length === 1);
     const id = stateFile(c.agent.id).deviceId!;
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(registry(c.agent.id).devices[0]).toMatchObject({ deviceId: id, name: "lab", clientVersion: CLIENT_VERSION, state: "online", capabilities: ["claim", "progress", "session"] });
+    expect(registry(c.agent.id).devices[0]).toMatchObject({ deviceId: id, name: "lab", clientVersion: CLIENT_VERSION, state: "online", capabilities: ["claim", "progress", "ask", "session"] });
     // Its calls carry the header: after a clock jump past onlineMs, answering a message moves lastSeenAt to the new time.
     const helloAt = Date.parse(registry(c.agent.id).devices[0]!.lastHelloAt!);
     await advance(EXTERNAL_DEVICE_LIMITS.onlineMs + 1000);

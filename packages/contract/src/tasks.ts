@@ -20,6 +20,8 @@ export interface TaskView {
   /** Created while the agent handled a member's (or other untrusted) input: blocked until the owner approves; retry never clears it. */
   readonly held: boolean;
   readonly cancelled: boolean;
+  /** byo-agents §9.4: the person who created it (POST /api/tasks), absent for an agent's own or an older task. */
+  readonly createdBy?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
 }

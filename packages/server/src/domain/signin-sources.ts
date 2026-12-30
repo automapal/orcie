@@ -4,7 +4,7 @@
 // a plugin opens no door by itself). An off source can't start or finish a sign-in; the sessions it already made stay. LAN/local sign-in
 // is not a source and is never listed. The last enabled source that reaches the owner can't be turned off.
 import type { PluginSigninSource } from "./plugin-host.js";
-import type { GroupRole, MappedRole } from "./group-roles.js";
+import type { GroupRole, RoleBase } from "./group-roles.js";
 
 export interface SigninSourceStore {
   /** The stored switch, or undefined when the owner never set it (the default applies). */
@@ -28,7 +28,7 @@ export interface SigninSourceStore {
  * an approved person with `role` (member or viewer, never owner) and no other grants.
  */
 export type JoinPolicy = "invite" | "pending" | "auto";
-export type JoinSetting = { readonly policy: "invite" | "pending" } | { readonly policy: "auto"; readonly role: MappedRole };
+export type JoinSetting = { readonly policy: "invite" | "pending" } | { readonly policy: "auto"; readonly role: RoleBase };
 export const JOIN_POLICIES: readonly JoinPolicy[] = ["invite", "pending", "auto"];
 /** Auto-joins one source may make in a day; past it the source acts as `pending` (d1632 §7.5). */
 export const AUTO_JOINS_PER_DAY = 20;
@@ -59,7 +59,7 @@ export interface SigninSourceRow {
   /** #1632 slice 3: what a first sign-in through it does (the stored policy, or the source's default). */
   readonly joinPolicy: JoinPolicy;
   /** The role `auto` gives; null for the other policies. */
-  readonly joinRole: MappedRole | null;
+  readonly joinRole: RoleBase | null;
 }
 
 export type SetSourceResult = { ok: true; row: SigninSourceRow } | { ok: false; code: "not_found" | "last_owner_source" };

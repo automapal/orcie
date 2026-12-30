@@ -22,7 +22,10 @@ export interface PolicyRow {
 /** Who is asking, resolved fresh per request by the caller (grants and D125 managers). */
 export interface Subject {
   readonly id: string;
+  /** The role's name: owner, member, viewer, or a custom role (§2; a person holds one role). */
   readonly role: string;
+  /** #1672 slice 4 [automapal-orcie-be-3] (d1672 §2): a custom role's base, whose built-in defaults it starts from. */
+  readonly base?: "member" | "viewer";
   readonly approved: boolean;
   readonly canPost: boolean;
   readonly grantedRooms: readonly string[];
@@ -106,8 +109,10 @@ const names = (s: Subject, row: PolicyRow, ctx?: CheckContext): boolean =>
 export const applicable = (rows: readonly PolicyRow[], s: Subject, perm: Permission, ctx?: CheckContext): PolicyRow[] =>
   rows.filter((r) => r.perm === perm && usable(r) && names(s, r, ctx));
 
-const defaultAllows = (s: Subject, perm: Permission, t: Target, ctx?: CheckContext): boolean =>
-  (s.role === "member" || s.role === "viewer") && BUILTIN_DEFAULTS[s.role].some((d) => d.perm === perm && fits(s, d.resource, t, ctx));
+const defaultAllows = (s: Subject, perm: Permission, t: Target, ctx?: CheckContext): boolean => {
+  const base = s.role === "member" || s.role === "viewer" ? s.role : s.role === "owner" ? undefined : s.base;
+  return base !== undefined && BUILTIN_DEFAULTS[base].some((d) => d.perm === perm && fits(s, d.resource, t, ctx));
+};
 
 export function evaluate(rows: readonly PolicyRow[], s: Subject, perm: Permission, t: Target, ctx?: CheckContext): Verdict {
   const v = evaluateOne(rows, s, perm, t, ctx);
@@ -139,3 +144,7 @@ export const denied = (rows: readonly PolicyRow[], s: Subject, perm: Permission,
 /** Whether an explicit allow covers the target. */
 export const explicitlyAllowed = (rows: readonly PolicyRow[], s: Subject, perm: Permission, t: Target, ctx?: CheckContext): boolean =>
   s.role !== "owner" && !t.dm && !OWNER_ONLY_VERBS.includes(perm) && applicable(rows, s, perm, ctx).some((r) => r.effect === "allow" && fits(s, r.resource, t, ctx));
+
+/** #1672 slice 3 [automapal-orcie-be-3] (§8 GET /api/access): the rows that apply and cover the target, to say why. */
+export const matching = (rows: readonly PolicyRow[], s: Subject, perm: Permission, t: Target, ctx?: CheckContext): PolicyRow[] =>
+  applicable(rows, s, perm, ctx).filter((r) => fits(s, r.resource, t, ctx));

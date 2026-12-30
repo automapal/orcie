@@ -270,6 +270,12 @@ export type StreamEvent =
    * it; the client swaps `session.perms` for it, with no reload or sign-out.
    */
   | (Base & { readonly type: "perms.changed"; readonly role: EditableRole; readonly perms: readonly PermissionKey[] })
+  /**
+   * #1672 slice 3 [automapal-orcie-be-3] (d1672-policies.md §8): a policy row was written or removed (or a role's keys saved).
+   * Goes to owners and to the person (`personId`) or the holders of the role (`role`) it names, live only. The client refetches
+   * GET /api/access/me for what it shows; `version` is the store's policy version after the change.
+   */
+  | (Base & { readonly type: "policy.changed"; readonly version: number; readonly personId?: string; readonly role?: string })
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */

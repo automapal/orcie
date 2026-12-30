@@ -34,6 +34,9 @@ export const NOTICE_REASONS = [
   "todo.done", "todo.rework", "todo.rejected", "todo.withdrawn_access", "todo.withdrawn_requester", "todo.withdrawn_agent_left", "todo.expired",
   // byo-agents §9.6: a bring-your-own agent asks to join a room hosted here [automapal-orcie-be-2]
   "room.external_ask", "room.external_refused_by_host",
+  // byo-agents §9.4 [automapal-orcie-be-4]: an external agent's ask was answered (`id`, `name` who answered). The line holds the
+  // answer itself, so it carries `noted: 1` and keeps the server's English.
+  "request.answered",
 ] as const;
 export type NoticeReason = (typeof NOTICE_REASONS)[number];
 export type NoticeParams = Readonly<Record<string, string | number>>;

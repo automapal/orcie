@@ -446,4 +446,30 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
    *  outside_ceiling), owner fixed (400 fixed_role), any other role 404. Two-step required (403 2fa_setup_required), audited roles.set. Answers the role's RolePerms
    *  and sends `perms.changed` (events.ts) to the open streams of the people who hold that role. */
   { method: "PUT", pattern: "/api/roles/:role", access: "owner" },
+  /** #1672 slice 4 [automapal-orcie-be-3] (d1672-policies.md §12 item 4): body exactly {name, label, base: member|viewer}; answers
+   *  201 the CustomRole. 400 bad_request (name /^[a-z][a-z0-9-]{1,30}$/, label 1-60), 409 builtin_role | exists. Two-step required,
+   *  audited role.create, sends `policy.changed`. */
+  { method: "POST", pattern: "/api/roles", access: "owner" },
+  /** #1672 slice 4: deletes a custom role and its policies; answers 204. 409 builtin_role (owner, member, viewer), 409 role_in_use
+   *  {people, groups} while someone holds it or a group map names it, 409 default_role while it is the default, 404 unknown.
+   *  Two-step required, audited role.delete plus policy.set for each row removed, sends `policy.changed`. */
+  { method: "DELETE", pattern: "/api/roles/:role", access: "owner" },
+  /** #1672 slice 4: DefaultRoleBody, the role a newly approved person gets when none is given or suggested (default viewer). */
+  { method: "GET", pattern: "/api/settings/default-role", access: "owner" },
+  /** #1672 slice 4: body exactly DefaultRoleBody, member, viewer or an existing custom role (else 400 unknown_role). Two-step
+   *  required, audited role.default. */
+  { method: "PUT", pattern: "/api/settings/default-role", access: "owner" },
+  /** #1672 slice 3 [automapal-orcie-be-3] (d1672-policies.md §8): PoliciesBody, the built-in rows and the stored ones;
+   *  `?principal=` and `?resource=` filter. Two-step required (403 2fa_setup_required). */
+  { method: "GET", pattern: "/api/policies", access: "owner" },
+  /** Body exactly PolicyInput; answers 201 the Policy. 400 bad_request | outside_ceiling | fixed_role, 409 exists. Two-step
+   *  required, audited policy.set, sends `policy.changed` to the owners and to the person or role it names. */
+  { method: "POST", pattern: "/api/policies", access: "owner" },
+  /** Removes a stored row (204; 404 when unknown or built-in). Two-step required, audited policy.set, sends `policy.changed`. */
+  { method: "DELETE", pattern: "/api/policies/:id", access: "owner" },
+  /** `?resource=agent:<id>|room:<id>`: AccessBody, who may do what there and why. An owner, or a member holding agent.configure
+   *  on the agent (room.manage on the room); anyone else 404. A DM has no access table (404). */
+  { method: "GET", pattern: "/api/access", access: "session" },
+  /** `?resource=`: AccessMeBody, the caller's own verbs on that resource, in PERMISSION_VERBS order. */
+  { method: "GET", pattern: "/api/access/me", access: "session" },
 ];

@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { LEGACY_KEY, SHARER_WRITABLE_VERBS, isPermissionKey, type EditableRole, type Permission, type PermissionKey } from "@orcie/contract";
+import { LEGACY_KEY, SHARER_WRITABLE_VERBS, isPermissionKey, type CustomRole, type EditableRole, type Permission, type PermissionKey } from "@orcie/contract";
 import { beginSetup } from "./sqlite-setup.js";
 import type { PolicyRow } from "../domain/policies.js";
 import type { RolePermsStore } from "../domain/role-perms.js";
@@ -33,6 +33,15 @@ export interface PoliciesStore extends RolePermsStore {
    * Returns what was added and removed, for the audit.
    */
   replaceAgentShares(agentId: string, next: readonly Omit<PolicyInput, "createdBy" | "effect">[], by: string, at: Date): { added: PolicyRow[]; removed: PolicyRow[] };
+  /** #1672 slice 4 (d1672 §2, §7): the custom roles, oldest first. */
+  customRoles(): CustomRole[];
+  /** Adds a custom role and bumps the version; false when the name is taken. The caller checks the name. */
+  addCustomRole(r: CustomRole, at: Date): boolean;
+  /** Deletes a custom role and every policy naming it, in one transaction; the removed policies (for the audit), or null when no such role. */
+  removeCustomRole(name: string): PolicyRow[] | null;
+  /** #1672 slice 4: the role an approval gives when none is chosen and the group map suggests none (default viewer). */
+  defaultRole(): string;
+  setDefaultRole(role: string, at: Date): void;
   close(): void;
 }
 
@@ -53,6 +62,8 @@ export function openSqlitePolicies(dataDir: string, workspaceId: string): Polici
     CREATE TABLE IF NOT EXISTS custom_roles (workspace_id TEXT NOT NULL, name TEXT NOT NULL, label TEXT NOT NULL,
       base TEXT NOT NULL CHECK (base IN ('member','viewer')), created_at INTEGER NOT NULL, PRIMARY KEY (workspace_id, name));
     CREATE TABLE IF NOT EXISTS policy_version (workspace_id TEXT PRIMARY KEY, version INTEGER NOT NULL);
+    -- #1672 slice 4 [automapal-orcie-be-3]: the default role for new members (built-in or custom).
+    CREATE TABLE IF NOT EXISTS role_default (workspace_id TEXT PRIMARY KEY, role TEXT NOT NULL, updated_at INTEGER NOT NULL);
     -- #1633's table stays (read once by the migration below, never written or emptied again).
     CREATE TABLE IF NOT EXISTS role_perms_off (workspace_id TEXT NOT NULL, role TEXT NOT NULL, perm TEXT NOT NULL, updated_at TEXT NOT NULL,
       PRIMARY KEY (workspace_id, role, perm));
@@ -86,6 +97,14 @@ export function openSqlitePolicies(dataDir: string, workspaceId: string): Polici
   const del = db.prepare("DELETE FROM policies WHERE workspace_id=? AND id=?");
   const delRoleDeny = db.prepare("DELETE FROM policies WHERE workspace_id=? AND principal_kind='role' AND principal_id=? AND effect='deny' AND perm=? AND resource='*'");
   const all = db.prepare("SELECT id, principal_kind, principal_id, effect, perm, resource FROM policies WHERE workspace_id=? ORDER BY created_at, id");
+  // #1672 slice 4 [automapal-orcie-be-3] (d1672 §2, §7, §8): custom roles and the default role.
+  const roleList = db.prepare("SELECT name, label, base FROM custom_roles WHERE workspace_id=? ORDER BY created_at, name");
+  const roleIns = db.prepare("INSERT OR IGNORE INTO custom_roles (workspace_id, name, label, base, created_at) VALUES (?,?,?,?,?)");
+  const roleDel = db.prepare("DELETE FROM custom_roles WHERE workspace_id=? AND name=?");
+  const roleRows = db.prepare("SELECT id, principal_kind, principal_id, effect, perm, resource FROM policies WHERE workspace_id=? AND principal_kind='role' AND principal_id=?");
+  const roleRowsDel = db.prepare("DELETE FROM policies WHERE workspace_id=? AND principal_kind='role' AND principal_id=?");
+  const defGet = db.prepare("SELECT role FROM role_default WHERE workspace_id=?");
+  const defSet = db.prepare("INSERT INTO role_default (workspace_id, role, updated_at) VALUES (?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET role=excluded.role, updated_at=excluded.updated_at");
   const tx = <T>(f: () => T): T => {
     db.exec("BEGIN IMMEDIATE");
     try { const v = f(); db.exec("COMMIT"); return v; } catch (e) { db.exec("ROLLBACK"); throw e; }
@@ -146,6 +165,23 @@ export function openSqlitePolicies(dataDir: string, workspaceId: string): Polici
       if (added.length || removed.length) bump.run(workspaceId);
       return { added, removed };
     }),
+    customRoles: () => (roleList.all(workspaceId) as Array<{ name: string; label: string; base: string }>)
+      .map((r) => ({ name: r.name, label: r.label, base: r.base === "member" ? "member" : "viewer" })),
+    addCustomRole: (r, at) => tx(() => {
+      const n = Number(roleIns.run(workspaceId, r.name, r.label, r.base, at.getTime()).changes);
+      if (n) bump.run(workspaceId);
+      return n > 0;
+    }),
+    removeCustomRole: (name) => tx(() => {
+      if (!Number(roleDel.run(workspaceId, name).changes)) return null;
+      const gone = (roleRows.all(workspaceId, name) as Array<{ id: string; principal_kind: string; principal_id: string; effect: string; perm: string; resource: string }>)
+        .map((r) => ({ id: r.id, principalKind: r.principal_kind, principalId: r.principal_id, effect: r.effect, perm: r.perm, resource: r.resource }));
+      roleRowsDel.run(workspaceId, name);
+      bump.run(workspaceId);
+      return gone;
+    }),
+    defaultRole: () => (defGet.get(workspaceId) as { role: string } | undefined)?.role ?? "viewer",
+    setDefaultRole: (role, at) => { defSet.run(workspaceId, role, at.getTime()); },
     remove: (id) => tx(() => { const n = Number(del.run(workspaceId, id).changes); if (n) bump.run(workspaceId); return n > 0; }),
     // §7 shim: /api/roles reads and writes its keys as role denies on `*`.
     off: (role: EditableRole) => { const rs = rows(); return (Object.keys(LEGACY_KEY) as PermissionKey[]).filter((k) => keyOff(role, k, rs)); },

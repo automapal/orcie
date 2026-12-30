@@ -18,7 +18,6 @@ SigninSourceViewKind = Literal["google", "password", "plugin"]
 SigninSourceViewState = Literal["ok", "unavailable"]
 SigninSourceSettingKind = Literal["google", "password", "plugin"]
 SigninSourceSettingState = Literal["ok", "unavailable"]
-SigninGroupRoleRole = Literal["member", "viewer"]
 SigninOutcomeSignin = Literal["failed", "rate_limited", "disabled"]
 PeopleRefusalError = Literal["pending", "not_found", "owner_record", "bad_request"]
 SessionBodyRole = Literal["owner", "member", "viewer"]
@@ -576,10 +575,6 @@ RULES = {
     },
     "role": {
       "kind": "string",
-      "allowed": [
-        "member",
-        "viewer"
-      ],
       "required": True
     }
   },

@@ -2012,16 +2012,20 @@ select:disabled { opacity: .55; cursor: default; }
 @media (max-width: 640px) { .mirror-pop button { min-height: 44px; } }
 
 /* D88a: the room's cap, told to the sender only, under the message box. */
-/* Phones: the room's Add and Share become icons (44 px, named by aria-label, tooltip on desktop) so the room's name keeps its room. */
+/* Phones: the room's Add, Share and Admins and members become icons (44 px, named by aria-label, tooltip on desktop) so the room's name keeps its room. [automapal-orcie-fe-3] */
 .chat-header .hdr-icon { display: none; vertical-align: -3px; }
 @media (max-width: 640px) {
-  .chat-header [data-testid="room-agents"], .chat-header [data-testid="room-share"], .chat-header [data-testid="room-menu"], .chat-header [data-testid="mirror-menu"] { height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
-  .chat-header [data-testid="room-agents"] .hdr-word, .chat-header [data-testid="room-share"] .hdr-word { display: none; }
+  .chat-header [data-testid="room-agents"], .chat-header [data-testid="room-share"], .chat-header [data-testid="room-admins"], .chat-header [data-testid="room-menu"], .chat-header [data-testid="mirror-menu"] { height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
+  .chat-header [data-testid="room-agents"] .hdr-word, .chat-header [data-testid="room-share"] .hdr-word, .chat-header [data-testid="room-admins"] .hdr-word { display: none; }
   .chat-header [data-testid="room-agents"] .hdr-plus { font-size: 20px; line-height: 1; }
-  .chat-header [data-testid="room-share"] .hdr-icon { display: inline-block; }
+  .chat-header [data-testid="room-share"] .hdr-icon, .chat-header [data-testid="room-admins"] .hdr-icon { display: inline-block; }
   .chat-header [data-testid="room-share"] .share-n { font-size: 12px; }
   .chat-header .room-controls { flex-shrink: 0; }
 }
+/* With a thread (or hire plan) open beside the chat, Admins and members is an icon too, so a long zh-CN room name stays on two lines at 1280. [automapal-orcie-fe-3] */
+.app:has(> .thread:not([hidden])) .chat-header [data-testid="room-admins"] { padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; }
+.app:has(> .thread:not([hidden])) .chat-header [data-testid="room-admins"] .hdr-word { display: none; }
+.app:has(> .thread:not([hidden])) .chat-header [data-testid="room-admins"] .hdr-icon { display: inline-block; }
 
 /* Phones (commander, 28e9f036): a long room name wraps to two lines instead of "#Quarte…", and the member stack shows one avatar
    (the list is one tap away, "n members" is under the title). */
@@ -2587,3 +2591,5 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .sidebar .shared-agent .shared-agent-role { color: var(--side-muted); }
 .sidebar .shared-agent .section-empty { padding: 2px 0 4px; }
 .sidebar .shared-agent button.section-extra { padding-left: 0; margin: 2px 0; }
+/* [automapal-commander]: the Sharing panel's checkboxes are 44 px tap targets on phones, like the rest of the form (hire-profile-390-ui). */
+@media (max-width: 640px) { .create-form .sharing-scopes label, .create-form .sharing-cell, .sharing-peers .sharing-cell { min-height: 44px; } }
