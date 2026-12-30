@@ -12,7 +12,10 @@ export interface RoomPolicy {
    * and starts no turn. With a list, an owner is allowed only when listed too.
    */
   readonly assign?: RoomAssign;
-  /** Where status reports for work started here go (a DM or a room the owner is in); null = this room. Not applied yet (§9.5 part 2). */
+  /**
+   * Where an agent's report_status from work in this room is also posted, as one system line: an agent's DM or a live room the
+   * setter can read (checked on save). Null or absent = the report is stored only, as before.
+   */
   readonly reportsTo?: string | null;
   /**
    * Agent-only turns in a row (no person posting in between) before the room holds: round N+1 is not started, one system line says

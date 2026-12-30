@@ -1659,6 +1659,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // C4 guest turns: the host named these of our agents; each runs the mirror's turn (no tools, tainted, guestHook below).
     turn: (r) => router.wakeIn(r.conversationId, r.agentIds),
   });
+  /** byo-agents §9.5 part 2 [automapal-orcie-be-4]: a conversation a room's reports may go to: an agent's owner DM, or a live room hosted here. */
+  const reportTarget = (cid: string): boolean => {
+    const c = store.conversation(cid);
+    return !!c && !c.archived && (c.kind === "owner-dm" || (c.kind === "room" && !mirrors.byConversation(cid) && roomGuest.view(cid) === undefined));
+  };
   // D128: the owner's pending posts survive a restart. Older than the window they are failed (a Retry is the same post, so it is
   // safe either way); younger ones go on with the rest of their window.
   for (const p of store.pendingPosts?.() ?? []) {
@@ -2869,6 +2874,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (last && now.getTime() - Date.parse(last.at) < 60_000) throw new Error("a status report at most once a minute");
       control.setReport(ctx.agentId, { text, at: now.toISOString() });
       publishAgent(ctx.agentId);
+      // byo-agents §9.5 part 2 [automapal-orcie-be-4]: a report from work in a room with `reportsTo` set also posts there, as one
+      // system line in the agent's words (noted: 1). Null or absent: stored only, as before. A target gone since: stored only.
+      const room = store.conversation(ctx.conversationId), to = room?.kind === "room" ? store.roomPolicy?.(room.id)?.reportsTo : undefined;
+      if (room && to && to !== room.id && reportTarget(to)) {
+        const who = store.agent(ctx.agentId)?.name ?? ctx.agentId;
+        store.append({ conversationId: to, senderId: "system", senderName: "System", senderRole: "system", text: `${who} reports from ${room.title}: ${text}`,
+          ...reasonFields(["room.status_report", { name: who, room: room.title, noted: 1 }]), ...(ctx.tainted ? { tainted: true } : {}) });
+        return `saved; posted to ${store.conversation(to)?.title ?? to}`;
+      }
       return "saved";
     }, audit, selfEdit, (agentId, roomId, line) => {
       // D91 point 4 [automapal-orcie-be-3]: an agent's room_note line; the owner's view refreshes, the audit keeps the length only.
@@ -4214,6 +4228,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     };
   };
   const canSee = (p: Person, cid: string): boolean => seer(p)(cid);
+  /** byo-agents §9.5 part 2 [automapal-orcie-be-4]: where a room's reports may go: an agent's owner DM, or a live room (not archived, not another Orcie's) `p` can read. */
+  const reportTargetOk = (p: Person, cid: string): boolean => reportTarget(cid) && canSee(p, cid);
   /** L2.4: who can read a conversation, with cleaned names, for the roster block (read fresh: a revoked grant drops out at once). */
   const rosterOf = (cid: string, pass: Pass = newPass()): RosterEntry[] => [
     ...people.list().filter((p) => p.role === "owner").map((p) => ({ id: p.id, name: ownerName(p), role: "owner" as const })),
@@ -9599,6 +9615,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseUpdateRoom(body.value);
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          // byo-agents §9.5 part 2 [automapal-orcie-be-4]: reportsTo is an owner DM or a live room here that the caller can read.
+          const rt = parsed.value.policy?.reportsTo;
+          if (typeof rt === "string" && rt !== id && !reportTargetOk(session!.person, rt)) return send(res, 400, { error: "reportsTo must be an agent's DM or a room you are in", code: "bad_reports_to" });
           const oldPolicy = parsed.value.policy !== undefined ? store.roomPolicy?.(id!) ?? {} : undefined;
           const room = store.updateRoom(id!, parsed.value);
           if (!room) return notFound(res);

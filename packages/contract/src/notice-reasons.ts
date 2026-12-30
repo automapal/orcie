@@ -39,6 +39,9 @@ export const NOTICE_REASONS = [
   "request.answered",
   // byo-agents §9.5 [automapal-orcie-be-4]: the room's maxRounds hold (`count` agent-only turns in a row); a person's post resumes it.
   "room.held_for_person",
+  // byo-agents §9.5 part 2 [automapal-orcie-be-4]: an agent's report_status (`name`) from room `room`, posted to the room's reportsTo.
+  // The line holds the agent's own words, so it carries `noted: 1`.
+  "room.status_report",
 ] as const;
 export type NoticeReason = (typeof NOTICE_REASONS)[number];
 export type NoticeParams = Readonly<Record<string, string | number>>;
