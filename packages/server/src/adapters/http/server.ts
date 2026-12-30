@@ -50,7 +50,7 @@ import { openPluginStore } from "../plugin-store.js";
 import { openStoreSettings } from "../plugin-store-settings.js";
 import { createStoreInstaller } from "../../domain/plugin-store-install.js";
 import { createStoreFetch, STORE_HOSTS, storeUrlHost, type StoreFetch } from "../plugin-store-fetch.js";
-import { createPluginStoreIndex, STORE_DEFAULT_URL, STORE_TIMING } from "../../domain/plugin-store-index.js";
+import { createPluginStoreIndex, STORE_DEFAULT_KEY, STORE_DEFAULT_URL, STORE_TIMING } from "../../domain/plugin-store-index.js";
 import { ed25519PublicKey } from "@orcie/plugin-sdk";
 import { supervisorHooks } from "../../domain/plugin-supervisor-hooks.js";
 import { createPluginHost, type PluginFailure, type PluginResult } from "../../domain/plugins.js";
@@ -287,7 +287,7 @@ export interface ServerOptions {
   readonly pluginStoreInstall?: Pick<import("../../domain/plugin-store-install.js").StoreInstallerOptions, "index" | "download">;
   /**
    * #1538 [automapal-orcie-be]: the plugin store (plugin-store.md §3.1). Unset reads ORCIE_PLUGIN_STORE_URL and ORCIE_PLUGIN_STORE_KEY
-   * (both or neither); with no index key the store is offline. Tests inject the fetcher.
+   * (both or neither), else the default URL and pinned key; options without a key leave the store offline. Tests inject the fetcher.
    */
   readonly pluginStoreIndex?: {
     readonly url?: string; readonly key?: import("node:crypto").KeyObject | string;
@@ -11297,13 +11297,14 @@ function isSafeStaticPath(path: string): boolean {
 
 /**
  * #1538 [automapal-orcie-be]: the store's index URL, key and hosts (plugin-store.md §3.1). The env pair must come together; a mirror's
- * host joins the allowlist. No key leaves the store offline (the real index key isn't published yet).
+ * host joins the allowlist. With neither options nor env the default URL uses the pinned STORE_DEFAULT_KEY (kid index-2027)
+ * [automapal-orcie-lead]; options without a key leave the store offline (store_disabled).
  */
 export function pluginStoreConfig(o: ServerOptions["pluginStoreIndex"], env: NodeJS.ProcessEnv = process.env, loopback = false) {
   const eu = env["ORCIE_PLUGIN_STORE_URL"], ek = env["ORCIE_PLUGIN_STORE_KEY"];
   if (!o && (eu === undefined) !== (ek === undefined)) throw new Error("ORCIE_PLUGIN_STORE_URL and ORCIE_PLUGIN_STORE_KEY must be set together");
   const url = o?.url ?? eu ?? STORE_DEFAULT_URL;
-  const rawKey = o ? o.key : ek;
+  const rawKey = o ? o.key : (ek ?? STORE_DEFAULT_KEY.key);
   const key = rawKey === undefined ? undefined : typeof rawKey === "string" ? ed25519PublicKey(rawKey) : rawKey;
   if (rawKey !== undefined && !key) throw new Error("plugin store key is not an Ed25519 public key");
   const host = storeUrlHost(url, loopback);

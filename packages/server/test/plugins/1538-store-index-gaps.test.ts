@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { ed25519Raw } from "@orcie/plugin-sdk";
 import { openPluginStore } from "../../src/adapters/plugin-store.js";
 import { openStoreSettings } from "../../src/adapters/plugin-store-settings.js";
 import { createStoreInstaller } from "../../src/domain/plugin-store-install.js";
@@ -123,7 +124,9 @@ describe("#1538 store index gaps (QA-1 of 1574)", () => {
     const k = keys();
     const c = pluginStoreConfig({ url: "https://mirror.example/ix.json", key: k.indexPub }, {});
     expect(c.hosts).toEqual([...STORE_HOSTS, "mirror.example"]);
-    expect(pluginStoreConfig(undefined, {}).key).toBeUndefined();
+    // #1538 [automapal-orcie-lead]: with neither options nor env, the published index key (kid index-2027) is pinned.
+    expect(ed25519Raw(pluginStoreConfig(undefined, {}).key!)).toBe("Ys0Xl9n17FKQrAAGmSyj2z09Pn7c0uNbK6nxS5BVWN4");
+    expect(pluginStoreConfig({ url: "https://mirror.example/ix.json" }, {}).key).toBeUndefined();
     expect(() => pluginStoreConfig(undefined, { ORCIE_PLUGIN_STORE_URL: "https://m.example/i.json" })).toThrow();
     expect(() => pluginStoreConfig({ url: "http://m.example/i.json", key: k.indexPub }, {})).toThrow();
     expect(() => pluginStoreConfig({ url: "https://m.example:8443/i.json", key: k.indexPub }, {})).toThrow();

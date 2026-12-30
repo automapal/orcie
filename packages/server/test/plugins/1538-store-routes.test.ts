@@ -90,7 +90,8 @@ describe("#1538 pluginStoreConfig (§3.1)", () => {
     expect(c.hosts).toContain("github.com");
     expect(c.key?.equals(k.indexPub)).toBe(true);
     const none = pluginStoreConfig(undefined, {});
-    expect(none.key).toBeUndefined();
+    expect(ed25519Raw(none.key!)).toBe("Ys0Xl9n17FKQrAAGmSyj2z09Pn7c0uNbK6nxS5BVWN4"); // the pinned index-2027 key [automapal-orcie-lead]
+    expect(none.url).toBe("https://github.com/automapal/orcie-plugins/releases/download/store/index.json");
     expect(none.hosts).not.toContain("mirror.example");
   });
 });
