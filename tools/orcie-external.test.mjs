@@ -373,7 +373,8 @@ test("12. a server that refuses waiting (from before §9.7) gets plain renewals,
   const t = setup(), srv = await fakeServer(["dm1", "room1"], { oldWorking: true });
   writeFileSync(join(t.dir, "held.txt"), "");
   srv.post("dm1", "hi");
-  const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", "S12"], { ORCIE_EXTERNAL_RENEW_MS: "40" });
+  // 200 ms, not 40: a tick must not go out while the first `waiting` renewal still awaits its 400 (a loaded CI took longer than 40 ms).
+  const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", "S12"], { ORCIE_EXTERNAL_RENEW_MS: "200" });
   try {
     await until(() => t.runs().filter((r) => r.held).length >= 3);
     const first = srv.working.findIndex((w) => w.waiting === "session");
@@ -384,4 +385,38 @@ test("12. a server that refuses waiting (from before §9.7) gets plain renewals,
     await until(() => srv.replies.length === 1);
   } finally { await p.stop(); await srv.close(); }
   assert.equal(srv.created.length, 1);
+});
+
+// byo-agents §9.7 [automapal-orcie-be-4] (lead #8097): the plain renewal after a 400 on `waiting` goes out at once, not at the next tick.
+test("13. after a server refuses waiting, the plain renewal is sent at once, not on the next 25 s tick", async () => {
+  const t = setup(), srv = await fakeServer(["dm1", "room1"], { oldWorking: true });
+  writeFileSync(join(t.dir, "held.txt"), "");
+  srv.post("dm1", "hi");
+  // A 60 s interval: no tick runs during this test, so any renewal after the refusal is the immediate one.
+  const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", "S13"], { ORCIE_EXTERNAL_RENEW_MS: "60000" });
+  try {
+    await until(() => srv.working.some((w) => w.waiting === "session"));
+    const first = srv.working.findIndex((w) => w.waiting === "session");
+    await until(() => srv.working.slice(first + 1).some((w) => w.on && w.claimId));
+    const after = srv.working.slice(first + 1).filter((w) => w.on && w.claimId);
+    assert.ok(after.length >= 1 && after[0].waiting === undefined && after[0].claimId === srv.working[first].claimId, JSON.stringify(srv.working));
+    rmSync(join(t.dir, "held.txt"));
+  } finally { await p.stop(); await srv.close(); }
+});
+
+// byo-agents §9.7 [automapal-orcie-be-4] (lead #8097): a read error other than ENOENT stops the runner too, not only bad contents.
+test("14. a state file that exists but cannot be read (here a directory: EISDIR) stops run and sessions with exit 2", async () => {
+  const srv = await fakeServer();
+  try {
+    const t = setup();
+    mkdirSync(t.file, { recursive: true, mode: 0o700 });
+    srv.post("dm1", "hi");
+    const p = start(t, srv, ["run", "--adapter", t.adapter]);
+    assert.equal(await exited(p), 2, p.err);
+    assert.match(p.err, /cannot read the state file .*EISDIR/);
+    assert.equal(srv.created.length, 0, "nothing claimed");
+    assert.ok(statSync(t.file).isDirectory(), "left as it was");
+    const ls = start(t, srv, ["sessions"]);
+    assert.equal(await exited(ls), 2, ls.err);
+  } finally { await srv.close(); }
 });
