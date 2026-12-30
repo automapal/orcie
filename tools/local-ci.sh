@@ -126,6 +126,11 @@ tools/test-check-test-imports.sh || fail "the test-import check's own tests fail
 tools/check-test-imports.sh || fail "a server test imports from outside its folder (#680); see the lines above"
 tools/test-check-test-resolve.sh || fail "the test-resolve check's own tests failed"
 node tools/check-test-resolve.mjs || fail "a test import does not resolve to one tracked file (QA-1 #916); see the lines above"
+# byo-agents §9.8 [automapal-orcie-be-3]: core code names no agent vendor, and every /x/v1 route is in both protocol pages.
+node --test tools/check-no-vendor.test.mjs > /dev/null || fail "the vendor-name check's own tests failed"
+node tools/check-no-vendor.mjs || fail "core code names an agent vendor (byo-agents §9.8); see the lines above"
+node --test tools/check-protocol-docs.test.mjs > /dev/null || fail "the protocol-docs check's own tests failed"
+node tools/check-protocol-docs.mjs || fail "a /x/v1 route is missing from the protocol pages (byo-agents §9.8); see the lines above"
 [ ! -e tools/test-check-vm-units.sh ] || tools/test-check-vm-units.sh || fail "the VM unit check or its tests failed"
 tools/test-check-links.sh || fail "the link check's own tests failed"
 tools/test-check-notice-refs.sh || fail "the NOTICE reference check's own tests failed"

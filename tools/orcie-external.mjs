@@ -5,7 +5,7 @@
 //
 //   export ORCIE_URL=http://100.x.y.z:7790/x/v1      # the listener address the owner's token panel shows
 //   export ORCIE_TOKEN=...                           # the token, from an environment variable, never on the command line
-//   orcie-external link --code K7QM-2XPD --url http://100.x.y.z:7790/x/v1 [--cli claude|codex]
+//   orcie-external link --code K7QM-2XPD --url http://100.x.y.z:7790/x/v1 [--cli <name>]
 //                                                    # once: trades the page's pairing code for the token, saved privately (never printed)
 //   orcie-external run [--device-name N]             # wait for messages and answer them; this machine shows on the agent's
 //                                                    # page as one device (default name: the host name)
@@ -29,14 +29,14 @@
 // agent, and gives the child ORCIE_EXTERNAL_SOCKET instead (QA on 13edcd8). Use Tailscale, or loopback: on a plain LAN address
 // the listener speaks unencrypted HTTP and anyone on that network can read the token.
 //
-// Other agents: `run --cli codex` (Codex, resumed per conversation) or `run --adapter <file.json>` (any CLI; see
-// docs/design/byo-agents.md). Env: ORCIE_AGENT_CLI, ORCIE_AGENT_ADAPTER.
-// Optional: ORCIE_AGENT_CMD (default "claude"), ORCIE_AGENT_ARGS (a JSON array of extra arguments, for example
+// Other agents: `run --cli <name>` loads the shipped tools/adapters/<name>.json (claude, the default; codex; deepseek), or
+// `run --adapter <file.json>` (any CLI; docs/ops/external-agents-protocol.md, "Adapter format"). Env: ORCIE_AGENT_CLI, ORCIE_AGENT_ADAPTER.
+// Optional: ORCIE_AGENT_CMD (the program, instead of the adapter's cmd), ORCIE_AGENT_ARGS (a JSON array of extra arguments, for example
 // '["--allowedTools","Bash(orcie-external read *)"]'), ORCIE_EXTERNAL_STATE (folder for session ids; default
 // ~/.orcie-external, mode 700).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { isIP } from "node:net";
 import { homedir, hostname } from "node:os";
@@ -187,22 +187,45 @@ function saveState(agentId, s) {
 // spawned without a shell, the prompt always goes on standard input (so messages stay out of `ps`), and the turn never holds
 // the token. Placeholders (whole-argument or inside one): {system} {session} (resumeArgs only) {extra} (ORCIE_AGENT_ARGS, whole argument).
 const SESSION = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
-const OUTPUTS = ["claude-json", "codex-jsonl", "text"];
+// Output formats, named by shape, not by vendor (byo-agents §9.8; before it they were claude-json and codex-jsonl):
+//   json-result  - the last stdout line is one JSON object {result, session_id, is_error, subtype} (Claude Code's -p --output-format json)
+//   jsonl-events - one JSON event per line: thread.started, item.completed (agent_message), turn.failed / error (codex exec --json)
+//   text         - all of stdout is the answer; there is no session
+const OUTPUTS = ["json-result", "jsonl-events", "text"];
 const SESSION_GONE = /no conversation found|session.*not found|could not find session|no rollout found|thread.*not found/i;
 
-const PRESETS = {
-  claude: { cmd: "claude", output: "claude-json", system: "arg",
-    args: ["-p", "--output-format", "json", "--append-system-prompt", "{system}", "{extra}"],
-    resumeArgs: ["-p", "--output-format", "json", "--append-system-prompt", "{system}", "--resume", "{session}", "{extra}"],
-    noTools: ["--tools", "", "--strict-mcp-config"] },
-  codex: { cmd: "codex", output: "codex-jsonl", system: "prompt",
-    args: ["exec", "--json", "--skip-git-repo-check", "{extra}", "-"],
-    resumeArgs: ["exec", "--json", "--skip-git-repo-check", "{extra}", "resume", "{session}", "-"],
-    noTools: ["--sandbox", "read-only"] },
-};
-export function presetAdapter(name) {
-  if (!Object.hasOwn(PRESETS, name)) throw new Error(`--cli must be claude or codex (or use --adapter <file>)`);
-  return structuredClone(PRESETS[name]);
+// byo-agents §9.8 [automapal-orcie-be-3]: no vendor code here. What a CLI is lives in tools/adapters/<name>.json (Claude Code,
+// Codex and DeepSeek Harness ship), loaded through validateAdapter like a user's --adapter file; index.json names the default.
+const ADAPTERS = new URL("./adapters/", import.meta.url);
+const ADAPTER_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const ADAPTER_FILE_MAX = 16_384;
+
+/** The names `--cli` takes: the shipped tools/adapters/<name>.json files, sorted. */
+export function shippedAdapters() {
+  try { return readdirSync(ADAPTERS).filter((f) => f.endsWith(".json") && f !== "index.json").map((f) => f.slice(0, -5)).filter((n) => ADAPTER_NAME.test(n)).sort(); }
+  catch { return []; }
+}
+
+/** The shipped adapter `--cli` uses when none is given (tools/adapters/index.json). */
+export function defaultAdapterName() {
+  try { const d = JSON.parse(readFileSync(new URL("index.json", ADAPTERS), "utf8")).default; if (typeof d === "string" && ADAPTER_NAME.test(d)) return d; } catch { /* below */ }
+  return shippedAdapters()[0];
+}
+
+/** An adapter file (shipped or a user's), size-limited, parsed and validated. */
+export function readAdapterFile(path) {
+  const raw = readFileSync(path, "utf8"); if (raw.length > ADAPTER_FILE_MAX) throw new Error("adapter: file is too large");
+  let j; try { j = JSON.parse(raw); } catch { throw new Error("adapter: file is not JSON"); }
+  return validateAdapter(j);
+}
+
+/** `--cli <name>`: the shipped file tools/adapters/<name>.json, validated like any adapter file. */
+export function shippedAdapter(name) {
+  const names = shippedAdapters();
+  if (typeof name !== "string" || !names.includes(name)) {
+    throw new Error(names.length ? `--cli must be one of ${names.join(", ")} (or use --adapter <file>)` : "--cli: no adapters are shipped next to orcie-external.mjs; copy tools/adapters/ beside it, or use --adapter <file>");
+  }
+  return readAdapterFile(new URL(`${name}.json`, ADAPTERS));
 }
 
 export function validateAdapter(a) {
@@ -268,15 +291,15 @@ export function parseAgentOutput(kind, out, code, err) {
     if (code !== 0) throw fail(`the agent failed (exit ${code})`);
     return { text: out.trim(), session: undefined };
   }
-  if (kind === "claude-json") {
+  if (kind === "json-result") {
     let j; try { j = JSON.parse(lines.at(-1) ?? ""); } catch { throw fail(`the agent's output was not JSON (exit ${code})`); }
     if (code !== 0 || j.is_error) throw fail(`the agent failed (exit ${code}${j.subtype ? `, ${j.subtype}` : ""})`, typeof j.result === "string" ? j.result : "");
     return { text: typeof j.result === "string" ? j.result : "", session: keep(j.session_id) };
   }
-  // codex-jsonl: `codex exec --json` events, one per line.
+  // jsonl-events: one event per line (`codex exec --json`).
   const events = []; for (const l of lines) { try { const e = JSON.parse(l); if (e && typeof e === "object") events.push(e); } catch { /* progress noise */ } }
   if (code !== 0) throw fail(`the agent failed (exit ${code})`);
-  if (!events.length) throw fail(`the agent's output was not Codex JSONL events (exit ${code})`);
+  if (!events.length) throw fail(`the agent's output was not JSONL events (exit ${code})`);
   const bad = events.find((e) => e.type === "turn.failed" || e.type === "error");
   if (bad) { const m = String(bad.error?.message ?? bad.message ?? "").slice(0, 200); throw fail(`the agent failed (${bad.type}${m ? `: ${m}` : ""})`, m); }
   const started = events.find((e) => e.type === "thread.started");
@@ -284,8 +307,8 @@ export function parseAgentOutput(kind, out, code, err) {
   return { text: msgs.at(-1)?.item.text ?? "", session: keep(started?.thread_id) };
 }
 
-let ADAPTER = presetAdapter("claude");
-let CLI; // the preset's name (claude, codex) for hello; undefined for an --adapter file
+let ADAPTER; // set by `run` (chooseAdapter)
+let CLI; // the shipped adapter's name for hello; undefined for an --adapter file
 
 /** byo-agents §9.7: true when the last 8000 characters of stderr hold one of the adapter's sessionBusy texts (case-insensitive substring
  * match: linear, no regex). */
@@ -318,26 +341,22 @@ function runAgent(prompt, system, session, socketPath, noTools = false) {
   });
 }
 
-/** --cli / --adapter (or ORCIE_AGENT_CLI / ORCIE_AGENT_ADAPTER); ORCIE_AGENT_CMD renames the program of a preset. */
+/** --cli / --adapter (or ORCIE_AGENT_CLI / ORCIE_AGENT_ADAPTER); ORCIE_AGENT_CMD renames the program of a shipped adapter. */
 export function chooseAdapter(rest, environ = env) {
   const opt = (k) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : undefined; };
   const cli = opt("--cli") ?? environ.ORCIE_AGENT_CLI, file = opt("--adapter") ?? environ.ORCIE_AGENT_ADAPTER;
   if (cli && file) throw new Error("adapter: use --cli or --adapter, not both");
-  if (file) {
-    const raw = readFileSync(file, "utf8"); if (raw.length > 16_384) throw new Error("adapter: file is too large");
-    let j; try { j = JSON.parse(raw); } catch { throw new Error("adapter: file is not JSON"); }
-    return validateAdapter(j);
-  }
-  const a = validateAdapter(presetAdapter(cli ?? "claude"));
+  if (file) return readAdapterFile(file);
+  const a = shippedAdapter(cli ?? defaultAdapterName());
   if (environ.ORCIE_AGENT_CMD) a.cmd = environ.ORCIE_AGENT_CMD;
   return a;
 }
 
-/** The preset a `run` uses, as chooseAdapter picks it; undefined for an adapter file. */
+/** The shipped adapter a `run` uses, as chooseAdapter picks it; undefined for an adapter file. */
 function adapterName(rest, environ = env) {
   const opt = (k) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : undefined; };
   if (opt("--adapter") ?? environ.ORCIE_AGENT_ADAPTER) return undefined;
-  return opt("--cli") ?? environ.ORCIE_AGENT_CLI ?? "claude";
+  return opt("--cli") ?? environ.ORCIE_AGENT_CLI ?? defaultAdapterName();
 }
 
 /** Replies under the claim, then forgets the saved answer. A repeat (killed after the reply) posts nothing; 404 means the claim is
@@ -587,10 +606,10 @@ async function link(rest) {
   const opt = (k) => { const i = rest.indexOf(k); return i >= 0 && rest[i + 1] !== undefined ? rest[i + 1] : undefined; };
   const code = (opt("--code") ?? env.ORCIE_LINK_CODE ?? "").trim();
   const url = (opt("--url") ?? env.ORCIE_URL ?? "").replace(/\/+$/, "");
-  const cli = opt("--cli") ?? "claude";
-  if (!code) { console.error("usage: orcie-external link --code K7QM-2XPD --url <listener address ending in /x/v1> [--cli claude|codex]"); return 2; }
+  const cli = opt("--cli") ?? defaultAdapterName();
+  if (!code) { console.error(`usage: orcie-external link --code K7QM-2XPD --url <listener address ending in /x/v1> [--cli ${shippedAdapters().join("|") || "<name>"}]`); return 2; }
   if (!/^https?:\/\/[^/]+.*\/x\/v1$/.test(url)) { console.error("give the listener address with --url (or ORCIE_URL), ending in /x/v1; the agent's page shows it."); return 2; }
-  if (!["claude", "codex"].includes(cli)) { console.error("--cli is claude or codex"); return 2; }
+  if (!shippedAdapters().includes(cli)) { console.error(`--cli must be one of ${shippedAdapters().join(", ")}`); return 2; }
   const w = plainHttpWarning(url); if (w) console.error(w);
   let r;
   try { r = await fetch(`${url}/link`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) }); }
