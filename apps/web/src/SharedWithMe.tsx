@@ -45,7 +45,7 @@ export function SharedWithMe({ api, conversations, onSelect, onSignedOut }: {
             const rooms = a.via === "room" ? (a.rooms ?? []).flatMap((r) => { const c = roomOf(r); return c ? [c] : []; }) : [];
             return (
               <li key={a.id} className="shared-agent" data-testid="shared-agent" data-id={a.id}>
-                <span className="shared-name">{a.name}</span>{a.role ? <span className="shared-role"> · {a.role}</span> : null}
+                <span className="shared-agent-name">{a.name}</span>{a.role ? <span className="shared-agent-role"> · {a.role}</span> : null}
                 {dm ? <button type="button" className="section-extra" data-testid="shared-dm" aria-label={tr("sharing.dmFor", { agent: a.name })} onClick={() => onSelect(dm)}>{tr("sharing.dm")}</button> : null}
                 {a.via === "room" ? (
                   <p className="section-empty" data-testid="shared-rooms-only">{tr("sharing.roomsOnly", { agent: a.name })}

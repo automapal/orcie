@@ -2571,3 +2571,19 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .plugin-activity-kind { font-weight: 600; }
 .plugin-activity-detail { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 @media (max-width: 640px) { .plugin-activity button { min-height: 44px; } }
+
+/* #1659 slice 5 [automapal-orcie-fe-2]: the agent page's Sharing panel (a checkbox beside its words, not over them as the form's
+   column labels would put it) and the member sidebar's Shared with me rows (indented like the other sections' rows). */
+.sharing-scopes { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; }
+.create-form .sharing-scopes label, .create-form .sharing-cell, .sharing-peers .sharing-cell { flex-direction: row; align-items: center; gap: 6px; display: inline-flex; }
+.sharing-rows { margin: 0 0 4px 24px; display: flex; flex-direction: column; gap: 4px; }
+.sharing-rows ul, .sharing-peers ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.sharing-rows li, .sharing-peers li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.sharing-name { min-width: 8em; font-weight: 600; }
+.sharing-cells { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.sharing-rows select { align-self: flex-start; }
+.sharing-peers h3 { margin: 12px 0 4px; font-size: 13px; }
+.sidebar .shared-agent { padding: 2px 10px 2px 22px; font-size: 13px; line-height: 1.4; }
+.sidebar .shared-agent .shared-agent-role { color: var(--side-muted); }
+.sidebar .shared-agent .section-empty { padding: 2px 0 4px; }
+.sidebar .shared-agent button.section-extra { padding-left: 0; margin: 2px 0; }
