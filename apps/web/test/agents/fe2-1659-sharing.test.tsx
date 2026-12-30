@@ -48,6 +48,7 @@ describe("#1659 slice 5: parsers", () => {
     expect(setCell(G(false, false, false), "execute", true)).toEqual(G(true, true, true));
     expect(setCell(G(true, true, true), "see", false)).toEqual(G(false, false, false));
     expect(setCell(G(true, true, true), "talk", false)).toEqual(G(true, false, false));
+    expect(setCell(G(false, false, false), "talk", true)).toEqual(G(true, true, false));   // talk needs see (§3)
     const row = { id: "p-ann", name: "Ann", ...G(true, true, false) };
     expect(updateOf({ peopleOn: false, roomsOn: true, people: [row], rooms: [row], workspace: null }))
       .toEqual({ people: [], rooms: [{ id: "p-ann", ...G(true, true, false) }], workspace: null });
@@ -88,6 +89,16 @@ describe("#1659 slice 5: Sharing panel", () => {
     await screen.findByTestId("sharing-needs2fa");
     fireEvent.click(screen.getByTestId("sharing-setup-2fa"));
     expect(setUp).toHaveBeenCalled();
+  });
+
+  it("the execute warning shows only for a newly added execute, not one already saved", async () => {
+    const m = panelApi(sharing({ people: [{ id: "p-ann", name: "Ann", ...G(true, true, true) }], rooms: [{ id: "r-ops", name: "Ops", ...G(true, true, false) }] }));
+    render(<SharingPanel api={m.api} agentId="a-1" name="Ada" external people={people} rooms={rooms} />);
+    expect((await screen.findByTestId("sharing-person-p-ann-execute") as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByTestId("sharing-person-p-ann-execute-warn")).toBeNull();
+    fireEvent.click(box("sharing-room-r-ops-execute"));
+    expect(screen.getByTestId("sharing-room-r-ops-execute-warn")).toBeInTheDocument();
+    expect(screen.queryByTestId("sharing-person-p-ann-execute-warn")).toBeNull();
   });
 
   it("canEdit false shows everything disabled and no save; peers are read-only talk", async () => {
