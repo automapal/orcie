@@ -17,7 +17,6 @@ export type SigninSourceViewKind = "google" | "password" | "plugin";
 export type SigninSourceViewState = "ok" | "unavailable";
 export type SigninSourceSettingKind = "google" | "password" | "plugin";
 export type SigninSourceSettingState = "ok" | "unavailable";
-export type SigninGroupRoleRole = "member" | "viewer";
 export type SigninOutcomeSignin = "failed" | "rate_limited" | "disabled";
 export type PeopleRefusalError = "pending" | "not_found" | "owner_record" | "bad_request";
 export type SessionBodyRole = "owner" | "member" | "viewer";
@@ -575,10 +574,6 @@ export const RULES = {
     },
     "role": {
       "kind": "string",
-      "allowed": [
-        "member",
-        "viewer"
-      ],
       "required": true
     }
   },

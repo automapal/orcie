@@ -37,6 +37,9 @@ describe("D136 LAN route classes", () => {
     expect(lanClassOf("GET", "/api/roles")).toBe("ok");
     expect(lanClassOf("PUT", "/api/roles/:role")).toBe("power");
     expect(lanRefusal("PUT", "/api/roles/:role", { role: "owner" })).toEqual({ status: 403, code: "lan_owner_power" });
+    // #1672 slice 4 [automapal-orcie-be-3]: creating, deleting and defaulting roles are power; reading the default is ok.
+    for (const k of [["POST", "/api/roles"], ["DELETE", "/api/roles/:role"], ["PUT", "/api/settings/default-role"]] as const) expect(lanClassOf(k[0], k[1]), k.join(" ")).toBe("power");
+    expect(lanClassOf("GET", "/api/settings/default-role")).toBe("ok");
   });
   it("refusals", () => {
     expect(lanRefusal("POST", "/api/2fa/enroll", { role: "owner" })).toEqual({ status: 403, code: "needs_encrypted_connection" });

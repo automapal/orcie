@@ -96,11 +96,13 @@ message SigninSourceUpdate {
 }
 
 // #1632 slice 4 (d1632 §3): one entry of a source's group-to-role map. Groups are the plugin's own names, plain text, 1-128
-// characters. The map only gives member or viewer, never owner, and never changes an owner or a role set by hand. The highest
-// mapped role among a person's groups wins at each sign-in; with none mapped, the role set at approval comes back.
+// characters. The map gives member, viewer or a custom role (#1672 slice 4 [automapal-orcie-be-3], d1672 §2: one that exists,
+// else the PUT is 400 unknown_role), never owner, and never changes an owner or a role set by hand. The highest mapped role among
+// a person's groups wins at each sign-in (a custom role ranks as its base; at a tie, the group first by name); with none mapped, the
+// role set at approval comes back.
 message SigninGroupRole {
   string group = 1 [(rules).required = true];
-  string role = 2 [(rules) = {allowed: ["member", "viewer"], required: true}];
+  string role = 2 [(rules).required = true];
 }
 
 // GET /api/settings/signin/{id}/groups (owner), and the body and answer of PUT (owner, two-step passed), which replaces the

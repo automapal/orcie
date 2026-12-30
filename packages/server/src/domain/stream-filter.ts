@@ -13,6 +13,8 @@ export type Viewer =
       named?(m: { senderId: string; senderRole: string; senderName: string }): string;
       /** #1633: the role this person holds now, read fresh per event; a "perms.changed" event goes only to that role's streams. */
       roleNow?(): string | undefined;
+      /** #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): the role's name now, a custom role's own (roleNow stays the base). */
+      roleNameNow?(): string | undefined;
       canSeeConversation(conversationId: string): boolean;
       /** True when the agent is in a conversation this member can see. */
       sharesAgent(agentId: string): boolean;
@@ -75,7 +77,7 @@ export function canSend(viewer: Viewer, event: Record<string, unknown>): boolean
     if (viewer.role === "owner") return true;
     const pid = str(event["personId"]), role = str(event["role"]);
     if (pid !== undefined) return pid === viewer.personId;
-    if (role !== undefined) return viewer.roleNow !== undefined && viewer.roleNow() === role;
+    if (role !== undefined) { const now = viewer.roleNameNow?.() ?? viewer.roleNow?.(); return now !== undefined && now === role; }
     return false;
   }
   if (type === "perms.changed") return viewer.role === "member" && viewer.roleNow !== undefined && str(event["role"]) !== undefined && viewer.roleNow() === event["role"];
