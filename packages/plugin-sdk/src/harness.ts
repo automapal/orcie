@@ -5,7 +5,7 @@
 // #1662 slice 4 [automapal-orcie-frontend]: and the chat-channel side (d1662-chat-channels.md §3.1-§3.4, §4, §9): pairing codes and
 // hand-made bindings, each binding's hook URL, `hook.verify` against secrets the plugin never sees, `channel.pair` and
 // `channel.deliver` with the server's refusals in its order, `reply` and `revoke`.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, createPublicKey, randomBytes, timingSafeEqual, verify as verifySignature, type KeyObject } from "node:crypto";
 import { PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginHookVerifyScheme, PLUGIN_LIMITS, type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginPorts } from "@orcie/contract";
 import { PluginError, type Plugin, type PluginEndpoint } from "./runtime.js";
 
@@ -16,6 +16,8 @@ type FetchResult = PluginPluginCalls["fetch"][1];
 type DeliverParams = PluginPluginCalls["channel.deliver"][0];
 type DeliverResult = PluginPluginCalls["channel.deliver"][1];
 type VerifyResult = PluginPluginCalls["hook.verify"][1];
+type OAuthParams = PluginPluginCalls["oauth.token"][0];
+type OAuthResult = PluginPluginCalls["oauth.token"][1];
 
 /** A binding as the host keeps it: "pairing" until a group sends its code, "on" once bound, "revoked" after `revoke`. */
 export interface HarnessBinding {
@@ -51,6 +53,8 @@ export interface HarnessOptions {
   readonly secrets?: Readonly<Record<string, string>>;
   /** The clock, for code, requestId and timestamp windows. Default `Date.now`. */
   readonly now?: () => number;
+  /** #1795 §14.3 [automapal-orcie-be-4]: the answer to `oauth.token`. Default: a fixed test token, good for an hour. */
+  readonly oauth?: (p: OAuthParams) => OAuthResult | Promise<OAuthResult>;
 }
 
 export interface PluginHarness {
@@ -65,6 +69,8 @@ export interface PluginHarness {
   lastPost(): PostResult | undefined;
   readonly fetches: FetchParams[];
   readonly logs: PluginPluginCalls["log"][0][];
+  /** #1795: each `oauth.token` call, as sent. */
+  readonly oauthCalls: OAuthParams[];
   readonly kv: Map<string, string>;
   /** Any host call. A refusal rejects with a PluginError. */
   call(method: string, params: Record<string, unknown>): Promise<unknown>;
@@ -114,6 +120,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
   const results: PostResult[] = [];
   const fetches: FetchParams[] = [];
   const logs: PluginPluginCalls["log"][0][] = [];
+  const oauthCalls: OAuthParams[] = [];
   const kv = new Map<string, string>();
   const threads = new Map<string, number>();
   const keys = new Map<string, PostResult>();
@@ -331,6 +338,9 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
         return deliver(p as DeliverParams);
       case "hook.verify":
         return verify(p as PluginPluginCalls["hook.verify"][0]);
+      case "oauth.token":
+        oauthCalls.push(p as OAuthParams);
+        return (await opts.oauth?.(p as OAuthParams)) ?? { accessToken: "harness-test-token", expiresAt: now() + 3_600_000 };
       default:
         throw new PluginError("unknown_method");
     }
@@ -388,7 +398,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       await readyNow;
     },
     get ready() { return ready; },
-    registered, posts, fetches, logs, kv,
+    registered, posts, fetches, logs, oauthCalls, kv,
     lastPost: () => results.at(-1),
     call,
     callTool: (name, input, c = { agent: "ag_test" }) => call("tool.call", { name, input, call: c }) as Promise<PluginHostCalls["tool.call"][1]>,
@@ -437,5 +447,49 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       return call("channel.unbound", { bindingRef }) as Promise<PluginHostCalls["channel.unbound"][1]>;
     },
     asPlugin: (method, params) => host(method, json(params) as Record<string, unknown>),
+  };
+}
+
+/**
+ * #1795 §14.6(c) [automapal-orcie-be-4]: a stand-in for a vendor's token endpoint, for tests of `oauth.token` (the host's) or of a
+ * plugin's own code. It takes the jwt-bearer form the host sends and answers like a real one: 400 unless the grant type is right,
+ * the RS256 signature checks against `publicKey`, `aud` is `tokenUrl`, `iss` and `sub` are the client id, `exp` is in the future
+ * (at most 300 s after `iat`), and `scope` is one of `scopes`. A good assertion gets `{access_token, token_type:"Bearer", expires_in}`.
+ */
+export interface FakeTokenEndpoint {
+  /** Answer one POSTed form body. */
+  handle(body: string): { status: number; body: string };
+  /** Each assertion it accepted, decoded. */
+  readonly accepted: { header: Record<string, unknown>; claims: Record<string, unknown>; accessToken: string }[];
+}
+export function fakeTokenEndpoint(o: {
+  publicKey: string | KeyObject; tokenUrl: string; scopes: readonly string[]; clientId?: string; expiresIn?: number; now?: () => number;
+}): FakeTokenEndpoint {
+  const key = typeof o.publicKey === "string" ? createPublicKey(o.publicKey) : o.publicKey;
+  const now = o.now ?? Date.now;
+  const accepted: FakeTokenEndpoint["accepted"] = [];
+  const no = (error: string) => ({ status: 400, body: JSON.stringify({ error }) });
+  const part = (s: string | undefined): Record<string, unknown> | undefined => {
+    try { const v = JSON.parse(Buffer.from(s ?? "", "base64url").toString("utf8")) as unknown; return isRecord(v) ? v : undefined; } catch { return undefined; }
+  };
+  return {
+    accepted,
+    handle(body) {
+      const form = new URLSearchParams(body);
+      if (form.get("grant_type") !== "urn:ietf:params:oauth:grant-type:jwt-bearer") return no("unsupported_grant_type");
+      const parts = (form.get("assertion") ?? "").split(".");
+      if (parts.length !== 3) return no("invalid_grant");
+      const header = part(parts[0]), claims = part(parts[1]);
+      if (!header || !claims || header["alg"] !== "RS256") return no("invalid_grant");
+      if (!verifySignature("sha256", Buffer.from(`${parts[0]}.${parts[1]}`), key, Buffer.from(parts[2]!, "base64url"))) return no("invalid_grant");
+      const t = Math.floor(now() / 1000);
+      const iat = claims["iat"], exp = claims["exp"];
+      if (claims["aud"] !== o.tokenUrl || typeof iat !== "number" || typeof exp !== "number" || exp <= t || exp - iat > 300) return no("invalid_grant");
+      if (typeof claims["iss"] !== "string" || claims["iss"] !== claims["sub"] || (o.clientId !== undefined && claims["iss"] !== o.clientId)) return no("invalid_client");
+      if (typeof claims["scope"] !== "string" || !o.scopes.includes(claims["scope"])) return no("invalid_scope");
+      const accessToken = `ya.${randomBytes(18).toString("base64url")}`;
+      accepted.push({ header, claims, accessToken });
+      return { status: 200, body: JSON.stringify({ access_token: accessToken, token_type: "Bearer", expires_in: o.expiresIn ?? 3600 }) };
+    },
   };
 }

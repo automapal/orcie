@@ -24,7 +24,9 @@ export function supervisorHooks(d: SupervisorHooksDeps): PluginHooks {
   return {
     async start(p) {
       const packageDir = d.unpack(p.id, p.version, p.digest);
-      host.set({ pluginId: p.id, packageDir, entry: p.manifest.entry, grants: p.grants, name: p.manifest.name, tools: p.manifest.tools });
+      // #1795 [automapal-orcie-be-4]: the slots go along, so fetch and hook.verify know an install key slot (§14.1) and refuse it.
+      host.set({ pluginId: p.id, packageDir, entry: p.manifest.entry, grants: p.grants, name: p.manifest.name, tools: p.manifest.tools,
+        ...(p.secretSlots.length ? { secretSlots: p.secretSlots } : {}) });
       host.start(p.id);
       // A start that fails leaves the plugin off: the routes answer 502 and keep the record off, so the supervisor mustn't restart it.
       try { await host.ready(p.id); } catch (e) { host.disable(p.id); throw e; }
