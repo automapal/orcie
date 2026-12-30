@@ -107,6 +107,7 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 //      one; the released claim is deleted). 404 when the claim is done or not this agent's or conversation's. §9.7:
 //      `waiting: "session"` (only with on:true and a claimId) puts the claim in waiting_session: the typing event carries
 //      `waiting` and `queued` (unseen messages after the claim's upto). The next renewal without it, a step or the reply clears it.
+//      Every on:true with a claimId sends a typing event carrying claimId, claimAt and the claim's last step with its stepAt.
 // POST /x/v1/progress {conversationId, claimId, step, status, ms?, publicNote?} -> {ok: true} (§9.3). `step` 1-80 characters on
 //      one line, `status` running|done|failed|skipped, `ms` an integer 0 to 24 h, `publicNote` at most 500; anything else 400.
 //      The same step under one claim updates its row and keeps its place; a 31st is 429 too_many_steps; at most 60 a minute per

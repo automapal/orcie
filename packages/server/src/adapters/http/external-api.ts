@@ -9,7 +9,7 @@ import { keepAlive } from "./keep-alive.js";
 import { isIP } from "node:net";
 import { EXTERNAL_BASE, EXTERNAL_CLIENT, EXTERNAL_DEVICE_LIMITS, EXTERNAL_LIMITS, compareExternalVersions, isValidId, type ExternalCapability, type ExternalClaimView, type ExternalHello, type ExternalInboxItem, type ExternalMessage, type MessageStep } from "@orcie/contract";
 import type { AuditLog, Clock, ControlStore, DeliveredMessage, DeliveryStore, Store } from "../../ports.js";
-import type { Router } from "../../domain/conversation-router.js";
+import type { Router, TypingCard } from "../../domain/conversation-router.js";
 import { EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
 import type { Claim, DeviceHello, ExternalStore } from "../sqlite-external.js";
 import { estimateTokens, utcDay } from "../../domain/budget.js";
@@ -52,6 +52,10 @@ export interface ExternalApiDeps {
 export interface ExternalApi { readonly host: string; readonly port: number; stop(): Promise<void> }
 
 const CLAIM_ID = /^[0-9a-f]{32}$/;
+/** §9.7 [automapal-orcie-be-4]: the typing event's card, from the stored claim (never the time of the call). */
+const cardOf = (cl: Claim): TypingCard => ({
+  claimId: cl.claimId, ...(cl.createdAt ? { claimAt: cl.createdAt } : {}), ...(cl.step && cl.stepAt ? { step: cl.step, stepAt: cl.stepAt } : {}),
+});
 /** byo-agents §9.7: a claim as its agent sees it; no message text but the posted message it already wrote. */
 const claimView = (cl: Claim): ExternalClaimView => ({
   claimId: cl.claimId, conversationId: cl.conversationId, ...(cl.taskId ? { taskId: cl.taskId } : {}),
@@ -295,21 +299,22 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       const c = body["conversationId"];
       if (!visible(agentId, c)) return out(404, { error: "not found", code: "not_found" });
       const waiting = body["waiting"] === "session";
-      let wasWaiting = false, upto = 0;
+      let wasWaiting = false, upto = 0, card: TypingCard | undefined;
       if ("claimId" in body) {
         const cl = d.external.getClaim(body["claimId"] as string);
         if (!cl || cl.agentId !== agentId || cl.conversationId !== c || cl.state !== "open") return out(404, { error: "no open claim with that id here", code: "not_found" });
         wasWaiting = cl.waiting; upto = cl.upto;
-        if (body["on"]) d.external.renewClaim(cl.claimId, new Date(now().getTime() + EXTERNAL_LIMITS.claimTtlMs).toISOString(), waiting);
+        if (body["on"]) { d.external.renewClaim(cl.claimId, new Date(now().getTime() + EXTERNAL_LIMITS.claimTtlMs).toISOString(), waiting); card = cardOf(cl); }
         // The turn ended without an answer (the CLI failed): nothing was posted under this id, so it is dropped and the messages
         // stay unseen; the next claim is a new one that can take newer messages too.
         else d.external.releaseClaim(cl.claimId);
       }
       const on = body["on"] && !blocked(agentId);
-      d.router.externalWorking(agentId, c, on);
       // §9.7: the card says "waiting for the session" and how many messages queue behind the claim; a renewal without it clears that.
-      if (on && waiting) d.router.externalWaiting(agentId, c, d.delivery.unseen(agentId, c, 10_000).filter((x) => x.seq > upto).length);
-      else if (on && wasWaiting) d.router.externalWaiting(agentId, c);
+      // Each renewal carries the claim's stored times (cardOf), so a reloaded card does not restart its clocks.
+      if (on && waiting) d.router.externalWaiting(agentId, c, d.delivery.unseen(agentId, c, 10_000).filter((x) => x.seq > upto).length, card);
+      else if (on && wasWaiting) d.router.externalWaiting(agentId, c, undefined, card);
+      else d.router.externalWorking(agentId, c, on, on ? card : undefined);
       return out(200, { ok: true });
     }
     if (req.method === "POST" && route === "/progress") {
@@ -331,10 +336,10 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       pr.push(t); progressCalls.set(agentId, pr);
       if (d.external.containsLiveToken(st) || (typeof note === "string" && d.external.containsLiveToken(note))) { refuse(agentId, "a progress step holding a live agent token; nothing was stored"); return out(400, { error: "the step holds a live agent token; nothing was stored", code: "contains_token" }); }
       const row: MessageStep = { step: st, status: status as MessageStep["status"], ...(ms !== undefined ? { ms: ms as number } : {}), ...(typeof note === "string" && note.length > 0 ? { publicNote: note } : {}) };
-      const r = d.external.addStep(cl.claimId, row);
+      const r = d.external.addStep(cl.claimId, row, now());
       if (r === "closed") return out(404, { error: "no open claim with that id here", code: "not_found" });
       if (r === "full") return out(429, { error: `at most ${EXTERNAL_LIMITS.stepsPerClaim} steps under one claim`, code: "too_many_steps" });
-      if (!blocked(agentId)) d.router.externalStep(agentId, c, st);
+      if (!blocked(agentId)) { const after = d.external.getClaim(cl.claimId); d.router.externalStep(agentId, c, st, after && cardOf(after)); }
       return out(200, { ok: true });
     }
     if (req.method === "POST" && route === "/ask" && d.ask) {
