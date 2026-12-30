@@ -117,7 +117,8 @@ describe("ask (byo-agents §9.4)", () => {
     expect(ans.status).toBe(200);
     expect((await j(ans)).answeredByMember).toBe(mia.id);
     const line = ((await get(owner, `/api/conversations/${room.id}/messages`)).messages as any[]).find((m) => String(m.text).startsWith(`[Answer to request #${r.requestId}`));
-    expect(line).toMatchObject({ senderRole: "system", tainted: true });
+    expect(line).toMatchObject({ senderRole: "system", tainted: true, noticeReason: "request.answered", noticeParams: { id: r.requestId, noted: 1 } });
+    expect(line.noticeParams.name).toMatch(/mia/i);
     expect(line.text).toContain("option 2");
     expect(line.text).toMatch(/\(answered by mia/i);
 

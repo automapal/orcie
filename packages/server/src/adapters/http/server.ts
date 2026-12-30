@@ -7352,7 +7352,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               // DM if that is gone; a manager's, as #1317, only in a room they see, else their DM with it), as one system line naming who answered. Its sender `answer:<agent>` is delivered to the asker only;
               // that unseen line is what puts the conversation in the asker's /x/v1/inbox (nothing runs here for an external agent).
               const who = byMember ? memberLabel(me) : ownerName(session!.person);
-              store.append({ conversationId: target, senderId: `answer:${r.agentId}`, senderName: "System", senderRole: "system", text: `${answerMessage(r, a)}\n(answered by ${who})`, ...(r.tainted ? { tainted: true } : {}) });
+              store.append({ conversationId: target, senderId: `answer:${r.agentId}`, senderName: "System", senderRole: "system", text: `${answerMessage(r, a)}\n(answered by ${who})`, ...reasonFields(["request.answered", { id: r.id, name: who, noted: 1 }]), ...(r.tainted ? { tainted: true } : {}) });
             } else if (target) {
               // #1317: a manager's answer is their own message (a member's, so tainted), never the owner's
               if (byMember) store.append({ conversationId: target, senderId: me.id, senderName: memberLabel(me), senderRole: "member", text: answerMessage(r, a), tainted: true });

@@ -324,6 +324,7 @@
  "notice.reason.browser.start_failed": "{agent} is working without its browser: its browser stopped right after starting (browser_start_failed). Check the browser container's log, then turn the browser on again.",
  "notice.reason.request.expired": "Request #{id} expired without an answer.",
  "notice.reason.request.dismissed": "The owner dismissed request #{id}.",
+ "notice.reason.request.answered": "{name} answered request #{id}.",
  "notice.reason.task.held_for_approval": "A task the agent created while handling untrusted input is waiting for your approval: {title} ({id}).",
  "notice.reason.task.blocked": "A task failed {count} times and is blocked: {title} ({id}). You can retry it.",
  "notice.reason.member.dm_limit": "The limit for today is reached",

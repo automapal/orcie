@@ -57,7 +57,7 @@ function sentence(reason: NoticeReason, p: NoticeParams): { key: TKey; vars: Rec
       }
       break;
     }
-    case "todo.done": case "todo.rework": case "todo.rejected":
+    case "todo.done": case "todo.rework": case "todo.rejected": case "request.answered": // byo-agents §9.4: the answer itself [automapal-orcie-be-4]
       // #1669: a result with the person's note keeps the server's English, which holds the whole note. [automapal-orcie-be]
       if (p["noted"] !== undefined) return undefined;
       break;

@@ -24,7 +24,7 @@ const PARAMS: Readonly<Record<NoticeReason, Record<string, string | number>>> = 
   "agent.model_other_provider": { ...A, from: "m1", model: "m2", provider: "openai" }, "agent.switched_provider": { ...A, provider: "openai", model: "m2" },
   "agent.switch_failed": { ...A, provider: "openai", from: "claude", model: "m1", error: "no such image" },
   "agent.switch_failed_kept": { ...A, provider: "openai", from: "claude", model: "m1", error: "no such image" }, "agent.web_browser_default_on": { names: "Ada, Bo" },
-  "browser.no_capacity": A, "agent.disk_nearly_full": { ...A, percent: 90 }, "browser.wrong_profile": A, "browser.start_failed": A, "agent.beta_dropped": { ...A, name: "files-api-2025-04-14" }, "agent.betas_dropped_more": A, "request.expired": { id: 7 }, "request.dismissed": { id: 7 },
+  "browser.no_capacity": A, "agent.disk_nearly_full": { ...A, percent: 90 }, "browser.wrong_profile": A, "browser.start_failed": A, "agent.beta_dropped": { ...A, name: "files-api-2025-04-14" }, "agent.betas_dropped_more": A, "request.expired": { id: 7 }, "request.dismissed": { id: 7 }, "request.answered": { id: 7, name: "Kim" },
   "task.held_for_approval": { title: "\"Ship it\"", id: "t1" }, "task.blocked": { title: "\"Ship it\"", id: "t1", count: 3 },
   "member.dm_limit": {}, "member.dm_limit_owner": { name: "Kim", limit: 20, agent: "Ada" },
   "room.agent_joined": A, "room.agent_left": A, "room.name_clash": { name: "Ada", org: "Acme" }, "room.shared_from": { org: "Acme" },
@@ -91,5 +91,7 @@ describe("#183 notice reasons on the web", () => {
     expect(systemText({ text: SERVER, noticeReason: "turn.container_down", noticeParams: { agent: { x: 1 } } }, true)).toBe(SERVER);
     expect(systemText({ text: SERVER, noticeReason: "limit.daily_reached", noticeParams: { agent: "Ada", kind: "other", limit: 1, day: "d" } }, true)).toBe(SERVER);
     expect(systemText({ text: SERVER, noticeReason: "turn.model_not_supported", noticeParams: { agent: "Ada", provider: "nope", model: "m" } }, true)).toBe(SERVER);
+    // byo-agents §9.4: an external ask's answer line holds the answer itself, so it stays in the server's English. [automapal-orcie-be-4]
+    expect(systemText({ text: SERVER, noticeReason: "request.answered", noticeParams: { id: 7, name: "Kim", noted: 1 } }, true)).toBe(SERVER);
   });
 });
