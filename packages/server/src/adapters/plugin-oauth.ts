@@ -204,8 +204,8 @@ export function createPluginOAuth(o: PluginOAuthOptions): PluginOAuth {
           got = await run;
         }
         s.issued.set(got.accessToken, got.expiresAt);
-        const okKey = `${slot}\0${want}`;
-        if (now() - (s.okAuditedAt.get(okKey) ?? -Infinity) >= 60_000) { s.okAuditedAt.set(okKey, now()); audit(pid, bid, slot, want, "ok"); }
+        // Per binding as well (lead #8076 [automapal-orcie-be-4]): one binding's ok line doesn't hide another's within the minute.
+        if (now() - (s.okAuditedAt.get(key) ?? -Infinity) >= 60_000) { s.okAuditedAt.set(key, now()); audit(pid, bid, slot, want, "ok"); }
         return { accessToken: got.accessToken, expiresAt: got.expiresAt };
       } catch (e) {
         const r = e instanceof Refusal ? e : new Refusal("token_unreachable");

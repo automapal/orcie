@@ -4,7 +4,7 @@
 //   - before a value is set: no_secret; a value that isn't a key: 400 bad_key, nothing stored;
 //   - a key: 200, then token_unreachable, audited `plugin.oauth acme-oauth - SA_KEY chat.bot token_unreachable`;
 //   - the key's text never reaches the audit or the Settings list.
-import { generateKeyPairSync } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,10 +41,10 @@ function tar(files: Array<[string, string | null]>): Uint8Array {
 }
 const manifest = {
   id: "acme-oauth", name: "Acme OAuth", version: "1.0.0", author: "Acme", orcieApi: "^1", entry: "dist/main.js", runtime: "node20",
-  ports: { notify: [{ id: "chat", label: "Chat" }] }, net: ["api.example.com"], oauth: { tokenUrl: "https://login.example.com/token", scopes: ["chat.bot"] },
+  ports: { notify: [{ id: "chat", label: "Chat" }], hooks: [{ path: "app" }] }, net: ["api.example.com"], oauth: { tokenUrl: "https://login.example.com/token", scopes: ["chat.bot"] },
   secrets: [{ name: "SA_KEY", label: "Service key", key: "rs256" }, { name: "SPARE_KEY", label: "Spare key", key: "rs256" }],
 };
-const pkg = () => tar([["orcie-plugin.json", JSON.stringify(manifest)], ["dist/", null], ["dist/main.js", "// 1.0.0\n"]]);
+const pkg = (m: Record<string, unknown> = manifest) => tar([["orcie-plugin.json", JSON.stringify(m)], ["dist/", null], ["dist/main.js", `// ${String(m.version)}\n`]]);
 
 type Msg = Record<string, unknown> & { result?: Record<string, unknown>; error?: { data?: { code?: string } } };
 class FakePlugin implements PluginProcess {
@@ -52,12 +52,14 @@ class FakePlugin implements PluginProcess {
   private exit?: (c: number | null) => void;
   private next = 1;
   private waiting = new Map<number, (m: Msg) => void>();
+  readonly hooks: Array<Record<string, unknown>> = [];
   constructor(readonly spec: PluginProcessSpec) {}
   write(line: string) {
     const m = JSON.parse(line) as Msg;
     if (typeof m.method !== "string") { this.waiting.get(m.id as number)?.(m); return; }
-    this.send({ jsonrpc: "2.0", id: m.id, result: {} });
-    if (m.method === "initialize") void this.call("ready", {});
+    if (m.method === "hook.request") this.hooks.push(m.params as Record<string, unknown>);
+    this.send({ jsonrpc: "2.0", id: m.id, result: m.method === "hook.request" ? { status: 200 } : {} });
+    if (m.method === "initialize") void (async () => { await this.call("register", { port: "hooks", path: "app" }); await this.call("ready", {}); })();
   }
   private send(m: object) { this.out?.(`${JSON.stringify(m)}\n`); }
   call(method: string, params: unknown): Promise<Msg> {
@@ -105,18 +107,22 @@ async function setup() {
     plugins: { processes: (spec) => { const p = new FakePlugin(spec); procs.push(p); return p; }, resolve: async (h: string) => { asked.push(h); return ["127.0.0.1"]; } },
   });
   const o = await ownerSession(srv.url, dataDir, true);
-  const bytes = pkg();
   const { privateKey } = generateKeyPairSync("ed25519");
-  const fd = new FormData();
-  fd.append("file", new Blob([bytes as Uint8Array<ArrayBuffer>]), "plugin.tgz");
-  fd.append("sig", new Blob([Buffer.from(encodeSignatureFile(signPackage({ id: "acme-oauth", version: "1.0.0", bytes, privateKey })))]), "plugin.sig");
-  const up = await fetch(`${srv.url}/api/plugins/packages`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf }, body: fd });
-  if (up.status >= 300) throw new Error(`upload ${up.status} ${await up.text()}`);
-  const ap = await call(o, "POST", "/api/plugins/acme-oauth/approve", { pendingId: (await j(up)).pendingId, grants: { secrets: ["SA_KEY"] } });
+  const upload = async (m: Record<string, unknown>): Promise<string> => {
+    const bytes = pkg(m);
+    const fd = new FormData();
+    fd.append("file", new Blob([bytes as Uint8Array<ArrayBuffer>]), "plugin.tgz");
+    fd.append("sig", new Blob([Buffer.from(encodeSignatureFile(signPackage({ id: "acme-oauth", version: String(m.version), bytes, privateKey })))]), "plugin.sig");
+    const up = await fetch(`${srv!.url}/api/plugins/packages`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf }, body: fd });
+    if (up.status >= 300) throw new Error(`upload ${up.status} ${await up.text()}`);
+    return (await j(up)).pendingId as string;
+  };
+  const row = async () => ((await j(await call(o, "GET", "/api/plugins"))).plugins as any[]).find((p) => p.id === "acme-oauth");
+  const ap = await call(o, "POST", "/api/plugins/acme-oauth/approve", { pendingId: await upload(manifest), grants: { secrets: ["SA_KEY"] } });
   expect(ap.status).toBe(200);
-  expect(await until(async () => ((await j(await call(o, "GET", "/api/plugins"))).plugins as any[]).find((p) => p.id === "acme-oauth")?.state, (s) => s === "running")).toBe("running");
+  expect(await until(async () => (await row())?.state, (s) => s === "running")).toBe("running");
   const audits = async () => ((await j(await call(o, "GET", "/api/audit?kind=plugin."))).entries as Array<{ kind: string; detail: string }>);
-  return { o, plugin: procs.at(-1)!, audits, asked };
+  return { o, plugin: procs.at(-1)!, audits, asked, upload, row };
 }
 const answer = (m: Msg) => (m.result as { error?: { code?: string } } | undefined)?.error?.code ?? m.error?.data?.code ?? "ok";
 
@@ -149,6 +155,42 @@ describe("#1795 §14.3 oauth.token through the server", () => {
     const slot = ((await j(await call(o, "GET", "/api/plugins"))).plugins as any[]).find((p) => p.id === "acme-oauth")
       ?.slots?.find((s: { name: string }) => s.name === "SA_KEY");
     expect(slot).toMatchObject({ name: "SA_KEY", key: "rs256", set: true });
+  });
+
+  // #1795 §14.1 [automapal-orcie-be-4] (lead #8080): `oauth` is no grant, so only isHeld's own oauth comparison holds these updates.
+  it("an update with a changed or dropped oauth is held for the owner; the same oauth is not", async () => {
+    const { upload, row, audits } = await setup();
+    // Within the approved grants: SPARE_KEY was not granted, so the updates leave it out.
+    const base = { ...manifest, secrets: [manifest.secrets[0]] };
+    await upload({ ...base, version: "1.0.1" });
+    expect((await row()).held).toBeUndefined();
+    await upload({ ...base, version: "1.0.2", oauth: { ...manifest.oauth, scopes: ["chat.bot", "chat.admin"] } });
+    expect((await row()).held).toMatchObject({ version: "1.0.2" });
+    await upload({ ...base, version: "1.0.3", oauth: { ...manifest.oauth, tokenUrl: "https://other.example.com/token" } });
+    expect((await row()).held).toMatchObject({ version: "1.0.3" });
+    // A key slot needs `oauth`, so the version without it leaves SA_KEY out too: fewer grants, held only for the oauth.
+    const { oauth: _dropped, ...noOauth } = base;
+    await upload({ ...noOauth, secrets: [], version: "1.0.4" });
+    expect((await row()).held).toMatchObject({ version: "1.0.4" });
+    const updated = (await audits()).filter((e) => e.kind === "plugin.updated").map((e) => e.detail);
+    for (const v of ["1.0.2", "1.0.3", "1.0.4"]) expect(updated.some((d) => d.startsWith(`acme-oauth ${v} `) && d.includes(" held"))).toBe(true);
+  });
+
+  // #1795 §14.1 [automapal-orcie-be-4] (lead #8087): plugin-host hands the channels port the install's key slots; without that, a
+  // hook signed with the granted key slot's text would verify. Through the real hook route, so the wiring is what's tested.
+  it("a hook signed with a granted rs256 slot's text is secret_scope at hook.verify", async () => {
+    const { o, plugin } = await setup();
+    const key = JSON.stringify({ clientId: "bot@example", privateKey: rsa.privateKey });
+    expect((await call(o, "PUT", "/api/plugins/acme-oauth/secrets/SA_KEY", { value: key })).status).toBe(200);
+    const body = '{"ping":1}';
+    const sig = createHmac("sha256", key).update(body).digest("hex");
+    const res = await fetch(`${srv!.url}/plugins/acme-oauth/hook/app`, { method: "POST", headers: { "content-type": "application/json", "x-sig": sig }, body });
+    expect(res.status).toBe(200);
+    expect(plugin.hooks).toHaveLength(1);
+    const requestId = plugin.hooks[0]!["requestId"];
+    expect(requestId).toEqual(expect.any(String));
+    const got = await plugin.call("hook.verify", { requestId, slot: "SA_KEY", scheme: { type: "hmac-sha256", header: "X-Sig", encoding: "hex", signed: "body" } });
+    expect(got.result).toEqual({ ok: false, code: "secret_scope" });
   });
 });
 
