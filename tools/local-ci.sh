@@ -52,6 +52,7 @@ npm ci --ignore-scripts --silent
 # the docs no longer give, fails here (the build below regenerates the file, so this check runs first).
 node tools/gen-capabilities.mjs --check || fail "the HR capabilities list is stale or a guide doc has no hr-capability line"
 node --test tools/gen-capabilities.test.mjs > /dev/null || fail "the capabilities generator's own tests failed"
+node --test tools/orcie-external.test.mjs > /dev/null || fail "the external runner's session tests (tools/orcie-external.test.mjs) failed"
 # Build from nothing: a stale dist/ left in this checkout (contract's, say) hides a missing build order or import that a clean
 # checkout and a release build would hit. dist/ is untracked, so nothing of the commit is lost.
 rm -rf packages/*/dist apps/*/dist
