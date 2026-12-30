@@ -253,12 +253,19 @@ describe("#1672 slice 3 GET /api/access (§8)", () => {
 
   it("/api/access/me lists the caller's own verbs on a resource", async () => {
     const w = await world();
-    const me = async (s: S, resource: string) => (await json(await call(s, "GET", `/api/access/me?resource=${encodeURIComponent(resource)}`))).perms as string[];
-    expect(await me(w.mia, `agent:${w.B}`)).toEqual([]);
+    const raw = (s: S, resource: string) => call(s, "GET", `/api/access/me?resource=${encodeURIComponent(resource)}`);
+    const me = async (s: S, resource: string) => (await json(await raw(s, resource))).perms as string[];
+    // #7892 item 1: what the caller cannot reach answers 404, the same as what does not exist
+    expect((await raw(w.mia, `agent:${w.B}`)).status).toBe(404);
+    expect((await raw(w.mia, "agent:nope")).status).toBe(404);
+    expect((await raw(w.mia, `room:${w.back}`)).status).toBe(404); // a room she cannot read
+    expect((await raw(w.mia, "room:nope")).status).toBe(404);
+    expect((await raw(w.mia, "room:dm-echo")).status).toBe(404);
     await w.set(`person:${w.mia.id}`, "allow", "agent.configure", `agent:${w.B}`);
     expect(await me(w.mia, `agent:${w.B}`)).toEqual(["agent.configure"]);
     expect(await me(w.mia, `room:${w.room}`)).toEqual(["room.read", "room.post"]);
     expect((await me(w.owner, `agent:${w.B}`))).toContain("agent.share");
+    expect(await me(w.owner, `room:${w.back}`)).toContain("room.read");
     expect((await call(w.mia, "GET", "/api/access/me?resource=todo:x")).status).toBe(400);
   });
 });

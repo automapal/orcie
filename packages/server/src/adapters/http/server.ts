@@ -6021,7 +6021,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const may = (p: Person, v: Permission) => (kind === "agent" ? checkAgent(p, v, rid) : check(p, v, t)).ok;
           if (hit.policy.pattern === "/api/access/me") {
             if (me.role === "owner") return send(res, 200, { perms: verbs });
-            return send(res, 200, { perms: verbs.filter((v) => !IMPLICIT_ONLY_VERBS.includes(v) && !OWNER_ONLY_VERBS.includes(v) && may(me, v)) });
+            const perms = verbs.filter((v) => !IMPLICIT_ONLY_VERBS.includes(v) && !OWNER_ONLY_VERBS.includes(v) && may(me, v));
+            // #1672 slice 3 review (#7892 item 1) [automapal-orcie-be-3]: §8, a room the caller cannot read, or an agent they hold
+            // no verb on, answers 404 like one that does not exist, so the answer never tells that it exists.
+            if (kind === "room" ? !perms.includes("room.read") : perms.length === 0) return notFound(res);
+            return send(res, 200, { perms });
           }
           if (me.role !== "owner" && !may(me, kind === "agent" ? "agent.configure" : "room.manage")) return notFound(res);
           const rows: Array<{ principal: string; name: string; perm: Permission; effect: "allow" | "deny"; via: "owner" | "person" | "role" | "scope"; policyId?: string }> = [];
