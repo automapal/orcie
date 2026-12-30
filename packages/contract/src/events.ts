@@ -213,7 +213,11 @@ export type StreamEvent =
       readonly step?: string
       /** byo-agents §9.7 [automapal-orcie-be-4]: the status card's "waiting for the session" and "queued (N waiting)", while `on`;
        *  N counts the unseen messages after the claim's upto. Not a progress step. */
-      readonly waiting?: "session"; readonly queued?: number })
+      readonly waiting?: "session"; readonly queued?: number
+      /** byo-agents §9.7 [automapal-orcie-be-4]: the status card's claim and times, set by the server from the stored claim (the
+       *  browser does not compute them), while `on` under an open claim. `claimAt` is when the claim was made, `stepAt` when `step`
+       *  first appeared under it; every renewal repeats them, so a card rebuilt after a reload shows the same times. */
+      readonly claimId?: string; readonly claimAt?: string; readonly stepAt?: string })
   /**
    * Live activity, owner stream only (web-ui design §8.3): `item` when a tool call starts, `update` with the same id when it ends.
    * The summary is built by the server from the tool name and an allowed argument, at most 120 characters, and never holds tool
