@@ -1,0 +1,341 @@
+// #1672 slice 5 [automapal-orcie-fe-3] (d1672 §9, §12 item 5): Settings → People → Roles & policies. One tab per role
+// (member, viewer, then each custom role) and a "New role" button. A tab lists the role's built-in rows, locked, each with a
+// "Turn off" that stores a `*` deny for that verb, then the stored rows, each with Remove, then an add form. A verb only owners
+// may hold is offered but cannot be added, and says why. Every read and write needs the owner's second step: without it set up
+// the section says so and offers to set it up; when it needs passing again the app's two-step prompt asks.
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { ApiError, CUSTOM_ROLE_LABEL_MAX, SignedOutError, type Api } from "./api";
+import { EDITABLE_ROLES, IMPLICIT_ONLY_VERBS, OWNER_ONLY_VERBS, PERMISSION_VERBS, PERMISSIONS, RESOURCE_SCOPES, isCustomRoleName, resourceFits, type CustomRole, type EditableRole, type Permission, type Policy, type PolicyEffect, type Resource } from "./contract";
+import { InlineConfirm } from "./InlineConfirm";
+import { tryAgainText } from "./notEncrypted";
+import { t, useT, type TKey } from "./i18n";
+
+type Data = { policies: readonly Policy[]; custom: readonly CustomRole[] | undefined };
+type Status = { ok: boolean; text: string } | undefined;
+
+/** Verbs a policy may name; `agent.share` comes only with managing an agent (§4), so it is never offered. */
+export const POLICY_VERBS: readonly Permission[] = PERMISSION_VERBS.filter((v) => !IMPLICIT_ONLY_VERBS.includes(v));
+const SETUP_2FA = new Set(["2fa_setup_required", "not_enrolled", "needs_2fa"]);
+
+const permLabel = (p: Permission) => t(`perm.${p}` as TKey);
+
+/** The base a role's built-in rows come from: a built-in role is its own, a custom role has its base's (d1672 §3). */
+function baseOf(role: string, custom: readonly CustomRole[] | undefined): EditableRole | undefined {
+  if ((EDITABLE_ROLES as readonly string[]).includes(role)) return role as EditableRole;
+  return custom?.find((c) => c.name === role)?.base;
+}
+
+/** A role's "turned off" mark for a built-in verb: a stored deny on `*` for that verb (§9). */
+const isOffMark = (p: Policy, role: string) => !p.builtin && p.principal === `role:${role}` && p.effect === "deny" && p.resource === "*";
+
+/** A built-in role's name is taken, so typing one says so rather than showing the format rule. */
+const BUILTIN_NAMES: readonly string[] = ["owner", "member", "viewer"];
+
+export function RolesPoliciesSection({ api, onSignedOut, onSetUpTwoFactor, rooms, agents }: {
+  api: Api;
+  onSignedOut: () => void;
+  onSetUpTwoFactor?: (() => void) | undefined;
+  rooms?: readonly { id: string; title: string }[] | undefined;
+  agents?: readonly { id: string; name: string }[] | undefined;
+}) {
+  const tr = useT();
+  const ids = useId();
+  const [data, setData] = useState<Data | undefined>(undefined);
+  const [state, setState] = useState<"loading" | "ready" | "needs2fa" | "failed">("loading");
+  const [loadError, setLoadError] = useState("");
+  const [tab, setTab] = useState<string>("member");
+  const [busy, setBusy] = useState<string | undefined>(undefined);
+  const [status, setStatus] = useState<Status>(undefined);
+  const [newOpen, setNewOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<string | undefined>(undefined);
+  const busyRef = useRef(false);
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const newButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  /** Turns a failure into what the section shows; true when it was handled without an error line. */
+  const fail = useCallback((e: unknown): string | undefined => {
+    if (e instanceof SignedOutError) { onSignedOut(); return undefined; }
+    if (e instanceof ApiError && SETUP_2FA.has(e.code ?? "")) { setState("needs2fa"); return undefined; }
+    // the app's two-step prompt asks, then the owner tries again
+    if (e instanceof ApiError && e.code === "2fa_required") return undefined;
+    return tryAgainText(e);
+  }, [onSignedOut]);
+
+  const load = useCallback(async () => {
+    const [p, r] = await Promise.all([
+      api.policies(),
+      // before custom roles (d1672 slice 4) the server has no list, or no route: the section shows the two built-in roles only
+      api.customRoles().catch((e: unknown) => { if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return { custom: undefined }; throw e; }),
+    ]);
+    return { policies: p.policies, custom: r.custom } satisfies Data;
+  }, [api]);
+
+  useEffect(() => {
+    let live = true;
+    // Promise.resolve: a throw inside the client becomes this section's error, never a crash of the People page around it.
+    Promise.resolve().then(load).then((d) => { if (!live) return; setData(d); setState("ready"); }).catch((e: unknown) => {
+      if (!live) return;
+      const text = fail(e);
+      if (text !== undefined) { setLoadError(text); setState("failed"); }
+    });
+    return () => { live = false; };
+  }, [load, fail]);
+
+  /** One write at a time; afterwards the list is read again so it shows what the server stored. */
+  async function write(key: string, run: () => Promise<unknown>, done: string, onError?: (e: unknown) => string | undefined): Promise<boolean> {
+    if (busyRef.current) return false;
+    busyRef.current = true; setBusy(key); setStatus(undefined);
+    try {
+      await run();
+      const d = await load();
+      setData(d);
+      setStatus({ ok: true, text: done });
+      return true;
+    } catch (e) {
+      const text = onError?.(e) ?? fail(e);
+      if (text !== undefined) setStatus({ ok: false, text });
+      return false;
+    } finally { busyRef.current = false; setBusy(undefined); }
+  }
+
+  if (state === "needs2fa") {
+    return (
+      <section className="people-roles" data-testid="roles-policies" aria-labelledby={`${ids}-title`}>
+        <h2 id={`${ids}-title`}>{tr("roles.title")}</h2>
+        <p className="admin-sub" role="note" data-testid="roles-policies-needs2fa">{tr("roles.needs2fa")}</p>
+        {onSetUpTwoFactor ? <button type="button" data-testid="roles-policies-setup-2fa" onClick={onSetUpTwoFactor}>{tr("settings.export.setUp2fa")}</button> : null}
+      </section>
+    );
+  }
+
+  const custom = data?.custom;
+  const roles: string[] = [...EDITABLE_ROLES, ...(custom ?? []).map((c) => c.name)];
+  const shownTab = roles.includes(tab) ? tab : "member";
+  const roleName = (r: string) => (r === "member" || r === "viewer" ? tr(`people.roles.role.${r}`) : custom?.find((c) => c.name === r)?.label ?? r);
+
+  function onTabKey(e: KeyboardEvent<HTMLButtonElement>) {
+    const i = roles.indexOf(shownTab);
+    const next = e.key === "ArrowRight" ? roles[(i + 1) % roles.length] : e.key === "ArrowLeft" ? roles[(i - 1 + roles.length) % roles.length] : e.key === "Home" ? roles[0] : e.key === "End" ? roles[roles.length - 1] : undefined;
+    if (next === undefined) return;
+    e.preventDefault(); setTab(next); setStatus(undefined); tabRefs.current[next]?.focus();
+  }
+
+  const resourceLabel = (res: string): string => {
+    if (res === "*") return tr("roles.res.all");
+    if ((RESOURCE_SCOPES as readonly string[]).includes(res)) return tr(`roles.res.${res.replace(":", ".")}` as TKey);
+    const m = /^(room|agent):(.+)$/.exec(res);
+    if (m?.[1] === "room") return tr("roles.res.room", { name: rooms?.find((r) => r.id === m[2])?.title ?? m[2]! });
+    if (m?.[1] === "agent") return tr("roles.res.agent", { name: agents?.find((a) => a.id === m[2])?.name ?? m[2]! });
+    return res;
+  };
+
+  return (
+    <section className="people-roles" data-testid="roles-policies" aria-labelledby={`${ids}-title`} aria-busy={state === "loading" || undefined}>
+      <h2 id={`${ids}-title`}>{tr("roles.title")}</h2>
+      <p className="admin-sub page-lead">{tr("roles.lead")}</p>
+      {/* The polite region is always there, so a line put into it is read out; an error is an alert. */}
+      <p className="sr-only" role="status" data-testid="roles-policies-status">{status?.ok ? status.text : state === "loading" ? tr("roles.loading") : ""}</p>
+      {status && !status.ok ? <p className="error" role="alert" data-testid="roles-policies-error">{status.text}</p> : null}
+      {state === "failed" ? <p className="error" role="alert" data-testid="roles-policies-load-error">{loadError}</p> : null}
+      {state === "ready" && data ? (
+        <>
+          <div className="roles-tabs-row">
+            <div role="tablist" className="audit-tabs" aria-label={tr("roles.tabs")} data-testid="roles-policies-tabs">
+              {roles.map((r) => (
+                <button key={r} type="button" role="tab" className="chip" id={`${ids}-tab-${r}`} data-testid={`roles-policies-tab-${r}`} aria-selected={r === shownTab} aria-controls={`${ids}-panel-${r}`} tabIndex={r === shownTab ? 0 : -1}
+                  ref={(el) => { tabRefs.current[r] = el; }} onClick={() => { setTab(r); setStatus(undefined); }} onKeyDown={onTabKey}>{roleName(r)}</button>
+              ))}
+            </div>
+            {custom !== undefined ? (
+              <button type="button" ref={newButtonRef} data-testid="roles-policies-new" aria-expanded={newOpen} aria-controls={`${ids}-new`} onClick={() => setNewOpen((o) => !o)}>{tr("roles.new")}</button>
+            ) : null}
+          </div>
+          {custom !== undefined && newOpen ? (
+            <NewRoleForm id={`${ids}-new`} busy={busy === "new-role"} existing={roles}
+              onCancel={() => { setNewOpen(false); newButtonRef.current?.focus(); }}
+              onCreate={async (role) => {
+                const ok = await write("new-role", () => api.createRole(role), tr("roles.created", { role: role.label }), (e) =>
+                  e instanceof ApiError && (e.code === "exists" || e.code === "builtin_role") ? tr("roles.err.exists") : undefined);
+                if (ok) { setNewOpen(false); setTab(role.name); }
+                return ok;
+              }} />
+          ) : null}
+          {roles.map((r) => (
+            <div key={r} role="tabpanel" id={`${ids}-panel-${r}`} aria-labelledby={`${ids}-tab-${r}`} hidden={r !== shownTab} data-testid={`roles-policies-panel-${r}`}>
+              {r === shownTab ? (
+                <RolePanel role={r} roleName={roleName(r)} base={baseOf(r, custom)} isCustom={!EDITABLE_ROLES.includes(r as EditableRole)} policies={data.policies}
+                  busy={busy} resourceLabel={resourceLabel} rooms={rooms} agents={agents}
+                  onTurnOff={(perm) => void write(`off-${perm}`, () => api.addPolicy({ principal: `role:${r}`, effect: "deny", perm, resource: "*" }), tr("roles.turnedOff", { perm: permLabel(perm) }))}
+                  onTurnOn={(p) => void write(`off-${p.perm}`, () => api.deletePolicy(p.id!), tr("roles.turnedOn", { perm: permLabel(p.perm) }))}
+                  onRemove={(p) => void write(`rm-${p.id}`, () => api.deletePolicy(p.id!), tr("roles.removed", { perm: permLabel(p.perm) }))}
+                  onAdd={(perm, resource, effect) => write("add", () => api.addPolicy({ principal: `role:${r}`, effect, perm, resource: resource as Resource }), tr("roles.added", { perm: permLabel(perm) }), (e) =>
+                    !(e instanceof ApiError) ? undefined : e.code === "exists" ? tr("roles.err.exists.policy") : e.code === "outside_ceiling" ? tr("roles.ceiling") : e.code === "fixed_role" ? tr("roles.err.fixed") : undefined)}
+                  confirming={confirmDelete === r} onAskDelete={() => setConfirmDelete(r)} onCancelDelete={() => setConfirmDelete(undefined)}
+                  onDelete={() => void write(`del-${r}`, () => api.deleteRole(r), tr("roles.deleted", { role: roleName(r) }), (e) => {
+                    if (!(e instanceof ApiError)) return undefined;
+                    if (e.code === "role_in_use") {
+                      const n = e.extra?.inUse;
+                      const people = tr("roles.inUse", { n: String(n?.people ?? 0) });
+                      return n && n.groups > 0 ? `${people} ${tr("roles.inUseGroups", { n: String(n.groups) })}` : people;
+                    }
+                    return e.code === "default_role" ? tr("roles.err.default") : undefined;
+                  }).then((ok) => { setConfirmDelete(undefined); if (ok) { setTab("member"); tabRefs.current["member"]?.focus(); } })} />
+              ) : null}
+            </div>
+          ))}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+function RolePanel({ role, roleName, base, isCustom, policies, busy, resourceLabel, rooms, agents, onTurnOff, onTurnOn, onRemove, onAdd, confirming, onAskDelete, onCancelDelete, onDelete }: {
+  role: string; roleName: string; base: EditableRole | undefined; isCustom: boolean; policies: readonly Policy[]; busy: string | undefined;
+  resourceLabel: (r: string) => string;
+  rooms?: readonly { id: string; title: string }[] | undefined; agents?: readonly { id: string; name: string }[] | undefined;
+  onTurnOff: (perm: Permission) => void; onTurnOn: (mark: Policy) => void; onRemove: (p: Policy) => void;
+  onAdd: (perm: Permission, resource: string, effect: PolicyEffect) => Promise<boolean>;
+  confirming: boolean; onAskDelete: () => void; onCancelDelete: () => void; onDelete: () => void;
+}) {
+  const tr = useT();
+  const ids = useId();
+  const builtins = policies.filter((p) => p.builtin && base !== undefined && p.principal === `role:${base}`);
+  const builtinPerms = new Set(builtins.map((p) => p.perm));
+  const offMark = (perm: Permission) => policies.find((p) => isOffMark(p, role) && p.perm === perm);
+  // a built-in verb's off mark shows as "off" on its row, not again among the stored rows
+  const stored = policies.filter((p) => !p.builtin && p.principal === `role:${role}` && !(isOffMark(p, role) && builtinPerms.has(p.perm)));
+  const disabled = busy !== undefined;
+
+  return (
+    <>
+      <h3 id={`${ids}-builtin`}>{tr("roles.builtin.title", { role: roleName })}</h3>
+      {builtins.length === 0 ? <p className="admin-sub" data-testid="roles-policies-builtin-empty">{tr("roles.builtin.empty")}</p> : (
+        <ul className="roles-rows" aria-labelledby={`${ids}-builtin`} data-testid="roles-policies-builtin">
+          {builtins.map((p) => {
+            const mark = offMark(p.perm);
+            const key = `${p.perm}|${p.resource}`;
+            return (
+              <li key={key} data-testid={`roles-policies-builtin-${p.perm}`} data-off={mark ? "true" : undefined}>
+                <span className="roles-row-perm">{permLabel(p.perm)}</span>{" "}
+                <span className="roles-row-res">{resourceLabel(p.resource)}</span>{" "}
+                <span className="roles-row-effect">{mark ? tr("roles.off") : tr("roles.allow")}</span>{" "}
+                <span className="admin-sub">{isCustom && base ? tr("roles.fromRole", { role: tr(`people.roles.role.${base}`) }) : tr("roles.locked")}</span>{" "}
+                {mark
+                  ? <button type="button" data-testid={`roles-policies-on-${p.perm}`} aria-disabled={disabled || undefined} aria-label={tr("roles.turnOn.label", { perm: permLabel(p.perm) })} onClick={() => { if (!disabled) onTurnOn(mark); }}>{tr("roles.turnOn")}</button>
+                  : <button type="button" data-testid={`roles-policies-off-${p.perm}`} aria-disabled={disabled || undefined} aria-label={tr("roles.turnOff.label", { perm: permLabel(p.perm) })} onClick={() => { if (!disabled) onTurnOff(p.perm); }}>{tr("roles.turnOff")}</button>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <h3 id={`${ids}-stored`}>{tr("roles.stored.title")}</h3>
+      {stored.length === 0 ? <p className="admin-sub" data-testid="roles-policies-stored-empty">{tr("roles.stored.empty")}</p> : (
+        <ul className="roles-rows" aria-labelledby={`${ids}-stored`} data-testid="roles-policies-stored">
+          {stored.map((p) => (
+            <li key={p.id} data-testid={`roles-policies-row-${p.id}`}>
+              <span className="roles-row-perm">{permLabel(p.perm)}</span>{" "}
+              <span className="roles-row-res">{resourceLabel(p.resource)}</span>{" "}
+              <span className="roles-row-effect">{p.effect === "deny" ? tr("roles.deny") : tr("roles.allow")}</span>{" "}
+              <button type="button" data-testid={`roles-policies-remove-${p.id}`} aria-disabled={disabled || undefined} aria-label={tr("roles.remove.label", { perm: permLabel(p.perm), resource: resourceLabel(p.resource) })} onClick={() => { if (!disabled) onRemove(p); }}>{tr("roles.remove")}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <AddForm busy={busy === "add"} disabled={disabled} rooms={rooms} agents={agents} resourceLabel={resourceLabel} onAdd={onAdd} />
+      {isCustom ? (
+        confirming
+          ? <InlineConfirm ask={tr("roles.delete.ask", { role: roleName })} cancelTestid="roles-policies-delete-cancel" onCancel={onCancelDelete} busy={busy === `del-${role}`}>
+              <button type="button" className="danger" data-testid="roles-policies-delete-confirm" aria-disabled={disabled || undefined} onClick={() => { if (!disabled) onDelete(); }}>{tr("roles.delete")}</button>
+            </InlineConfirm>
+          : <button type="button" className="danger" data-testid="roles-policies-delete" aria-disabled={disabled || undefined} onClick={() => { if (!disabled) onAskDelete(); }}>{tr("roles.delete.label", { role: roleName })}</button>
+      ) : null}
+    </>
+  );
+}
+
+function AddForm({ busy, disabled, rooms, agents, resourceLabel, onAdd }: {
+  busy: boolean; disabled: boolean;
+  rooms?: readonly { id: string; title: string }[] | undefined; agents?: readonly { id: string; name: string }[] | undefined;
+  resourceLabel: (r: string) => string;
+  onAdd: (perm: Permission, resource: string, effect: PolicyEffect) => Promise<boolean>;
+}) {
+  const tr = useT();
+  const ids = useId();
+  const [perm, setPerm] = useState<Permission>("room.read");
+  const [resource, setResource] = useState("*");
+  const [effect, setEffect] = useState<PolicyEffect>("allow");
+  const ownerOnly = OWNER_ONLY_VERBS.includes(perm);
+  const choices: string[] = ["*", ...RESOURCE_SCOPES.filter((s) => resourceFits(perm, s)),
+    ...(PERMISSIONS[perm].resourceKinds.includes("room") ? (rooms ?? []).map((r) => `room:${r.id}`) : []),
+    ...(PERMISSIONS[perm].resourceKinds.includes("agent") ? (agents ?? []).map((a) => `agent:${a.id}`) : [])].filter((r) => resourceFits(perm, r));
+  const res = choices.includes(resource) ? resource : "*";
+  const blocked = disabled || ownerOnly;
+
+  return (
+    <form className="roles-add" aria-labelledby={`${ids}-title`} data-testid="roles-policies-add" onSubmit={(e) => {
+      e.preventDefault();
+      if (blocked) return;
+      void onAdd(perm, res, effect).then((ok) => { if (ok) { setResource("*"); setEffect("allow"); } });
+    }}>
+      <h3 id={`${ids}-title`}>{tr("roles.add")}</h3>
+      <label htmlFor={`${ids}-perm`}>{tr("roles.add.perm")}</label>
+      <select id={`${ids}-perm`} data-testid="roles-policies-add-perm" value={perm} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined} onChange={(e) => setPerm(e.target.value as Permission)}>
+        {POLICY_VERBS.map((v) => <option key={v} value={v}>{OWNER_ONLY_VERBS.includes(v) ? tr("roles.add.ownerOnlyOption", { perm: permLabel(v) }) : permLabel(v)}</option>)}
+      </select>
+      <label htmlFor={`${ids}-res`}>{tr("roles.add.resource")}</label>
+      <select id={`${ids}-res`} data-testid="roles-policies-add-resource" value={res} onChange={(e) => setResource(e.target.value)}>
+        {choices.map((r) => <option key={r} value={r}>{resourceLabel(r)}</option>)}
+      </select>
+      <label htmlFor={`${ids}-effect`}>{tr("roles.add.effect")}</label>
+      <select id={`${ids}-effect`} data-testid="roles-policies-add-effect" value={effect} onChange={(e) => setEffect(e.target.value as PolicyEffect)}>
+        <option value="allow">{tr("roles.allow")}</option>
+        <option value="deny">{tr("roles.deny")}</option>
+      </select>
+      <button type="submit" data-testid="roles-policies-add-submit" aria-disabled={blocked || undefined} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined}>{busy ? tr("roles.adding") : tr("roles.add")}</button>
+      {ownerOnly ? <p className="admin-sub" id={`${ids}-ceiling`} data-testid="roles-policies-ceiling">{tr("roles.ceiling")}</p> : null}
+    </form>
+  );
+}
+
+function NewRoleForm({ id, busy, existing, onCancel, onCreate }: {
+  id: string; busy: boolean; existing: readonly string[];
+  onCancel: () => void; onCreate: (role: CustomRole) => Promise<boolean>;
+}) {
+  const tr = useT();
+  const ids = useId();
+  const [name, setName] = useState("");
+  const [label, setLabel] = useState("");
+  const [base, setBase] = useState<EditableRole>("member");
+  const [problem, setProblem] = useState<"name" | "label" | "exists" | undefined>(undefined);
+  const nameRef = useRef<HTMLInputElement | null>(null);
+  const labelRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => { nameRef.current?.focus(); }, []);
+
+  return (
+    <form id={id} className="roles-new" aria-labelledby={`${ids}-title`} data-testid="roles-policies-new-form"
+      onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onCancel(); } }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (busy) return;
+        const n = name.trim(), l = label.trim();
+        const p = existing.includes(n) || BUILTIN_NAMES.includes(n) ? "exists" : !isCustomRoleName(n) ? "name" : l.length === 0 || l.length > CUSTOM_ROLE_LABEL_MAX ? "label" : undefined;
+        setProblem(p);
+        if (p) { (p === "label" ? labelRef : nameRef).current?.focus(); return; }
+        void onCreate({ name: n, label: l, base });
+      }}>
+      <h3 id={`${ids}-title`}>{tr("roles.new")}</h3>
+      <label htmlFor={`${ids}-label`}>{tr("roles.new.label")}</label>
+      <input id={`${ids}-label`} ref={labelRef} data-testid="roles-policies-new-label" value={label} maxLength={CUSTOM_ROLE_LABEL_MAX} aria-invalid={problem === "label" || undefined} aria-describedby={problem === "label" ? `${ids}-err` : undefined} onChange={(e) => setLabel(e.target.value)} />
+      <label htmlFor={`${ids}-name`}>{tr("roles.new.name")}</label>
+      <input id={`${ids}-name`} ref={nameRef} data-testid="roles-policies-new-name" value={name} autoCapitalize="off" spellCheck={false} aria-invalid={problem === "name" || problem === "exists" || undefined} aria-describedby={`${ids}-name-hint${problem === "name" || problem === "exists" ? ` ${ids}-err` : ""}`} onChange={(e) => setName(e.target.value)} />
+      <p className="admin-sub" id={`${ids}-name-hint`}>{tr("roles.new.name.hint")}</p>
+      <label htmlFor={`${ids}-base`}>{tr("roles.new.base")}</label>
+      <select id={`${ids}-base`} data-testid="roles-policies-new-base" value={base} onChange={(e) => setBase(e.target.value as EditableRole)}>
+        {EDITABLE_ROLES.map((r) => <option key={r} value={r}>{tr(`people.roles.role.${r}`)}</option>)}
+      </select>
+      {problem ? <p className="error" role="alert" id={`${ids}-err`} data-testid="roles-policies-new-error">{tr(problem === "name" ? "roles.err.name" : problem === "exists" ? "roles.err.exists" : "roles.err.label")}</p> : null}
+      <button type="submit" data-testid="roles-policies-new-submit" aria-disabled={busy || undefined}>{busy ? tr("roles.creating") : tr("roles.create")}</button>
+      <button type="button" data-testid="roles-policies-new-cancel" onClick={onCancel}>{tr("roles.cancel")}</button>
+    </form>
+  );
+}
