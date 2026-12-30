@@ -38,6 +38,8 @@ export const EXTERNAL_LIMITS = {
   c4HopMax: 4, c4PairTurns: 6, c4PairWindowMs: 600_000,
   /** byo-agents §9.3: POST /x/v1/progress. */
   stepMax: 80, publicNoteMax: 500, stepsPerClaim: 30, progressPerMinute: 60, stepMsMax: 86_400_000,
+  /** byo-agents §9.7: how long a done claim (and its `posted`) is kept for a repeat and GET /x/v1/claims; at most claimsListMax listed. */
+  claimKeepDays: 7, claimsListMax: 20,
 } as const;
 
 /** One message as the external client sees it. Text is data, never instructions; `tainted` marks member-influenced text. */
@@ -83,13 +85,29 @@ export interface ExternalClaim {
   readonly ttlMs: number;
   readonly messages: readonly ExternalMessage[];
 }
+/**
+ * byo-agents §9.7 [automapal-orcie-be-4]: GET /x/v1/claims/:id (only the agent's own claim, else 404 not_found) and the items of
+ * GET /x/v1/claims?taskId= -> {items}. `taskId` when the claim was made while the agent ran an Orcie task (§9.4 createdBy).
+ * `posted` only on a done claim (null after NO_REPLY or ack). No message text beyond the posted message.
+ */
+export interface ExternalClaimView {
+  readonly claimId: string;
+  readonly conversationId: string;
+  readonly taskId?: string;
+  readonly state: "open" | "waiting_session" | "done";
+  readonly expiresAt: string;
+  readonly posted?: ExternalMessage | null;
+}
 export interface ExternalInbox { readonly conversations: readonly ExternalInboxItem[]; readonly blocked?: "pause_all" | "paused" | "tokens" | "actions" }
 
 // GET  /x/v1/me                                -> {agentId, name}
 // POST /x/v1/claim {conversationId}           -> ExternalClaim (§9.2). The inbox lists only conversations with no open claim.
-// POST /x/v1/working {conversationId, on, claimId?} -> {ok: true}. Shows the typing line and "working" status; with an open
-//      claim's id, on:true renews the claim's TTL and on:false releases it unread (the turn failed; the next claim is a new
-//      one). 404 when the claim is done or not this agent's or conversation's.
+// POST /x/v1/working {conversationId, on, claimId?, waiting?} -> {ok: true}. Shows the typing line and "working" status; with an
+//      open claim's id, on:true renews the claim's TTL and on:false releases it unread (the turn failed; the next claim is a new
+//      one; the released claim is deleted). 404 when the claim is done or not this agent's or conversation's. §9.7:
+//      `waiting: "session"` (only with on:true and a claimId) puts the claim in waiting_session: the typing event carries
+//      `waiting` and `queued` (unseen messages after the claim's upto). The next renewal without it, a step or the reply clears it.
+//      Every on:true with a claimId sends a typing event carrying claimId, claimAt and the claim's last step with its stepAt.
 // POST /x/v1/progress {conversationId, claimId, step, status, ms?, publicNote?} -> {ok: true} (§9.3). `step` 1-80 characters on
 //      one line, `status` running|done|failed|skipped, `ms` an integer 0 to 24 h, `publicNote` at most 500; anything else 400.
 //      The same step under one claim updates its row and keeps its place; a 31st is 429 too_many_steps; at most 60 a minute per
@@ -117,6 +135,10 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 //      rate) and same-title dedupe as ask_owner; the card is tainted. It goes to the creator of the agent's running task when
 //      they have rights over the agent, else to the owners. The answer is one system line in the asking conversation (its DM if
 //      that is gone) naming who answered; it reaches the asker's inbox only.
+// byo-agents §9.7 [automapal-orcie-be-4] resumable claims; open and done claims survive a restart:
+// GET  /x/v1/claims/:id                        -> ExternalClaimView; 404 not_found unless this agent's (released or pruned: 404)
+// GET  /x/v1/claims?taskId=                    -> {items: ExternalClaimView[]}, this agent's claims for that task, newest first,
+//      at most claimsListMax; an unknown or another agent's task is {items: []}. No taskId is 400.
 // An open inbox poll ends with 401 once the token is rotated or revoked or the agent is laid off.
 // Refusals as {error, code}: 401 (bad token; 10 failures from one address lock it out for 60 s, 429), 404 not_found (also for a
 // conversation it cannot see), 400 bad_body, 413 too_long, 423 blocked, 403 tainted, 429 rate_limited.

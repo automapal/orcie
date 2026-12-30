@@ -44,6 +44,14 @@ describe("D136 LAN route classes", () => {
   it("byo §9.5 room policy: PATCH /api/rooms/:id (note, title, policy) is owner power over the LAN [automapal-orcie-be-4]", () => {
     expect(lanClassOf("PATCH", "/api/rooms/:id")).toBe("power");
   });
+  it("byo-agents §9.7 claims are external-listener routes, not /api: no LAN class, so the LAN refuses them closed [automapal-orcie-be-4]", () => {
+    // GET /x/v1/claims/:id and GET /x/v1/claims?taskId= live on the external listener (its own token, no session, no LAN policy).
+    expect(M1_ROUTES.filter((r) => r.pattern.startsWith("/x/v1"))).toEqual([]);
+    for (const p of ["/x/v1/claims/:id", "/x/v1/claims"]) {
+      expect(lanClassOf("GET", p), p).toBe("unclassified");
+      expect(lanRefusal("GET", p, { role: "owner" }), p).toEqual({ status: 403, code: "needs_encrypted_connection" });
+    }
+  });
   it("refusals", () => {
     expect(lanRefusal("POST", "/api/2fa/enroll", { role: "owner" })).toEqual({ status: 403, code: "needs_encrypted_connection" });
     expect(lanRefusal("PUT", "/api/agents/:id/sudo", { role: "owner" })).toEqual({ status: 403, code: "lan_owner_power" });

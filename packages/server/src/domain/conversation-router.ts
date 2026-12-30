@@ -205,6 +205,9 @@ export interface RouterDeps {
   turnCharged?: ((agentId: string, conversationId: string, day: string, tokens: number, actions: number) => void) | undefined;
 }
 
+/** byo-agents §9.7 [automapal-orcie-be-4]: the status card's claim and stored times, sent on an external agent's typing events. */
+export interface TypingCard { readonly claimId: string; readonly claimAt?: string; readonly step?: string; readonly stepAt?: string }
+
 export interface Router {
   /** What the router itself would restrict this conversation's turn with: the very hook it was given, so a test can prove the wiring. */
   restrictedFor(conversationId: string, agentId: string): ReturnType<NonNullable<RouterDeps["restricted"]>>;
@@ -284,9 +287,14 @@ export interface Router {
   /** Idle wake: the agent asked (still_working) to be woken in `minutes`; the caller has checked the turn is clean and in the owner DM. */
   stillWorking(agentId: string, minutes: number, conversationId?: string): void;
   /** External agents (spec 07.5): the remote client says it is working in a conversation, or stopped. */
-  externalWorking(agentId: string, conversationId: string, on: boolean): void;
+  externalWorking(agentId: string, conversationId: string, on: boolean, card?: TypingCard): void;
   /** byo-agents §9.3: the external agent's latest step, shown on its typing line (and marks it working there). Never a message. */
-  externalStep(agentId: string, conversationId: string, step: string): void;
+  externalStep(agentId: string, conversationId: string, step: string, card?: TypingCard): void;
+  /**
+   * byo-agents §9.7 [automapal-orcie-be-4]: the claim waits for the agent's busy local session. With `queued` (the unseen messages
+   * after the claim's upto) the typing line says so; without it the waiting is over and the line is the plain working one.
+   */
+  externalWaiting(agentId: string, conversationId: string, queued?: number, card?: TypingCard): void;
   /** What stops the agent now: its own pause, or a daily limit (every agent, D42). */
   blocked(agentId: string): "paused" | "tokens" | "actions" | undefined;
 }
@@ -1404,16 +1412,17 @@ export function createRouter(d: RouterDeps): Router {
     for (const id of woken) { setWhy(id, conversationId, reasonOf(id)); scheduler.wake(id, conversationId, isAsked(id) && !idle); }
   }
 
-  function externalWorking(agentId: string, conversationId: string, on: boolean): void {
+  function externalWorking(agentId: string, conversationId: string, on: boolean, card?: Partial<TypingCard> & { waiting?: "session"; queued?: number }): void {
     const ext = externalOn.get(agentId) ?? new Set<string>();
-    if (on === ext.has(conversationId)) return;
+    // §9.7: an on:true with the claim's card is sent even when nothing changed, so a reloaded page gets the stored times back.
+    if (on === ext.has(conversationId)) { if (on && card) d.store.publishEvent({ type: "typing", conversationId, agentId, on, ...card }); return; }
     if (on) ext.add(conversationId); else ext.delete(conversationId);
     externalOn.set(agentId, ext);
     if (!running.has(agentId)) running.set(agentId, new Map());
     const here = running.get(agentId)!;
     if (on) here.set(conversationId, (here.get(conversationId) ?? 0) + 1);
     else { const left = (here.get(conversationId) ?? 1) - 1; if (left > 0) here.set(conversationId, left); else here.delete(conversationId); if (here.size === 0) running.delete(agentId); }
-    d.store.publishEvent({ type: "typing", conversationId, agentId, on });
+    d.store.publishEvent({ type: "typing", conversationId, agentId, on, ...(on ? card : {}) });
     publishStatus(agentId);
   }
 
@@ -1473,9 +1482,9 @@ export function createRouter(d: RouterDeps): Router {
     },
     blocked,
     externalWorking,
-    externalStep(agentId, conversationId, step) {
-      externalWorking(agentId, conversationId, true);
-      d.store.publishEvent({ type: "typing", conversationId, agentId, on: true, step });
+    externalStep(agentId, conversationId, step, card) { externalWorking(agentId, conversationId, true, { ...card, step }); },
+    externalWaiting(agentId, conversationId, queued, card) {
+      externalWorking(agentId, conversationId, true, { ...card, ...(queued !== undefined ? { waiting: "session" as const, queued } : {}) });
     },
     pauseAgent(agentId) {
       scheduler.cancel(agentId);
