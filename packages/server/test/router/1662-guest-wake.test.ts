@@ -14,6 +14,7 @@ import { openSqliteSessions } from "../../src/adapters/sqlite-sessions.js";
 import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
 import { openSqliteDelivery } from "../../src/adapters/sqlite-delivery.js";
 import { openSqliteTurns } from "../../src/adapters/sqlite-turns.js";
+import type { ConversationView } from "@orcie/contract";
 import type { Store } from "../../src/ports.js";
 
 let dir: string; let n = 0; let closeAll: () => void;
@@ -41,7 +42,7 @@ describe("#1662 §6: a guest line wakes only the bound agent", () => {
   it("wakes the bound agent (not the room's first member), whoever the text names", async () => {
     const ada = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
     const bo = store.createAgent({ name: "Bo", providerId: "fake", model: "m" });
-    const room = store.createRoom({ title: "Help", agentIds: [ada.id, bo.id] });
+    const room = store.createRoom({ title: "Help", agentIds: [ada.id, bo.id] }) as ConversationView;
     // Bo's own answer is neutral: the default echo would repeat "@Ada", and an agent's line may wake an agent.
     fake.script(["on it"], bo.id);
     guest(room.id, "@Ada and @everyone, Ada please answer", bo.id);
@@ -52,7 +53,7 @@ describe("#1662 §6: a guest line wakes only the bound agent", () => {
   it("wakes nobody without a bound agent, or when the bound agent isn't in the room", async () => {
     const ada = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
     const bo = store.createAgent({ name: "Bo", providerId: "fake", model: "m" });
-    const room = store.createRoom({ title: "Help", agentIds: [ada.id] });
+    const room = store.createRoom({ title: "Help", agentIds: [ada.id] }) as ConversationView;
     guest(room.id, "hello Ada");
     guest(room.id, "hello Ada", bo.id);
     await router.idle();
