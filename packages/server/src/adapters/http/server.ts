@@ -216,6 +216,7 @@ import { openSqlitePlugins } from "../sqlite-plugins.js";
 import { CHANNEL_SWEEP_MS, ChannelOpError, createPluginChatChannels } from "../../domain/plugin-chat-channels.js";
 import { createPluginHost as createPluginRuntime, type InstalledPlugin, type PluginSigninCheck } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
+import { createJwksFetch } from "../plugin-jwks-fetch.js";
 import { pluginFetcher } from "../plugin-fetch.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
 import { createNotifier } from "../../domain/notifications.js";
@@ -306,6 +307,8 @@ export interface ServerOptions {
     readonly signedIn?: SignedIn;
     /** #1440 slice 3 [automapal-orcie-be-4]: the DNS lookup a plugin's `fetch` uses (adapters/plugin-fetch.ts); tests set a fake. */
     readonly resolve?: (host: string) => Promise<string[]>;
+    /** #1795 §14.2 [automapal-orcie-be]: replaces the guarded `jwksUrl` GET (adapters/plugin-jwks-fetch.ts); tests set a fake. */
+    readonly jwks?: import("../../domain/plugin-jwks.js").JwksFetch;
   };
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
@@ -1842,6 +1845,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!r?.current) return undefined;
       return { name: r.current.manifest.name, installId: r.installId, channels: r.current.grants?.ports.channels ?? [] };
     },
+    // #1795 §14.2 [automapal-orcie-be]: `jwt-rs256` key sets, fetched under the plugin-host.md §5 guard (not the plugin's fetch rate).
+    jwks: opts.plugins?.jwks ?? createJwksFetch({ resolve: pluginResolve }),
     recentAudit: (pid) => audit.page({ limit: 500, kind: "channel." }).filter((e) => e.detail.startsWith(`${pid} `))
       .map((e) => ({ at: e.at, kind: e.kind, detail: e.detail })),
   });

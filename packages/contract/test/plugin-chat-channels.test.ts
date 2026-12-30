@@ -19,6 +19,10 @@ describe("chat-channel limits (§2, §3, §4, §5, §7)", () => {
       replyTextChars: 4000, repliesPerThread: 10, replyWindowMs: 10 * 60 * 1000, repliesPerBindingDay: 500,
       replyRetries: 3, replyRetryWindowMs: 2 * 60 * 1000,
       hookKeyChars: 22, verifiesPerRequest: 4, requestIdTtlMs: 60_000, timestampWindowMs: 5 * 60 * 1000,
+      // #1795 §14.1, §14.2 [automapal-orcie-be]
+      issuerChars: 255, audienceChars: 255, jwtTokenBytes: 8192, jwksBytes: 65_536, jwtSkewMs: 5 * 60 * 1000,
+      jwksMinMs: 5 * 60 * 1000, jwksMaxMs: 24 * 60 * 60 * 1000, jwksDefaultMs: 60 * 60 * 1000, jwksRefetchMs: 60 * 1000,
+      jwksStaleMs: 24 * 60 * 60 * 1000, jwksTimeoutMs: 10_000,
     });
   });
   it("names the deliver, pair and verify codes and the verify schemes", () => {
@@ -27,8 +31,8 @@ describe("chat-channel limits (§2, §3, §4, §5, §7)", () => {
       "unverified", "wrong_binding", "events_full", "too_long", "holds_secret", "empty", "rate_limited",
     ]);
     expect(PLUGIN_CHANNEL_PAIR_ERRORS).toEqual(["bad_code", "group_bound", "pair_locked"]);
-    expect(PLUGIN_HOOK_VERIFY_CODES).toEqual(["bad_signature", "stale", "no_header", "no_secret", "no_request", "secret_scope"]);
-    expect(PLUGIN_HOOK_VERIFY_SCHEMES).toEqual(["hmac-sha256", "token"]);
+    expect(PLUGIN_HOOK_VERIFY_CODES).toEqual(["bad_signature", "stale", "no_header", "no_secret", "no_request", "secret_scope", "no_keys"]);
+    expect(PLUGIN_HOOK_VERIFY_SCHEMES).toEqual(["hmac-sha256", "token", "jwt-rs256"]);
   });
 });
 
@@ -56,7 +60,8 @@ describe("the chat-channel protocol types (§2, §3.3, §3.4)", () => {
     const e: PluginChatChannelEntry = { id: "groups", label: "Chat groups", hook: "events", secrets: [{ name: "BOT_SECRET", label: "Bot secret", hosts: ["api.chat.example"] }] };
     const ports: PluginPorts = { hooks: [{ path: "events" }], channels: [e] };
     expect(ports.channels?.[0]?.hook).toBe("events");
-    expectTypeOf<PluginChatChannelEntry["secrets"]>().toEqualTypeOf<readonly { readonly name: string; readonly label: string; readonly hosts: readonly string[]; readonly url?: undefined }[] | undefined>();
+    expectTypeOf<PluginChatChannelEntry["secrets"]>().toEqualTypeOf<readonly ({ readonly name: string; readonly label: string; readonly hosts: readonly string[]; readonly url?: undefined }
+      | { readonly name: string; readonly label: string; readonly audience: true; readonly hosts?: undefined; readonly url?: undefined })[] | undefined>(); // #1795: audience slots [automapal-orcie-be]
   });
   it("has the plugin → core calls", () => {
     expectTypeOf<PluginPluginCalls["channel.pair"]>().toEqualTypeOf<[{ channel: string; code: string; tenant: string; group: string; groupLabel?: string }, { bindingRef: string }]>();

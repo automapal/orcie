@@ -160,6 +160,18 @@ export const PLUGIN_CHAT_CHANNEL_LIMITS = {
   verifiesPerRequest: 4,
   requestIdTtlMs: 60_000,
   timestampWindowMs: 5 * 60 * 1000,
+  /** #1795 §14.1/§14.2 [automapal-orcie-be]: `jwt-rs256`: the token, the key set, skew, the key-set cache and its fetch. */
+  issuerChars: 255,
+  audienceChars: 255,
+  jwtTokenBytes: 8192,
+  jwksBytes: 65_536,
+  jwtSkewMs: 5 * 60 * 1000,
+  jwksMinMs: 5 * 60 * 1000,
+  jwksMaxMs: 24 * 60 * 60 * 1000,
+  jwksDefaultMs: 60 * 60 * 1000,
+  jwksRefetchMs: 60 * 1000,
+  jwksStaleMs: 24 * 60 * 60 * 1000,
+  jwksTimeoutMs: 10_000,
 } as const;
 /** §3.2: the codes `channel.deliver` refuses with (`rate_limited` also carries `retryAfterMs`). */
 export const PLUGIN_CHANNEL_DELIVER_ERRORS = [
@@ -171,10 +183,10 @@ export type PluginChannelDeliverError = (typeof PLUGIN_CHANNEL_DELIVER_ERRORS)[n
 export const PLUGIN_CHANNEL_PAIR_ERRORS = ["bad_code", "group_bound", "pair_locked"] as const;
 export type PluginChannelPairError = (typeof PLUGIN_CHANNEL_PAIR_ERRORS)[number];
 /** §3.4: the codes `hook.verify` answers `{ok: false}` with. */
-export const PLUGIN_HOOK_VERIFY_CODES = ["bad_signature", "stale", "no_header", "no_secret", "no_request", "secret_scope"] as const;
+export const PLUGIN_HOOK_VERIFY_CODES = ["bad_signature", "stale", "no_header", "no_secret", "no_request", "secret_scope", "no_keys"] as const;
 export type PluginHookVerifyCode = (typeof PLUGIN_HOOK_VERIFY_CODES)[number];
 /** §3.4: the schemes `hook.verify` checks. */
-export const PLUGIN_HOOK_VERIFY_SCHEMES = ["hmac-sha256", "token"] as const;
+export const PLUGIN_HOOK_VERIFY_SCHEMES = ["hmac-sha256", "token", "jwt-rs256"] as const;
 /** §3.1/§3.2: a vendor's tenant, group, event, message or sender id is printable ASCII. */
 export const PLUGIN_CHANNEL_VENDOR_ID = /^[\x21-\x7e]+$/;
 export const isChannelVendorId = (v: unknown, max: number): v is string =>
@@ -238,13 +250,21 @@ export interface PluginHostSecretSlot { readonly name: string; readonly label: s
  *  and `fetch` reaches it only with `url: "{{secret:NAME}}"`. At most `PLUGIN_LIMITS.urlSlots` per plugin. */
 export interface PluginUrlSecretSlot { readonly name: string; readonly label: string; readonly url: true; readonly hosts?: undefined }
 export type PluginSecretSlot = PluginHostSecretSlot | PluginUrlSecretSlot;
-/** #1662 §2: one chat channel. `hook` is a `ports.hooks` path; `secrets` are per-binding host slots (no URL slots). */
+/** #1795 §14.1 [automapal-orcie-be]: a binding's `jwt-rs256` audience value: not secret, no hosts, never a `fetch` placeholder. */
+export interface PluginAudienceSlot { readonly name: string; readonly label: string; readonly audience: true; readonly hosts?: undefined; readonly url?: undefined }
+/** #1795 §14.1: where a channel entry's `jwt-rs256` tokens come from. Both are approved on the card; the call can't change them. */
+export interface PluginChannelJwt { readonly issuer: string; readonly jwksUrl: string }
+/** #1662 §2: one chat channel. `hook` is a `ports.hooks` path; `secrets` are per-binding host slots (no URL slots) and, with `jwt`,
+ *  audience slots (#1795 §14.1). */
 export interface PluginChatChannelEntry {
   readonly id: string;
   readonly label: string;
   readonly hook?: string;
-  readonly secrets?: readonly PluginHostSecretSlot[];
+  readonly jwt?: PluginChannelJwt;
+  readonly secrets?: readonly (PluginHostSecretSlot | PluginAudienceSlot)[];
 }
+/** #1795 §14.1: true for an audience slot. */
+export const isPluginAudienceSlot = (s: object): s is PluginAudienceSlot => (s as { readonly audience?: unknown }).audience === true;
 /** #1662 §3.4: how `hook.verify` checks a request. A token scheme names a header or a body field, not both. */
 export type PluginHookVerifyScheme =
   | {
@@ -252,7 +272,9 @@ export type PluginHookVerifyScheme =
       signed: "body" | "timestamp.body" | "timestamp:body";
     }
   | { type: "token"; header: string; field?: undefined }
-  | { type: "token"; field: string; header?: undefined };
+  | { type: "token"; field: string; header?: undefined }
+  /** #1795 §14.2: a token signed by the chat service, checked against the entry's `jwt` and the binding's audience slot. */
+  | { type: "jwt-rs256"; header: string; prefix?: string };
 
 /** `orcie-plugin.json` (§2). Unknown fields are refused, so every permission is one of the typed fields. */
 export interface PluginManifest {

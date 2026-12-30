@@ -3,12 +3,13 @@
 // Vendor ids never reach the audit; sender ids are kept only as hashes; secret values never reach the plugin.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
-  PLUGIN_CHAT_CHANNEL_LIMITS as L, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY, PLUGIN_UNSAFE_TEXT, isChannelVendorId,
+  PLUGIN_CHAT_CHANNEL_LIMITS as L, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY, PLUGIN_UNSAFE_TEXT, isChannelVendorId, isPluginAudienceSlot,
   type PluginChatChannelEntry, type PluginGrants, type PluginHookVerifyCode, type PluginHookVerifyScheme,
 } from "@orcie/contract";
 import type { ChannelBindingRow, ChannelGrant, ChannelKeys, ChannelSenders, ChannelStore } from "../ports.js";
 import { PluginRpcError } from "./plugin-rpc.js";
 import { openChannelSecret, sealChannelSecret } from "../adapters/sqlite-channels.js";
+import { createJwksCache, type JwksFetch } from "./plugin-jwks.js";
 
 const BINDING_REF_PURPOSE = "orcie-plugin-binding-ref/v1";
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -75,6 +76,8 @@ export interface PluginChannelsDeps {
   recentAudit?(pluginId: string): Array<{ at: string; kind: string; detail: string }>;
   /** §5: the install's dedupe-row cap (tests lower it). */
   readonly eventCap?: number;
+  /** #1795 §14.2 [automapal-orcie-be]: one guarded GET of a manifest's `jwksUrl`; without it `jwt-rs256` answers `no_keys`. */
+  readonly jwks?: JwksFetch;
 }
 
 export interface ChannelBindingView {
@@ -111,6 +114,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
   const { store } = deps;
   const now = () => (deps.now ? deps.now() : Date.now());
   const cap = deps.eventCap ?? L.eventRows;
+  const keysCache = createJwksCache({ ...(deps.jwks ? { fetch: deps.jwks } : {}), now, audit: (k, d) => deps.audit(k, d) });
   const hmac = (purpose: string, v: string) => createHmac("sha256", deps.serverKey()).update(`${purpose}\n${v}`).digest("hex");
   const auditHash = (v: string) => hmac("channel-audit", v).slice(0, 8);
   const audit = (kind: string, detail: string) => { try { deps.audit(kind, detail); } catch { /* the audit never stops a delivery */ } };
@@ -293,7 +297,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     }
   };
 
-  const verify = (ctx: PluginChannelsCtx, p: Record<string, unknown>): { ok: true } | { ok: false; code: PluginHookVerifyCode } => {
+  const verify = async (ctx: PluginChannelsCtx, p: Record<string, unknown>): Promise<{ ok: true } | { ok: false; code: PluginHookVerifyCode }> => {
     const pid = ctx.pluginId;
     const scheme = parseScheme(p.scheme);
     if (typeof p.requestId !== "string" || typeof p.slot !== "string" || !scheme) throw new PluginRpcError("bad_params");
@@ -304,24 +308,36 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     const fail = (code: PluginHookVerifyCode) => { audit("plugin.hook", `${pid} ${r.path} ${r.bindingId ?? "-"} 401 ${code}`); return { ok: false as const, code }; };
     // The binding's own slots on its hook, the install's slots on the install-wide hook.
     let value: string | undefined;
+    const jwt = scheme.type === "jwt-rs256";
     if (r.bindingId !== undefined) {
       const b = store.byId(r.bindingId);
       const e = b ? entryOf(ctx.grants, b.channelId) : undefined;
-      if (!b || !e?.secrets?.some((s) => s.name === p.slot)) return fail("secret_scope");
+      const def = e?.secrets?.find((s) => s.name === p.slot);
+      // #1795 §14.2: jwt-rs256 takes only an audience slot of an entry with `jwt`; hmac and token never take one.
+      if (!b || !e || !def || jwt !== isPluginAudienceSlot(def) || (jwt && !e.jwt)) return fail("secret_scope");
       const sealed = store.secret(b.bindingId, p.slot);
       if (sealed !== undefined) { try { value = openChannelSecret(deps.serverKey(), b.bindingId, p.slot, sealed); } catch { value = undefined; } }
     } else {
       if (!ctx.grants.secrets.includes(p.slot)) return fail("secret_scope");
+      if (jwt) return fail("secret_scope");
       value = deps.pluginSecret(pid, p.slot);
     }
     if (!value) return fail("no_secret");
-    const code = check(scheme, r, value, t);
+    let code: PluginHookVerifyCode | undefined;
+    if (scheme.type === "jwt-rs256") {
+      const b = store.byId(r.bindingId!)!;
+      const e = entryOf(ctx.grants, b.channelId)!;
+      code = await keysCache.verify({
+        installId: ctx.installId, pluginId: pid, jwt: e.jwt!, audience: value,
+        header: r.headers[scheme.header.toLowerCase()], ...(scheme.prefix !== undefined ? { prefix: scheme.prefix } : {}),
+      });
+    } else code = check(scheme, r, value, t);
     if (code) return fail(code);
     r.verified = true;
     return { ok: true };
   };
 
-  const check = (s: PluginHookVerifyScheme, r: OpenRequest, secret: string, t: number): PluginHookVerifyCode | undefined => {
+  const check = (s: Exclude<PluginHookVerifyScheme, { type: "jwt-rs256" }>, r: OpenRequest, secret: string, t: number): PluginHookVerifyCode | undefined => {
     if (s.type === "token") {
       let got: string | undefined;
       if (s.header !== undefined) got = r.headers[s.header.toLowerCase()];
@@ -425,8 +441,11 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     return { code, expiresAt: iso(exp) as string };
   };
   const putSecret = (b: ChannelBindingRow, e: PluginChatChannelEntry, slot: string, value: unknown) => {
-    if (!e.secrets?.some((s) => s.name === slot)) throw new ChannelOpError("not_found", 404);
+    const def = e.secrets?.find((s) => s.name === slot);
+    if (!def) throw new ChannelOpError("not_found", 404);
     if (typeof value !== "string" || value.length > SECRET_MAX) throw new ChannelOpError("bad_params", 400);
+    // #1795 §14.1: an audience value is 1–255 printable ASCII ("" clears it).
+    if (isPluginAudienceSlot(def) && value !== "" && (value.length > L.audienceChars || !/^[\x20-\x7e]+$/.test(value))) throw new ChannelOpError("bad_params", 400);
     store.setSecret(b.bindingId, slot, value === "" ? undefined : sealChannelSecret(deps.serverKey(), b.bindingId, slot, value));
   };
 
@@ -572,12 +591,16 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     // revoke's store, audit and badge work is synchronous; only the plugin's `channel.unbound` is left in flight.
     for (const b of store.list(pid)) if (b.state !== "revoked") void revoke(pid, b.bindingId, "plugin remove", true).catch(() => undefined);
     store.drop(pid);
+    keysCache.drop(pid);
   };
   const sweep = () => { const t = now(); lastSweep = t; store.sweep(t); dropOld(t); };
   /** #1662 §7.3 [automapal-orcie-be]: a binding's own sealed slot, for its plugin's `fetch` during a `channel.reply`; only while it is on. */
   const bindingSecret = (pid: string, bid: string, slot: string): string | undefined => {
     const b = store.byId(bid);
     if (!b || b.pluginId !== pid || b.state !== "on") return undefined;
+    // #1795 §14.1: an audience slot is never a `fetch` placeholder.
+    const def = deps.pluginInfo(pid)?.channels.find((c) => c.id === b.channelId)?.secrets?.find((s) => s.name === slot);
+    if (def && isPluginAudienceSlot(def)) return undefined;
     const sealed = store.secret(bid, slot);
     if (sealed === undefined) return undefined;
     try { return openChannelSecret(deps.serverKey(), bid, slot, sealed); } catch { return undefined; }
@@ -596,6 +619,11 @@ export type PluginChatChannels = ReturnType<typeof createPluginChatChannels>;
 function parseScheme(v: unknown): PluginHookVerifyScheme | undefined {
   if (!isObj(v)) return undefined;
   const hdr = (x: unknown) => typeof x === "string" && /^[A-Za-z0-9-]{1,64}$/.test(x);
+  const prefixOk = (x: unknown) => x === undefined || (typeof x === "string" && x.length <= 32 && !PLUGIN_UNSAFE_TEXT.test(x));
+  if (v.type === "jwt-rs256") {
+    if (!hdr(v.header) || !prefixOk(v.prefix) || Object.keys(v).some((k) => !["type", "header", "prefix"].includes(k))) return undefined;
+    return { type: "jwt-rs256", header: v.header as string, ...(typeof v.prefix === "string" ? { prefix: v.prefix } : {}) };
+  }
   if (v.type === "token") {
     if (hdr(v.header) && v.field === undefined) return { type: "token", header: v.header as string };
     if (typeof v.field === "string" && /^[A-Za-z0-9_]{1,64}$/.test(v.field) && v.header === undefined) return { type: "token", field: v.field };
