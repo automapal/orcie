@@ -223,7 +223,6 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         </details>
       ) : null}
       {browserButton ?? null}
-      {isRoom && channelBadge ? channelBadge : null}
       {isRoom && roomControls ? roomControls : null}
       {!isRoom && agent && onEditProfile ? (
         <button type="button" className="edit-profile" data-testid="edit-profile" onClick={onEditProfile} aria-label={tr("header.profile")} title={tr("header.profile")}>
@@ -241,6 +240,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         <button type="button" className="stop" data-testid="stop" aria-disabled={stopping || undefined} onClick={() => { if (!stopping) onStop!(); }}
           onFocus={() => { stopHadFocus.current = true; }} onBlur={(e) => { if (e.relatedTarget) stopHadFocus.current = false; }}>{stopping ? tr("header.stopping") : tr("header.stop")}</button>
       ) : null}
+      {/* #7823 [automapal-orcie-fe-3]: after the room's buttons, so Tab follows what's seen: below 640 px it's a line under them. */}
+      {isRoom && channelBadge ? channelBadge : null}
       {trustedLine ? <p className="chat-status room-trusted" data-testid="room-trusted">{TRUST_TEXT.line}</p> : null}
     </header>
     {/* #463: only the message is the live region, not the close button beside it. Board #232 [automapal-orcie-fe-4]: it is
