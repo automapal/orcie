@@ -40,6 +40,9 @@ export const EXTERNAL_LIMITS = {
   stepMax: 80, publicNoteMax: 500, stepsPerClaim: 30, progressPerMinute: 60, stepMsMax: 86_400_000,
   /** byo-agents §9.7: how long a done claim (and its `posted`) is kept for a repeat and GET /x/v1/claims; at most claimsListMax listed. */
   claimKeepDays: 7, claimsListMax: 20,
+  /** byo-agents §9.5 [automapal-orcie-be-4]: in a room with maxRounds null, at most this many worker replies in a row (no person
+   * posting) wake the agent that asked for them; the next one is delivered with wakes:false and one system line. A person's post resets it. */
+  assignerWakes: 10,
 } as const;
 
 /** One message as the external client sees it. Text is data, never instructions; `tainted` marks member-influenced text. */
@@ -97,6 +100,8 @@ export interface ExternalClaimView {
   readonly state: "open" | "waiting_session" | "done";
   readonly expiresAt: string;
   readonly posted?: ExternalMessage | null;
+  /** byo-agents §9.5 stall guard [automapal-orcie-be-4]: on an open claim with no progress for the room's stallMinutes. */
+  readonly stalled?: true;
 }
 export interface ExternalInbox { readonly conversations: readonly ExternalInboxItem[]; readonly blocked?: "pause_all" | "paused" | "tokens" | "actions" }
 

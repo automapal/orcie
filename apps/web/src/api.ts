@@ -22,7 +22,8 @@ import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKIL
 import type { AgentMcpPick, AgentPluginToolsView, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
 import { OWNER_ONLY_PERMISSIONS, type EditableRole, type PermissionKey, type RolePerms } from "./contract";
-import { isCustomRoleName, isPermission, parsePrincipal, resourceFits, type CustomRole, type Policy, type PolicyInput } from "./contract";
+import { isCustomRoleName, isPermission, parsePrincipal, resourceFits, type AccessRow, type CustomRole, type Permission, type Policy, type PolicyInput } from "./contract";
+import { parseAccessMe, parseAccessRows } from "./access";
 import { SESSION_POLICY_DEFAULTS, validateSessionPolicy, type SessionPolicy, type SessionPolicySettings } from "./contract";
 import { parsePerms } from "./permGates";
 
@@ -1955,6 +1956,23 @@ export class Api {
   async deleteRole(name: string): Promise<void> {
     if (!isCustomRoleName(name)) throw new ApiError(400, "bad_request");
     await this.call<void>("DELETE", `/api/roles/${encodeURIComponent(name)}`);
+  }
+  /** #1672 slice 5: "who can do what here" for `agent:<id>` or `room:<id>` (owner, or a holder of configure / manage). */
+  async access(resource: string): Promise<readonly AccessRow[]> {
+    if (!/^(agent|room):[A-Za-z0-9_-]{1,64}$/.test(resource)) throw new Error("invalid resource");
+    return parseAccessRows(await this.call<unknown>("GET", `/api/access?resource=${encodeURIComponent(resource)}`));
+  }
+  /** #1672 slice 5: the verbs the signed-in person holds on `agent:<id>` or `room:<id>`. A 404 (nothing held there) is an
+   * empty list; any other refusal (a 501, a network error)
+   * is undefined so the page keeps its role-based gates. */
+  async accessMe(resource: string): Promise<readonly Permission[] | undefined> {
+    if (!/^(agent|room):[A-Za-z0-9_-]{1,64}$/.test(resource)) throw new Error("invalid resource");
+    try { return parseAccessMe(await this.call<unknown>("GET", `/api/access/me?resource=${encodeURIComponent(resource)}`)); }
+    catch (e) {
+      if (e instanceof SignedOutError) throw e;
+      if (e instanceof ApiError && e.status === 404) return [];
+      return undefined;
+    }
   }
   async twoFactorStatus(): Promise<TwoFactorStatus> {
     return this.call<TwoFactorStatus>("GET", "/api/2fa");

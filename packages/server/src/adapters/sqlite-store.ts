@@ -8,6 +8,7 @@ import { ensureVisibleMessages } from "./sqlite-visible.js";
 import { todoMetaOf } from "./sqlite-todos.js";
 import { SEARCH_LIMITS, cleanNoticeParams, isNoticeReason, fileUrl, previewOf, type MessageDelivery, type DeliveryFailure, type DeliveryState, type SearchHit, type ConversationView, type ProviderAccount, type MessageView, type AttachmentState, type NoticeCode, type NoticeParams, type ThreadSummary, type MessageStep } from "@orcie/contract";
 import type { AgentRow, AppendResult, Clock, NewMessage, Store } from "../ports.js";
+import { policyOf } from "../domain/room-policy.js";
 
 /** #183: a notice's params as stored (a JSON object of plain words and numbers), and back; anything else is dropped. */
 const jsonParams = (p: unknown): string | null => { const c = cleanNoticeParams(p); return c ? JSON.stringify(c) : null; };
@@ -240,6 +241,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!convCols.includes("dm_agent")) db.exec("ALTER TABLE conversations ADD COLUMN dm_agent TEXT");
   if (!convCols.includes("purpose")) db.exec("ALTER TABLE conversations ADD COLUMN purpose TEXT NOT NULL DEFAULT ''"); // D106 room purpose line
   // D91 point 4 [automapal-orcie-be-3]: the room note, local to this Orcie (never in a C4 frame).
+  if (!convCols.includes("policy")) db.exec("ALTER TABLE conversations ADD COLUMN policy TEXT"); // byo-agents §9.5 [automapal-orcie-be-4]: RoomPolicy JSON, NULL = {}
   if (!convCols.includes("note")) db.exec("ALTER TABLE conversations ADD COLUMN note TEXT NOT NULL DEFAULT ''");
   if (!convCols.includes("note_updated_at")) db.exec("ALTER TABLE conversations ADD COLUMN note_updated_at TEXT");
   if (!convCols.includes("archived")) db.exec("ALTER TABLE conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
@@ -602,6 +604,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       if (patch.title !== undefined) q("UPDATE conversations SET title=? WHERE workspace_id=? AND id=?").run(patch.title, workspaceId, roomId);
       if (patch.replyMode !== undefined) q("UPDATE conversations SET reply_mode=? WHERE workspace_id=? AND id=?").run(patch.replyMode, workspaceId, roomId);
       if (patch.archived !== undefined) q("UPDATE conversations SET archived=? WHERE workspace_id=? AND id=?").run(patch.archived ? 1 : 0, workspaceId, roomId);
+      if (patch.policy !== undefined) q("UPDATE conversations SET policy=? WHERE workspace_id=? AND id=?").run(Object.keys(patch.policy).length ? JSON.stringify(patch.policy) : null, workspaceId, roomId);
       return this.conversation(roomId);
     },
     roomCreator(roomId) {
@@ -610,6 +613,9 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     },
     setRoomCreator(roomId, by) {
       q("UPDATE conversations SET created_by=? WHERE workspace_id=? AND id=? AND kind='room'").run(by ?? "", workspaceId, roomId);
+    },
+    roomPolicy(roomId) {
+      return policyOf((q("SELECT policy FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId) as { policy: string | null } | undefined)?.policy);
     },
     roomNote(roomId) {
       return (q("SELECT note FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId) as { note: string } | undefined)?.note ?? "";

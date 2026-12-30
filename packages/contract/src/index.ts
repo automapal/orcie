@@ -58,6 +58,7 @@ export * from "./session-devices.js";
 export * from "./twofa.js";
 export * from "./people.js";
 export * from "./vault.js";
+export * from "./rooms.js";
 export * from "./routes.js";
 export * from "./harness.js";
 export * from "./conversations.js";

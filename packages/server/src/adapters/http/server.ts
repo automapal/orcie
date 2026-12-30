@@ -1,4 +1,4 @@
-import { atPlain, clashNotice, guestWake, nameKey } from "../../domain/addressing.js";
+import { addressing, atPlain, clashNotice, guestWake, nameKey } from "../../domain/addressing.js";
 import type { DeviceSignIns } from "../chatgpt-login.js";
 import { guarded } from "../../domain/taint-guard.js";
 import { findCredential, scrubTokens } from "../../domain/scrub-tokens.js";
@@ -25,6 +25,7 @@ import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.
 import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type DoctorFacts, type LanTlsFacts, type ReachFacts, type VmFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
+import { ROOM_POLICY_LIMITS } from "@orcie/contract";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, PLUGIN_AGENT_LIMITS, PLUGIN_TOOL_ERROR_CODE, type PluginToolDecl, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint, ROOM_NOTE_MAX, MAX_PINS } from "@orcie/contract";
@@ -141,7 +142,7 @@ import { createRoomOutbox, type RoomOutbox } from "../../domain/room-outbox.js";
 import { createRoomFiles } from "../../domain/room-files.js";
 import { createOwnActivity, createRoomActivity } from "../../domain/room-activity.js";
 import { isWebTool } from "../../domain/activity.js";
-import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
+import { allowedExternalHost, claimCard, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { codeHostSudoTokenKind, type GitlabSudoCheck } from "@orcie/contract";
 import { createGitlabChecks } from "../../domain/gitlab-token-check.js";
@@ -235,6 +236,7 @@ import { cleanPeerName } from "../peer-link.js";
 import { createRoomGuest } from "../../domain/room-guest.js";
 import { guestRestricted } from "../../domain/guest-restricted.js";
 import { createRoomHost } from "../../domain/room-host.js";
+import { ASSIGNER_CAPPED_PREFIX, agentOnlyRun, assignAllows, assignerCappedText, holds, runWindow } from "../../domain/room-policy.js";
 import { connectErrorText, isRoomLabel, parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
 
 /** #1440 slice 5: a plugin upload's whole multipart body: the package, its signature and the part headers. */
@@ -1658,6 +1660,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // C4 guest turns: the host named these of our agents; each runs the mirror's turn (no tools, tainted, guestHook below).
     turn: (r) => router.wakeIn(r.conversationId, r.agentIds),
   });
+  /** byo-agents §9.5 part 2 [automapal-orcie-be-4]: a conversation a room's reports may go to: an agent's owner DM, or a live room hosted here. */
+  const reportTarget = (cid: string): boolean => {
+    const c = store.conversation(cid);
+    return !!c && !c.archived && (c.kind === "owner-dm" || (c.kind === "room" && !mirrors.byConversation(cid) && roomGuest.view(cid) === undefined));
+  };
   // D128: the owner's pending posts survive a restart. Older than the window they are failed (a Retry is the same post, so it is
   // safe either way); younger ones go on with the rest of their window.
   for (const p of store.pendingPosts?.() ?? []) {
@@ -1707,6 +1714,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (c.kind !== "room") return c;
     const note = store.roomNote?.(c.id) ?? ""; // D91 point 4 [automapal-orcie-be-3]: the owners' view only; local to this Orcie
     if (note !== "") c = { ...c, note };
+    const policy = store.roomPolicy?.(c.id) ?? {}; // byo §9.5: the owners' view only
+    if (Object.keys(policy).length) c = { ...c, policy };
     const mirror = roomGuest.view(c.id);
     if (mirror) return { ...c, mirror, ...selfOrgView() };
     const h = roomHost.view(c.id);
@@ -1731,7 +1740,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, taskOf: externalTaskOf, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, taskOf: externalTaskOf, startedBy: externalStartedBy, assignerCap: externalAssignerCap, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -2871,6 +2880,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (last && now.getTime() - Date.parse(last.at) < 60_000) throw new Error("a status report at most once a minute");
       control.setReport(ctx.agentId, { text, at: now.toISOString() });
       publishAgent(ctx.agentId);
+      // byo-agents §9.5 part 2 [automapal-orcie-be-4]: a report from work in a room with `reportsTo` set also posts there, as one
+      // system line in the agent's words (noted: 1). Null or absent: stored only, as before. A target gone since: stored only.
+      const room = store.conversation(ctx.conversationId), to = room?.kind === "room" ? store.roomPolicy?.(room.id)?.reportsTo : undefined;
+      if (room && to && to !== room.id && reportTarget(to)) {
+        const who = store.agent(ctx.agentId)?.name ?? ctx.agentId;
+        store.append({ conversationId: to, senderId: "system", senderName: "System", senderRole: "system", text: `${who} reports from ${room.title}: ${text}`,
+          ...reasonFields(["room.status_report", { name: who, room: room.title, noted: 1 }]), ...(ctx.tainted ? { tainted: true } : {}) });
+        return `saved; posted to ${store.conversation(to)?.title ?? to}`;
+      }
       return "saved";
     }, audit, selfEdit, (agentId, roomId, line) => {
       // D91 point 4 [automapal-orcie-be-3]: an agent's room_note line; the owner's view refreshes, the audit keeps the length only.
@@ -3163,7 +3181,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error"),
     imagesBuilding: () => { try { return Date.now() - Date.parse(readFileSync(join(opts.dataDir, "images-building"), "utf8").trim()) < 30 * 60_000; } catch { return false; } } });
   // Due reminders (spec 03.4): checked every 5 s against the server clock, and at once when a test moves the clock.
-  const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } try { todoService?.sweep(); } catch (e) { console.error("to-do sweep failed:", e instanceof Error ? e.message : "unknown error"); } }; // #1669 [automapal-orcie-be]: the expiry sweep rides the reminder tick
+  /**
+   * byo-agents §9.5 stall guard [automapal-orcie-be-4]: an open external claim with no progress (a step, or a renewal that changed
+   * waiting_session) for the room's stallMinutes (default 5) is marked stalled: once, with one system line to the room's reportsTo
+   * (or the conversation itself) and the card republished with `stalled`. The claim is not ended; a step or the reply clears it.
+   * A blocked agent (paused, out of budget) is not stalled: it was stopped. DMs use the default minutes.
+   */
+  const externalStallSweep = () => {
+    const now = clock.now();
+    for (const cl of external.liveOpenClaims(now)) {
+      if (router.blocked(cl.agentId) !== undefined) continue;
+      const room = store.conversation(cl.conversationId);
+      if (!room) continue;
+      const policy = room.kind === "room" ? store.roomPolicy?.(room.id) ?? {} : {};
+      const minutes = policy.stallMinutes ?? ROOM_POLICY_LIMITS.stallMinutes.default;
+      const since = Date.parse(cl.progressAt ?? cl.createdAt ?? now.toISOString());
+      if (now.getTime() - since < minutes * 60_000 || !external.markStalled(cl.claimId, now)) continue;
+      const who = store.agent(cl.agentId)?.name ?? cl.agentId, to = policy.reportsTo;
+      const target = to && to !== room.id && reportTarget(to) ? to : room.id;
+      store.append({ conversationId: target, senderId: "system", senderName: "System", senderRole: "system", text: `${who} has made no progress for ${minutes} min in ${room.title}`,
+        ...reasonFields(["claim.stalled", { name: who, minutes, room: room.title }]) });
+      const after = external.getClaim(cl.claimId);
+      if (after) router.externalWorking(cl.agentId, cl.conversationId, true, claimCard(after));
+    }
+  };
+  const fireDue = () => { if (control.paused()) return; try { externalStallSweep(); } catch (e) { console.error("stall sweep failed:", e instanceof Error ? e.message : "unknown error"); } try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } try { todoService?.sweep(); } catch (e) { console.error("to-do sweep failed:", e instanceof Error ? e.message : "unknown error"); } }; // #1669 [automapal-orcie-be]: the expiry sweep rides the reminder tick
   const reminderTimer = setInterval(() => { fireDue(); try { refreshRequests(); } catch (e) { console.error("requests check failed:", e instanceof Error ? e.message : "unknown error"); } try { router.tick(); } catch (e) { console.error("limits check failed:", e instanceof Error ? e.message : "unknown error"); } }, 5000);
   reminderTimer.unref();
   fireDue(); // reminders that fell due while the server was down
@@ -4001,13 +4043,76 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     }
     return { status: 200, body: { requestId: r.request.id, state: r.request.state } };
   };
+  // byo-agents §9.5 [automapal-orcie-be-4]: the room's policy, as the router applies it. A post whose sender `assign` does not
+  // allow and an agent's post in a run that holds are delivered with wakes:false. The hold line itself never reaches an inbox:
+  // unseen() leaves out "system" lines.
+  const roomPolicyOf = (cid: string) => store.memberDmOf(cid) ? {} : store.roomPolicy?.(cid) ?? {};
+  const heldIn = (cid: string, policy: ReturnType<typeof roomPolicyOf>) => (m: Pick<DeliveredMessage, "seq" | "senderRole" | "text">) =>
+    m.senderRole === "agent" && typeof policy.maxRounds === "number"
+      && holds(policy, agentOnlyRun(delivery.recentWithNotices?.(cid, m.seq + 1, runWindow(policy.maxRounds)) ?? [m]).count);
+  /**
+   * §9.5 assigner wake [automapal-orcie-be-4]: whose post in a claimed batch started the work. Newest first, skipping held posts
+   * and posts `assign` does not allow: a person, or an agent whose post asks this one. Kept on the claim (startedBy).
+   */
+  const externalStartedBy = (agentId: string, cid: string, ms: readonly DeliveredMessage[]): string | undefined => {
+    const policy = roomPolicyOf(cid), heldAt = heldIn(cid, policy);
+    let names: Array<{ id: string; name: string }> | undefined;
+    for (let i = ms.length - 1; i >= 0; i--) {
+      const m = ms[i]!;
+      if (m.senderId === agentId || heldAt(m) || !assignAllows(policy, { id: m.senderId, role: m.senderRole })) continue;
+      if (m.senderRole === "owner" || m.senderRole === "member") return m.senderId;
+      if (m.senderRole === "agent" && addressing(m.text, "agent", names ??= delivery.members(cid)).asked.has(agentId)) return m.senderId;
+    }
+    return undefined;
+  };
+  /** §9.5: the agent a worker's post wakes as its assigner: the post is a claim's reply, the claim was started by another agent, and the post does not name it (then the usual rules apply). */
+  const assignerOf = (cid: string, m: { seq: number; senderId: string; senderRole: string; text: string }): string | undefined => {
+    if (m.senderRole !== "agent") return undefined;
+    const cl = external.claimByPosted?.(cid, m.seq);
+    const a = cl && cl.agentId === m.senderId ? cl.startedBy : undefined;
+    if (!a || a === m.senderId || !store.agent(a)) return undefined;
+    return addressing(m.text, "agent", delivery.members(cid)).asked.has(a) ? undefined : a;
+  };
+  /**
+   * §9.5: with maxRounds null, the assigner wakes for `assigner` in the agent-only run before m (system lines skipped, a person's
+   * post ends it), and whether they are capped: EXTERNAL_LIMITS.assignerWakes already, or the cap line is in the run. maxRounds set: never.
+   */
+  const assignerRun = (cid: string, m: { seq: number }, assigner: string): { count: number; capped: boolean; lined: boolean } => {
+    const max = EXTERNAL_LIMITS.assignerWakes;
+    if (typeof roomPolicyOf(cid).maxRounds === "number") return { count: 0, capped: false, lined: false };
+    const rs = delivery.recentWithNotices?.(cid, m.seq, max * 4 + 10) ?? [];
+    let count = 0, lined = false;
+    for (let i = rs.length - 1; i >= 0; i--) {
+      const r = rs[i]!;
+      if (r.senderRole === "system") { if (r.text.startsWith(ASSIGNER_CAPPED_PREFIX)) lined = true; continue; }
+      if (r.senderRole !== "agent") break;
+      if (r.seq !== undefined && r.senderId !== undefined && assignerOf(cid, { seq: r.seq, senderId: r.senderId, senderRole: r.senderRole, text: r.text }) === assigner) count++;
+    }
+    return { count, lined, capped: lined || count >= max };
+  };
+  /** §9.5: after a worker's reply posts, the one line saying its replies stopped waking the assigner, when this reply is the first capped one. */
+  const externalAssignerCap = (agentId: string, cid: string, posted: { seq: number; text: string }): void => {
+    const a = assignerOf(cid, { seq: posted.seq, senderId: agentId, senderRole: "agent", text: posted.text });
+    if (!a) return;
+    const r = assignerRun(cid, posted, a);
+    if (!r.capped || r.lined) return;
+    const max = EXTERNAL_LIMITS.assignerWakes;
+    store.append({ conversationId: cid, senderId: "system", senderName: "System", senderRole: "system", text: assignerCappedText(max),
+      ...reasonFields(["room.assigner_wakes_capped", { count: max }]) });
+  };
   const externalInboxFlags = (agentId: string, cid: string, ms: readonly DeliveredMessage[]): { wakes: boolean; grant?: "discuss" | "execute" } | undefined => {
     if (!isExternal(agentId)) return undefined;
     const md = store.memberDmOf(cid);
     const ctx: CheckContext = { conversation: { id: cid, kind: md ? "dm" : "room" } };
     const memo = new Map<string, { talk: boolean; exec: boolean }>();
     let wakes = false, member = false, discuss = false;
+    const policy = roomPolicyOf(cid), heldAt = heldIn(cid, policy);
     for (const m of ms) {
+      if (heldAt(m)) continue;
+      // §9.5 assigner wake: a worker's reply to a claim this agent started wakes it without naming it, even where `assign` leaves
+      // the worker out; with maxRounds null, at most EXTERNAL_LIMITS.assignerWakes in a row before a person posts.
+      if (assignerOf(cid, m) === agentId) { if (!assignerRun(cid, m, agentId).capped) wakes = true; continue; }
+      if (!assignAllows(policy, { id: m.senderId, role: m.senderRole })) continue;
       if (m.senderRole !== "member") { wakes = true; continue; }
       let v = memo.get(m.senderId);
       if (!v) {
@@ -4209,6 +4314,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     };
   };
   const canSee = (p: Person, cid: string): boolean => seer(p)(cid);
+  /** byo-agents §9.5 part 2 [automapal-orcie-be-4]: where a room's reports may go: an agent's owner DM, or a live room (not archived, not another Orcie's) `p` can read. */
+  const reportTargetOk = (p: Person, cid: string): boolean => reportTarget(cid) && canSee(p, cid);
   /** L2.4: who can read a conversation, with cleaned names, for the roster block (read fresh: a revoked grant drops out at once). */
   const rosterOf = (cid: string, pass: Pass = newPass()): RosterEntry[] => [
     ...people.list().filter((p) => p.role === "owner").map((p) => ({ id: p.id, name: ownerName(p), role: "owner" as const })),
@@ -9664,6 +9771,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseUpdateRoom(body.value);
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          // byo-agents §9.5 part 2 [automapal-orcie-be-4]: reportsTo is an owner DM or a live room here that the caller can read.
+          const rt = parsed.value.policy?.reportsTo;
+          if (typeof rt === "string" && rt !== id && !reportTargetOk(session!.person, rt)) return send(res, 400, { error: "reportsTo must be an agent's DM or a room you are in", code: "bad_reports_to" });
+          const oldPolicy = parsed.value.policy !== undefined ? store.roomPolicy?.(id!) ?? {} : undefined;
           const room = store.updateRoom(id!, parsed.value);
           if (!room) return notFound(res);
           if (room === "not-member") return send(res, 400, { error: "ownerFacing must be an agent in this room", code: "not_member" });
@@ -9672,6 +9783,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
           if (parsed.value.note !== undefined) audit.record({ kind: "room.note_set", detail: `${id}: ${[...parsed.value.note].length} characters` }, clock.now()); // D91 point 4: the length, never the text
           if (parsed.value.ownerFacing !== undefined) audit.record({ kind: "room.owner_facing", detail: `${id}: ${parsed.value.ownerFacing ?? "earliest agent"}` }, clock.now());
+          if (parsed.value.policy !== undefined) audit.record({ kind: "room.policy", detail: JSON.stringify({ room: id, old: oldPolicy, new: parsed.value.policy }) }, clock.now()); // §9.5: values only, never message text
           if (parsed.value.archived === true) recheckTodos();
           return send(res, 200, withC4(room));
         }

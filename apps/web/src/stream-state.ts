@@ -314,8 +314,9 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       // the event is known and dropped. [automapal-orcie-be]
       return base;
     case "policy.changed":
-      // #1672 slice 3 [automapal-orcie-be-3]: a policy naming this person or their role changed (d1672 §8). fe-3's web slice 5
-      // refetches /api/access/me on it; until then the event is known and dropped.
+      // #1672 slice 3 [automapal-orcie-be-3]: a policy naming this person or their role changed (d1672 §8). Nothing in the
+      // stream state follows it: App bumps policyVersion, so /api/access/me and the access tables read again, and refetches the
+      // session. [automapal-orcie-fe-2]
       return base;
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
