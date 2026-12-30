@@ -37,6 +37,7 @@ import { openSqliteTurns } from "../sqlite-turns.js";
 import { openSqliteTodos } from "../sqlite-todos.js";
 import { createTodoService, type TodoService } from "../../domain/todos.js";
 import { TODO_LIMITS, type TodoAction } from "@orcie/contract";
+import { LEGACY_KEY, type Permission } from "@orcie/contract"; // #1672 slice 2 [automapal-orcie-be-3]
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
@@ -199,7 +200,8 @@ import { openSqliteSelfEdit } from "../sqlite-self-edit.js";
 import { createSelfEdit } from "../../domain/self-edit.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
 import { openSqliteNotificationPrefs } from "../sqlite-notification-prefs.js";
-import { openSqliteRolePerms } from "../sqlite-role-perms.js";
+import { openSqlitePolicies } from "../sqlite-policies.js";
+import { evaluate, denied, explicitlyAllowed, type Subject, type Target } from "../../domain/policies.js";
 import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
 import { MEMBER_AGENT_ROUTES, MEMBER_BROWSER_ROUTES, memberOpenRoute } from "../../domain/member-reach.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
@@ -1751,8 +1753,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // only that person's own streams carry (stream-filter.ts); the channels given in opts come after it.
   const notifyPrefs = openSqliteNotificationPrefs(opts.dataDir, workspaceId);
   // #1633 [automapal-orcie-be-4]: roles → permission keys (d1632 §5). No row: the role's defaults, today's access.
-  const rolePermsDb = openSqliteRolePerms(opts.dataDir, workspaceId);
-  const roles = rolePerms(rolePermsDb);
+  // #1672 slice 2 [automapal-orcie-be-3]: the policy store; /api/roles keeps working through its role-deny shim (d1672 §7).
+  const policiesStore = openSqlitePolicies(opts.dataDir, workspaceId);
+  const roles = rolePerms(policiesStore);
   const notifier = createNotifier({ prefs: notifyPrefs, audit, now: () => clock.now() });
   notifier.register({ id: "inbox", label: "In Orcie", defaultOn: true,
     send: (to, n) => { store.publishEvent({ type: "notify", personId: to.personId, title: n.title, text: n.text, ...(n.link ? { link: n.link } : {}) }); } });
@@ -3633,7 +3636,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // granted by id count (a DM or an agent pair never does, whatever is granted), and an unknown id is the same as an ungranted one.
   const NOBODY: Viewer = { role: "member", canSeeConversation: () => false, sharesAgent: () => false };
   /** D116: the owner can grant a worker agent; HR (and, with D114, a host agent) can't be shared. */
-  const grantableAgent = (agentId: string) => { const a = store.agents().find((x) => x.id === agentId); return a !== undefined && a.role === "worker" && a.providerId !== HOST_PROVIDER; }; // a host agent runs as the owner: it is never shared with a member
+  const grantableAgent = (agentId: string, agents: readonly AgentRow[] = store.agents()) => { const a = agents.find((x) => x.id === agentId); return a !== undefined && a.role === "worker" && a.providerId !== HOST_PROVIDER; }; // a host agent runs as the owner: it is never shared with a member
   /**
    * D125: an agent a person may manage (and so DM): a worker that is not HR, a host agent, an external agent or out of shared rooms
    * (D119). One that is not stays in the chart, and the chain below it still counts.
@@ -3665,6 +3668,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const managedBy = (personId: string): string[] => managedMap().get(personId) ?? [];
   /**
+   * #1672 slice 2 [automapal-orcie-be-3] (lead #7792): one read of the agents, and at most one D125 chart walk, for a pass over many
+   * conversations or people (the lists, the roster), so a pass stays O(conversations + agents), not O(conversations x agents).
+   * Both are taken on first use and live only for that pass, so nothing goes stale between requests.
+   */
+  type Pass = { agents(): readonly AgentRow[]; managedBy(personId: string): readonly string[] };
+  const newPass = (): Pass => {
+    let agents: readonly AgentRow[] | undefined, map: Map<string, string[]> | undefined;
+    const all = () => (agents ??= store.agents());
+    return { agents: all, managedBy: (id) => (map ??= managedMap(all())).get(id) ?? [] };
+  };
+  /**
    * #1317 item 1 (lead #347): a manager reads the reminders, promises, tasks and activity of the agents they manage, and nothing
    * else. Undefined for an owner (no filter). Null, audited, for anyone who manages nobody or names an agent they do not manage:
    * the caller answers 404, like an unknown route, so a manager and a non-manager look alike from outside.
@@ -3679,7 +3693,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return ids;
   };
   /** #1317 (lead #5892): the conversations a manager can see, so a managed agent's calls and reminders from the owner's DM or an ungranted room stay hidden (filtered in SQL, so paging holds). */
-  const seenConversationIds = (p: Person): string[] => store.conversations().map((c) => c.id).filter((cid) => canSee(p, cid));
+  const seenConversationIds = (p: Person): string[] => { const sees = seer(p); return store.conversations().map((c) => c.id).filter(sees); };
   /** D153: an agent a scoped owner may hold: a worker that is not HR, a host agent (D114) or an external agent. */
   const scopeEligible = (a: AgentRow) => a.role === "worker" && a.providerId !== HOST_PROVIDER && !noBox(a);
   /** D153: this person's owner scope, read fresh; undefined for a full owner and for anyone who is not an owner. */
@@ -3789,8 +3803,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** D125: one managed agent as its manager sees it (ManagedAgentView): nothing owner-only. `ids` is the caller's managed set. */
   const managedView = (a: AgentRow, ids: readonly string[]) => ({ id: a.id, name: a.name, role: a.profile.role, team: a.org.team, manager: ids.includes(a.org.manager) ? a.org.manager : "" });
   /** D116 + D125: the agents a member may DM, granted by the owner or derived from the chart. Read fresh on every call. */
-  const memberDmAgents = (p: Person): string[] => p.role !== "member" ? [] : [...new Set([...people.grants(p.id).agents.filter(grantableAgent), ...(p.state === "approved" ? managedBy(p.id) : [])])];
-  const memberDmGranted = (p: Person, agentId: string) => p.role === "member" && grantableAgent(agentId) && (people.grants(p.id).agents.includes(agentId) || (p.state === "approved" && managedBy(p.id).includes(agentId)));
+  const memberDmAgents = (p: Person): string[] => p.role !== "member" ? [] : [...new Set([...people.grants(p.id).agents.filter((a) => grantableAgent(a)), ...(p.state === "approved" ? managedBy(p.id) : [])])];
+  const memberDmGranted = (p: Person, agentId: string, pass: Pass = newPass()) => p.role === "member" && grantableAgent(agentId, pass.agents()) && (people.grants(p.id).agents.includes(agentId) || (p.state === "approved" && pass.managedBy(p.id).includes(agentId)));
   const ensureMemberDms = (p: Person) => { if (p.role === "member" && p.state === "approved") for (const a of memberDmAgents(p)) store.ensureMemberDm(a, p.id); };
   /**
    * D125: after an owner's write, what the chart lets each manager reach is compared with before: a `managerPerson` that no longer
@@ -3921,20 +3935,43 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** D116: "midnight on the server's clock": the local calendar day. */
   const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const canSee = (p: Person, cid: string): boolean => {
-    if (p.role === "owner") { const sc = scopeOf(p); return !sc || scopedSees(p, scopeSet(sc), cid); }
-    if (p.state !== "approved") return false;
-    const md = store.memberDmOf(cid); // D116: a member's DM is theirs alone, while the grant stands and the agent is still one the owner can share
-    if (md !== undefined) return md.personId === p.id && memberDmGranted(p, md.agentId);
-    if (!people.grants(p.id).rooms.includes(cid)) return false;
-    const conv = store.conversation(cid);
-    if (conv?.archived) return false; // an archived room is out of sight for members: lists, reads, stream, search (owner rule, 2026-12-17)
-    return conv?.kind === "room" && !mirrors.byConversation(cid); // C4: another Orcie's room is the owner's to read only
+  /**
+   * #1672 slice 2 [automapal-orcie-be-3]: who asks, for evaluate() (d1672 §6), read fresh per call: grants and D125 managers.
+   * `managedAgents` is lazy (lead #7792): only an agent target with a `managed` scope reads it, so a room check never walks the chart.
+   */
+  const subjectOf = (p: Person, pass: Pass = newPass()): Subject => {
+    const g = people.grants(p.id);
+    let managed: readonly string[] | undefined;
+    return { id: p.id, role: p.role, approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
+      grantedRooms: g.rooms, grantedAgents: g.agents, get managedAgents() { return (managed ??= p.state === "approved" ? pass.managedBy(p.id) : []); } };
   };
+  const check = (p: Person, perm: Permission, t: Target) => evaluate(policiesStore.rows(), subjectOf(p), perm, t);
+  // #1672 slice 2 [automapal-orcie-be-3]: `agent:granted` is list-only (the org chart); the per-agent routes read without it.
+  const agentSubjectOf = (p: Person): Subject => ({ ...subjectOf(p), grantedAgents: [] });
+  const checkAgent = (p: Person, perm: Permission, aid: string) => evaluate(policiesStore.rows(), agentSubjectOf(p), perm, { kind: "agent", id: aid });
+  /**
+   * Whether `p` may read `cid`. #1672 slice 2 [automapal-orcie-be-3] (lead #7792): `seer(p)` answers for many conversations with
+   * one subject, one read of the agents and at most one chart walk (a scoped owner's scope set is built once too); `canSee` is a
+   * pass of one, read fresh on every call.
+   */
+  const seer = (p: Person, pass: Pass = newPass()): ((cid: string) => boolean) => {
+    let sub: Subject | undefined, scope: ReadonlySet<string> | undefined;
+    return (cid) => {
+      if (p.role === "owner") { const sc = scopeOf(p); return !sc || scopedSees(p, (scope ??= scopeSet(sc, pass.agents())), cid); }
+      if (p.state !== "approved") return false;
+      const md = store.memberDmOf(cid); // D116: a member's DM is theirs alone, while the grant stands and the agent is still one the owner can share
+      if (md !== undefined) return md.personId === p.id && memberDmGranted(p, md.agentId, pass);
+      if (!evaluate(policiesStore.rows(), (sub ??= subjectOf(p, pass)), "room.read", { kind: "room", id: cid }).ok) return false; // #1672: the room.read default (granted rooms), widened by allows, narrowed by denies
+      const conv = store.conversation(cid);
+      if (conv?.archived) return false; // an archived room is out of sight for members: lists, reads, stream, search (owner rule, 2026-12-17)
+      return conv?.kind === "room" && !mirrors.byConversation(cid); // C4: another Orcie's room is the owner's to read only
+    };
+  };
+  const canSee = (p: Person, cid: string): boolean => seer(p)(cid);
   /** L2.4: who can read a conversation, with cleaned names, for the roster block (read fresh: a revoked grant drops out at once). */
-  const rosterOf = (cid: string): RosterEntry[] => [
+  const rosterOf = (cid: string, pass: Pass = newPass()): RosterEntry[] => [
     ...people.list().filter((p) => p.role === "owner").map((p) => ({ id: p.id, name: ownerName(p), role: "owner" as const })),
-    ...people.list().filter((p) => p.role !== "owner" && canSee(p, cid)).map((p) => ({ id: p.id, name: memberLabel(p), role: (p.role === "viewer" ? "viewer" : "member") as "member" | "viewer" })),
+    ...people.list().filter((p) => p.role !== "owner" && seer(p, pass)(cid)).map((p) => ({ id: p.id, name: memberLabel(p), role: (p.role === "viewer" ? "viewer" : "member") as "member" | "viewer" })),
   ];
   /** D115: neither owner sees the other's direct messages (the first owner's is `dm-<agent>`, a co-owner's `dm-<agent>-<id>`). */
   const dmHiddenFrom = (p: { id: string }, cid: string) => { const o = store.dmOwnerOf(cid); return o !== undefined && o !== p.id; };
@@ -3991,10 +4028,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     };
   };
   /** A room's readers who aren't owners, with the names members see: never the email; "Member", "Member 2", ... when unusable. */
-  const roomReaders = (cid: string): Array<{ p: Person; name: string }> => {
-    let generic = 0;
-    return people.list().filter((p) => p.role !== "owner" && canSee(p, cid)).map((p) => {
-      const name = sanitizeDisplayName(p.displayName, [...store.agents().map((a) => a.name), ...store.conversations().map((x) => x.title), ...people.list().filter((o) => o.id !== p.id).map((o) => o.displayName)]);
+  const roomReaders = (cid: string, pass: Pass = newPass()): Array<{ p: Person; name: string }> => {
+    let generic = 0; // #1672 slice 2 [automapal-orcie-be-3]: one read of the agents for every reader (and every room of a list)
+    return people.list().filter((p) => p.role !== "owner" && seer(p, pass)(cid)).map((p) => {
+      const name = sanitizeDisplayName(p.displayName, [...pass.agents().map((a) => a.name), ...store.conversations().map((x) => x.title), ...people.list().filter((o) => o.id !== p.id).map((o) => o.displayName)]);
       return { p, name: name === "Member" ? (++generic === 1 ? "Member" : `Member ${generic}`) : name };
     });
   };
@@ -4018,7 +4055,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * What a member sees of a room: no unread count (the owner's own read state), and the people and agents by name. D88a: every agent
    * in the room answers a member who can send, so all of them come with their ids; a read-only member is answered by none.
    */
-  const memberRoomView = (me: Person, c: ConversationView): ConversationView => {
+  const memberRoomView = (me: Person, c: ConversationView, pass: Pass = newPass()): ConversationView => {
     const base = { ...c, unread: 0 };
     if (c.kind === "member-dm") return { ...base, owners: people.list().filter((p) => p.role === "owner").length }; // D116: how many owners can read it (the line says "owners" once there is more than one)
     if (c.kind !== "room") return base;
@@ -4027,7 +4064,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       .map((a) => ({ name: a.name, answersYou: answers, id: a.id }));
     // The names members see never fall back to the email: a person with no usable display name is "Member", "Member 2", ... (the roster
     // block for agents may use the email's local part; other members may not).
-    const named = roomReaders(c.id);
+    const named = roomReaders(c.id, pass);
     const folk = [...people.list().filter((p) => p.role === "owner").map((p) => ({ name: ownerName(p) })), ...named.map((n) => n.p.id === me.id ? { name: n.name, you: true as const } : { name: n.name })];
     return { ...base, memberIds: [...c.memberIds], people: folk, agents };
   };
@@ -4412,12 +4449,21 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // unknown route; a read-only member's write gets 403. Both refusals are audited.
           const agentRoute = memberRoute ? MEMBER_AGENT_ROUTES.get(`${method} ${pat}`) : undefined;
           if (agentRoute) {
+            // #1672 slice 2 [automapal-orcie-be-3] (d1672 §6): the route's verb on agent:<id>. A default (managed) or any explicit
+            // allow for the verb tells a refusal (403 naming verb and resource); otherwise the route looks missing, as before.
             const aid = hit!.params["id"] ?? "";
-            if (!isValidId(aid) || !managedBy(session.person.id).includes(aid)) {
+            const key = hit!.policy.perm;
+            const verb: Permission | undefined = hit!.policy.verb ?? (key ? LEGACY_KEY[key][0] : undefined);
+            const v = verb && isValidId(aid) ? checkAgent(session.person, verb, aid) : undefined;
+            if (!v || !v.reach) {
               req.resume(); audit.record({ kind: "owner.refused", detail: `${method} ${pat} (not managed)` }, clock.now());
               return send(res, 404, { error: "not_found" });
             }
-            if (agentRoute === "write" && !canPost(session.person)) {
+            if (!v.ok && v.reason !== "cannot_send" && !(v.reason === "deny" && key && roles.removed(session.person.role, key))) {
+              req.resume(); audit.record({ kind: "owner.refused", agentId: aid, detail: `${method} ${pat} (no perm ${verb} agent:${aid})` }, clock.now());
+              return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: verb, resource: `agent:${aid}` });
+            }
+            if ((agentRoute === "write" || (!v.ok && v.reason === "cannot_send")) && !canPost(session.person)) {
               req.resume(); audit.record({ kind: "owner.refused", agentId: aid, detail: `${method} ${pat} (cannot send)` }, clock.now());
               return send(res, 403, { error: "cannot_send", code: "cannot_send" });
             }
@@ -6415,7 +6461,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const me = session!.person;
           // A member gets only granted rooms, with no unread count: that is the owner's own read state.
           ensureCoOwnerDms(me); ensureMemberDms(me);
-          return send(res, 200, { conversations: me.role === "owner" ? store.conversations().filter((c) => c.kind !== "peerdm" && !dmHiddenFrom(me, c.id) && (!scopeOf(me) || canSee(me, c.id))).map(withC4) : store.conversations().filter((c) => canSee(me, c.id)).map((c) => memberRoomView(me, c)) });
+          const pass = newPass(), sees = seer(me, pass); // #1672 slice 2 [automapal-orcie-be-3]: one read of the agents and one chart walk for the whole list
+          return send(res, 200, { conversations: me.role === "owner" ? store.conversations().filter((c) => c.kind !== "peerdm" && !dmHiddenFrom(me, c.id) && (!scopeOf(me) || sees(c.id))).map(withC4) : store.conversations().filter((c) => sees(c.id)).map((c) => memberRoomView(me, c, pass)) });
         }
         case "GET /api/conversations/:id": {
           const c = canSee(session!.person, id!) ? store.conversation(id!) : undefined;
@@ -6496,6 +6543,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!isOwner) {
             if (!canSee(me, id!)) { req.resume(); return notFound(res); }
             if (me.role !== "member" || !me.canSend) { req.resume(); audit.record({ kind: "member.send_refused", detail: me.id }, clock.now()); return send(res, 403, { error: "cannot_send" }); }
+            // #1672 slice 2 [automapal-orcie-be-3]: posting is its own verb. A room reached by a room.read allow alone is not one she
+            // may post in; a member's own DM stays on the D116 check above (no policy reaches a DM).
+            if (store.memberDmOf(id!) === undefined) {
+              const v = check(me, "room.post", { kind: "room", id: id! });
+              if (!v.ok) {
+                req.resume();
+                if (!v.reach) return notFound(res);
+                audit.record({ kind: "owner.refused", detail: `POST /api/conversations/:id/messages (no perm room.post room:${id})` }, clock.now());
+                return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "room.post", resource: `room:${id}` });
+              }
+            }
           }
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
@@ -6920,7 +6978,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               audit.record({ kind: "owner.refused", ...(r && status !== 404 ? { agentId: r.agentId } : {}), detail: `${key} #${rid} by member ${me.id}: ${why}` }, clock.now());
               return status === 404 ? notFound(res) : send(res, status, { error: code, code });
             };
-            if (!r || !managedBy(me.id).includes(r.agentId)) return refuse(404, "not_found", r ? "not their managed agent" : "no such request");
+            // #1672 slice 2 [automapal-orcie-be-3]: agent.run on the request's agent; out of reach stays 404, a deny or a miss
+            // within reach is 403 forbidden_perm, canSend off stays cannot_send.
+            if (!r) return refuse(404, "not_found", "no such request");
+            const v = checkAgent(me, "agent.run", r.agentId);
+            if (!v.reach) return refuse(404, "not_found", "not their managed agent");
+            if (!v.ok && v.reason !== "cannot_send") {
+              audit.record({ kind: "owner.refused", agentId: r.agentId, detail: `${key} #${rid} by member ${me.id}: no perm agent.run agent:${r.agentId}` }, clock.now());
+              return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "agent.run", resource: `agent:${r.agentId}` });
+            }
             if (!canPost(me)) return refuse(403, "cannot_send", "read-only");
             if (r.kind === "approval" || r.kind === "password") return refuse(403, "owner_only_request", `a ${r.kind} request is the owner's`);
           }
@@ -7126,9 +7192,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // unknown one, answers 404; a read-only manager's cancel 403 cannot_send. Both are audited owner.refused.
           if (session && session.person.role !== "owner") {
             const own = isValidId(id ?? "") ? tasks.get(id!) : undefined;
-            if (!own || !managedBy(session.person.id).includes(own.agentId)) {
+            // #1672 slice 2 [automapal-orcie-be-3]: agent.run on the task's agent; out of reach 404, a deny or miss within reach 403.
+            const v = own ? checkAgent(session.person, "agent.run", own.agentId) : undefined;
+            if (!own || !v?.reach) {
               audit.record({ kind: "owner.refused", ...(own ? { agentId: own.agentId } : {}), detail: "POST /api/tasks/:id/cancel (not managed)" }, clock.now());
               return notFound(res);
+            }
+            if (!v.ok && v.reason !== "cannot_send") {
+              audit.record({ kind: "owner.refused", agentId: own.agentId, detail: `POST /api/tasks/:id/cancel (no perm agent.run agent:${own.agentId})` }, clock.now());
+              return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "agent.run", resource: `agent:${own.agentId}` });
             }
             if (!canPost(session.person)) {
               audit.record({ kind: "owner.refused", agentId: own.agentId, detail: "POST /api/tasks/:id/cancel (cannot send)" }, clock.now());
@@ -8935,7 +9007,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "agentId" || !isValidId(b["agentId"])) return send(res, 400, { error: "send {agentId}" });
           const agentId = b["agentId"] as string;
           const room = store.conversation(id!);
-          if (!room || room.kind !== "room" || !canSee(me, room.id) || !managedBy(me.id).includes(agentId)) return notFound(res);
+          // #1672 slice 2 [automapal-orcie-be-3]: room.manage on the room (reached through the room grant, as before, or an explicit
+          // allow; a deny is 403) and agent.configure on the agent (the managed default, or an allow; a miss within reach is 403).
+          if (!room || room.kind !== "room") return notFound(res);
+          // The owner adds agents on the owner routes; here, as before, only an agent the owner manages (none) is reached.
+          if (me.role === "owner" && (!canSee(me, room.id) || !managedBy(me.id).includes(agentId))) return notFound(res);
+          const rows = policiesStore.rows(), sub = subjectOf(me), rt: Target = { kind: "room", id: room.id };
+          if (!canSee(me, room.id) && !explicitlyAllowed(rows, sub, "room.manage", rt)) return notFound(res);
+          const av = evaluate(rows, sub, "agent.configure", { kind: "agent", id: agentId });
+          if (!av.reach) return notFound(res);
+          if (denied(rows, sub, "room.manage", rt)) return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "room.manage", resource: `room:${room.id}` });
+          if (!av.ok && av.reason !== "cannot_send") return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "agent.configure", resource: `agent:${agentId}` });
           if (store.agent(agentId)?.providerId === CONNECTED_PROVIDER) return send(res, 403, { error: "a connected agent sends the room's messages to another service; ask an owner to add it", code: "consent_required" });
           if (!canPost(me)) return send(res, 403, { error: "you can read this room but not post in it", code: "cannot_send" });
           if (room.archived) return send(res, 409, { error: "the room is archived", code: "archived" });
@@ -10340,7 +10422,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         delivery.close();
         audit.close();
         reminders.close(); tasks.close(); selfEditStore.close(); notices.close(); skillStore.close(); mcpStore.close();
-        requests.close(); notifyPrefs.close(); rolePermsDb.close(); pluginRuntimeStore.close();
+        requests.close(); notifyPrefs.close(); policiesStore.close(); pluginRuntimeStore.close();
         control.close();
         activity.close();
         turns.close();
