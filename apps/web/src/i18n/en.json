@@ -4495,8 +4495,6 @@
  "sharing.err.gone": "This agent, a person or a room is gone. Reload the page.",
  "sharing.dm": "Message",
  "sharing.dmFor": "Message {agent}",
- "roomAdmins.title": "Room admins",
- "roomAdmins.creator": "Created this room",
  "people.roles.perm.agent.talk": "Talk to the agent",
  "people.roles.perm.agent.execute": "Let the agent run tools",
  "people.roles.perm.agent.share": "Share the agent"

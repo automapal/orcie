@@ -4434,8 +4434,6 @@
  "sharing.err.gone": "此智能体、某个人或某个房间已不存在，请重新加载页面。",
  "sharing.dm": "发消息",
  "sharing.dmFor": "给 {agent} 发消息",
- "roomAdmins.title": "房间管理员",
- "roomAdmins.creator": "创建了此房间",
  "people.roles.perm.agent.talk": "与智能体对话",
  "people.roles.perm.agent.execute": "允许智能体运行工具",
  "people.roles.perm.agent.share": "共享智能体"
