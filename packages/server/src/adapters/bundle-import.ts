@@ -215,7 +215,7 @@ export function planImport(dataDir: string, workspaceId: string, unpacked: strin
       if (!(seq >= 1) || seen.has(`${conv}/${seq}`)) refuse("messages.seq must be a unique positive number per conversation");
       seen.add(`${conv}/${seq}`);
       within(t, m, "text", IMPORT_TEXT_MAX); within(t, m, "sender_name", 120); within(t, m, "client_message_id", 200);
-      oneOf(t, m, "tainted", [0, 1]); oneOf(t, m, "taint_local", [0, 1]); oneOf(t, m, "sender_role", ["owner", "member", "agent", "system"]);
+      oneOf(t, m, "tainted", [0, 1]); oneOf(t, m, "taint_local", [0, 1]); oneOf(t, m, "sender_role", ["owner", "member", "agent", "system", "guest"]);
       const sender = str(m, "sender_id"), notice = m["notice_agent_id"];
       if (m["sender_role"] === "agent" && !agentMap.has(sender)) refuse("messages: an agent message from an agent not in the bundle");
       outMsgs.push({ ...m, conversation_id: conv, sender_id: agentMap.get(sender) ?? sender,

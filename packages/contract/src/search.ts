@@ -13,7 +13,7 @@ export interface SearchHit {
   readonly parentSeq?: number;
   readonly senderId: string;
   readonly senderName: string;
-  readonly senderRole: "owner" | "member" | "agent" | "system";
+  readonly senderRole: "owner" | "member" | "agent" | "system" | "guest";
   readonly createdAt: string;
   readonly snippet: string;
   readonly marks: ReadonlyArray<readonly [number, number]>;

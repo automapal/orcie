@@ -23,6 +23,7 @@ export const PLUGIN_FETCH_LIMITS = { perMinute: 60, timeoutMs: 10_000, requestMa
 export const PLUGIN_FETCH_CODES = [
   "bad_request", "bad_url", "not_https", "bad_port", "userinfo", "host_not_granted", "private_address", "unreachable", "bad_method",
   "bad_header", "unknown_secret", "secret_not_set", "secret_not_allowed", "rate_limited", "too_big", "response_too_big", "timeout",
+  "secret_scope",
 ] as const;
 export type PluginFetchCode = (typeof PLUGIN_FETCH_CODES)[number];
 
@@ -54,6 +55,13 @@ export interface PluginFetchOptions {
   /** For tests: replaces `pinnedRequest` (same contract: connect to `a.ip`, keep the name's Host and TLS name, never follow a redirect). */
   readonly request?: PinnedRequest;
   readonly tls?: EgressTls;
+  /** #1662 §3.1, §7.3 [automapal-orcie-be]: the per-binding slots of each chat channel (`channels[].secrets`), by channel id. */
+  readonly bindingSlots?: Readonly<Record<string, readonly PluginSecretSlot[]>>;
+  /** The one binding the plugin is working for now (a `channel.reply` or a binding's hook call in flight), else undefined (none, or
+   *  more than one at once: then no binding slot is filled). */
+  bindingScope?(): { readonly bindingId: string; readonly channelId: string } | undefined;
+  /** That binding's own value for a slot of its channel, or undefined when unset. */
+  bindingSecretValue?(bindingId: string, name: string): string | undefined;
 }
 
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
@@ -71,6 +79,12 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
   /** URL slots with an approved host. A `"url": true` slot not approved yet has no `urlHost` and is never filled. */
   const urlSlots = new Map(o.grants.secrets.filter((s) => typeof s.urlHost === "string" && s.urlHost !== "").map((s) => [s.name, s.urlHost!.toLowerCase()]));
   const send = o.request ?? pinnedRequest;
+  /** Every per-binding slot name, of any channel: a name that is one of these is filled only from the binding in scope. */
+  const bindingNames = new Set(Object.values(o.bindingSlots ?? {}).flatMap((l) => l.map((s) => s.name)));
+  const bindingHosts = (channelId: string, name: string): Set<string> | undefined => {
+    const s = (o.bindingSlots?.[channelId] ?? []).find((x) => x.name === name);
+    return s ? new Set(s.hosts.map((h) => h.toLowerCase())) : undefined;
+  };
   let calls: number[] = [];
   let rateAuditedAt = -Infinity;
 
@@ -140,7 +154,18 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
       // Secrets: every placeholder must name one of this plugin's own slots, be set, and allow this host. Filled in only after the checks.
       const raw = req.headers ?? {};
       if (typeof raw !== "object" || Array.isArray(raw)) refuse("bad_header");
+      // #1662 §7.3: a per-binding slot is filled only from the one binding in scope, and only with a slot of that binding's channel.
+      // Read once, so the fill and the redaction see the same binding. Another binding's slot, or none in scope: secret_scope (audited).
+      const scope = bindingNames.size > 0 ? o.bindingScope?.() : undefined;
       const fill = (s: string): string => s.replace(PLACEHOLDER, (_m, name: string) => {
+        if (!slots.has(name) && bindingNames.has(name)) {
+          const hosts = scope ? bindingHosts(scope.channelId, name) : undefined;
+          if (!scope || !hosts) return refuse("secret_scope");
+          const v = o.bindingSecretValue?.(scope.bindingId, name);
+          if (v === undefined || v === "") return refuse("secret_not_set");
+          if (!hosts.has(h)) return refuse("secret_not_allowed");
+          return v;
+        }
         const allowed = slots.get(name);
         if (!allowed) return refuse("unknown_secret");
         if (urlSlots.has(name)) return refuse("secret_not_allowed"); // a URL slot is the whole URL and nowhere else (§6)
@@ -167,7 +192,9 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
       const own = o.own ?? ownAddresses();
       if (ips.some((ip) => refusedAddress(ip, false, own) !== undefined)) refuse("private_address");
 
-      const secrets = allSecrets();
+      const secrets = [...allSecrets(), ...(scope ? (o.bindingSlots?.[scope.channelId] ?? []).flatMap((x) => {
+        const v = o.bindingSecretValue?.(scope.bindingId, x.name); return typeof v === "string" && v !== "" ? [v] : [];
+      }) : [])].sort((a, b) => b.length - a.length);
       let res: Response;
       try {
         res = await send({ ip: ips[0]!, port: 443, https: true, host: h }, u, { method, headers, ...(body !== undefined && method !== "GET" && method !== "HEAD" ? { body } : {}), signal: ac.signal }, o.tls);
@@ -214,9 +241,13 @@ function urlPath(v: string): string[] {
  * The supervisor's `fetcher` (plugin-host.ts): one createPluginFetch per installed plugin, its grants the owner's `net` and only the
  * slots both granted by name and given hosts. A refusal answers the plugin with its code; anything else is `unreachable`.
  */
-export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue"> & {
+export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue" | "bindingSlots" | "bindingScope" | "bindingSecretValue"> & {
   /** The value of a plugin's own slot (the `plugin:<id>` namespace), or undefined when unset. */
   secretValue(pluginId: string, name: string): string | undefined;
+  /** #1662 §7.3 [automapal-orcie-be]: the binding a plugin is working for now (plugin-host's `bindingScope`). */
+  bindingScope?(pluginId: string): { readonly bindingId: string; readonly channelId: string } | undefined;
+  /** A binding's own value for one of its channel's slots; the binding must be the plugin's. */
+  bindingSecretValue?(pluginId: string, bindingId: string, name: string): string | undefined;
 }): (p: InstalledPlugin) => PluginFetcher {
   return (p) => {
     const granted = new Set(p.grants.secrets);
@@ -225,6 +256,10 @@ export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" 
       pluginId: p.pluginId,
       grants: { net: p.grants.net, secrets: (p.secretSlots ?? []).filter((s) => granted.has(s.name)) },
       secretValue: (name) => o.secretValue(p.pluginId, name),
+      // §7.3: the per-binding slots are the granted channels' own (the owner approved their hosts with the channel).
+      bindingSlots: Object.fromEntries((p.grants.ports?.channels ?? []).filter((c) => c.secrets?.length).map((c) => [c.id, c.secrets!])),
+      bindingScope: () => o.bindingScope?.(p.pluginId),
+      bindingSecretValue: (bindingId, name) => o.bindingSecretValue?.(p.pluginId, bindingId, name),
     });
     return async (params) => {
       try { return await f(params as PluginFetchRequest); } catch (e) {

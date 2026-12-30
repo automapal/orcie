@@ -18,7 +18,7 @@ const setup = () => {
   const u = createUsageCounter({ store, now: () => now, personKey: (s) => (s === "owner" ? "p_owner" : s), personName: (k) => ({ p_owner: "Owner", p_mia: "Mia (member)" } as Record<string, string>)[k] });
   return { dir, store, u };
 };
-const line = (senderId: string, senderRole: "owner" | "member" | "agent" | "system", senderOrg?: string) => ({ senderId, senderRole, ...(senderOrg ? { senderOrg } : {}) });
+const line = (senderId: string, senderRole: "owner" | "member" | "agent" | "system" | "guest", senderOrg?: string) => ({ senderId, senderRole, ...(senderOrg ? { senderOrg } : {}) });
 
 describe("D120: who a turn counts to", () => {
   it("a member's DM counts to the member; the owner's line to the owner; a room turn to whoever posted the newest line", () => {

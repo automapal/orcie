@@ -1,0 +1,613 @@
+// #1662 slice 2 [automapal-orcie-be-2]: core's side of chat channels (docs/design/d1662-chat-channels.md §3–§6, §9, §10):
+// `channel.pair`, `channel.deliver` and `hook.verify` from a plugin, the per-binding hook keys, and the owner's binding ops.
+// Vendor ids never reach the audit; sender ids are kept only as hashes; secret values never reach the plugin.
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  PLUGIN_CHAT_CHANNEL_LIMITS as L, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY, PLUGIN_UNSAFE_TEXT, isChannelVendorId,
+  type PluginChatChannelEntry, type PluginGrants, type PluginHookVerifyCode, type PluginHookVerifyScheme,
+} from "@orcie/contract";
+import type { ChannelBindingRow, ChannelGrant, ChannelKeys, ChannelSenders, ChannelStore } from "../ports.js";
+import { PluginRpcError } from "./plugin-rpc.js";
+import { openChannelSecret, sealChannelSecret } from "../adapters/sqlite-channels.js";
+
+const BINDING_REF_PURPOSE = "orcie-plugin-binding-ref/v1";
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const SECRET_MAX = 4096;
+const TENANTS_MAX = 50;
+export const CHANNEL_BINDING_ID = /^[0-9a-f]{32}$/;
+export const CHANNEL_RULE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const GUEST_ID = /^guest:([0-9a-f]{32}):([0-9a-f]{32})$/;
+/** How often the host runs `sweep()`; an `events_full` refusal waits for the next one (§5). */
+export const CHANNEL_SWEEP_MS = 10 * MINUTE;
+/** The open hook requests core holds at once, by count and by header and body bytes; the oldest go first. */
+export const HOOK_REQUESTS_MAX = 256;
+export const HOOK_REQUEST_BYTES_MAX = 8 * 1024 * 1024;
+
+/** An owner op's refusal: the code fe shows and the HTTP status. */
+export class ChannelOpError extends Error {
+  constructor(readonly code: string, readonly status: number) { super(`channel op failed: ${code}`); }
+}
+
+/** What the host knows about the calling plugin. */
+export interface PluginChannelsCtx {
+  readonly pluginId: string;
+  readonly installId: string;
+  readonly grants: PluginGrants;
+  readonly name?: string;
+  /** Channel ids the plugin registered this run. */
+  readonly registered: ReadonlySet<string>;
+  readonly running: boolean;
+  /** The `messages.post` thread ref for a room thread. */
+  threadRef(conversationId: string, seq: number): string;
+}
+
+export interface GuestPost {
+  readonly binding: ChannelBindingRow;
+  readonly senderId: string;
+  /** "name (guest · plugin · group)". */
+  readonly senderName: string;
+  readonly text: string;
+  readonly parentSeq?: number;
+  readonly entryLabel: string;
+}
+
+export interface PluginChannelsDeps {
+  readonly store: ChannelStore;
+  serverKey(): Buffer;
+  audit(kind: string, detail: string): void;
+  now?(): number;
+  /** An install-wide secret (`grants.secrets`) value. */
+  pluginSecret(pluginId: string, slot: string): string | undefined;
+  canPost(conversationId: string): boolean;
+  isAgentMember(conversationId: string, agentId: string): boolean;
+  /** `too_long` / `holds_secret` when core's member text checks refuse it. */
+  checkText(text: string): "too_long" | "holds_secret" | undefined;
+  postGuest(p: GuestPost): { seq: number; threadSeq: number };
+  /** Best effort: `channel.unbound`. */
+  callPlugin(pluginId: string, method: string, params: unknown): Promise<unknown>;
+  /** §9: marks the room's guest lines of a binding `removed`. */
+  markChannelRemoved(bindingId: string): void;
+  /** The install's granted channel entries, its name and install id; undefined when not installed. */
+  pluginInfo(pluginId: string): { name: string; installId: string; channels: readonly PluginChatChannelEntry[] } | undefined;
+  /** §10: the plugin's newest `channel.*` audit lines. */
+  recentAudit?(pluginId: string): Array<{ at: string; kind: string; detail: string }>;
+  /** §5: the install's dedupe-row cap (tests lower it). */
+  readonly eventCap?: number;
+}
+
+export interface ChannelBindingView {
+  readonly bindingId: string; readonly channelId: string; readonly groupLabel: string; readonly conversationId: string;
+  readonly agentId: string; readonly grant: ChannelGrant; readonly senders: ChannelSenders; readonly state: ChannelBindingRow["state"];
+  readonly broken?: "no_agent" | "no_room"; readonly pairExpiresAt?: string; readonly hookAddress?: string; readonly lastDeliveryAt?: string;
+  readonly deliveredToday: number; readonly refusedToday: number;
+  readonly rules: Array<{ ruleId: string; rule: "allow" | "block"; label: string }>; readonly createdAt: string;
+}
+
+interface OpenRequest {
+  readonly pluginId: string; readonly path: string; readonly bindingId?: string;
+  readonly headers: Readonly<Record<string, string>>; readonly body: Buffer; readonly at: number; readonly bytes: number;
+  verifies: number; verified: boolean; used: boolean;
+}
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const iso = (t: number | undefined) => (t === undefined ? undefined : new Date(t).toISOString());
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const safeEq = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
+const label = (v: unknown, max: number): string | undefined => {
+  if (typeof v !== "string") return undefined;
+  const t = v.replace(/\s+/g, " ").trim();
+  return t && [...t].length <= max && !PLUGIN_UNSAFE_TEXT.test(t) ? t : undefined;
+};
+/** A vendor display name: control and bidi characters dropped, cut to `senderNameChars`. */
+const guestName = (v: unknown): string => {
+  const t = [...(typeof v === "string" ? v : "").replace(new RegExp(PLUGIN_UNSAFE_TEXT.source, "gu"), "").replace(/\s+/g, " ").trim()];
+  const s = t.length > L.senderNameChars ? `${t.slice(0, L.senderNameChars - 1).join("")}…` : t.join("");
+  return s || "guest";
+};
+
+export function createPluginChatChannels(deps: PluginChannelsDeps) {
+  const { store } = deps;
+  const now = () => (deps.now ? deps.now() : Date.now());
+  const cap = deps.eventCap ?? L.eventRows;
+  const hmac = (purpose: string, v: string) => createHmac("sha256", deps.serverKey()).update(`${purpose}\n${v}`).digest("hex");
+  const auditHash = (v: string) => hmac("channel-audit", v).slice(0, 8);
+  const audit = (kind: string, detail: string) => { try { deps.audit(kind, detail); } catch { /* the audit never stops a delivery */ } };
+
+  const bindingRef = (pid: string, installId: string, bid: string) => {
+    const sub = createHmac("sha256", deps.serverKey()).update(BINDING_REF_PURPOSE).digest();
+    return createHmac("sha256", sub).update(`${pid}\n${installId}\n${bid}`).digest("base64url");
+  };
+  /** §4: the sender's hash, also the second half of the guest id. */
+  const senderHash = (bid: string, tenant: string, senderId: string) => hmac("channel-sender", `${bid}\n${tenant}\n${senderId}`).slice(0, 32);
+  const guestId = (bid: string, hash: string) => `guest:${bid}:${hash}`;
+  const keysOf = (event: string, message: string): ChannelKeys => ({ event: sha(`channel-event\n${event}`), message: sha(`channel-message\n${message}`) });
+  const newCode = () => { const b = randomBytes(8); return `orcie-${[...b].map((x) => CROCKFORD[x & 31]).join("")}`; };
+
+  // In memory: today's counters, the rate windows, the audited minute of duplicates and limits, and the open hook requests.
+  const today = new Map<string, { day: number; delivered: number; refused: number }>();
+  const bump = (bid: string, k: "delivered" | "refused") => {
+    const d = Math.floor(now() / DAY);
+    const c = today.get(bid);
+    const v = c && c.day === d ? c : { day: d, delivered: 0, refused: 0 };
+    v[k] += 1;
+    today.set(bid, v);
+  };
+  const counts = (bid: string) => { const c = today.get(bid); return c && c.day === Math.floor(now() / DAY) ? c : { delivered: 0, refused: 0 }; };
+  const windows = new Map<string, number[]>();
+  const waitOf = (key: string, limit: number, span: number, t: number): number | undefined => {
+    const w = (windows.get(key) ?? []).filter((x) => x > t - span);
+    windows.set(key, w);
+    return w.length >= limit ? Math.max(1, (w[0] as number) + span - t) : undefined;
+  };
+  const folded = new Map<string, { at: number; n: number }>();
+  /** §4.6/§4.7: once a minute per key, with how many since the last line. */
+  const foldAudit = (key: string, t: number, line: (n: number) => [string, string]) => {
+    const f = folded.get(key);
+    if (f && t - f.at < MINUTE) { f.n += 1; return; }
+    const n = (f?.n ?? 0) + 1;
+    folded.set(key, { at: t, n: 0 });
+    const [k, d] = line(n);
+    audit(k, d);
+  };
+  const requests = new Map<string, OpenRequest>();
+  let requestBytes = 0;
+  const dropRequest = (k: string, r: OpenRequest) => { requests.delete(k); requestBytes -= r.bytes; };
+  const dropOld = (t: number) => { for (const [k, r] of requests) if (t - r.at > L.requestIdTtlMs) dropRequest(k, r); };
+  let lastSweep = now();
+
+  const entryOf = (grants: PluginGrants, channel: string) => grants.ports.channels?.find((c) => c.id === channel);
+  const infoEntry = (pid: string, channel: string) => deps.pluginInfo(pid)?.channels.find((c) => c.id === channel);
+
+  // ---- calls from the plugin ----
+
+  /** §10: the `t:` `g:` `s:` prefixes that tell unknown sources apart. */
+  const tags = (v: { t?: string; g?: string; s?: string }) =>
+    (["t", "g", "s"] as const).filter((k) => v[k] !== undefined).map((k) => ` ${k}:${auditHash(v[k] as string)}`).join("");
+  const refuse = (pid: string, bid: string | undefined, code: string, data?: Record<string, number>, tg = ""): never => {
+    if (code === "rate_limited") foldAudit(`limited ${pid} ${bid ?? "-"}`, now(), (n) => ["channel.limited", `${pid} ${bid ?? "-"} ${n}`]);
+    else { audit("channel.refused", `${pid} ${bid ?? "-"} ${code}${tg}`); if (bid) bump(bid, "refused"); }
+    throw new PluginRpcError(code, data);
+  };
+  /** §10: a refused pairing is a `channel.paired` line. */
+  const refusePair = (pid: string, bid: string | undefined, code: "bad_code" | "group_bound" | "pair_locked", tg: string): never => {
+    audit("channel.paired", `${pid} ${bid ?? "-"} refused ${code}${tg}`);
+    throw new PluginRpcError(code);
+  };
+
+  const granted = (ctx: PluginChannelsCtx, channel: string) =>
+    ctx.running && ctx.registered.has(channel) ? entryOf(ctx.grants, channel) : undefined;
+
+  const pair = (ctx: PluginChannelsCtx, p: Record<string, unknown>) => {
+    const pid = ctx.pluginId;
+    if (typeof p.channel !== "string" || typeof p.code !== "string" || !isChannelVendorId(p.tenant, L.tenantChars)
+      || !isChannelVendorId(p.group, L.groupChars) || (p.groupLabel !== undefined && typeof p.groupLabel !== "string")) {
+      throw new PluginRpcError("bad_params");
+    }
+    const tg = tags({ t: p.tenant as string, g: p.group as string });
+    if (!granted(ctx, p.channel)) refuse(pid, undefined, "not_granted", undefined, tg);
+    if (!store.tenants(pid).includes(p.tenant as string)) refuse(pid, undefined, "wrong_tenant", undefined, tg);
+    const t = now();
+    const fails = store.pairFails(pid, t - L.pairBadWindowMs - L.pairLockMs);
+    // Locked for pairLockMs after the pairBadCodes-th bad code inside a window.
+    for (let i = L.pairBadCodes - 1; i < fails.length; i++) {
+      const last = fails[i] as number;
+      if (last - (fails[i - L.pairBadCodes + 1] as number) <= L.pairBadWindowMs && t - last < L.pairLockMs) refusePair(pid, undefined, "pair_locked", tg);
+    }
+    const b = PLUGIN_CHANNEL_PAIR_CODE.test(p.code) ? store.byPairCode(pid, sha(p.code)) : undefined;
+    if (!b || b.channelId !== p.channel || (b.pairExpiresAt ?? 0) <= t) { store.addPairFail(pid, t); refusePair(pid, undefined, "bad_code", tg); }
+    const bid = (b as ChannelBindingRow).bindingId;
+    const gl = p.groupLabel === undefined ? undefined : label(p.groupLabel, L.groupLabelChars);
+    if (store.pair(bid, p.tenant as string, p.group as string, gl) !== "ok") refusePair(pid, bid, "group_bound", tg);
+    const pb = b as ChannelBindingRow;
+    audit("channel.paired", `${pid} ${bid} ${pb.conversationId} ${pb.agentId} ${pb.grant}${tg}`);
+    return { bindingRef: bindingRef(pid, ctx.installId, bid) };
+  };
+
+  const deliver = (ctx: PluginChannelsCtx, p: Record<string, unknown>) => {
+    const pid = ctx.pluginId;
+    const sender = p.sender;
+    if (typeof p.channel !== "string" || !isChannelVendorId(p.tenant, L.tenantChars) || !isChannelVendorId(p.group, L.groupChars)
+      || !isChannelVendorId(p.event, L.vendorIdChars) || !isChannelVendorId(p.message, L.vendorIdChars)
+      || (p.thread !== undefined && !isChannelVendorId(p.thread, L.vendorIdChars)) || !isObj(sender)
+      || !isChannelVendorId(sender.id, L.vendorIdChars) || typeof sender.name !== "string" || typeof p.text !== "string"
+      || typeof p.mention !== "boolean" || (p.requestId !== undefined && typeof p.requestId !== "string")) {
+      throw new PluginRpcError("bad_params");
+    }
+    const tenant = p.tenant as string, group = p.group as string;
+    const tg = tags({ t: tenant, g: group });
+    // §4.1
+    const entry = granted(ctx, p.channel);
+    if (!entry) return refuse(pid, undefined, "not_granted", undefined, tg);
+    // §4.2
+    if (!store.tenants(pid).includes(tenant)) return refuse(pid, undefined, "wrong_tenant", undefined, tg);
+    // §4.3
+    let b = store.find(pid, entry.id, tenant, group);
+    if (!b || b.state === "pairing") return refuse(pid, undefined, "unbound_group", undefined, tg);
+    if (b.state === "revoked") return refuse(pid, b.bindingId, "revoked");
+    const bid = b.bindingId;
+    const why = !deps.canPost(b.conversationId) ? "no_room" : !deps.isAgentMember(b.conversationId, b.agentId) ? "no_agent" : undefined;
+    if (why && (b.state !== "broken" || b.brokenReason !== why)) {
+      store.update(bid, { state: "broken", brokenReason: why });
+      b = { ...b, state: "broken", brokenReason: why };
+      audit("channel.binding", `${pid} ${bid} broken ${why} by core`);
+    }
+    if (b.state === "broken") return refuse(pid, bid, why ?? b.brokenReason ?? "no_room");
+    // §4.4 (§3.4): a hook-backed entry's delivery needs a verified, unspent request of this binding.
+    if (entry.hook !== undefined) {
+      const t = now();
+      const r = typeof p.requestId === "string" ? requests.get(p.requestId) : undefined;
+      if (!r || r.pluginId !== pid || t - r.at > L.requestIdTtlMs || !r.verified || r.used) return refuse(pid, bid, "unverified");
+      if (r.bindingId !== bid) return refuse(pid, bid, "wrong_binding");
+      r.used = true;
+    }
+    // §4.5
+    const sh = senderHash(bid, tenant, sender.id as string);
+    const rule = store.rule(bid, sh);
+    if (rule?.rule === "block") return refuse(pid, bid, "sender_blocked", undefined, tags({ s: sh }));
+    if (b.senders === "listed" && rule?.rule !== "allow") return refuse(pid, bid, "sender_not_allowed", undefined, tags({ s: sh }));
+    // §5
+    const t = now();
+    const keys = keysOf(p.event as string, p.message as string);
+    const cid = b.conversationId;
+    const res = store.reserve(pid, bid, keys, t, cap);
+    if (res.kind === "dup") {
+      foldAudit(`dup ${bid}`, t, (n) => ["channel.duplicate", `${pid} ${bid} ${n}`]);
+      return { seq: res.seq, thread: `${res.threadSeq}.${ctx.threadRef(cid, res.threadSeq)}`, duplicate: true as const };
+    }
+    if (res.kind === "pending") return refuse(pid, bid, "rate_limited", { retryAfterMs: 1000 });
+    if (res.kind === "full") return refuse(pid, bid, "events_full", { retryAfterMs: Math.max(1000, lastSweep + CHANNEL_SWEEP_MS - t) });
+    try {
+      // §4.7
+      const wait = [
+        waitOf(`b ${bid}`, L.deliversPerBindingMinute, MINUTE, t), waitOf(`s ${bid} ${sh}`, L.deliversPerSenderMinute, MINUTE, t),
+        waitOf(`i ${pid}`, L.deliversPerInstallMinute, MINUTE, t), waitOf(`d ${pid}`, L.deliversPerInstallDay, DAY, t),
+      ].reduce<number | undefined>((m, w) => (w === undefined ? m : Math.max(m ?? 0, w)), undefined);
+      if (wait !== undefined) refuse(pid, bid, "rate_limited", { retryAfterMs: wait });
+      // §4.8
+      const text = p.text as string;
+      if (text.trim() === "") refuse(pid, bid, "empty");
+      if ([...text].length > L.deliverTextChars) refuse(pid, bid, "too_long");
+      const bad = deps.checkText(text);
+      if (bad) refuse(pid, bid, bad);
+      // §6.2: a vendor thread continues the room thread of its root while that is under 30 days old.
+      const parentSeq = p.thread !== undefined
+        ? store.messageThread(bid, keysOf("", p.thread as string).message, t - L.messageKeyTtlMs) : undefined;
+      const info = deps.pluginInfo(pid);
+      const pname = info?.name ?? ctx.name ?? pid;
+      const posted = deps.postGuest({
+        binding: b, senderId: guestId(bid, sh), senderName: `${guestName(sender.name)} (guest · ${pname} · ${b.groupLabel})`, text,
+        ...(parentSeq !== undefined ? { parentSeq } : {}), entryLabel: entry.label,
+      });
+      store.settle(bid, keys, posted.seq, posted.threadSeq);
+      store.addRoute(bid, posted.threadSeq, group, (p.thread as string | undefined) ?? (p.message as string), p.message as string);
+      for (const k of [`b ${bid}`, `s ${bid} ${sh}`, `i ${pid}`, `d ${pid}`]) windows.get(k)?.push(t);
+      store.update(bid, { lastDeliveryAt: t });
+      bump(bid, "delivered");
+      audit("channel.delivered", `${pid} ${bid} ${cid} ${posted.seq}`);
+      return { seq: posted.seq, thread: `${posted.threadSeq}.${ctx.threadRef(cid, posted.threadSeq)}` };
+    } catch (e) {
+      store.unreserve(bid, keys);
+      throw e;
+    }
+  };
+
+  const verify = (ctx: PluginChannelsCtx, p: Record<string, unknown>): { ok: true } | { ok: false; code: PluginHookVerifyCode } => {
+    const pid = ctx.pluginId;
+    const scheme = parseScheme(p.scheme);
+    if (typeof p.requestId !== "string" || typeof p.slot !== "string" || !scheme) throw new PluginRpcError("bad_params");
+    const t = now();
+    const r = requests.get(p.requestId);
+    if (!r || r.pluginId !== pid || t - r.at > L.requestIdTtlMs || r.verifies >= L.verifiesPerRequest) return { ok: false, code: "no_request" };
+    r.verifies += 1;
+    const fail = (code: PluginHookVerifyCode) => { audit("plugin.hook", `${pid} ${r.path} ${r.bindingId ?? "-"} 401 ${code}`); return { ok: false as const, code }; };
+    // The binding's own slots on its hook, the install's slots on the install-wide hook.
+    let value: string | undefined;
+    if (r.bindingId !== undefined) {
+      const b = store.byId(r.bindingId);
+      const e = b ? entryOf(ctx.grants, b.channelId) : undefined;
+      if (!b || !e?.secrets?.some((s) => s.name === p.slot)) return fail("secret_scope");
+      const sealed = store.secret(b.bindingId, p.slot);
+      if (sealed !== undefined) { try { value = openChannelSecret(deps.serverKey(), b.bindingId, p.slot, sealed); } catch { value = undefined; } }
+    } else {
+      if (!ctx.grants.secrets.includes(p.slot)) return fail("secret_scope");
+      value = deps.pluginSecret(pid, p.slot);
+    }
+    if (!value) return fail("no_secret");
+    const code = check(scheme, r, value, t);
+    if (code) return fail(code);
+    r.verified = true;
+    return { ok: true };
+  };
+
+  const check = (s: PluginHookVerifyScheme, r: OpenRequest, secret: string, t: number): PluginHookVerifyCode | undefined => {
+    if (s.type === "token") {
+      let got: string | undefined;
+      if (s.header !== undefined) got = r.headers[s.header.toLowerCase()];
+      else {
+        try { const o = JSON.parse(r.body.toString("utf8")) as unknown; const v = isObj(o) ? o[s.field] : undefined; got = typeof v === "string" ? v : undefined; } catch { got = undefined; }
+      }
+      if (got === undefined) return "no_header";
+      return safeEq(Buffer.from(sha(got), "hex"), Buffer.from(sha(secret), "hex")) && got.length === secret.length ? undefined : "bad_signature";
+    }
+    let sig = r.headers[s.header.toLowerCase()];
+    if (sig === undefined) return "no_header";
+    if (s.prefix !== undefined) { if (!sig.startsWith(s.prefix)) return "bad_signature"; sig = sig.slice(s.prefix.length); }
+    let signed = r.body;
+    if (s.signed !== "body") {
+      const ts = s.timestampHeader !== undefined ? r.headers[s.timestampHeader.toLowerCase()] : undefined;
+      if (ts === undefined) return "no_header";
+      const n = Number(ts);
+      if (!/^\d{1,16}$/.test(ts) || !Number.isSafeInteger(n)) return "stale";
+      const ms = n > 1e11 ? n : n * 1000;
+      if (Math.abs(t - ms) > L.timestampWindowMs) return "stale";
+      signed = Buffer.concat([Buffer.from(`${ts}${s.signed === "timestamp.body" ? "." : ":"}`), r.body]);
+    }
+    const want = createHmac("sha256", secret).update(signed).digest();
+    const got = Buffer.from(sig.trim(), s.encoding);
+    return safeEq(got, want) ? undefined : "bad_signature";
+  };
+
+  const call = async (ctx: PluginChannelsCtx, method: string, params: unknown): Promise<unknown> => {
+    const p = isObj(params) ? params : {};
+    if (method === "channel.pair") return pair(ctx, p);
+    if (method === "channel.deliver") return deliver(ctx, p);
+    if (method === "hook.verify") return verify(ctx, p);
+    throw new PluginRpcError("unknown_method");
+  };
+
+  // ---- hooks (plugin-routes) ----
+
+  const isChannelHook = (pid: string, path: string) => (deps.pluginInfo(pid)?.channels ?? []).some((c) => c.hook === path);
+  /** §3.4: a live binding's key on its entry's hook; anything else is a 404 before the plugin wakes. */
+  const lookup = (pid: string, path: string, key: string) => {
+    if (!PLUGIN_HOOK_KEY.test(key)) return undefined;
+    const info = deps.pluginInfo(pid);
+    const b = info ? store.byHookKey(pid, sha(key)) : undefined;
+    if (!info || !b || (b.state !== "on" && b.state !== "pairing")) return undefined;
+    if (info.channels.find((c) => c.id === b.channelId)?.hook !== path) return undefined;
+    return { bindingId: b.bindingId, bindingRef: bindingRef(pid, info.installId, b.bindingId) };
+  };
+  /** A hook request's id for `hook.verify` (and, keyed, `channel.deliver`): a keyed request verifies with its binding's slots, an
+   *  install-wide one with the install's (§3.4). Every open request counts against one cap, by count and bytes: past it the oldest go first. */
+  const openRequest = (pid: string, path: string, bindingId: string | undefined, headers: Readonly<Record<string, string>>, body: Buffer): string => {
+    const t = now();
+    dropOld(t);
+    const id = `rq_${randomBytes(9).toString("base64url")}`;
+    const h: Record<string, string> = {};
+    let bytes = body.length;
+    for (const [k, v] of Object.entries(headers)) { h[k.toLowerCase()] = v; bytes += Buffer.byteLength(k) + Buffer.byteLength(v); }
+    for (const [k, r] of requests) {
+      if (requests.size < HOOK_REQUESTS_MAX && requestBytes + bytes <= HOOK_REQUEST_BYTES_MAX) break;
+      dropRequest(k, r);
+    }
+    requests.set(id, { pluginId: pid, path, bindingId, headers: h, body, at: t, bytes, verifies: 0, verified: false, used: false });
+    requestBytes += bytes;
+    return id;
+  };
+
+  // ---- the owner's ops ----
+
+  const viewOf = (b: ChannelBindingRow, hookAddress?: string): ChannelBindingView => {
+    const c = counts(b.bindingId);
+    return {
+      bindingId: b.bindingId, channelId: b.channelId, groupLabel: b.groupLabel, conversationId: b.conversationId, agentId: b.agentId,
+      grant: b.grant, senders: b.senders, state: b.state, ...(b.state === "broken" && b.brokenReason ? { broken: b.brokenReason } : {}),
+      ...(b.state === "pairing" && b.pairExpiresAt !== undefined ? { pairExpiresAt: iso(b.pairExpiresAt) } : {}),
+      ...(hookAddress ? { hookAddress } : {}), ...(b.lastDeliveryAt !== undefined ? { lastDeliveryAt: iso(b.lastDeliveryAt) } : {}),
+      deliveredToday: c.delivered, refusedToday: c.refused,
+      rules: b.state === "revoked" ? [] : store.rules(b.bindingId).map((r) => ({ ruleId: r.ruleId, rule: r.rule, label: r.label })),
+      createdAt: iso(b.createdAt) as string,
+    };
+  };
+  const installed = (pid: string) => { const i = deps.pluginInfo(pid); if (!i) throw new ChannelOpError("not_found", 404); return i; };
+  /** A binding by id, of this plugin when one is named; revoked ones only when `revoked`. */
+  const bindingOf = (pid: string | undefined, bid: string, revoked = false) => {
+    const b = CHANNEL_BINDING_ID.test(bid) ? (pid === undefined ? store.byId(bid) : store.get(pid, bid)) : undefined;
+    if (!b || (!revoked && b.state === "revoked")) throw new ChannelOpError("not_found", 404);
+    return b;
+  };
+  const room = (cid: unknown, agentId: unknown) => {
+    if (typeof cid !== "string" || !deps.canPost(cid)) throw new ChannelOpError("bad_room", 400);
+    if (typeof agentId !== "string" || !deps.isAgentMember(cid, agentId)) throw new ChannelOpError("not_member", 400);
+  };
+  const hookKey = (pid: string, b: ChannelBindingRow, e: PluginChatChannelEntry) => {
+    if (e.hook === undefined) return undefined;
+    const key = randomBytes(16).toString("base64url");
+    store.setHookKey(b.bindingId, sha(key));
+    return `/plugins/${pid}/hook/${e.hook}/${key}`;
+  };
+  const pairCode = (bid: string) => {
+    const code = newCode();
+    const exp = now() + L.pairCodeTtlMs;
+    store.setPairCode(bid, sha(code), exp);
+    return { code, expiresAt: iso(exp) as string };
+  };
+  const putSecret = (b: ChannelBindingRow, e: PluginChatChannelEntry, slot: string, value: unknown) => {
+    if (!e.secrets?.some((s) => s.name === slot)) throw new ChannelOpError("not_found", 404);
+    if (typeof value !== "string" || value.length > SECRET_MAX) throw new ChannelOpError("bad_params", 400);
+    store.setSecret(b.bindingId, slot, value === "" ? undefined : sealChannelSecret(deps.serverKey(), b.bindingId, slot, value));
+  };
+
+  const view = (pid: string) => {
+    installed(pid);
+    return {
+      tenants: store.tenants(pid), bindings: store.list(pid).map((b) => viewOf(b)),
+      audit: (deps.recentAudit?.(pid) ?? []).slice(0, 100),
+      // §8: no adapter refuses guest turns yet (slice 3), so the list is empty.
+      refusesGuests: [] as string[],
+    };
+  };
+  const setTenants = (pid: string, tenants: unknown, who: string) => {
+    installed(pid);
+    if (!Array.isArray(tenants) || tenants.length > TENANTS_MAX || !tenants.every((t) => isChannelVendorId(t, L.tenantChars))) {
+      throw new ChannelOpError("bad_tenant", 400);
+    }
+    const list = [...new Set(tenants as string[])];
+    store.setTenants(pid, list);
+    audit("channel.tenants", `${pid} ${list.length} by ${who}`);
+    return view(pid);
+  };
+  const create = (pid: string, body: unknown, who: string) => {
+    const info = installed(pid);
+    const o = isObj(body) ? body : {};
+    const e = typeof o.channelId === "string" ? info.channels.find((c) => c.id === o.channelId) : undefined;
+    if (!e) throw new ChannelOpError("not_found", 404);
+    if (o.grant !== "discuss" && o.grant !== "execute") throw new ChannelOpError("bad_params", 400);
+    if (o.senders !== "all" && o.senders !== "listed") throw new ChannelOpError("bad_params", 400);
+    const gl = label(o.groupLabel, L.groupLabelChars);
+    if (!gl) throw new ChannelOpError("bad_label", 400);
+    const tenants = store.tenants(pid);
+    if (!tenants.length) throw new ChannelOpError("no_tenants", 400);
+    room(o.conversationId, o.agentId);
+    if ((o.tenant === undefined) !== (o.group === undefined)) throw new ChannelOpError("bad_params", 400);
+    const byHand = o.tenant !== undefined;
+    if (byHand && (!isChannelVendorId(o.tenant, L.tenantChars) || !tenants.includes(o.tenant))) throw new ChannelOpError("bad_tenant", 400);
+    if (byHand && !isChannelVendorId(o.group, L.groupChars)) throw new ChannelOpError("bad_params", 400);
+    const secrets = o.secrets === undefined ? {} : o.secrets;
+    if (!isObj(secrets) || Object.keys(secrets).some((k) => !e.secrets?.some((s) => s.name === k))) throw new ChannelOpError("bad_params", 400);
+    const row: ChannelBindingRow = {
+      bindingId: randomBytes(16).toString("hex"), pluginId: pid, channelId: e.id,
+      ...(byHand ? { tenant: o.tenant as string, group: o.group as string } : {}), groupLabel: gl,
+      conversationId: o.conversationId as string, agentId: o.agentId as string, grant: o.grant, senders: o.senders,
+      state: byHand ? "on" : "pairing", createdBy: who, createdAt: now(), hasHookKey: false,
+    };
+    if (store.create(row) !== "ok") throw new ChannelOpError("taken", 409);
+    for (const [k, v] of Object.entries(secrets)) putSecret(row, e, k, v);
+    const pc = byHand ? undefined : pairCode(row.bindingId);
+    const address = hookKey(pid, row, e);
+    audit("channel.binding", `${pid} ${row.bindingId} created by ${who}`);
+    const b = store.get(pid, row.bindingId) as ChannelBindingRow;
+    return { binding: viewOf(b, address), ...(pc ?? {}) };
+  };
+  const patch = (pid: string, bid: string, body: unknown, who: string) => {
+    installed(pid);
+    const b = bindingOf(pid, bid);
+    const o = isObj(body) ? body : {};
+    const changes: string[] = [];
+    if (o.grant !== undefined && o.grant !== "discuss" && o.grant !== "execute") throw new ChannelOpError("bad_params", 400);
+    if (o.senders !== undefined && o.senders !== "all" && o.senders !== "listed") throw new ChannelOpError("bad_params", 400);
+    const gl = o.groupLabel === undefined ? undefined : label(o.groupLabel, L.groupLabelChars);
+    if (o.groupLabel !== undefined && !gl) throw new ChannelOpError("bad_label", 400);
+    if (o.grant !== undefined && o.grant !== b.grant) changes.push(`grant ${o.grant}`);
+    if (o.senders !== undefined && o.senders !== b.senders) changes.push(`senders ${o.senders}`);
+    if (gl !== undefined && gl !== b.groupLabel) changes.push("label");
+    store.update(bid, {
+      ...(o.grant !== undefined ? { grant: o.grant as ChannelGrant } : {}), ...(o.senders !== undefined ? { senders: o.senders as ChannelSenders } : {}),
+      ...(gl !== undefined ? { groupLabel: gl } : {}),
+    });
+    if (changes.length) audit("channel.binding", `${pid} ${bid} ${changes.join(" ")} by ${who}`);
+    return viewOf(store.get(pid, bid) as ChannelBindingRow);
+  };
+  /** §9 (the slice 2 part): the row and its keys go and the plugin is told; only a plugin remove labels the room's lines "(channel removed)". */
+  const revoke = async (pid: string | undefined, bid: string, who: string, pluginRemoved = false) => {
+    const b = bindingOf(pid, bid, true);
+    if (b.state === "revoked") return;
+    if (!store.revoke(b.bindingId, who, now())) return;
+    audit("channel.revoked", `${b.pluginId} ${b.bindingId} by ${who}`);
+    if (pluginRemoved) { try { deps.markChannelRemoved(b.bindingId); } catch { /* the badge catches up on reload */ } }
+    const info = deps.pluginInfo(b.pluginId);
+    if (info) {
+      try { await deps.callPlugin(b.pluginId, "channel.unbound", { bindingRef: bindingRef(b.pluginId, info.installId, b.bindingId) }); } catch { /* best effort */ }
+    }
+  };
+  const pairAgain = (pid: string, bid: string, who: string) => {
+    installed(pid);
+    const b = bindingOf(pid, bid);
+    if (b.state !== "pairing") throw new ChannelOpError("not_found", 404);
+    const pc = pairCode(b.bindingId);
+    audit("channel.binding", `${pid} ${bid} code by ${who}`);
+    return pc;
+  };
+  const newHookKey = (pid: string, bid: string, who: string) => {
+    const info = installed(pid);
+    const b = bindingOf(pid, bid);
+    const e = info.channels.find((c) => c.id === b.channelId);
+    if (!e || e.hook === undefined || b.state === "broken") throw new ChannelOpError("not_found", 404);
+    const hookAddress = hookKey(pid, b, e) as string;
+    audit("channel.binding", `${pid} ${bid} hook-key by ${who}`);
+    return { hookAddress };
+  };
+  const addSender = (pid: string | undefined, bid: string, body: unknown, who: string) => {
+    const b = bindingOf(pid, bid);
+    const o = isObj(body) ? body : {};
+    if (o.rule !== "allow" && o.rule !== "block") throw new ChannelOpError("bad_params", 400);
+    const lb = label(o.label, L.senderNameChars);
+    if (!lb) throw new ChannelOpError("bad_label", 400);
+    let hash: string;
+    if (o.guestId !== undefined && o.senderId === undefined) {
+      const m = typeof o.guestId === "string" ? GUEST_ID.exec(o.guestId) : null;
+      if (!m || m[1] !== b.bindingId) throw new ChannelOpError("bad_params", 400);
+      hash = m[2] as string;
+    } else if (o.senderId !== undefined && o.guestId === undefined && b.tenant !== undefined && isChannelVendorId(o.senderId, L.vendorIdChars)) {
+      hash = senderHash(b.bindingId, b.tenant, o.senderId);
+    } else throw new ChannelOpError("bad_params", 400);
+    store.setRule(b.bindingId, { ruleId: randomBytes(9).toString("base64url"), senderHash: hash, rule: o.rule, label: lb, createdBy: who, createdAt: now() });
+    audit("channel.sender", `${b.pluginId} ${b.bindingId} s:${auditHash(hash)} ${o.rule} by ${who}`);
+    return viewOf(store.byId(b.bindingId) as ChannelBindingRow);
+  };
+  const dropSender = (pid: string, bid: string, ruleId: string, who: string) => {
+    const b = bindingOf(pid, bid);
+    const r = CHANNEL_RULE_ID.test(ruleId) ? store.dropRule(bid, ruleId) : undefined;
+    if (!r) throw new ChannelOpError("not_found", 404);
+    audit("channel.sender", `${pid} ${bid} s:${auditHash(r.senderHash)} cleared by ${who}`);
+    return viewOf(b);
+  };
+  const setSecret = (pid: string, bid: string, slot: string, value: unknown, who: string) => {
+    const info = installed(pid);
+    const b = bindingOf(pid, bid);
+    const e = info.channels.find((c) => c.id === b.channelId);
+    if (!e) throw new ChannelOpError("not_found", 404);
+    putSecret(b, e, slot, value);
+    audit("channel.binding", `${pid} ${bid} secret ${slot} by ${who}`);
+  };
+  const roomChannels = (cid: string) => ({
+    channels: store.inConversation(cid).filter((b) => b.state !== "revoked").map((b) => ({
+      bindingId: b.bindingId, pluginId: b.pluginId, pluginName: deps.pluginInfo(b.pluginId)?.name ?? b.pluginId, groupLabel: b.groupLabel, state: b.state,
+    })),
+  });
+  /** Plugin remove: every binding revoked "by plugin remove", then every row dropped. */
+  const removePlugin = (pid: string) => {
+    // revoke's store, audit and badge work is synchronous; only the plugin's `channel.unbound` is left in flight.
+    for (const b of store.list(pid)) if (b.state !== "revoked") void revoke(pid, b.bindingId, "plugin remove", true).catch(() => undefined);
+    store.drop(pid);
+  };
+  const sweep = () => { const t = now(); lastSweep = t; store.sweep(t); dropOld(t); };
+  /** #1662 §7.3 [automapal-orcie-be]: a binding's own sealed slot, for its plugin's `fetch` during a `channel.reply`; only while it is on. */
+  const bindingSecret = (pid: string, bid: string, slot: string): string | undefined => {
+    const b = store.byId(bid);
+    if (!b || b.pluginId !== pid || b.state !== "on") return undefined;
+    const sealed = store.secret(bid, slot);
+    if (sealed === undefined) return undefined;
+    try { return openChannelSecret(deps.serverKey(), bid, slot, sealed); } catch { return undefined; }
+  };
+
+  return {
+    call, isChannelHook, lookup, openRequest, view, setTenants, create, patch, revoke, pairAgain, newHookKey, addSender, dropSender,
+    setSecret, roomChannels, removePlugin, sweep, bindingSecret,
+    /** For tests and the room's guest id: the guest id of a sender. */
+    guestIdOf: (bid: string, tenant: string, senderId: string) => guestId(bid, senderHash(bid, tenant, senderId)),
+  };
+}
+export type PluginChatChannels = ReturnType<typeof createPluginChatChannels>;
+
+/** §3.4: a `hook.verify` scheme, or undefined when malformed. */
+function parseScheme(v: unknown): PluginHookVerifyScheme | undefined {
+  if (!isObj(v)) return undefined;
+  const hdr = (x: unknown) => typeof x === "string" && /^[A-Za-z0-9-]{1,64}$/.test(x);
+  if (v.type === "token") {
+    if (hdr(v.header) && v.field === undefined) return { type: "token", header: v.header as string };
+    if (typeof v.field === "string" && /^[A-Za-z0-9_]{1,64}$/.test(v.field) && v.header === undefined) return { type: "token", field: v.field };
+    return undefined;
+  }
+  if (v.type !== "hmac-sha256" || !hdr(v.header) || (v.encoding !== "hex" && v.encoding !== "base64")) return undefined;
+  if (v.signed !== "body" && v.signed !== "timestamp.body" && v.signed !== "timestamp:body") return undefined;
+  if (v.prefix !== undefined && (typeof v.prefix !== "string" || v.prefix.length > 32 || PLUGIN_UNSAFE_TEXT.test(v.prefix))) return undefined;
+  if (v.timestampHeader !== undefined && !hdr(v.timestampHeader)) return undefined;
+  if (v.signed !== "body" && v.timestampHeader === undefined) return undefined;
+  return {
+    type: "hmac-sha256", header: v.header as string, encoding: v.encoding, signed: v.signed,
+    ...(typeof v.prefix === "string" ? { prefix: v.prefix } : {}), ...(typeof v.timestampHeader === "string" ? { timestampHeader: v.timestampHeader } : {}),
+  };
+}

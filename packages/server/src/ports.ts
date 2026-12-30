@@ -41,6 +41,8 @@ export interface NewMessage {
    */
   readonly viaPlugin?: string;
   readonly viaPluginName?: string;
+  /** #1662 §6 [automapal-orcie-be-2]: set by the channel host only, on a guest line (`senderRole: "guest"`) that came through a binding. */
+  readonly channel?: { readonly bindingId: string; readonly groupLabel?: string; readonly entryLabel?: string };
   /**
    * byo-agents §9.3 [automapal-orcie-be-2]: the steps an external agent recorded on the claim this reply closes; set by the external
    * API only. Plain text, shown to everyone who sees the message.
@@ -228,6 +230,10 @@ export interface Store {
   append(m: NewMessage): AppendResult;
   /** D128 (see delivery.ts): the delivery state of the guest owner's posts in mirrors. */
   setDelivery?(conversationId: string, seq: number, st: DeliveryState): MessageView | undefined;
+  /** #1662 §9 [automapal-orcie-be-2]: marks a binding's guest lines `channel.removed` (the binding was revoked); returns how many. */
+  markChannelRemoved?(bindingId: string): number;
+  /** #1662 §7 [automapal-orcie-be]: marks an agent line's channel reply failed or limited (MessageView.channelReply). */
+  setChannelReply?(conversationId: string, seq: number, m: { state: "failed" | "limited"; groupLabel?: string }): MessageView | undefined;
   deleteFailedPost?(conversationId: string, seq: number): boolean;
   pendingPosts?(): Array<{ conversationId: string; seq: number; text: string; clientMessageId: string; createdAt: string }>;
   pendingCount?(conversationId: string): number;
@@ -246,7 +252,7 @@ export interface Store {
   /** Bytes of every stored file (the instance quota). */
   fileBytes(): number;
   /** D63: who posted the message a file is attached to, and whether it was tainted; undefined while unattached (an owner upload). */
-  fileOrigin?(id: string): { senderRole: "owner" | "member" | "agent" | "system"; tainted: boolean } | undefined;
+  fileOrigin?(id: string): { senderRole: "owner" | "member" | "agent" | "system" | "guest"; tainted: boolean } | undefined;
   /** D63: bytes of all files agents shared (FILE_LIMITS.agentTotalBytes). */
   agentFileBytes?(): number;
   markRead(conversationId: string): void;
@@ -763,7 +769,7 @@ export interface MemoryStore {
   saveBlockHashes(agentId: string, conversationId: string, hashes: PromptBlockHashes): void;
 }
 
-export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly createdAt: string; readonly tainted: boolean; /** Set when it is a reply in a thread: the thread's first message. */ readonly parentSeq?: number; /** Files attached to it (D63): the agent sees id, name and size. */ readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }>; /** C4: the other Orcie's org for a guest's line (D120 counts it to "Guests from <org>"). */ readonly senderOrg?: string; /** #1669: a to-do result's id and state. */ readonly meta?: TodoResultMeta }
+export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system" | "guest"; readonly text: string; readonly createdAt: string; readonly tainted: boolean; /** Set when it is a reply in a thread: the thread's first message. */ readonly parentSeq?: number; /** Files attached to it (D63): the agent sees id, name and size. */ readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }>; /** C4: the other Orcie's org for a guest's line (D120 counts it to "Guests from <org>"). */ readonly senderOrg?: string; /** #1669: a to-do result's id and state. */ readonly meta?: TodoResultMeta; /** #1662 §8: a chat guest's line's binding (its grant is read at each turn). */ readonly channel?: { readonly bindingId: string } }
 
 /** Who is in a conversation, what each agent has seen, and what the loop guard needs (spec 01 sections 3 and 5). */
 export interface DeliveryStore {
@@ -800,7 +806,7 @@ export interface DeliveryStore {
    */
   unseenTail?(agentId: string, conversationId: string, limit: number): { messages: DeliveredMessage[]; older: number; olderTainted: boolean; olderAllOwner: boolean };
   /** A thread's root (its text, whoever wrote it, a system notice too) and who replied (ids only, no system notices): room thread routing. */
-  threadSenders?(conversationId: string, rootSeq: number): { root?: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string }; repliers: string[] };
+  threadSenders?(conversationId: string, rootSeq: number): { root?: { senderId: string; senderRole: "owner" | "member" | "agent" | "system" | "guest"; text: string }; repliers: string[] };
   /** System notices posted after the last message that isn't one (newest first), at most 50. */
   noticesSinceLastPost?(conversationId: string): string[];
   /** Idle wake: wake lines (sender "wake") since the last owner message and since `dayStart`, the time of the last message, and whether the last agent message was tainted. */
@@ -1032,6 +1038,11 @@ export interface PluginStore {
   queuedForgets(pluginId: string): string[];
   unqueueForget(pluginId: string, personRef: string): void;
   dropQueue(pluginId: string): void;
+  /** #1662 slice 3 [automapal-orcie-be]: bindingRefs whose `channel.unbound` waits for the plugin's next start (§9 step 4). Optional so
+   *  older fakes keep compiling; unset, an unbound for a stopped plugin is not kept. `dropQueue` clears these too. */
+  queueUnbound?(pluginId: string, bindingRef: string): void;
+  queuedUnbounds?(pluginId: string): string[];
+  unqueueUnbound?(pluginId: string, bindingRef: string): void;
   /** §4 "Link my account": the ref linked an account on this notify entry (set on `link.complete` ok). */
   setLink(pluginId: string, entryId: string, personRef: string): void;
   hasLink(pluginId: string, entryId: string, personRef: string): boolean;
@@ -1073,6 +1084,109 @@ export interface PluginStore {
 
 /** #1601 §3.1: where a `messages` entry posts. `asMember`: the owner's "as linked members" tick. */
 export interface PluginTarget { readonly conversationId: string; readonly parentSeq?: number; readonly asMember: boolean }
+
+/** #1662 slice 2 [automapal-orcie-be-2]: a chat-channel binding (docs/design/d1662-chat-channels.md §3.1). */
+export type ChannelGrant = "discuss" | "execute";
+export type ChannelSenders = "all" | "listed";
+export type ChannelState = "pairing" | "on" | "revoked" | "broken";
+export interface ChannelBindingRow {
+  readonly bindingId: string;
+  readonly pluginId: string;
+  readonly channelId: string;
+  /** Vendor strings; only in this table (§3.1). Unset while `pairing`. */
+  readonly tenant?: string;
+  readonly group?: string;
+  readonly groupLabel: string;
+  readonly conversationId: string;
+  readonly agentId: string;
+  readonly grant: ChannelGrant;
+  readonly senders: ChannelSenders;
+  readonly state: ChannelState;
+  readonly brokenReason?: "no_agent" | "no_room";
+  readonly createdBy: string;
+  readonly createdAt: number;
+  readonly revokedAt?: number;
+  readonly revokedBy?: string;
+  /** While `pairing`: when the open code runs out. */
+  readonly pairExpiresAt?: number;
+  readonly hasHookKey: boolean;
+  readonly lastDeliveryAt?: number;
+}
+export interface ChannelSenderRule { readonly ruleId: string; readonly senderHash: string; readonly rule: "allow" | "block"; readonly label: string; readonly createdBy: string; readonly createdAt: number }
+export interface ChannelKeys { readonly event: string; readonly message: string }
+/** §5: a reservation of a delivery's two keys. `pending`: another delivery holds them and hasn't posted yet. */
+export type ChannelReserve =
+  | { readonly kind: "new" }
+  | { readonly kind: "dup"; readonly seq: number; readonly threadSeq: number }
+  | { readonly kind: "pending" }
+  | { readonly kind: "full" };
+export interface ChannelBindingPatch {
+  readonly groupLabel?: string;
+  readonly agentId?: string;
+  readonly grant?: ChannelGrant;
+  readonly senders?: ChannelSenders;
+  readonly state?: "on" | "broken";
+  readonly brokenReason?: "no_agent" | "no_room" | null;
+  readonly lastDeliveryAt?: number;
+}
+/** #1662 §3–§6: core's chat-channel rows. Vendor ids only in bindings and routes; dedupe keys and sender ids only as hashes. */
+export interface ChannelStore {
+  /** §4.2: the install's owner-set tenant list. */
+  tenants(pluginId: string): string[];
+  setTenants(pluginId: string, tenants: readonly string[]): void;
+  /** A new row; `group_bound` when the (channel, tenant, group) is already pairing or on. */
+  create(row: ChannelBindingRow): "ok" | "group_bound";
+  get(pluginId: string, bindingId: string): ChannelBindingRow | undefined;
+  /** The room badge and a guest line know only the binding id (§6.1, §9). */
+  byId(bindingId: string): ChannelBindingRow | undefined;
+  list(pluginId: string): ChannelBindingRow[];
+  /** Every binding (any plugin) into the room. */
+  inConversation(conversationId: string): ChannelBindingRow[];
+  /** Every pairing/on binding with this agent (any plugin). */
+  withAgent(agentId: string): ChannelBindingRow[];
+  setPairCode(bindingId: string, codeHash: string, expiresAt: number): void;
+  /** §3.2: the `pairing` row whose open code has this hash (expired codes included, the caller checks). */
+  byPairCode(pluginId: string, codeHash: string): ChannelBindingRow | undefined;
+  /** Spends the code and turns the row on; `group_bound` when the group is already bound under the channel. */
+  pair(bindingId: string, tenant: string, group: string, groupLabel?: string): "ok" | "group_bound";
+  /** §4.3: the binding for (channel, tenant, group): a pairing/on/broken one first, else the newest revoked one. */
+  find(pluginId: string, channelId: string, tenant: string, group: string): ChannelBindingRow | undefined;
+  update(bindingId: string, patch: ChannelBindingPatch): void;
+  setHookKey(bindingId: string, keyHash: string | undefined): void;
+  byHookKey(pluginId: string, keyHash: string): ChannelBindingRow | undefined;
+  /** §9: state revoked, and the binding's secrets, events, routes, senders, hook key and code deleted. False if already revoked. */
+  revoke(bindingId: string, by: string, at: number): boolean;
+  /** Plugin remove: every row of the plugin. */
+  drop(pluginId: string): void;
+  /** Sealed per-binding secret values (§2). */
+  setSecret(bindingId: string, slot: string, sealed: string | undefined): void;
+  secret(bindingId: string, slot: string): string | undefined;
+  secretSlots(bindingId: string): string[];
+  rules(bindingId: string): ChannelSenderRule[];
+  rule(bindingId: string, senderHash: string): ChannelSenderRule | undefined;
+  /** Sets (or replaces) the sender's rule. */
+  setRule(bindingId: string, rule: ChannelSenderRule): void;
+  dropRule(bindingId: string, ruleId: string): ChannelSenderRule | undefined;
+  /** §3.2 bad codes, per install. */
+  pairFails(pluginId: string, since: number): number[];
+  addPairFail(pluginId: string, at: number): void;
+  /**
+   * §5: in one transaction, a live event or message key answers `dup` (or `pending` while its first delivery is posting); at
+   * `cap` rows for the install, `full`; else both keys are written with no seq yet.
+   */
+  reserve(pluginId: string, bindingId: string, keys: ChannelKeys, now: number, cap: number): ChannelReserve;
+  /** The post went in: the reservation gets its seq and thread. */
+  settle(bindingId: string, keys: ChannelKeys, seq: number, threadSeq: number): void;
+  /** The post failed: the reservation goes, so a retry can post. */
+  unreserve(bindingId: string, keys: ChannelKeys): void;
+  /** §6.2: the thread of the line that came from this vendor message (by its key hash), if younger than `since`. */
+  messageThread(bindingId: string, messageHash: string, since: number): number | undefined;
+  addRoute(bindingId: string, threadSeq: number, group: string, rootMessage: string, lastMessage: string): void;
+  /** #1662 §7 [automapal-orcie-be]: a routed thread's group and latest vendor message, for channel.reply. */
+  route(bindingId: string, threadSeq: number): { group: string; lastMessage: string } | undefined;
+  /** §5: keys past their age go (events 24 h, messages 30 d). */
+  sweep(now: number): void;
+}
 
 /** D91: what the clear rule reads from the messages table. "Local owner" is senderRole owner with no senderOrg. */
 export interface ReviewSource {

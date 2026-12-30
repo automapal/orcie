@@ -10,6 +10,8 @@ export { ID_PATTERN, isValidId, isValidSeq, assertNever, noticeVisibleToMembers,
 // #1633 [automapal-orcie-fe-3]: permission keys (D1632 §5).
 export { PERMISSION_KEYS, EDITABLE_ROLES, OWNER_ONLY_PERMISSIONS, isPermissionKey } from "@orcie/contract";
 export type { PermissionKey, EditableRole, RolePerms, RolesBody } from "@orcie/contract";
+export type { RoomAdmin, RoomAdmins } from "@orcie/contract"; // #1659 slice 5 [automapal-orcie-fe-3]
+export { SHARING_ERRORS } from "@orcie/contract"; // #1659
 // #1672 slice 5 [automapal-orcie-fe-3]: policies and custom roles (d1672 §2–§5).
 export { PERMISSION_VERBS, PERMISSIONS, OWNER_ONLY_VERBS, IMPLICIT_ONLY_VERBS, RESOURCE_SCOPES, CUSTOM_ROLE_NAME, resourceFits, isPermission, isCustomRoleName, parsePrincipal } from "@orcie/contract";
 export type { Permission, Policy, PolicyInput, PolicyEffect, PoliciesBody, CustomRole, Principal, Resource } from "@orcie/contract";
@@ -103,3 +105,6 @@ export { PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_CHANNEL_PA
 // #1669 [automapal-orcie-fe-2]: personal to-dos (d1669 §2).
 export type { TodoCard, TodoAction, TodoState, TodoLink, TodoListBody, TodoBody, TodoActionBody } from "@orcie/contract";
 export { TODO_STATES, TODO_ACTIONS, TODO_LIMITS } from "@orcie/contract";
+// #1659 slice 5 [automapal-orcie-fe-2]: agent sharing (d1659 §10, §11).
+export type { Grants, SharingRow, AgentSharing, AgentSharingUpdate, SharedWithMe, SharedWithMeAgent } from "@orcie/contract";
+export { SHARING_MAX_ROWS, addsExecute } from "@orcie/contract";

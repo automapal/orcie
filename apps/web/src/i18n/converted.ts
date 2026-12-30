@@ -23,6 +23,8 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/RoomControls.tsx": ["RoomControls"],
   "src/CreateRoomForm.tsx": ["CreateRoomForm"],
   "src/RoomSharing.tsx": ["RoomSharing"],
+  "src/SharingPanel.tsx": ["SharingPanel"],
+  "src/SharedWithMe.tsx": ["SharedWithMe"],
   "src/AgentPicker.tsx": ["AgentPicker"],
   "src/AgentMenu.tsx": ["AgentMenu", "LayoffDialog", "AutonomyDialog"],
   "src/Sidebar.tsx": ["Sidebar", "Row", "Section", "NavRow", "AccountMenu"],
