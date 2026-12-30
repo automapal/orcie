@@ -40,15 +40,32 @@ function mcp(token: string, extra: Record<string, string> = {}) {
 }
 
 describe("orcie-external mcp", () => {
-  it("speaks MCP and lists exactly five tools", async () => {
+  it("speaks MCP and lists exactly six tools", async () => {
     const s = await login(); const a = await hire(s); const c = mcp(a.token);
     const init = await c.hello();
     expect(init.result.capabilities.tools).toBeDefined(); expect(init.result.serverInfo.name).toBe("orcie");
     const list = (await c.call("tools/list")).result.tools as any[];
-    expect(list.map((t) => t.name).sort()).toEqual(["orcie_inbox", "orcie_progress", "orcie_read_room", "orcie_send_message", "orcie_working"]);
+    expect(list.map((t) => t.name).sort()).toEqual(["orcie_ask_owner", "orcie_inbox", "orcie_progress", "orcie_read_room", "orcie_send_message", "orcie_working"]);
     for (const t of list) expect(t.inputSchema.type).toBe("object");
     expect((await c.call("nope")).error.code).toBe(-32601);
     expect((await c.tool("orcie_other", {})).isError).toBe(true);
+  });
+
+  it("byo-agents §9.4 test 5 [automapal-orcie-be-4]: orcie_ask_owner asks a tainted card; approval is refused before the server is called", async () => {
+    const s = await login(); const a = await hire(s); const c = mcp(a.token); await c.hello();
+    const dm = ((await j(await send(s, "GET", "/api/agents"))).agents as any[]).find((x) => x.id === a.id).dmId as string;
+    const no = await c.tool("orcie_ask_owner", { conversationId: dm, kind: "approval", title: "Deploy" });
+    expect(no.isError).toBe(true);
+    expect(no.content[0]!.text).toMatch(/kind must be one of decision, input, fyi/);
+    // Never reached the server: no refusal and no request in its audit.
+    const kinds = ((await j(await send(s, "GET", "/api/audit"))).entries as any[]).map((e) => e.kind as string);
+    expect(kinds.filter((k) => k.startsWith("request."))).toEqual([]);
+    const ok = await c.tool("orcie_ask_owner", { conversationId: dm, kind: "decision", title: "Which colour?", options: ["Red", "Blue"] });
+    expect(ok.isError).toBeFalsy();
+    const open = (await j(await send(s, "GET", "/api/requests"))).requests as any[];
+    expect(open).toHaveLength(1);
+    expect(ok.content[0]!.text).toContain(`#${open[0].id}`);
+    expect(open[0]).toMatchObject({ agentId: a.id, kind: "decision", title: "Which colour?", tainted: true });
   });
 
   it("send_message is tainted, and a reply to what the inbox showed marks it read", async () => {

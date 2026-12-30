@@ -111,6 +111,12 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // GET  /x/v1/todos/:id                         -> TodoBody (check_todo); 404 unless this agent assigned it
 // POST /x/v1/todos/:id/withdraw                -> TodoBody (withdraw_todo); 409 todo_closed when not open
 //      A result reaches the agent as a `senderRole: "system"` message in the room's inbox item, with todoId and state.
+// byo-agents §9.4 [automapal-orcie-be-4] ask_owner (orcie_ask_owner; the runner forwards it through its socket):
+// POST /x/v1/ask {conversationId, claimId?, kind, title, body?, options?, urgency?} -> {requestId, state}. kind is
+//      decision|input|fyi; approval is 400 (it gates an action only a built-in agent runs). The same parseAsk, limits (429 limit,
+//      rate) and same-title dedupe as ask_owner; the card is tainted. It goes to the creator of the agent's running task when
+//      they have rights over the agent, else to the owners. The answer is one system line in the asking conversation (its DM if
+//      that is gone) naming who answered; it reaches the asker's inbox only.
 // An open inbox poll ends with 401 once the token is rotated or revoked or the agent is laid off.
 // Refusals as {error, code}: 401 (bad token; 10 failures from one address lock it out for 60 s, 429), 404 not_found (also for a
 // conversation it cannot see), 400 bad_body, 413 too_long, 423 blocked, 403 tainted, 429 rate_limited.

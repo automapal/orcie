@@ -128,22 +128,23 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       const meta = has.has("meta") ? ", meta" : ""; // #1669: a to-do result's id and state
       const ch = has.has("channel") ? ", channel" : ""; // #1662 §8: a guest line's binding, for the discuss/execute gate
       // #1669 [automapal-orcie-be]: a to-do result (sender `todo:<agent>`) is delivered to its assigner only.
-      return (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org}${meta}${ch} FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake','help-resume') OR sender_id = 'todo:' || ?) ORDER BY seq LIMIT ?`)
-        .all(workspaceId, c, pos, a, a, Math.max(1, limit)) as M[]).map(view);
+      // byo-agents §9.4 [automapal-orcie-be-4]: so is an external agent's answer line (sender `answer:<agent>`), to its asker.
+      return (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org}${meta}${ch} FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake','help-resume') OR sender_id = 'todo:' || ? OR sender_id = 'answer:' || ?) ORDER BY seq LIMIT ?`)
+        .all(workspaceId, c, pos, a, a, a, Math.max(1, limit)) as M[]).map(view);
     },
     unseenTail(a, c, limit) {
       const pos = this.position(a, c);
-      const where = "WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake','help-resume') OR sender_id = 'todo:' || ?)";
+      const where = "WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake','help-resume') OR sender_id = 'todo:' || ? OR sender_id = 'answer:' || ?)";
       const has = cols();
       const org = has.has("sender_org") ? ", sender_org" : "";
       const meta = has.has("meta") ? ", meta" : "";
       const ch = has.has("channel") ? ", channel" : "";
       const rows = (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org}${meta}${ch} FROM messages_visible ${where} ORDER BY seq DESC LIMIT ?`)
-        .all(workspaceId, c, pos, a, a, Math.max(1, limit)) as M[]).map(view).reverse();
+        .all(workspaceId, c, pos, a, a, a, Math.max(1, limit)) as M[]).map(view).reverse();
       // The unseen rows before the returned ones: their count, whether any is tainted, and how many aren't the owner's clean posts.
       const first = rows[0]?.seq ?? Number.MAX_SAFE_INTEGER;
       const o = q(`SELECT COUNT(*) AS n, COALESCE(MAX(tainted), 0) AS t, COALESCE(SUM(CASE WHEN sender_role='owner' AND tainted=0 THEN 0 ELSE 1 END), 0) AS other FROM messages_visible ${where} AND seq < ?`)
-        .get(workspaceId, c, pos, a, a, first) as { n: number; t: number; other: number };
+        .get(workspaceId, c, pos, a, a, a, first) as { n: number; t: number; other: number };
       return { messages: rows, older: o.n, olderTainted: o.t === 1, olderAllOwner: o.other === 0 };
     },
     threadSenders(c, root) {
