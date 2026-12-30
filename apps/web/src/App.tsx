@@ -69,7 +69,7 @@ import { RoomSharing, sharingOf, withRemoteActivity, type PendingInvite, type Re
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
 import { RoomControls, roomNote, roomPurpose } from "./RoomControls";
 import { RoomAdminsPanel } from "./RoomAdmins";
-import { RoomPolicySection } from "./RoomPolicy";
+import { RoomPolicySection, type PolicyTarget } from "./RoomPolicy";
 import { ExternalAsks } from "./ExternalAsks";
 import { agentReport } from "./reportStatus";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
@@ -1933,7 +1933,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 <RoomControls pinned={pins.ids.includes(selected.id)}
                   policy={<RoomPolicySection key={`policy-${selected.id}`} policy={(selected as { policy?: RoomPolicy }).policy}
                     agents={((selected as { memberIds?: readonly string[] }).memberIds ?? []).flatMap((id) => { const a = allAgents.find((x) => x.id === id); return a ? [{ id, name: a.name }] : []; })}
-                    targets={conversations.flatMap((c) => c.id === selected.id || c.mirror || c.archived ? [] : c.kind === "owner-dm" ? [{ id: c.id, title: c.title, kind: "dm" as const }] : c.kind === "room" ? [{ id: c.id, title: c.title, kind: "room" as const }] : [])}
+                    targets={conversations.flatMap((c): PolicyTarget[] => c.id === selected.id || c.mirror || c.archived ? [] : c.kind === "owner-dm" ? [{ id: c.id, title: c.title, kind: "dm" as const }] : c.kind === "room" ? [{ id: c.id, title: c.title, kind: "room" as const }] : [])}
                     loadPeople={loadPolicyPeople}
                     onSave={async (p) => { await api.updateRoom(selected.id, { policy: p }); await refreshConversations(); }} />}
                   externalAsks={<ExternalAsks load={loadExternalAsks}

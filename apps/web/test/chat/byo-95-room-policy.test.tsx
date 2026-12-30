@@ -12,7 +12,7 @@ afterEach(() => { act(() => setLocale("en")); });
 const agents = [{ id: "a1", name: "Ada" }, { id: "a2", name: "Bo" }];
 const targets = [{ id: "dm1", title: "Ada", kind: "dm" as const }, { id: "r2", title: "ops", kind: "room" as const }];
 const people: PolicyPerson[] = [{ id: "p1", name: "Owner One", owner: true }, { id: "p2", name: "Mia", owner: false }];
-function show(policy: RoomPolicy | undefined, onSave = vi.fn(async (_p: RoomPolicy) => undefined), loadPeople = vi.fn(async () => people)) {
+function show(policy: RoomPolicy | undefined, onSave = vi.fn(async (_p: RoomPolicy): Promise<void> => undefined), loadPeople = vi.fn(async () => people)) {
   const view = render(<RoomPolicySection policy={policy} agents={agents} targets={targets} loadPeople={loadPeople} onSave={onSave} />);
   fireEvent.click(screen.getByTestId("room-policy-toggle"));
   return { ...view, onSave, loadPeople };
