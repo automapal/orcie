@@ -162,14 +162,32 @@ function systemPrompt(me) {
 }
 
 const stateDir = () => env.ORCIE_EXTERNAL_STATE ?? join(homedir(), ".orcie-external");
+/** byo-agents §9.7 [automapal-orcie-be-4]: the state file's format. A later runner reads every earlier one (versions only add keys; a
+ * file from before versions has none); a file this runner cannot read stops it with exit 2 instead of starting with an empty state,
+ * which would drop saved answers and session bindings. */
+export const STATE_VERSION = 1;
+export function parseState(raw) {
+  let v;
+  try { v = JSON.parse(raw); } catch { return undefined; }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  if (v.version !== undefined && (!Number.isInteger(v.version) || v.version < 1)) return undefined;
+  for (const k of ["sessions", "pending", "bound"]) if (v[k] !== undefined && (!v[k] || typeof v[k] !== "object" || Array.isArray(v[k]))) return undefined;
+  return v;
+}
 function loadState(agentId) {
   const f = join(stateDir(), `${agentId}.json`);
-  let v; try { v = JSON.parse(readFileSync(f, "utf8")); } catch { /* none yet */ }
-  if (!v || typeof v !== "object" || !v.sessions) v = { sessions: {} };
+  let raw;
+  try { raw = readFileSync(f, "utf8"); }
+  catch (e) { if (e?.code !== "ENOENT") throw new Fatal(`cannot read the state file ${f} (${e?.code ?? e?.message}); not starting with an empty one`, 2); }
+  let v = raw === undefined ? { sessions: {} } : parseState(raw);
+  if (!v) throw new Fatal(`the state file ${f} is not one this runner can read; not starting with an empty one (it holds saved answers and session bindings). Move it aside to start fresh`, 2);
+  // Kept when a later runner wrote a higher one: its added keys stay in the object and are written back as they were.
+  v.version = Math.max(v.version ?? 0, STATE_VERSION);
+  if (!v.sessions) v.sessions = {};
   // byo-agents §9.2: conversationId -> {claimId, text?}; text is the CLI's saved answer, waiting to be replied under the claim.
-  if (!v.pending || typeof v.pending !== "object") v.pending = {};
+  if (!v.pending) v.pending = {};
   // byo-agents §9.1: conversationId -> the CLI session id `run --session` bound it to (the same id is in sessions[c]).
-  if (!v.bound || typeof v.bound !== "object" || Array.isArray(v.bound)) v.bound = {};
+  if (!v.bound) v.bound = {};
   // #1661 §2: one runner process is one device; its id is made once and kept with the sessions.
   if (typeof v.deviceId !== "string" || !DEVICE_ID.test(v.deviceId)) { v.deviceId = randomUUID(); saveState(agentId, v); }
   return v;
@@ -362,11 +380,18 @@ function adapterName(rest, environ = env) {
 /** Replies under the claim, then forgets the saved answer. A repeat (killed after the reply) posts nothing; 404 means the claim is
  * gone (another runner answered it, or it was released), so the answer is dropped either way. */
 async function deliver(me, state, c, claimId, text) {
+  const task = taskOf(claimId);
   try { await api("POST", "/reply", { conversationId: c, claimId, text }); }
-  catch (e) { if (!(e instanceof Refused && e.status === 404)) throw e; log(`${c}: the claim is gone; answer dropped`); }
+  catch (e) { if (!(e instanceof Refused && e.status === 404)) throw e; log(`${c}: task ${task}: the claim is gone; answer dropped`); }
   delete state.pending[c]; saveState(me.agentId, state);
-  log(`${c}: ${text === "NO_REPLY" ? "read, no reply" : `replied (${text.length} characters)`}`);
+  log(`${c}: task ${task}: ${text === "NO_REPLY" ? "read, no reply" : `replied (${text.length} characters)`}`);
 }
+
+/** byo-agents §9.7 [automapal-orcie-be-4]: the task id is the claim id; its first 8 characters name it on the status card and here. */
+export const taskOf = (claimId) => String(claimId).slice(0, 8);
+/** §9.7: the claim is renewed every 25 s (also the #1661 heartbeat), whatever its ttl; ORCIE_EXTERNAL_RENEW_MS overrides it for tests. */
+export const renewMs = (environ = env) => (Number(environ.ORCIE_EXTERNAL_RENEW_MS) > 0 ? Number(environ.ORCIE_EXTERNAL_RENEW_MS) : 25_000);
+let WAITING_OK = true; // false once a server refused `waiting` (one from before §9.7): renewals then go without it
 
 // byo-agents §9.2: claim the batch, save the claim before the turn and the answer after it, so a runner killed at any point
 // either runs the turn again on the same batch (the claim lapses and comes back with the same id) or replays the saved answer.
@@ -392,8 +417,23 @@ async function answer(me, state, item, socketPath, gone = new Set()) {
   if (saved?.claimId === claimId && typeof saved.text === "string") return deliver(me, state, c, claimId, saved.text);
   state.pending[c] = { claimId }; saveState(me.agentId, state);
   const batch = render({ ...item, messages: claim.messages });
-  await api("POST", "/working", { conversationId: c, on: true, claimId }).catch(() => undefined);
-  const renew = setInterval(() => { api("POST", "/working", { conversationId: c, on: true, claimId }).catch(() => undefined); }, Math.max(5000, Math.floor((claim.ttlMs ?? 600_000) / 3)));
+  const task = taskOf(claimId);
+  log(`${c}: task ${task}: claimed (${claim.messages.length} message${claim.messages.length === 1 ? "" : "s"})`);
+  // §9.7: while the session is held, every renewal says so (`waiting:"session"`, claim state waiting_session); the first one
+  // without it clears the state. A retry keeps it for BUSY_GRACE_MS (a held session refuses at once), so the card doesn't flicker
+  // on every retry; a turn still running after that is a real one and renews plain.
+  let waiting = false, retryAt, sentPlain = false;
+  const renewal = () => {
+    const w = WAITING_OK && waiting && (retryAt === undefined || Date.now() - retryAt < BUSY_GRACE_MS);
+    if (!w) sentPlain = true;
+    return api("POST", "/working", { conversationId: c, on: true, claimId, ...(w ? { waiting: "session" } : {}) }).catch((e) => {
+      if (!(w && e instanceof Refused && e.status === 400)) return;
+      WAITING_OK = false;
+      return api("POST", "/working", { conversationId: c, on: true, claimId }).catch(() => undefined);
+    });
+  };
+  await renewal();
+  const renew = setInterval(renewal, renewMs());
   let r;
   try {
     for (;;) {
@@ -401,12 +441,17 @@ async function answer(me, state, item, socketPath, gone = new Set()) {
       catch (e) {
         if (e.sessionBusy) {
           // §9.7: another program holds the session. Keep the claim (the renewal goes on) and try again; logged once per claim.
-          if (state.pending[c]?.state !== "waiting_session") {
+          waiting = true; retryAt = undefined;
+          const first = state.pending[c]?.state !== "waiting_session";
+          if (first) {
             state.pending[c] = { claimId, state: "waiting_session" }; saveState(me.agentId, state);
-            log(`${c}: waiting_session: the session is held by another program; trying again every ${Math.round(BUSY_RETRY_MS / 1000)} s`);
-            api("POST", "/working", { conversationId: c, on: true, claimId }).catch(() => undefined);
+            log(`${c}: task ${task}: waiting_session: the session is held by another program; trying again every ${Math.round(BUSY_RETRY_MS / 1000)} s`);
           }
+          // At once on the first refusal, and again whenever a plain renewal went out during a retry, so the state shows without
+          // waiting up to 25 s.
+          if (first || sentPlain) { sentPlain = false; void renewal(); }
           await sleep(BUSY_RETRY_MS);
+          retryAt = Date.now();
           continue;
         }
         if (bound && e.sessionMissing) {
@@ -414,7 +459,7 @@ async function answer(me, state, item, socketPath, gone = new Set()) {
           // the server and the batch comes back after a rebind.
           clearInterval(renew);
           delete state.pending[c]; saveState(me.agentId, state);
-          if (!gone.has(bound)) { gone.add(bound); log(`${c}: session ${bound} is gone; nothing posted. Bind another with run --session <id>, or drop the binding with sessions --unbind <conversationId>`); }
+          if (!gone.has(bound)) { gone.add(bound); log(`${c}: task ${task}: session ${bound} is gone; nothing posted. Bind another with run --session <id>, or drop the binding with sessions --unbind <conversationId>`); }
           return;
         }
         // Only a resumed session that no longer exists starts fresh; any other failure keeps the session and leaves the messages
@@ -465,6 +510,7 @@ export function helloBody(deviceId, name, adapter, cli) {
     adapters: [{ name: cli ?? "custom", output: adapter.output }], capabilities: ["claim", "progress", "ask", "session"] };
 }
 
+const BUSY_GRACE_MS = Number(env.ORCIE_EXTERNAL_BUSY_GRACE_MS) > 0 ? Number(env.ORCIE_EXTERNAL_BUSY_GRACE_MS) : 5_000;
 const BUSY_RETRY_MS = Number(env.ORCIE_EXTERNAL_BUSY_RETRY_MS) > 0 ? Number(env.ORCIE_EXTERNAL_BUSY_RETRY_MS) : 30_000;
 const HELLO_RETRY_MS = Number(env.ORCIE_EXTERNAL_HELLO_RETRY_MS) > 0 ? Number(env.ORCIE_EXTERNAL_HELLO_RETRY_MS) : 600_000;
 let ACCEPTED = ["claim", "progress", "ask", "session"]; // until a hello answers; an old server without hello accepts what it always did
