@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { evaluate, type PolicyRow, type Subject } from "../../src/domain/policies.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -184,5 +185,21 @@ describe("#1659 slice 2: the sharing routes", () => {
     // A tie goes to the person row, and no rooms list is sent.
     expect((await put(owner, { people: [{ id: ben.id, ...g(true, true, false) }], rooms: [{ id: room.id, ...g(true, true, false) }], workspace: g(true, true, false) })).status).toBe(204);
     expect(await mine()).toEqual([{ id: ada.id, name: "Ada", role: expect.any(String), grants: g(true, true, false), via: "person" }]);
+  });
+});
+
+describe("#1659 §3 talk needs view, execute needs talk (evaluate)", () => {
+  // Review #611: with the GRANT_NEEDS chain made a no-op, the talk-only and execute-without-talk rows below would pass.
+  const ben: Subject = { id: "p1", role: "member", approved: true, canPost: true, grantedRooms: [], grantedAgents: [], managedAgents: [] };
+  const A = { kind: "agent" as const, id: "a1" };
+  const row = (perm: string): PolicyRow => ({ principalKind: "person", principalId: "p1", effect: "allow", perm, resource: "agent:a1" });
+  it("an agent.talk row without agent.view gives nothing; with it, talk", () => {
+    expect(evaluate([row("agent.talk")], ben, "agent.talk", A)).toMatchObject({ ok: false, reason: "no_allow", reach: true });
+    expect(evaluate([row("agent.view"), row("agent.talk")], ben, "agent.talk", A)).toEqual({ ok: true, reach: true });
+  });
+  it("an agent.execute row without agent.talk gives nothing, even with view; with both, execute", () => {
+    expect(evaluate([row("agent.view"), row("agent.execute")], ben, "agent.execute", A)).toMatchObject({ ok: false, reason: "no_allow", reach: true });
+    expect(evaluate([row("agent.talk"), row("agent.execute")], ben, "agent.execute", A)).toMatchObject({ ok: false, reason: "no_allow" });
+    expect(evaluate([row("agent.view"), row("agent.talk"), row("agent.execute")], ben, "agent.execute", A)).toEqual({ ok: true, reach: true });
   });
 });
