@@ -10,6 +10,7 @@ import { startServer, type RunningServer } from "../../src/adapters/http/server.
 import { openSqliteDelivery } from "../../src/adapters/sqlite-delivery.js";
 import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
+import { HELD_PREFIX } from "../../src/domain/room-policy.js";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let dir = ""; let srv: RunningServer | undefined;
@@ -108,7 +109,7 @@ describe("byo §9.5 tests 2 and 8 for a bring-your-own agent", () => {
 });
 
 describe("byo §9.5 tests 3 and 8 for a bring-your-own agent: maxRounds", () => {
-  it("an agent's post in a run that holds reaches the inbox with wakes:false; the same messages wake once the policy is cleared", async () => {
+  it("an agent's post in a run that holds reaches the inbox with wakes:false (the hold line does not); a person's next post wakes it", async () => {
     const call = await boot(true);
     const hire = async (name: string) => {
       const h = await j(await call("POST", "/api/agents/external", { name }));
@@ -134,8 +135,40 @@ describe("byo §9.5 tests 3 and 8 for a bring-your-own agent: maxRounds", () => 
     // One agent-only turn with maxRounds 1: the run holds, so Dex's post wakes nobody.
     const held = await inbox(cody);
     expect(held.messages.map((m: any) => m.text)).toContain("@Cody over to you");
+    // The hold line is posted in the room, but like every "system" line it is not in the inbox.
+    const all = (await j(await call("GET", `/api/conversations/${room.id}/messages`))).messages as any[];
+    expect(all.filter((m) => m.senderRole === "system" && m.text.startsWith(HELD_PREFIX))).toHaveLength(1);
+    expect(held.messages.some((m: any) => m.senderRole === "system")).toBe(false);
     expect(held.wakes).toBe(false);
-    // The flags are read with the policy: cleared, the same unseen post wakes Cody.
+    // A person's next post resumes the room: it wakes Cody, with the held posts still unseen beside it.
+    expect((await call("POST", `/api/conversations/${room.id}/messages`, { text: "carry on", clientMessageId: "m2" })).status).toBeLessThan(300);
+    await srv!.idle();
+    const resumed = await inbox(cody);
+    expect(resumed.messages.map((m: any) => m.text)).toEqual(expect.arrayContaining(["@Cody over to you", "carry on"]));
+    expect(resumed.wakes).toBe(true);
+  });
+
+  it("the flags are read with the policy: cleared, the same unseen held post wakes", async () => {
+    const call = await boot(true);
+    const hire = async (name: string) => {
+      const h = await j(await call("POST", "/api/agents/external", { name }));
+      expect((await call("PATCH", `/api/agents/${h.agent.id}`, { sharedRooms: true })).status).toBe(200);
+      return h as { agent: { id: string }; token: string };
+    };
+    const cody = await hire("Cody"), dex = await hire("Dex");
+    const room = await j(await call("POST", "/api/rooms", { title: "Build", agentIds: [cody.agent.id, dex.agent.id] }));
+    const x = (h: { token: string }, path: string, body?: unknown) => fetch(`${srv!.externalUrl}${path}`, {
+      method: body === undefined ? "GET" : "POST", headers: { "content-type": "application/json", authorization: `Bearer ${h.token}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const inbox = async (h: { token: string }) => ((await j(await x(h, "/inbox"))).conversations as any[]).find((c) => c.conversationId === room.id);
+    const claim = async (h: { token: string }) => { const r = await x(h, "/claim", { conversationId: room.id }); expect(r.status).toBe(200); return (await j(r)).claimId as string; };
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { maxRounds: 1 } })).status).toBe(200);
+    expect((await call("POST", `/api/conversations/${room.id}/messages`, { text: "@Dex go", clientMessageId: "m1" })).status).toBeLessThan(300);
+    await srv!.idle();
+    expect((await x(cody, "/ack", { conversationId: room.id, claimId: await claim(cody) })).status).toBe(200);
+    expect((await x(dex, "/reply", { conversationId: room.id, text: "@Cody over to you", claimId: await claim(dex) })).status).toBe(200);
+    await srv!.idle();
+    expect((await inbox(cody)).wakes).toBe(false);
     expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: {} })).status).toBe(200);
     expect((await inbox(cody)).wakes).toBe(true);
   });

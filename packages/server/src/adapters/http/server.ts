@@ -235,7 +235,7 @@ import { cleanPeerName } from "../peer-link.js";
 import { createRoomGuest } from "../../domain/room-guest.js";
 import { guestRestricted } from "../../domain/guest-restricted.js";
 import { createRoomHost } from "../../domain/room-host.js";
-import { HELD_PREFIX, agentOnlyRun, assignAllows, holds, runWindow } from "../../domain/room-policy.js";
+import { agentOnlyRun, assignAllows, holds, runWindow } from "../../domain/room-policy.js";
 import { connectErrorText, isRoomLabel, parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
 
 /** #1440 slice 5: a plugin upload's whole multipart body: the package, its signature and the part headers. */
@@ -4001,12 +4001,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const memo = new Map<string, { talk: boolean; exec: boolean }>();
     let wakes = false, member = false, discuss = false;
     // byo-agents §9.5 [automapal-orcie-be-4]: the room's policy, as the router applies it. A post whose sender `assign` does not
-    // allow, an agent's post in a run that holds, and the hold line itself are delivered with wakes:false.
+    // allow and an agent's post in a run that holds are delivered with wakes:false. The hold line itself never reaches an inbox:
+    // unseen() leaves out "system" lines.
     const policy = md ? {} : store.roomPolicy?.(cid) ?? {};
     const heldAt = (m: DeliveredMessage) => m.senderRole === "agent" && typeof policy.maxRounds === "number"
       && holds(policy, agentOnlyRun(delivery.recentWithNotices?.(cid, m.seq + 1, runWindow(policy.maxRounds)) ?? [m]).count);
     for (const m of ms) {
-      if (!assignAllows(policy, { id: m.senderId, role: m.senderRole }) || heldAt(m) || (m.senderRole === "system" && m.text.startsWith(HELD_PREFIX))) continue;
+      if (!assignAllows(policy, { id: m.senderId, role: m.senderRole }) || heldAt(m)) continue;
       if (m.senderRole !== "member") { wakes = true; continue; }
       let v = memo.get(m.senderId);
       if (!v) {
