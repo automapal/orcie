@@ -41,6 +41,7 @@ import { LEGACY_KEY, type Permission } from "@orcie/contract"; // #1672 slice 2 
 // #1659 slice 2 [automapal-orcie-be-4]: agent sharing (d1659 §5, §7, §10).
 import { SHARER_WRITABLE_VERBS, SHARING_ERRORS, addsExecute, parseAgentSharingUpdate, type AgentSharing, type AgentSharingUpdate, type CheckContext, type Grants, type SharedWithMe, type SharedWithMeAgent } from "@orcie/contract";
 import { IMPLICIT_ONLY_VERBS, OWNER_ONLY_VERBS, PERMISSION_VERBS, PERMISSIONS, isPermission, parsePrincipal, parseResource, resourceFits } from "@orcie/contract"; // #1672 slice 3 [automapal-orcie-be-3]
+import { BUILTIN_ROLES, isCustomRoleName, type CustomRole } from "@orcie/contract"; // #1672 slice 4 [automapal-orcie-be-3]
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
@@ -1763,6 +1764,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // #1672 slice 2 [automapal-orcie-be-3]: the policy store; /api/roles keeps working through its role-deny shim (d1672 §7).
   const policiesStore = openSqlitePolicies(opts.dataDir, workspaceId);
   const roles = rolePerms(policiesStore);
+  // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12 item 4): a role name → its base level and, for a custom role, its own name.
+  // member and viewer are built in; owner is never given this way; anything else must be a custom role that exists.
+  const resolveRole = (name: unknown): { base: "member" | "viewer"; custom: string | null } | undefined => {
+    if (name === "member" || name === "viewer") return { base: name, custom: null };
+    if (typeof name !== "string") return undefined;
+    const c = policiesStore.customRoles().find((r) => r.name === name);
+    return c ? { base: c.base, custom: c.name } : undefined;
+  };
+  const roleBaseOf = (name: string) => resolveRole(name)?.base;
   const notifier = createNotifier({ prefs: notifyPrefs, audit, now: () => clock.now() });
   notifier.register({ id: "inbox", label: "In Orcie", defaultOn: true,
     send: (to, n) => { store.publishEvent({ type: "notify", personId: to.personId, title: n.title, text: n.text, ...(n.link ? { link: n.link } : {}) }); } });
@@ -3577,9 +3587,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     groupRoles: ({ sourceId, personId, groups }) => {
       const person = people.get(personId);
       if (!person) return;
-      const d = groupRoleDecision(person, groups, signinSourceStore.groupRoles(sourceId));
+      // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): the map may name a custom role; it ranks as its base and sets both
+      const d = groupRoleDecision(person, groups, signinSourceStore.groupRoles(sourceId), roleBaseOf);
+      const to = d.kind === "set" ? resolveRole(d.to) : undefined;
       if (d.kind === "suggest") { if ((person.suggestedRole ?? null) !== d.role) { people.setRoleMarks(personId, { suggestedRole: d.role }); publishAccess(); } }
-      else if (d.kind === "set" && people.setRole(personId, d.to)) audit.record({ kind: "people.role", detail: `${personId} ${d.from}→${d.to} group-map ${sourceId}` }, clock.now());
+      else if (d.kind === "set" && to && people.setRole(personId, to.base, to.custom)) audit.record({ kind: "people.role", detail: `${personId} ${d.from}→${d.to} group-map ${sourceId}` }, clock.now());
     },
   });
   // 2FA refusals are the contract's TwoFactorRefusal / TooManyAttempts shapes: the code alone, no text (spec 04 section 2).
@@ -4135,7 +4147,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const subjectOf = (p: Person, pass: Pass = newPass()): Subject => {
     const g = people.grants(p.id);
     let managed: readonly string[] | undefined;
-    return { id: p.id, role: p.role, approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
+    // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): a custom role's holder is matched by its name; its defaults are its base's
+    return { id: p.id, role: p.customRole ?? p.role, ...(p.role !== "owner" ? { base: p.role } : {}), approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
       grantedRooms: g.rooms, grantedAgents: g.agents, get managedAgents() { return (managed ??= p.state === "approved" ? pass.managedBy(p.id) : []); } };
   };
   const check = (p: Person, perm: Permission, t: Target) => evaluate(policiesStore.rows(), subjectOf(p), perm, t);
@@ -4223,6 +4236,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return {
       role: "member", personId: p.id, canSeeConversation: (cid) => canSee(p, cid), named: ownerNamed,
       roleNow: () => { const now = people.get(p.id); return now?.state === "approved" ? now.role : undefined; },
+      roleNameNow: () => { const now = people.get(p.id); return now?.state === "approved" ? (now.customRole ?? now.role) : undefined; },
       // #1672 slice 3 [automapal-orcie-be-3] (d1672 §8): an agent.view allow on the agent (and no deny) also lets its events through,
       // read fresh per event, so revoking it stops them on the open stream
       sharesAgent: (aid) => people.grants(p.id).rooms.some((r) => { const c = store.conversation(r); return c?.kind === "room" && c.memberIds.includes(aid); }) || viewAllowed(p.id, aid),
@@ -5698,6 +5712,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const map = body.ok ? parseGroupMap(body.value) : undefined;
           if (!map) return send(res, 400, { error: "bad_request", code: "bad_request" });
           if (!signinSources.list().some((r) => r.id === id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): a mapped custom role must exist
+          const unknown = map.find((e) => !resolveRole(e.role));
+          if (unknown) return send(res, 400, { error: "unknown_role", code: "unknown_role", detail: unknown.role });
           const key = (g: readonly { group: string; role: string }[]) => JSON.stringify([...g].map((e) => [e.group, e.role]).sort());
           const changed = key(signinSourceStore.groupRoles(id!)) !== key(map);
           signinSourceStore.setGroupRoles(id!, map, clock.now());
@@ -5755,6 +5772,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             ...(p.state === "pending" && people.denial(p.id, clock.now()) ? { deniedUntil: new Date(people.denial(p.id, clock.now())!).toISOString() } : {}),
             ...(p.role === "owner" ? {} : { canSend: p.canSend, grants: people.grants(p.id), dmCap: people.dmCap(p.id) }),
             ...(p.role !== "owner" && p.roleByHand ? { roleByHand: true } : {}),
+            ...(p.customRole ? { customRole: p.customRole } : {}), // #1672 slice 4 [automapal-orcie-be-3]: role stays the base
             // D153 [automapal-orcie-fe-2]: a scoped co-owner's scope, so People can say what they own (a full owner has none).
             ...(p.role === "owner" && p.ownerScope ? { ownerScope: p.ownerScope } : {}),
             ...(managed.get(p.id)?.length || via.get(p.id)?.length ? { manages: { agents: managed.get(p.id) ?? [], via: via.get(p.id) ?? [] } } : {}),
@@ -5850,21 +5868,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const strs = (v: unknown): string[] | undefined => v === undefined ? [] : (Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100) ? [...new Set(v as string[])] : undefined);
           // #1632 slice 4: with no role given, the group map's suggestion (else viewer). A role other than the suggestion is set by hand.
           const suggested = people.get(id!)?.suggestedRole;
-          const role = b["role"] ?? suggested ?? "viewer", rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
-          if ((role !== "member" && role !== "viewer") || (b["canSend"] !== undefined && typeof b["canSend"] !== "boolean") || !rooms || !agentIds) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): a custom role is given too; with none given and no suggestion, the
+          // workspace's default role. A suggestion whose custom role has since been deleted falls back to the default.
+          const role = b["role"] ?? (suggested !== undefined && resolveRole(suggested) ? suggested : policiesStore.defaultRole()), rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
+          const given = resolveRole(role);
+          if (!given || (b["canSend"] !== undefined && typeof b["canSend"] !== "boolean") || !rooms || !agentIds) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const person = people.get(id!);
           if (!person || person.role === "owner") return send(res, 404, { error: "not_found", code: "not_found" });
           if (person.state !== "pending") return send(res, 409, { error: "not_pending", code: "not_pending" });
           if (!rooms.every((r) => store.conversation(r)?.kind === "room") || !agentIds.every((a) => grantableAgent(a))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           people.clearDenial(person.id);
           people.setState(person.id, "approved", clock.now());
-          setAccessAudited(person.id, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds });
-          people.setRoleMarks(person.id, { byHand: suggested !== undefined && role !== suggested, admitRole: role as "member" | "viewer", suggestedRole: null });
-          reportWidening(session!, person, { state: person.state, canSend: false, rooms: [] }, { state: "approved", canSend: b["canSend"] === true && role === "member", rooms });
+          setAccessAudited(person.id, { role: given.base, customRole: given.custom, canSend: b["canSend"] === true && given.base === "member", rooms, agents: agentIds });
+          people.setRoleMarks(person.id, { byHand: suggested !== undefined && role !== suggested, admitRole: role as string, suggestedRole: null });
+          reportWidening(session!, person, { state: person.state, canSend: false, rooms: [] }, { state: "approved", canSend: b["canSend"] === true && given.base === "member", rooms });
           audit.record({ kind: "access.approved", detail: `${person.id}: role ${role}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           publishAccess();
           const p = people.get(person.id)!;
-          return send(res, 200, { id: p.id, role: p.role, canSend: p.canSend, grants: people.grants(p.id) });
+          return send(res, 200, { id: p.id, role: p.role, ...(p.customRole ? { customRole: p.customRole } : {}), canSend: p.canSend, grants: people.grants(p.id) });
         }
         case "POST /api/people/:id/deny": {
           req.resume();
@@ -5994,7 +6015,60 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return send(res, 200, { perDay: people.dmCap(person.id) });
         }
         // #1633 [automapal-orcie-be-4] (d1632 §5): Settings → People → Roles. Owner routes, so two-step and scoped owners are the gate's.
-        case "GET /api/roles": return send(res, 200, { roles: roles.list() });
+        case "GET /api/roles": return send(res, 200, { roles: roles.list(), custom: policiesStore.customRoles(), defaultRole: policiesStore.defaultRole() });
+        // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12 item 4): custom roles, each on a base level (member or viewer), and the
+        // role a newly approved person gets. Owner routes behind the second step, as PUT /api/roles/:role. Built-in roles stay.
+        case "POST /api/roles":
+        case "DELETE /api/roles/:role":
+        case "GET /api/settings/default-role":
+        case "PUT /api/settings/default-role": {
+          const routeKey = `${method} ${hit.policy.pattern}`;
+          if (method === "GET") { req.resume(); return send(res, 200, { role: policiesStore.defaultRole() }); }
+          if (!secondStepPassed(session!)) {
+            req.resume();
+            audit.record({ kind: "owner.refused", detail: `${routeKey} needs_2fa` }, clock.now());
+            return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
+          }
+          const err = (status: number, code: string, extra: Record<string, unknown> = {}) => send(res, status, { error: code, code, ...extra });
+          if (method === "DELETE") {
+            req.resume();
+            const name = hit.params["role"] ?? "";
+            if ((BUILTIN_ROLES as readonly string[]).includes(name)) return err(409, "builtin_role");
+            if (!policiesStore.customRoles().some((r) => r.name === name)) return notFound(res);
+            const holders = people.list().filter((p) => p.customRole === name).map((p) => p.id);
+            const groups = signinSources.list().flatMap((src) => signinSourceStore.groupRoles(src.id).filter((g) => g.role === name).map((g) => ({ source: src.id, group: g.group })));
+            if (holders.length > 0 || groups.length > 0) return err(409, "role_in_use", { people: holders, groups });
+            if (policiesStore.defaultRole() === name) return err(409, "default_role");
+            const removed = policiesStore.removeCustomRole(name);
+            if (!removed) return notFound(res);
+            audit.record({ kind: "role.delete", detail: name }, clock.now());
+            for (const r of removed) audit.record({ kind: "policy.set", detail: `-${r.effect} ${r.perm} ${r.resource} ${r.principalKind}:${r.principalId}` }, clock.now());
+            store.publishEvent({ type: "policy.changed", version: policiesStore.version(), role: name });
+            recheckTodos();
+            res.writeHead(204); return void res.end();
+          }
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (hit.policy.pattern === "/api/settings/default-role") {
+            if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "role") return err(400, "bad_request", { detail: "exactly {role}" });
+            if (b["role"] === "owner" || !resolveRole(b["role"])) return err(400, "unknown_role");
+            const before = policiesStore.defaultRole(), role = b["role"] as string;
+            policiesStore.setDefaultRole(role, clock.now());
+            audit.record({ kind: "role.default", detail: `${before}→${role}` }, clock.now());
+            return send(res, 200, { role });
+          }
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "base,label,name") return err(400, "bad_request", { detail: "exactly {name, label, base}" });
+          const name = b["name"], label = b["label"], base = b["base"];
+          if (typeof name === "string" && (BUILTIN_ROLES as readonly string[]).includes(name)) return err(409, "builtin_role");
+          if (!isCustomRoleName(name)) return err(400, "bad_request", { detail: "name is /^[a-z][a-z0-9-]{1,30}$/" });
+          if (typeof label !== "string" || label.trim().length === 0 || label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) return err(400, "bad_request", { detail: "label is 1-60 characters" });
+          if (base !== "member" && base !== "viewer") return err(400, "bad_request", { detail: "base is member or viewer" });
+          const made: CustomRole = { name, label: label.trim(), base };
+          if (!policiesStore.addCustomRole(made, clock.now())) return err(409, "exists");
+          audit.record({ kind: "role.create", detail: `${name} base=${base}` }, clock.now());
+          store.publishEvent({ type: "policy.changed", version: policiesStore.version(), role: name });
+          return send(res, 201, made);
+        }
         case "PUT /api/roles/:role": {
           // #1633: editing what a role may do needs the owner's second step, as other owner settings do.
           if (!secondStepPassed(session!)) {
@@ -6059,14 +6133,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const perm = b["perm"], resource = b["resource"], effect = b["effect"] as "allow" | "deny";
           if (!isPermission(perm)) return bad("bad_request", "unknown perm");
           const pr = parsePrincipal(b["principal"]);
-          // v1 writes name a person or a built-in editable role; groups (#1632), room and workspace principals (d1659) and custom roles are later
-          if (!pr || (pr.kind !== "person" && pr.kind !== "role")) return bad("bad_request", "principal is person:<id> or role:<member|viewer>");
+          // v1 writes name a person or a role; groups (#1632), room and workspace principals (d1659) are later.
+          // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): a role is member, viewer or a custom role that exists
+          if (!pr || (pr.kind !== "person" && pr.kind !== "role")) return bad("bad_request", "principal is person:<id> or role:<name>");
           if (typeof resource !== "string" || !resourceFits(perm, resource)) return bad("bad_request", "resource does not fit the perm");
           if (OWNER_ONLY_VERBS.includes(perm) || IMPLICIT_ONLY_VERBS.includes(perm)) return bad("outside_ceiling", `${perm} is not a policy's in v1`);
           const res0 = parseResource(resource);
           if (res0 && res0.kind === "room" && "id" in res0 && store.conversation(res0.id)?.kind !== "room") return bad("outside_ceiling", "a DM is never a policy's"); // §5 ceiling 1
           if (pr.kind === "role" && pr.id === "owner") return bad("fixed_role", "owners are fixed");
-          if (pr.kind === "role" && !isEditableRole(pr.id)) return bad("bad_request", "no such role");
+          if (pr.kind === "role" && !resolveRole(pr.id)) return bad("bad_request", "no such role");
           if (pr.kind === "person") {
             const who = people.get(pr.id);
             if (!who) return bad("bad_request", "no such person");
@@ -6126,9 +6201,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // D88a: `agents` may be left out (the web no longer lists agents); then the stored agent grants stay as they are.
           const keys = b && typeof b === "object" && !Array.isArray(b) ? Object.keys(b).sort().join() : "";
           if ((keys !== "agents,canSend,role,rooms" && keys !== "canSend,role,rooms")
-            || (b!["role"] !== "member" && b!["role"] !== "viewer") || typeof b!["canSend"] !== "boolean" || !strs(b!["rooms"]) || (b!["agents"] !== undefined && !strs(b!["agents"]))) {
-            return send(res, 400, { error: "bad_request", detail: "exactly {role: member|viewer, canSend: boolean, rooms: string[], agents?: string[]}" });
+            || !resolveRole(b!["role"]) || typeof b!["canSend"] !== "boolean" || !strs(b!["rooms"]) || (b!["agents"] !== undefined && !strs(b!["agents"]))) {
+            // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): role is member, viewer or an existing custom role
+            return send(res, 400, { error: "bad_request", detail: "exactly {role: member|viewer|<custom role>, canSend: boolean, rooms: string[], agents?: string[]}" });
           }
+          const given = resolveRole(b!["role"])!;
           const person = people.get(id!);
           if (!person) return send(res, 404, { error: "not_found" });
           if (person.id === OWNER_ID) return send(res, 409, { error: "owner_record" });
@@ -6144,15 +6221,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!rooms.every((r) => store.conversation(r)?.kind === "room")) return send(res, 400, { error: "bad_request", detail: "rooms must be existing rooms (a DM can never be granted)" });
           const known = new Set(store.agents().map((a) => a.id));
           if (!agentIds.every((a) => known.has(a))) return send(res, 400, { error: "bad_request", detail: "unknown agent" });
-          const role = b!["role"] as "member" | "viewer", can = b!["canSend"] === true && role === "member"; // a viewer never sends
+          const role = b!["role"] as string, can = b!["canSend"] === true && given.base === "member"; // a viewer never sends
           const before = { state: person.state, canSend: person.canSend, rooms: people.grants(person.id).rooms };
-          setAccessAudited(person.id, { role, canSend: can, rooms, agents: agentIds });
-          if (role !== person.role) people.setRoleMarks(person.id, { byHand: true }); // #1632 slice 4: a co-owner's demotion too (person.role was owner)
+          setAccessAudited(person.id, { role: given.base, customRole: given.custom, canSend: can, rooms, agents: agentIds });
+          if (role !== (person.customRole ?? person.role)) people.setRoleMarks(person.id, { byHand: true }); // #1632 slice 4: a co-owner's demotion too (person.role was owner)
           reportWidening(session!, person, before, { state: person.state, canSend: can, rooms });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           recheckTodos();
           const p = people.get(person.id)!;
-          return send(res, 200, { id: p.id, role: p.role, canSend: p.canSend, grants: people.grants(p.id) });
+          return send(res, 200, { id: p.id, role: p.role, ...(p.customRole ? { customRole: p.customRole } : {}), canSend: p.canSend, grants: people.grants(p.id) });
         }
         // #1632 slice 4 [automapal-orcie-be-4]: the owner hands a person's role back to the sign-in groups (from their next sign-in).
         case "DELETE /api/people/:id/role-by-hand": {

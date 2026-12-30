@@ -19,10 +19,22 @@ export function openSqliteSigninSources(dataDir: string, workspaceId: string): S
     CREATE TABLE IF NOT EXISTS signin_sources (workspace_id TEXT NOT NULL, id TEXT NOT NULL, enabled INTEGER NOT NULL, join_policy TEXT, join_role TEXT,
       updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, id));
     CREATE TABLE IF NOT EXISTS signin_group_roles (workspace_id TEXT NOT NULL, source_id TEXT NOT NULL, grp TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('member','viewer')), updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, source_id, grp));
+      role TEXT NOT NULL CHECK (role <> 'owner'), updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, source_id, grp));
     CREATE TABLE IF NOT EXISTS signin_auto_joins (workspace_id TEXT NOT NULL, source_id TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS signin_auto_joins_at ON signin_auto_joins (workspace_id, source_id, at);
   `);
+  // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12 item 4): the map may name a custom role, so a table made with the old
+  // CHECK (role IN ('member','viewer')) is rebuilt with one that only keeps owner out. The server checks the role exists.
+  const made = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='signin_group_roles'").get() as { sql: string } | undefined;
+  if (made?.sql.includes("IN ('member','viewer')")) {
+    db.exec(`BEGIN IMMEDIATE;
+      CREATE TABLE signin_group_roles_new (workspace_id TEXT NOT NULL, source_id TEXT NOT NULL, grp TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role <> 'owner'), updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, source_id, grp));
+      INSERT INTO signin_group_roles_new SELECT workspace_id, source_id, grp, role, updated_at FROM signin_group_roles;
+      DROP TABLE signin_group_roles;
+      ALTER TABLE signin_group_roles_new RENAME TO signin_group_roles;
+      COMMIT;`);
+  }
   const q = (sql: string) => db.prepare(sql);
   setupDone();
   return {
@@ -36,7 +48,7 @@ export function openSqliteSigninSources(dataDir: string, workspaceId: string): S
     },
     // #1632 slice 4 [automapal-orcie-be-4]: the group-to-role map; the CHECK keeps owner out even if a caller slips.
     groupRoles(id) {
-      return (q("SELECT grp, role FROM signin_group_roles WHERE workspace_id=? AND source_id=? ORDER BY grp").all(workspaceId, id) as { grp: string; role: "member" | "viewer" }[])
+      return (q("SELECT grp, role FROM signin_group_roles WHERE workspace_id=? AND source_id=? ORDER BY grp").all(workspaceId, id) as { grp: string; role: string }[])
         .map((r) => ({ group: r.grp, role: r.role }));
     },
     setGroupRoles(id, entries, now) {

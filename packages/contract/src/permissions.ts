@@ -61,6 +61,15 @@ export interface RolePerms {
 /** GET /api/roles. */
 export interface RolesBody {
   readonly roles: readonly RolePerms[];
+  /** #1672 slice 4 [automapal-orcie-be-3] (d1672 §12 item 4): the workspace's custom roles, each on a base level. */
+  readonly custom?: readonly CustomRole[];
+  /** #1672 slice 4: the role a newly approved person gets when none is given or suggested (member, viewer or a custom role). */
+  readonly defaultRole?: string;
+}
+
+/** #1672 slice 4 [automapal-orcie-be-3]: GET/PUT /api/settings/default-role. */
+export interface DefaultRoleBody {
+  readonly role: string;
 }
 
 /** PUT /api/roles/:role body: the full new key set. Keys outside the ceiling answer 400 `outside_ceiling`. */
