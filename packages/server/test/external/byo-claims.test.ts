@@ -69,7 +69,7 @@ describe("claims (byo-agents §9.7)", () => {
     const id = await claimed(s, a);
     expect((await working(a, { on: true, claimId: id, waiting: "session" })).status).toBe(200);
     const { id: _eventId, ...card } = typing.at(-1);
-    expect(card).toEqual({ type: "typing", conversationId: dm, agentId: a.agent.id, on: true, waiting: "session", queued: 0 });
+    expect(card).toEqual({ type: "typing", conversationId: dm, agentId: a.agent.id, on: true, waiting: "session", queued: 0, claimId: id, claimAt: expect.any(String) });
     expect(await j(await claimOf(a, id))).toMatchObject({ claimId: id, state: "waiting_session" });
     // A message after the claim's upto is queued behind it; the next waiting renewal counts it, same claim id.
     await say(s, dm, "and another thing");
@@ -88,7 +88,7 @@ describe("claims (byo-agents §9.7)", () => {
     expect((await working(a, { on: true, claimId: id })).status).toBe(200);
     expect((await j(await claimOf(a, id))).state).toBe("open");
     const { id: _e2, ...plain } = typing.at(-1);
-    expect(plain).toEqual({ type: "typing", conversationId: dm, agentId: a.agent.id, on: true });
+    expect(plain).toEqual({ type: "typing", conversationId: dm, agentId: a.agent.id, on: true, claimId: id, claimAt: expect.any(String), step: "reading", stepAt: expect.any(String) });
     // And the reply: waiting again, then one reply posts and the claim is done.
     expect((await working(a, { on: true, claimId: id, waiting: "session" })).status).toBe(200);
     const r = await reply(a, id, "hi back");
@@ -125,6 +125,45 @@ describe("claims (byo-agents §9.7)", () => {
     const s2 = await login();
     expect(await agentTexts(s2, a.agent.dmId)).toEqual(["hi back"]);
     expect(await j(await claimOf(a, id))).toMatchObject({ state: "done", posted: { seq: first.posted.seq } });
+  });
+
+  it("1c. the card's claimId, claimAt and stepAt are the server's, kept across a restart [automapal-orcie-fe-3]", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const dm = a.agent.dmId;
+    const typing: any[] = [];
+    const listen = () => srv.store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "typing" && e.conversationId === dm && e.on) typing.push(e); });
+    listen();
+    const t0 = Date.parse((await j(await ctl("/api/test/clock", { advanceMs: 0 }))).now ?? new Date().toISOString());
+    const id = await claimed(s, a);
+    const progress = (step: string, status = "running") => x(a.token, "POST", "/x/v1/progress", { conversationId: dm, claimId: id, step, status });
+    await advance(60_000);
+    expect((await progress("reading")).status).toBe(200);
+    const first = typing.at(-1);
+    expect(first).toMatchObject({ claimId: id, step: "reading" });
+    const claimAt = Date.parse(first.claimAt), readingAt = Date.parse(first.stepAt);
+    expect(readingAt - claimAt).toBeGreaterThanOrEqual(60_000);
+    expect(readingAt - claimAt).toBeLessThan(70_000);
+    expect(Math.abs(claimAt - t0)).toBeLessThan(60_000);
+    // A status update to the same step keeps its time; a new step starts a new one.
+    await advance(30_000);
+    expect((await progress("reading", "done")).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ claimAt: first.claimAt, stepAt: first.stepAt });
+    expect((await progress("writing")).status).toBe(200);
+    expect(Date.parse(typing.at(-1).stepAt) - readingAt).toBeGreaterThanOrEqual(30_000);
+    expect(Date.parse(typing.at(-1).stepAt) - readingAt).toBeLessThan(40_000);
+    const writing = typing.at(-1);
+    // Restart: a renewal sends the same claim, step and times (nothing is taken from the clock now).
+    await srv.stop();
+    srv = await start();
+    listen();
+    await advance(45_000);
+    expect((await working(a, { on: true, claimId: id })).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ claimId: id, claimAt: writing.claimAt, step: "writing", stepAt: writing.stepAt });
+    expect(typing.at(-1)).not.toHaveProperty("waiting");
+    // Waiting keeps them too.
+    expect((await working(a, { on: true, claimId: id, waiting: "session" })).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ claimId: id, claimAt: writing.claimAt, stepAt: writing.stepAt, waiting: "session", queued: 0 });
   });
 
   it("4b. an open claim survives a restart with its id and state", async () => {

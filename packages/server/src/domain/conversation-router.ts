@@ -204,6 +204,10 @@ export interface RouterDeps {
   turnCharged?: ((agentId: string, conversationId: string, day: string, tokens: number, actions: number) => void) | undefined;
 }
 
+/** byo-agents §9.7 card [automapal-orcie-fe-3]: an open claim as the typing line shows it. `queued` set means waiting for the session. */
+export interface ExternalCard {
+  readonly claimId: string; readonly claimAt?: string; readonly step?: string; readonly stepAt?: string; readonly queued?: number;
+}
 export interface Router {
   /** What the router itself would restrict this conversation's turn with: the very hook it was given, so a test can prove the wiring. */
   restrictedFor(conversationId: string, agentId: string): ReturnType<NonNullable<RouterDeps["restricted"]>>;
@@ -284,13 +288,13 @@ export interface Router {
   stillWorking(agentId: string, minutes: number, conversationId?: string): void;
   /** External agents (spec 07.5): the remote client says it is working in a conversation, or stopped. */
   externalWorking(agentId: string, conversationId: string, on: boolean): void;
-  /** byo-agents §9.3: the external agent's latest step, shown on its typing line (and marks it working there). Never a message. */
-  externalStep(agentId: string, conversationId: string, step: string): void;
   /**
-   * byo-agents §9.7 [automapal-orcie-be-4]: the claim waits for the agent's busy local session. With `queued` (the unseen messages
-   * after the claim's upto) the typing line says so; without it the waiting is over and the line is the plain working one.
+   * byo-agents §9.3, §9.7: the open claim's state on the typing line (marks the agent working there): its latest step (never a
+   * message) and, with `queued` (the unseen messages after the claim's upto), that it waits for the agent's busy local session
+   * [automapal-orcie-be-4]; without it the waiting is over. Sent on each step and each renewal with a claim id, so a page that
+   * reloads gets the card back on the next one [automapal-orcie-fe-3].
    */
-  externalWaiting(agentId: string, conversationId: string, queued?: number): void;
+  externalCard(agentId: string, conversationId: string, card: ExternalCard): void;
   /** What stops the agent now: its own pause, or a daily limit (every agent, D42). */
   blocked(agentId: string): "paused" | "tokens" | "actions" | undefined;
 }
@@ -1463,13 +1467,11 @@ export function createRouter(d: RouterDeps): Router {
     },
     blocked,
     externalWorking,
-    externalStep(agentId, conversationId, step) {
+    externalCard(agentId, conversationId, card) {
       externalWorking(agentId, conversationId, true);
-      d.store.publishEvent({ type: "typing", conversationId, agentId, on: true, step });
-    },
-    externalWaiting(agentId, conversationId, queued) {
-      externalWorking(agentId, conversationId, true);
-      d.store.publishEvent({ type: "typing", conversationId, agentId, on: true, ...(queued !== undefined ? { waiting: "session" as const, queued } : {}) });
+      const { claimId, claimAt, step, stepAt, queued } = card;
+      d.store.publishEvent({ type: "typing", conversationId, agentId, on: true, ...(step !== undefined ? { step } : {}), ...(queued !== undefined ? { waiting: "session" as const, queued } : {}),
+        claimId, ...(claimAt !== undefined ? { claimAt } : {}), ...(stepAt !== undefined ? { stepAt } : {}) });
     },
     pauseAgent(agentId) {
       scheduler.cancel(agentId);

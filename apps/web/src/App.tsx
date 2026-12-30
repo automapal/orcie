@@ -83,6 +83,7 @@ import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
 import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
+import { ExternalCards } from "./ExternalCard";
 import { unsentReason } from "./unsent";
 import { applyEvent, clearLive, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
@@ -855,6 +856,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     return () => clearInterval(tick);
   }, [typingHere.length, typingTimeoutMs]);
   const typingNow = liveTyping(typingHere, typingSeen, now, typingTimeoutMs);
+  // §9.7 [automapal-orcie-fe-3]: the status cards of external agents still working here (a stale one drops with its typing line).
+  const cardsHere = useMemo(() => {
+    const all = selectedId ? state.externalCards?.[selectedId] ?? {} : {};
+    return Object.fromEntries(Object.entries(all).filter(([id]) => typingNow.includes(id)));
+  }, [selectedId, state.externalCards, typingNow.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
   // An invited person has no agent list: the agents of their rooms, by name, are the @names shown as chips.
   const mentionAll = useMemo(() => ["user", ...new Set([...allAgents.map((a) => a.name),
     ...conversations.flatMap((c) => (c as { agents?: readonly { name: string }[] }).agents ?? []).map((a) => a.name)])], [allAgents, conversations]); // names shown as @mention chips in message text
@@ -1975,6 +1981,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             <ActivityRow working={workingAgents} onStop={isOwner ? stopOne : undefined} />
             {/* #337 [automapal-orcie-fe-2]: the typing status stays mounted so it never re-reads a line it just said. */}
             <TypingIndicator agentIds={workingAgents.length > 0 ? [] : typingNow} names={agentNames} />
+            <ExternalCards cards={cardsHere} names={agentNames} />
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView}
               composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" composerId="message-box" mentionables={mirrorMentionables}
                 placeholder={composerPlaceholder(selected.kind, selected.title)} />} />
