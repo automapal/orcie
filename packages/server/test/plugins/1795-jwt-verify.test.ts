@@ -53,7 +53,7 @@ function setup() {
   const ch = createPluginChatChannels({
     store, serverKey: () => Buffer.alloc(32, 7),
     audit: (kind, detail) => { audit.push({ kind, detail }); }, now: () => clock,
-    pluginSecret: () => undefined, canPost: () => true, isAgentMember: () => true, checkText: () => undefined,
+    pluginSecret: (_pid, slot) => (slot === "APP_TOKEN" ? "app-tok" : undefined), canPost: () => true, isAgentMember: () => true, checkText: () => undefined,
     postGuest: (p) => ({ seq: 1, threadSeq: p.parentSeq ?? 1 }),
     callPlugin: async () => ({}), markChannelRemoved: () => undefined,
     pluginInfo: (pid) => (pid === "acme" ? { name: "Acme", installId: "inst-1", channels: entries } : undefined),
@@ -268,7 +268,10 @@ describe("#1795 (b): hook.verify jwt-rs256 (§14.2)", () => {
     expect(await t.verify(rq)).toEqual({ ok: false, code: "secret_scope" });
     // The install-wide hook path (no binding).
     const wide = t.ch.openRequest("acme", "events", undefined, { authorization: `Bearer ${t.token({})}` }, Buffer.from("{}"));
-    if (wide) expect(await t.verify(wide)).toEqual({ ok: false, code: "secret_scope" });
+    expect(await t.verify(wide)).toEqual({ ok: false, code: "secret_scope" });
+    // Lead review on PR 1811: an install secret that is granted and set is still refused under jwt-rs256 on the install-wide hook.
+    expect(await t.verify(wide, undefined, "APP_TOKEN")).toEqual({ ok: false, code: "secret_scope" });
+    expect(t.kind("plugin.hook").slice(-2)).toEqual(["acme events - 401 secret_scope", "acme events - 401 secret_scope"]);
     expect(t.fetched).toEqual([]);
     // An unset audience is no_secret.
     const u = t.bind("groups", "G3", {});
