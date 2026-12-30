@@ -10,7 +10,7 @@ import type { PluginChatChannelEntry, PluginGrants } from "@orcie/contract";
 import { openChannelSecret, openSqliteChannels } from "../../src/adapters/sqlite-channels.js";
 import { derive } from "../../src/adapters/server-key.js";
 import { openSecret } from "../../src/adapters/sqlite-vault.js";
-import { createPluginChatChannels, type GuestPost, type PluginChannelsCtx } from "../../src/domain/plugin-chat-channels.js";
+import { CHANNEL_SWEEP_MS, HOOK_REQUESTS_MAX, HOOK_REQUEST_BYTES_MAX, createPluginChatChannels, type GuestPost, type PluginChannelsCtx } from "../../src/domain/plugin-chat-channels.js";
 
 const dirs: string[] = [];
 const closers: Array<() => void> = [];
@@ -36,13 +36,15 @@ function setup(opts: { eventCap?: number } = {}) {
   const pluginCalls: Array<{ method: string; params: unknown }> = [];
   let seq = 0;
   let clock = Date.UTC(2026, 11, 1, 12);
+  let member = true;
+  const removed: string[] = [];
   const ch = createPluginChatChannels({
     store, serverKey: () => Buffer.alloc(32, 7),
     audit: (kind, detail) => { audit.push({ kind, detail }); }, now: () => clock,
-    pluginSecret: () => undefined, canPost: () => true, isAgentMember: () => true, checkText: () => undefined,
+    pluginSecret: () => undefined, canPost: () => true, isAgentMember: () => member, checkText: () => undefined,
     postGuest: (p) => { posts.push(p); seq += 1; return { seq, threadSeq: p.parentSeq ?? seq }; },
     callPlugin: async (_pid, method, params) => { pluginCalls.push({ method, params }); return {}; },
-    markChannelRemoved: () => undefined,
+    markChannelRemoved: (bid) => { removed.push(bid); },
     pluginInfo: (pid) => (pid === "acme" ? { name: "Acme", installId: "inst-1", channels: entries } : undefined),
     ...(opts.eventCap !== undefined ? { eventCap: opts.eventCap } : {}),
   });
@@ -57,9 +59,15 @@ function setup(opts: { eventCap?: number } = {}) {
     channel, tenant: "T1", group, event: "ev1", message: "m1", sender: { id: "U1", name: "Ann" }, text: "hello", mention: false, ...o,
   });
   const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e) { return (e as { code?: string }).code; } };
-  return { ch, store, ctx, audit, posts, pluginCalls, bind, deliver, code, tick: (ms: number) => { clock += ms; }, now: () => clock };
+  const err = async (p: Promise<unknown>) => { try { await p; return undefined; } catch (e) { return e as { code?: string; data?: Record<string, number> }; } };
+  const kind = (k: string) => audit.filter((l) => l.kind === k).map((l) => l.detail);
+  return {
+    ch, store, ctx, audit, posts, pluginCalls, bind, deliver, code, err, kind, removed, setMember: (v: boolean) => { member = v; },
+    tick: (ms: number) => { clock += ms; }, now: () => clock,
+  };
 }
 
+const H = "[0-9a-f]{8}";
 const keyOf = (address: string | undefined) => (address ?? "").split("/").at(-1) as string;
 const hmacHex = (secret: string, data: string) => createHmac("sha256", secret).update(data).digest("hex");
 const SIG = { type: "hmac-sha256", header: "X-Sig", encoding: "hex", signed: "body" };
@@ -93,9 +101,16 @@ describe("#1662 s2: channel.deliver", () => {
       channel: "plain", tenant: "T1", group: "G1", event: "e", message: "m", sender: { id: "U2", name: "B" }, text: "x", mention: false,
     }))).toBe("not_granted");
     expect(t.posts).toEqual([]);
-    expect(t.audit.filter((l) => l.kind === "channel.refused").map((l) => l.detail)).toEqual([
-      "acme - wrong_tenant", "acme - unbound_group", `acme ${bid} sender_blocked`, "acme - not_granted",
-    ]);
+    // §10: an unknown source is told apart by the t: g: s: hashes, never the vendor ids.
+    const lines = t.kind("channel.refused");
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).toMatch(new RegExp(`^acme - wrong_tenant t:${H} g:${H}$`));
+    expect(lines[1]).toMatch(new RegExp(`^acme - unbound_group t:${H} g:${H}$`));
+    expect(lines[2]).toMatch(new RegExp(`^acme ${bid} sender_blocked s:${H}$`));
+    expect(lines[3]).toMatch(new RegExp(`^acme - not_granted t:${H} g:${H}$`));
+    // The same tenant hashes the same; another tenant differently.
+    expect(lines[1]!.split(" ")[3]).toBe(lines[3]!.split(" ")[3]);
+    expect(lines[0]!.split(" ")[3]).not.toBe(lines[1]!.split(" ")[3]);
     // Vendor ids never reach the audit.
     expect(JSON.stringify(t.audit)).not.toMatch(/\bU1\b|\bT9\b|\bG7\b/);
   });
@@ -150,6 +165,81 @@ describe("#1662 s2: channel.deliver", () => {
     expect(await t.code(t.deliver("plain", "G1"))).toBe("revoked");
     expect(t.pluginCalls).toEqual([{ method: "channel.unbound", params: { bindingRef: expect.any(String) } }]);
   });
+
+  it("senders 'listed' lets in only an allowed sender, and audits the others by hash", async () => {
+    const t = setup();
+    const bid = t.bind("plain", "G1", "c-a", { senders: "listed" }).binding.bindingId;
+    expect(await t.code(t.deliver("plain", "G1"))).toBe("sender_not_allowed");
+    expect(t.kind("channel.refused")).toEqual([expect.stringMatching(new RegExp(`^acme ${bid} sender_not_allowed s:${H}$`))]);
+    t.ch.addSender("acme", bid, { rule: "allow", label: "Ann", senderId: "U1" }, "owner");
+    expect(await t.deliver("plain", "G1")).toEqual({ seq: 1, thread: "1.ref" });
+    // Another, unlisted sender is still refused.
+    expect(await t.code(t.deliver("plain", "G1", { event: "e2", message: "m2", sender: { id: "U2", name: "Bo" } }))).toBe("sender_not_allowed");
+    expect(t.posts).toHaveLength(1);
+  });
+
+  it("events_full says to retry after the next sweep (§5)", async () => {
+    const t = setup({ eventCap: 4 });
+    t.bind("plain", "G1", "c-a");
+    await t.deliver("plain", "G1", { event: "e1", message: "m1" });
+    await t.deliver("plain", "G1", { event: "e2", message: "m2" });
+    t.tick(60_000);
+    const e = await t.err(t.deliver("plain", "G1", { event: "e3", message: "m3" }));
+    expect(e).toMatchObject({ code: "events_full", data: { retryAfterMs: CHANNEL_SWEEP_MS - 60_000 } });
+    // Past a missed sweep it floors at a second; a sweep starts the wait again.
+    t.tick(CHANNEL_SWEEP_MS);
+    expect((await t.err(t.deliver("plain", "G1", { event: "e3", message: "m3" })))?.data).toEqual({ retryAfterMs: 1000 });
+    t.ch.sweep();
+    t.tick(1000);
+    const after = (await t.err(t.deliver("plain", "G1", { event: "e3", message: "m3" })))?.data?.retryAfterMs;
+    if (after !== undefined) expect(after).toBe(CHANNEL_SWEEP_MS - 1000);
+  });
+
+  it("pairing audits §10's channel.paired shape: success, bad_code, group_bound, pair_locked", async () => {
+    const t = setup();
+    const pairing = (conv: string) => t.ch.create("acme", {
+      channelId: "plain", grant: "discuss", senders: "all", groupLabel: "#P", conversationId: conv, agentId: "ag-1",
+    }, "owner") as { binding: { bindingId: string }; code: string };
+    const pair = (code: string, group: string) => t.ch.call(t.ctx, "channel.pair", { channel: "plain", code, tenant: "T1", group });
+    const p = pairing("c-p");
+    expect(await pair(p.code, "G5")).toEqual({ bindingRef: expect.any(String) });
+    t.bind("plain", "G1", "c-a");
+    const q = pairing("c-q");
+    expect(await t.code(pair(q.code, "G1"))).toBe("group_bound");
+    for (let i = 0; i < 5; i++) expect(await t.code(pair("orcie-0000000000000000", "G9"))).toBe("bad_code");
+    expect(await t.code(pair(q.code, "G6"))).toBe("pair_locked");
+    const tg = `t:${H} g:${H}`;
+    const lines = t.kind("channel.paired");
+    expect(lines[0]).toMatch(new RegExp(`^acme ${p.binding.bindingId} c-p ag-1 discuss ${tg}$`));
+    expect(lines[1]).toMatch(new RegExp(`^acme ${q.binding.bindingId} refused group_bound ${tg}$`));
+    for (const l of lines.slice(2, 7)) expect(l).toMatch(new RegExp(`^acme - refused bad_code ${tg}$`));
+    expect(lines[7]).toMatch(new RegExp(`^acme - refused pair_locked ${tg}$`));
+    expect(lines).toHaveLength(8);
+    expect(JSON.stringify(t.audit)).not.toMatch(/\bT1\b|\bG5\b|orcie-/);
+  });
+
+  it("channel.binding lines: created, a patch's changes, and broken by core (§10)", async () => {
+    const t = setup();
+    const bid = t.bind("plain", "G1", "c-a").binding.bindingId;
+    t.ch.patch("acme", bid, { grant: "execute", senders: "listed", groupLabel: "#new" }, "owner");
+    t.ch.patch("acme", bid, { grant: "execute" }, "owner");
+    t.setMember(false);
+    expect(await t.code(t.deliver("plain", "G1"))).toBe("no_agent");
+    expect(await t.code(t.deliver("plain", "G1", { event: "e2", message: "m2" }))).toBe("no_agent");
+    expect(t.kind("channel.binding")).toEqual([
+      `acme ${bid} created by owner`, `acme ${bid} grant execute senders listed label by owner`, `acme ${bid} broken no_agent by core`,
+    ]);
+  });
+
+  it("only a plugin remove labels the room's lines '(channel removed)' (§9)", async () => {
+    const t = setup();
+    const a = t.bind("plain", "G1", "c-a").binding.bindingId;
+    const b = t.bind("plain", "G2", "c-b").binding.bindingId;
+    await t.ch.revoke("acme", a, "owner");
+    expect(t.removed).toEqual([]);
+    t.ch.removePlugin("acme");
+    expect(t.removed).toEqual([b]);
+  });
 });
 
 describe("#1662 s2: hook.verify (§3.4)", () => {
@@ -168,7 +258,7 @@ describe("#1662 s2: hook.verify (§3.4)", () => {
     const { bid } = await hooked(t, "G1");
     const body = '{"text":"hi"}';
     // Good.
-    const good = t.ch.openRequest("acme", "events", bid, { "X-Sig": hmacHex(CANARY, body) }, Buffer.from(body));
+    const good = t.ch.openRequest("acme", "events", bid, { "X-Sig": hmacHex(CANARY, body) }, Buffer.from(body))!;
     expect(await verify(t, good)).toEqual({ ok: true });
     expect(await t.deliver("groups", "G1", { requestId: good, event: "e1", message: "m1" })).toEqual({ seq: 1, thread: "1.ref" });
     // Reused.
@@ -177,17 +267,17 @@ describe("#1662 s2: hook.verify (§3.4)", () => {
     expect(await t.code(t.deliver("groups", "G1", { event: "e3", message: "m3" }))).toBe("unverified");
     expect(await t.code(t.deliver("groups", "G1", { requestId: "rq_nope", event: "e3", message: "m3" }))).toBe("unverified");
     // Bad signature: verify says so and the request can't deliver.
-    const bad = t.ch.openRequest("acme", "events", bid, { "x-sig": hmacHex("other", body) }, Buffer.from(body));
+    const bad = t.ch.openRequest("acme", "events", bid, { "x-sig": hmacHex("other", body) }, Buffer.from(body))!;
     expect(await verify(t, bad)).toEqual({ ok: false, code: "bad_signature" });
     expect(await t.code(t.deliver("groups", "G1", { requestId: bad, event: "e4", message: "m4" }))).toBe("unverified");
     // Stale: a timestamp outside the window.
     const ts = String(Math.floor(t.now() / 1000) - 600);
     const tsScheme = { ...SIG, signed: "timestamp.body", timestampHeader: "X-Ts" };
-    const stale = t.ch.openRequest("acme", "events", bid, { "x-sig": hmacHex(CANARY, `${ts}.${body}`), "x-ts": ts }, Buffer.from(body));
+    const stale = t.ch.openRequest("acme", "events", bid, { "x-sig": hmacHex(CANARY, `${ts}.${body}`), "x-ts": ts }, Buffer.from(body))!;
     expect(await verify(t, stale, tsScheme)).toEqual({ ok: false, code: "stale" });
     // A fresh one under the same scheme passes.
     const ts2 = String(Math.floor(t.now() / 1000));
-    const fresh = t.ch.openRequest("acme", "events", bid, { "x-sig": hmacHex(CANARY, `${ts2}.${body}`), "x-ts": ts2 }, Buffer.from(body));
+    const fresh = t.ch.openRequest("acme", "events", bid, { "x-sig": hmacHex(CANARY, `${ts2}.${body}`), "x-ts": ts2 }, Buffer.from(body))!;
     expect(await verify(t, fresh, tsScheme)).toEqual({ ok: true });
     // An expired request id.
     t.tick(61_000);
@@ -204,7 +294,7 @@ describe("#1662 s2: hook.verify (§3.4)", () => {
     const a = await hooked(t, "GA");
     await hooked(t, "GB", "b-secret");
     const body = "{}";
-    const rq = t.ch.openRequest("acme", "events", a.bid, { "x-sig": hmacHex(CANARY, body) }, Buffer.from(body));
+    const rq = t.ch.openRequest("acme", "events", a.bid, { "x-sig": hmacHex(CANARY, body) }, Buffer.from(body))!;
     expect(await verify(t, rq)).toEqual({ ok: true });
     expect(await t.code(t.deliver("groups", "GB", { requestId: rq }))).toBe("wrong_binding");
     expect(await verify(t, rq, SIG, "APP_TOKEN")).toEqual({ ok: false, code: "secret_scope" });
@@ -226,7 +316,7 @@ describe("#1662 s2: hook.verify (§3.4)", () => {
     const body = "{}";
     const seen: unknown[] = [];
     for (const sig of [hmacHex(CANARY, body), "00"]) {
-      const rq = t.ch.openRequest("acme", "events", bid, { "x-sig": sig }, Buffer.from(body));
+      const rq = t.ch.openRequest("acme", "events", bid, { "x-sig": sig }, Buffer.from(body))!;
       seen.push(await verify(t, rq), await verify(t, rq, { type: "token", header: "X-Sig" }));
     }
     seen.push(t.ch.view("acme"), t.ch.lookup("acme", "events", fresh), t.ch.create("acme", {
@@ -251,5 +341,26 @@ describe("#1662 s2: hook.verify (§3.4)", () => {
     expect(() => openChannelSecret(Buffer.alloc(32, 7), other, "BOT_SECRET", sealed)).toThrow();
     expect(() => openChannelSecret(Buffer.alloc(32, 7), bid, "OTHER", sealed)).toThrow();
     expect(() => openChannelSecret(Buffer.alloc(32, 8), bid, "BOT_SECRET", sealed)).toThrow();
+  });
+
+  it("only a keyed request is held, and the open requests are capped by count and bytes", async () => {
+    const t = setup();
+    const { bid } = await hooked(t, "G1");
+    // The install-wide hook holds nothing.
+    expect(t.ch.openRequest("acme", "events", undefined, {}, Buffer.from("{}"))).toBeUndefined();
+    const body = "{}";
+    const sig = { "x-sig": hmacHex(CANARY, body) };
+    const ids = Array.from({ length: HOOK_REQUESTS_MAX + 1 }, () => t.ch.openRequest("acme", "events", bid, sig, Buffer.from(body))!);
+    expect(await verify(t, ids[0]!)).toEqual({ ok: false, code: "no_request" });
+    expect(await verify(t, ids[1]!)).toEqual({ ok: true });
+    expect(await verify(t, ids.at(-1)!)).toEqual({ ok: true });
+    // Bytes: three bodies of 3 MiB don't fit under 8 MiB, so the oldest goes.
+    const big = Buffer.alloc(3 * 1024 * 1024, 0x20);
+    expect(3 * big.length).toBeGreaterThan(HOOK_REQUEST_BYTES_MAX);
+    const bigSig = { "x-sig": hmacHex(CANARY, big.toString()) };
+    const [b1, b2, b3] = [0, 1, 2].map(() => t.ch.openRequest("acme", "events", bid, bigSig, big)!);
+    expect(await verify(t, b1!)).toEqual({ ok: false, code: "no_request" });
+    expect(await verify(t, b2!)).toEqual({ ok: true });
+    expect(await verify(t, b3!)).toEqual({ ok: true });
   });
 });

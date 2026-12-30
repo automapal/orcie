@@ -204,7 +204,7 @@ import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
 import { MEMBER_AGENT_ROUTES, MEMBER_BROWSER_ROUTES, memberOpenRoute } from "../../domain/member-reach.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
 import { openSqliteChannels } from "../sqlite-channels.js";
-import { ChannelOpError, createPluginChatChannels } from "../../domain/plugin-chat-channels.js";
+import { CHANNEL_SWEEP_MS, ChannelOpError, createPluginChatChannels } from "../../domain/plugin-chat-channels.js";
 import { createPluginHost as createPluginRuntime, type InstalledPlugin, type PluginSigninCheck } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
 import { pluginFetcher } from "../plugin-fetch.js";
@@ -1810,7 +1810,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     recentAudit: (pid) => audit.page({ limit: 500, kind: "channel." }).filter((e) => e.detail.startsWith(`${pid} `))
       .map((e) => ({ at: e.at, kind: e.kind, detail: e.detail })),
   });
-  setInterval(() => { try { channels.sweep(); } catch { /* the next sweep */ } }, 10 * 60_000).unref();
+  setInterval(() => { try { channels.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS).unref();
   const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(), channels,
     processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
     // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),

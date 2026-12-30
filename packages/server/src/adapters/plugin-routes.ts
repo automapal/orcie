@@ -233,7 +233,7 @@ export interface PluginRoutesOptions {
   readonly channelHooks?: {
     isChannelHook(pluginId: string, path: string): boolean;
     lookup(pluginId: string, path: string, key: string): { bindingId: string; bindingRef: string } | undefined;
-    openRequest(pluginId: string, path: string, bindingId: string | undefined, headers: Readonly<Record<string, string>>, body: Buffer): string;
+    openRequest(pluginId: string, path: string, bindingId: string | undefined, headers: Readonly<Record<string, string>>, body: Buffer): string | undefined;
   };
 }
 

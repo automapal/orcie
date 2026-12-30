@@ -19,6 +19,11 @@ const TENANTS_MAX = 50;
 export const CHANNEL_BINDING_ID = /^[0-9a-f]{32}$/;
 export const CHANNEL_RULE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const GUEST_ID = /^guest:([0-9a-f]{32}):([0-9a-f]{32})$/;
+/** How often the host runs `sweep()`; an `events_full` refusal waits for the next one (§5). */
+export const CHANNEL_SWEEP_MS = 10 * MINUTE;
+/** The open hook requests core holds at once, by count and by header and body bytes; the oldest go first. */
+export const HOOK_REQUESTS_MAX = 256;
+export const HOOK_REQUEST_BYTES_MAX = 8 * 1024 * 1024;
 
 /** An owner op's refusal: the code fe shows and the HTTP status. */
 export class ChannelOpError extends Error {
@@ -82,7 +87,7 @@ export interface ChannelBindingView {
 
 interface OpenRequest {
   readonly pluginId: string; readonly path: string; readonly bindingId?: string;
-  readonly headers: Readonly<Record<string, string>>; readonly body: Buffer; readonly at: number;
+  readonly headers: Readonly<Record<string, string>>; readonly body: Buffer; readonly at: number; readonly bytes: number;
   verifies: number; verified: boolean; used: boolean;
 }
 
@@ -147,17 +152,28 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     audit(k, d);
   };
   const requests = new Map<string, OpenRequest>();
-  const dropOld = (t: number) => { for (const [k, r] of requests) if (t - r.at > L.requestIdTtlMs) requests.delete(k); };
+  let requestBytes = 0;
+  const dropRequest = (k: string, r: OpenRequest) => { requests.delete(k); requestBytes -= r.bytes; };
+  const dropOld = (t: number) => { for (const [k, r] of requests) if (t - r.at > L.requestIdTtlMs) dropRequest(k, r); };
+  let lastSweep = now();
 
   const entryOf = (grants: PluginGrants, channel: string) => grants.ports.channels?.find((c) => c.id === channel);
   const infoEntry = (pid: string, channel: string) => deps.pluginInfo(pid)?.channels.find((c) => c.id === channel);
 
   // ---- calls from the plugin ----
 
-  const refuse = (pid: string, bid: string | undefined, code: string, data?: Record<string, number>): never => {
+  /** §10: the `t:` `g:` `s:` prefixes that tell unknown sources apart. */
+  const tags = (v: { t?: string; g?: string; s?: string }) =>
+    (["t", "g", "s"] as const).filter((k) => v[k] !== undefined).map((k) => ` ${k}:${auditHash(v[k] as string)}`).join("");
+  const refuse = (pid: string, bid: string | undefined, code: string, data?: Record<string, number>, tg = ""): never => {
     if (code === "rate_limited") foldAudit(`limited ${pid} ${bid ?? "-"}`, now(), (n) => ["channel.limited", `${pid} ${bid ?? "-"} ${n}`]);
-    else { audit("channel.refused", `${pid} ${bid ?? "-"} ${code}`); if (bid) bump(bid, "refused"); }
+    else { audit("channel.refused", `${pid} ${bid ?? "-"} ${code}${tg}`); if (bid) bump(bid, "refused"); }
     throw new PluginRpcError(code, data);
+  };
+  /** §10: a refused pairing is a `channel.paired` line. */
+  const refusePair = (pid: string, bid: string | undefined, code: "bad_code" | "group_bound" | "pair_locked", tg: string): never => {
+    audit("channel.paired", `${pid} ${bid ?? "-"} refused ${code}${tg}`);
+    throw new PluginRpcError(code);
   };
 
   const granted = (ctx: PluginChannelsCtx, channel: string) =>
@@ -169,21 +185,23 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       || !isChannelVendorId(p.group, L.groupChars) || (p.groupLabel !== undefined && typeof p.groupLabel !== "string")) {
       throw new PluginRpcError("bad_params");
     }
-    if (!granted(ctx, p.channel)) refuse(pid, undefined, "not_granted");
-    if (!store.tenants(pid).includes(p.tenant as string)) refuse(pid, undefined, "wrong_tenant");
+    const tg = tags({ t: p.tenant as string, g: p.group as string });
+    if (!granted(ctx, p.channel)) refuse(pid, undefined, "not_granted", undefined, tg);
+    if (!store.tenants(pid).includes(p.tenant as string)) refuse(pid, undefined, "wrong_tenant", undefined, tg);
     const t = now();
     const fails = store.pairFails(pid, t - L.pairBadWindowMs - L.pairLockMs);
     // Locked for pairLockMs after the pairBadCodes-th bad code inside a window.
     for (let i = L.pairBadCodes - 1; i < fails.length; i++) {
       const last = fails[i] as number;
-      if (last - (fails[i - L.pairBadCodes + 1] as number) <= L.pairBadWindowMs && t - last < L.pairLockMs) refuse(pid, undefined, "pair_locked");
+      if (last - (fails[i - L.pairBadCodes + 1] as number) <= L.pairBadWindowMs && t - last < L.pairLockMs) refusePair(pid, undefined, "pair_locked", tg);
     }
     const b = PLUGIN_CHANNEL_PAIR_CODE.test(p.code) ? store.byPairCode(pid, sha(p.code)) : undefined;
-    if (!b || b.channelId !== p.channel || (b.pairExpiresAt ?? 0) <= t) { store.addPairFail(pid, t); refuse(pid, undefined, "bad_code"); }
+    if (!b || b.channelId !== p.channel || (b.pairExpiresAt ?? 0) <= t) { store.addPairFail(pid, t); refusePair(pid, undefined, "bad_code", tg); }
     const bid = (b as ChannelBindingRow).bindingId;
     const gl = p.groupLabel === undefined ? undefined : label(p.groupLabel, L.groupLabelChars);
-    if (store.pair(bid, p.tenant as string, p.group as string, gl) !== "ok") refuse(pid, bid, "group_bound");
-    audit("channel.paired", `${pid} ${bid}`);
+    if (store.pair(bid, p.tenant as string, p.group as string, gl) !== "ok") refusePair(pid, bid, "group_bound", tg);
+    const pb = b as ChannelBindingRow;
+    audit("channel.paired", `${pid} ${bid} ${pb.conversationId} ${pb.agentId} ${pb.grant}${tg}`);
     return { bindingRef: bindingRef(pid, ctx.installId, bid) };
   };
 
@@ -198,18 +216,23 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       throw new PluginRpcError("bad_params");
     }
     const tenant = p.tenant as string, group = p.group as string;
+    const tg = tags({ t: tenant, g: group });
     // §4.1
     const entry = granted(ctx, p.channel);
-    if (!entry) return refuse(pid, undefined, "not_granted");
+    if (!entry) return refuse(pid, undefined, "not_granted", undefined, tg);
     // §4.2
-    if (!store.tenants(pid).includes(tenant)) return refuse(pid, undefined, "wrong_tenant");
+    if (!store.tenants(pid).includes(tenant)) return refuse(pid, undefined, "wrong_tenant", undefined, tg);
     // §4.3
     let b = store.find(pid, entry.id, tenant, group);
-    if (!b || b.state === "pairing") return refuse(pid, undefined, "unbound_group");
+    if (!b || b.state === "pairing") return refuse(pid, undefined, "unbound_group", undefined, tg);
     if (b.state === "revoked") return refuse(pid, b.bindingId, "revoked");
     const bid = b.bindingId;
     const why = !deps.canPost(b.conversationId) ? "no_room" : !deps.isAgentMember(b.conversationId, b.agentId) ? "no_agent" : undefined;
-    if (why && (b.state !== "broken" || b.brokenReason !== why)) { store.update(bid, { state: "broken", brokenReason: why }); b = { ...b, state: "broken", brokenReason: why }; }
+    if (why && (b.state !== "broken" || b.brokenReason !== why)) {
+      store.update(bid, { state: "broken", brokenReason: why });
+      b = { ...b, state: "broken", brokenReason: why };
+      audit("channel.binding", `${pid} ${bid} broken ${why} by core`);
+    }
     if (b.state === "broken") return refuse(pid, bid, why ?? b.brokenReason ?? "no_room");
     // §4.4 (§3.4): a hook-backed entry's delivery needs a verified, unspent request of this binding.
     if (entry.hook !== undefined) {
@@ -222,8 +245,8 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     // §4.5
     const sh = senderHash(bid, tenant, sender.id as string);
     const rule = store.rule(bid, sh);
-    if (rule?.rule === "block") return refuse(pid, bid, "sender_blocked");
-    if (b.senders === "listed" && rule?.rule !== "allow") return refuse(pid, bid, "sender_not_allowed");
+    if (rule?.rule === "block") return refuse(pid, bid, "sender_blocked", undefined, tags({ s: sh }));
+    if (b.senders === "listed" && rule?.rule !== "allow") return refuse(pid, bid, "sender_not_allowed", undefined, tags({ s: sh }));
     // §5
     const t = now();
     const keys = keysOf(p.event as string, p.message as string);
@@ -234,7 +257,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       return { seq: res.seq, thread: `${res.threadSeq}.${ctx.threadRef(cid, res.threadSeq)}`, duplicate: true as const };
     }
     if (res.kind === "pending") return refuse(pid, bid, "rate_limited", { retryAfterMs: 1000 });
-    if (res.kind === "full") return refuse(pid, bid, "events_full");
+    if (res.kind === "full") return refuse(pid, bid, "events_full", { retryAfterMs: Math.max(1000, lastSweep + CHANNEL_SWEEP_MS - t) });
     try {
       // §4.7
       const wait = [
@@ -346,13 +369,22 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     if (info.channels.find((c) => c.id === b.channelId)?.hook !== path) return undefined;
     return { bindingId: b.bindingId, bindingRef: bindingRef(pid, info.installId, b.bindingId) };
   };
-  const openRequest = (pid: string, path: string, bindingId: string | undefined, headers: Readonly<Record<string, string>>, body: Buffer) => {
+  /** A keyed channel request's id for `hook.verify` and `channel.deliver`; any other hook gets none (nothing is held for it). The
+   *  open requests are capped by count and bytes: past the cap the oldest go first. */
+  const openRequest = (pid: string, path: string, bindingId: string | undefined, headers: Readonly<Record<string, string>>, body: Buffer): string | undefined => {
+    if (bindingId === undefined) return undefined;
     const t = now();
     dropOld(t);
     const id = `rq_${randomBytes(9).toString("base64url")}`;
     const h: Record<string, string> = {};
-    for (const [k, v] of Object.entries(headers)) h[k.toLowerCase()] = v;
-    requests.set(id, { pluginId: pid, path, ...(bindingId !== undefined ? { bindingId } : {}), headers: h, body, at: t, verifies: 0, verified: false, used: false });
+    let bytes = body.length;
+    for (const [k, v] of Object.entries(headers)) { h[k.toLowerCase()] = v; bytes += Buffer.byteLength(k) + Buffer.byteLength(v); }
+    for (const [k, r] of requests) {
+      if (requests.size < HOOK_REQUESTS_MAX && requestBytes + bytes <= HOOK_REQUEST_BYTES_MAX) break;
+      dropRequest(k, r);
+    }
+    requests.set(id, { pluginId: pid, path, bindingId, headers: h, body, at: t, bytes, verifies: 0, verified: false, used: false });
+    requestBytes += bytes;
     return id;
   };
 
@@ -459,23 +491,23 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     if (o.senders !== undefined && o.senders !== "all" && o.senders !== "listed") throw new ChannelOpError("bad_params", 400);
     const gl = o.groupLabel === undefined ? undefined : label(o.groupLabel, L.groupLabelChars);
     if (o.groupLabel !== undefined && !gl) throw new ChannelOpError("bad_label", 400);
-    if (o.grant !== undefined && o.grant !== b.grant) changes.push("grant");
-    if (o.senders !== undefined && o.senders !== b.senders) changes.push("senders");
+    if (o.grant !== undefined && o.grant !== b.grant) changes.push(`grant ${o.grant}`);
+    if (o.senders !== undefined && o.senders !== b.senders) changes.push(`senders ${o.senders}`);
     if (gl !== undefined && gl !== b.groupLabel) changes.push("label");
     store.update(bid, {
       ...(o.grant !== undefined ? { grant: o.grant as ChannelGrant } : {}), ...(o.senders !== undefined ? { senders: o.senders as ChannelSenders } : {}),
       ...(gl !== undefined ? { groupLabel: gl } : {}),
     });
-    if (changes.length) audit("channel.binding", `${pid} ${bid} ${changes.join(",")} by ${who}`);
+    if (changes.length) audit("channel.binding", `${pid} ${bid} ${changes.join(" ")} by ${who}`);
     return viewOf(store.get(pid, bid) as ChannelBindingRow);
   };
-  /** §9 (the slice 2 part): the row and its keys go, the room's lines say removed, the plugin is told. */
-  const revoke = async (pid: string | undefined, bid: string, who: string) => {
+  /** §9 (the slice 2 part): the row and its keys go and the plugin is told; only a plugin remove labels the room's lines "(channel removed)". */
+  const revoke = async (pid: string | undefined, bid: string, who: string, pluginRemoved = false) => {
     const b = bindingOf(pid, bid, true);
     if (b.state === "revoked") return;
     if (!store.revoke(b.bindingId, who, now())) return;
     audit("channel.revoked", `${b.pluginId} ${b.bindingId} by ${who}`);
-    try { deps.markChannelRemoved(b.bindingId); } catch { /* the badge catches up on reload */ }
+    if (pluginRemoved) { try { deps.markChannelRemoved(b.bindingId); } catch { /* the badge catches up on reload */ } }
     const info = deps.pluginInfo(b.pluginId);
     if (info) {
       try { await deps.callPlugin(b.pluginId, "channel.unbound", { bindingRef: bindingRef(b.pluginId, info.installId, b.bindingId) }); } catch { /* best effort */ }
@@ -539,10 +571,10 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
   /** Plugin remove: every binding revoked "by plugin remove", then every row dropped. */
   const removePlugin = (pid: string) => {
     // revoke's store, audit and badge work is synchronous; only the plugin's `channel.unbound` is left in flight.
-    for (const b of store.list(pid)) if (b.state !== "revoked") void revoke(pid, b.bindingId, "plugin remove").catch(() => undefined);
+    for (const b of store.list(pid)) if (b.state !== "revoked") void revoke(pid, b.bindingId, "plugin remove", true).catch(() => undefined);
     store.drop(pid);
   };
-  const sweep = () => { const t = now(); store.sweep(t); dropOld(t); };
+  const sweep = () => { const t = now(); lastSweep = t; store.sweep(t); dropOld(t); };
 
   return {
     call, isChannelHook, lookup, openRequest, view, setTenants, create, patch, revoke, pairAgain, newHookKey, addSender, dropSender,
