@@ -37,6 +37,8 @@ export const NOTICE_REASONS = [
   // byo-agents §9.4 [automapal-orcie-be-4]: an external agent's ask was answered (`id`, `name` who answered). The line holds the
   // answer itself, so it carries `noted: 1` and keeps the server's English.
   "request.answered",
+  // byo-agents §9.5 [automapal-orcie-be-4]: the room's maxRounds hold (`count` agent-only turns in a row); a person's post resumes it.
+  "room.held_for_person",
 ] as const;
 export type NoticeReason = (typeof NOTICE_REASONS)[number];
 export type NoticeParams = Readonly<Record<string, string | number>>;
