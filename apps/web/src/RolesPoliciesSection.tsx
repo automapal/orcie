@@ -176,7 +176,7 @@ export function RolesPoliciesSection({ api, onSignedOut, onSetUpTwoFactor, rooms
                     if (e.code === "role_in_use") {
                       const n = e.extra?.inUse;
                       const people = tr("roles.inUse", { n: String(n?.people ?? 0) });
-                      return n && n.groups > 0 ? `${people} ${tr("roles.inUseGroups", { n: String(n.groups) })}` : people;
+                      return n && n.groups > 0 ? tr("roles.inUseBoth", { people, groups: tr("roles.inUseGroups", { n: String(n.groups) }) }) : people;
                     }
                     return e.code === "default_role" ? tr("roles.err.default") : undefined;
                   }).then((ok) => { setConfirmDelete(undefined); if (ok) { setTab("member"); tabRefs.current["member"]?.focus(); } })} />

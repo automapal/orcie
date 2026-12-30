@@ -4421,6 +4421,7 @@
  "roles.deleted": "{role} role deleted.",
  "roles.inUse": "{n} people still have this role.",
  "roles.inUseGroups": "{n} sign-in groups still give it.",
+ "roles.inUseBoth": "{people} {groups}",
  "roles.err.default": "New people get this role. Choose another default role first.",
  "roles.err.exists": "A role with that short name already exists.",
  "roles.err.exists.policy": "That row is already there.",
