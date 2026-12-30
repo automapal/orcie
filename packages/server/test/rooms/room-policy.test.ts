@@ -1,7 +1,7 @@
 // byo-agents §9.5 part 1 [automapal-orcie-be-4]: room policy as data, over real HTTP. Test 5: PATCH /api/rooms/:id {policy} is for
 // the owner or a co-owner only (a member gets the owner routes' 404), the body is closed (unknown keys and out-of-range numbers are 400), and the change
 // is audited as room.policy with the old and new values and no message text. Tests 2 and 8 for a bring-your-own agent: a post from
-// someone the room's assign does not allow reaches its inbox with wakes:false. (Tests 1, 2, 3 and 8 for the router: routing.test.ts.)
+// someone the room's assign does not allow reaches its inbox with wakes:false, and so does an agent's post in a run that maxRounds holds. (Tests 1, 2, 3 and 8 for the router: routing.test.ts.)
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -104,6 +104,40 @@ describe("byo §9.5 tests 2 and 8 for a bring-your-own agent", () => {
     const second = await inbox();
     expect(second.messages.map((m: any) => m.text)).toContain("@Cody now build it");
     expect(second.wakes).toBe(true);
+  });
+});
+
+describe("byo §9.5 tests 3 and 8 for a bring-your-own agent: maxRounds", () => {
+  it("an agent's post in a run that holds reaches the inbox with wakes:false; the same messages wake once the policy is cleared", async () => {
+    const call = await boot(true);
+    const hire = async (name: string) => {
+      const h = await j(await call("POST", "/api/agents/external", { name }));
+      expect((await call("PATCH", `/api/agents/${h.agent.id}`, { sharedRooms: true })).status).toBe(200);
+      return h as { agent: { id: string }; token: string };
+    };
+    const cody = await hire("Cody"), dex = await hire("Dex");
+    const room = await j(await call("POST", "/api/rooms", { title: "Build", agentIds: [cody.agent.id, dex.agent.id] }));
+    const x = (h: { token: string }, path: string, body?: unknown) => fetch(`${srv!.externalUrl}${path}`, {
+      method: body === undefined ? "GET" : "POST", headers: { "content-type": "application/json", authorization: `Bearer ${h.token}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const inbox = async (h: { token: string }) => ((await j(await x(h, "/inbox"))).conversations as any[]).find((c) => c.conversationId === room.id);
+    const claim = async (h: { token: string }) => { const r = await x(h, "/claim", { conversationId: room.id }); expect(r.status).toBe(200); return (await j(r)).claimId as string; };
+
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: { maxRounds: 1 } })).status).toBe(200);
+    expect((await call("POST", `/api/conversations/${room.id}/messages`, { text: "@Dex go", clientMessageId: "m1" })).status).toBeLessThan(300);
+    await srv!.idle();
+    // Cody reads the owner's post, so only what Dex posts next is unseen for it.
+    expect((await x(cody, "/ack", { conversationId: room.id, claimId: await claim(cody) })).status).toBe(200);
+    expect((await x(dex, "/reply", { conversationId: room.id, text: "@Cody over to you", claimId: await claim(dex) })).status).toBe(200);
+    await srv!.idle();
+
+    // One agent-only turn with maxRounds 1: the run holds, so Dex's post wakes nobody.
+    const held = await inbox(cody);
+    expect(held.messages.map((m: any) => m.text)).toContain("@Cody over to you");
+    expect(held.wakes).toBe(false);
+    // The flags are read with the policy: cleared, the same unseen post wakes Cody.
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { policy: {} })).status).toBe(200);
+    expect((await inbox(cody)).wakes).toBe(true);
   });
 });
 

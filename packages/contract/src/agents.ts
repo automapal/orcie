@@ -324,7 +324,10 @@ export interface CreateRoomBody {
  */
 export type ReplyMode = "parallel" | "sequential";
 
-/** PATCH /api/rooms/:id, owner only, CSRF. Closed body, at least one field; a field left out is unchanged. */
+/**
+ * PATCH /api/rooms/:id, owner or co-owner only, CSRF. Closed body, at least one field; a field left out is unchanged. A member
+ * gets 404, as on every owner route (no oracle for room ids).
+ */
 export interface UpdateRoomBody {
   /** 1 to 60 characters. */
   readonly title?: string;

@@ -321,6 +321,8 @@ reports go.
 (empty = today's behaviour exactly):
 - `assign: "anyone" | "owners" | {people: id[], agents: id[]}`: whose post may start work for an agent in this room. A post from
   anyone else is delivered as data (inbox `wakes: false`) and does not start a turn.
+  Under a `{people, agents}` list only the listed ids start work, owners included: an owner who wants to be allowed must list
+  themselves or use `"owners"` [automapal-orcie-be-4].
 - `reportsTo: conversationId | null`: where an agent's `report_status`/progress summary for work started here is posted (a DM or a
   room the owner is in); null = this room.
 - `maxRounds: 1..50 | null`: the number of agent-only turns in a row (no person posting in between) before the room holds. Round
@@ -342,7 +344,7 @@ reports go.
   A reply that went to `reportsTo` elsewhere also wakes the assigner there. There is still no role: "assigner" is only "whose
   post started this claim", and it is any agent or person `assign` allows.
 - Contract: `RoomPolicy` in `packages/contract/src/rooms.ts`, closed body on `PATCH /api/rooms/:id {policy}`, owner or
-  co-owner, CSRF; audited `room.policy` with the old and new values. Agents can read the policy (it is in their room context) but
+  co-owner, CSRF (a member gets the 404 every owner route gives a member); audited `room.policy` with the old and new values. Agents can read the policy (it is in their room context) but
   have no tool to change it. It applies to every agent in the room, BYO or not; no role is hard-coded.
 
 **Tests first** (`routing.test.ts` and a room-settings route test):
