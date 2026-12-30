@@ -171,6 +171,59 @@ describe("ask (byo-agents §9.4)", () => {
     expect(got.text).toContain("option 1");
   });
 
+  it("3b. a manager's answer to an ask from a room they cannot see goes to their DM with the agent, not the room (#1317)", async () => {
+    const owner = await login();
+    const a = await hire(owner, "far");
+    const seen = await j(await send(owner, "POST", "/api/rooms", { title: "Ops", agentIds: [a.agent.id] }));
+    const hidden = await j(await send(owner, "POST", "/api/rooms", { title: "Board", agentIds: [a.agent.id] }));
+    const mia = await member(owner, "mia@example.com", [seen.id], a.agent.id);
+    await task(a.agent.id, mia.id);
+    const r = await j(await ask(a.token, { conversationId: hidden.id, kind: "input", title: "Which city?" }));
+    expect((await send(mia, "POST", `/api/requests/${r.requestId}/answer`, { text: "Porto" })).status).toBe(200);
+    await srv.idle();
+    const answers = async (cid: string) => ((await get(owner, `/api/conversations/${cid}/messages`)).messages as any[]).filter((m) => String(m.text).startsWith(`[Answer to request #${r.requestId}`));
+    expect(await answers(hidden.id)).toEqual([]);
+    const dm = ((await get(mia, "/api/conversations")).conversations as any[]).find((c) => c.kind === "member-dm").id as string;
+    const got = await answers(dm);
+    expect(got).toHaveLength(1);
+    expect(got[0].text).toContain("Porto");
+    expect(await inboxIds(a.token)).toContain(dm);
+  });
+
+  it("3c. /ask refuses a live token (400), a claimId that is not an open claim here (404) and a stopped agent (423), each asking nothing", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const dm = a.agent.dmId;
+    for (const body of [{ title: `see ${a.token}` }, { title: "t", body: `token ${a.token}` }, { title: "t", options: ["x", a.token] }]) {
+      const r = await ask(a.token, { conversationId: dm, kind: "decision", options: ["A", "B"], ...body });
+      expect(r.status).toBe(400);
+      expect((await j(r)).code).toBe("contains_token");
+    }
+    const bad = await ask(a.token, { conversationId: dm, claimId: "0".repeat(32), kind: "fyi", title: "x" });
+    expect(bad.status).toBe(404);
+    expect((await j(bad)).code).toBe("not_found");
+    // A real claim of another conversation is not one here.
+    const room = await j(await send(s, "POST", "/api/rooms", { title: "Ops", agentIds: [a.agent.id] }));
+    await send(s, "POST", `/api/conversations/${room.id}/messages`, { text: "hi", clientMessageId: "k1" });
+    const cl = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: room.id }));
+    expect(cl.claimId).toMatch(/^[0-9a-f]{32}$/);
+    expect((await ask(a.token, { conversationId: dm, claimId: cl.claimId, kind: "fyi", title: "x" })).status).toBe(404);
+    expect((await ask(a.token, { conversationId: room.id, claimId: cl.claimId, kind: "fyi", title: "under the claim" })).status).toBe(200);
+    expect(await requests(s)).toHaveLength(1);
+    // Once the reply closes it, the claim is no longer open.
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: room.id, claimId: cl.claimId, text: "done" })).status).toBe(200);
+    expect((await ask(a.token, { conversationId: room.id, claimId: cl.claimId, kind: "fyi", title: "after the claim" })).status).toBe(404);
+    expect(await requests(s)).toHaveLength(1);
+    expect((await send(s, "POST", `/api/agents/${a.agent.id}/pause`, {})).status).toBeLessThan(300);
+    const stopped = await ask(a.token, { conversationId: dm, kind: "fyi", title: "while paused" });
+    expect(stopped.status).toBe(423);
+    expect((await j(stopped)).code).toBe("blocked");
+    expect(await requests(s)).toHaveLength(1);
+    const refused = ((await get(s, "/api/audit?kind=external.refused")).entries as any[]).map((e) => e.detail as string);
+    expect(refused).toContain("ask while paused");
+    expect(refused.filter((d) => d.includes("live agent token"))).toHaveLength(3);
+  });
+
   it("4. the 11th open request is refused 429 limit (inputs: an fyi is also once a minute); the same title again is the same id", async () => {
     const s = await login();
     const a = await hire(s);
