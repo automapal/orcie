@@ -697,7 +697,9 @@ export function createRouter(d: RouterDeps): Router {
       // The key is a full UUID and the look-back is scoped to this agent and conversation (QA on #63): no other turn's calls.
       const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
       // A turn woken by a reply in a thread answers in that thread: the thread of the last message that isn't a notice.
-      const threadSeq = [...unseen].reverse().find((m) => m.senderRole !== "system")?.parentSeq;
+      // #1662 §0 step 4: a channel guest's top-level line is answered in its own thread, the one its route sits on (§7.1).
+      const lastLine = [...unseen].reverse().find((m) => m.senderRole !== "system");
+      const threadSeq = lastLine?.parentSeq ?? (lastLine?.senderRole === "guest" && lastLine.channel !== undefined ? lastLine.seq : undefined);
       // D140d: the language of the person who wrote last in this batch (an agent's or the system's line never decides it).
       const lastPerson = [...unseen].reverse().find((m) => m.senderRole === "owner" || m.senderRole === "member");
       const language = lastPerson ? d.personLocale?.(lastPerson.senderId) : undefined;
