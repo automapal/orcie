@@ -8,6 +8,7 @@ import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract";
 import { SIGNIN_UNAVAILABLE_HEADER, sessionEndedCode, type SessionEndedCode } from "./contract";
+import type { AgentSharing, AgentSharingUpdate, SharedWithMe } from "./contract";
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
@@ -41,6 +42,7 @@ import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
 import { externalDevicesPageOf, type ExternalDevicesPage } from "./externalDevices";
+import { agentSharingOf, sharedWithMeOf } from "./sharing";
 import { normalizeServerDrain, type ServerDrain } from "./drain";
 import { RUNBOOK_LIMITS, isRunbookName, isSelfEditField, runbookBytes, type HeldProposal, type HeldProposalReason, type HeldProposalState, type ProfileVersion, type Runbook, type RunbookSummary, type SelfEditField } from "./contract";
 import { BROWSER_LIMITS, type BrowserView } from "./contract";
@@ -3587,6 +3589,18 @@ export class Api {
     const codes = (Array.isArray(r?.codes) ? r.codes : []).map(normalizePendingCode).filter((c): c is PendingCodeView => c !== undefined);
     const nameDomain = domainOf(r?.nameDomain);
     return { ...(nameDomain ? { nameDomain } : {}), peers, codes };
+  }
+  /** #1659 slice 5: who an agent is shared with (GET /api/agents/:id/sharing, d1659 §10). Malformed rows are left out. */
+  async agentSharing(agentId: string): Promise<AgentSharing> {
+    return agentSharingOf(await this.call<unknown>("GET", `/api/agents/${Api.id(agentId)}/sharing`));
+  }
+  /** #1659 slice 5: replace the agent's whole share set (PUT). Adding execute needs the second factor (403 2fa_setup_required). */
+  async putAgentSharing(agentId: string, body: AgentSharingUpdate): Promise<void> {
+    await this.call<unknown>("PUT", `/api/agents/${Api.id(agentId)}/sharing`, body);
+  }
+  /** #1659 slice 5: the agents other people share with me (GET /api/agents/shared-with-me), one row per agent. */
+  async sharedWithMe(): Promise<SharedWithMe> {
+    return sharedWithMeOf(await this.call<unknown>("GET", "/api/agents/shared-with-me"));
   }
   /** C3 (D82): this Orcie's own agents and whether each is shared with the peer. Rows that don't look right are dropped. */
   async ownSharedAgents(peerId: string): Promise<OwnSharedAgentsView> {

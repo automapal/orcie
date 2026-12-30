@@ -100,3 +100,6 @@ export { PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_CHANNEL_PA
 // #1669 [automapal-orcie-fe-2]: personal to-dos (d1669 §2).
 export type { TodoCard, TodoAction, TodoState, TodoLink, TodoListBody, TodoBody, TodoActionBody } from "@orcie/contract";
 export { TODO_STATES, TODO_ACTIONS, TODO_LIMITS } from "@orcie/contract";
+// #1659 slice 5 [automapal-orcie-fe-2]: agent sharing (d1659 §10, §11).
+export type { Grants, SharingRow, AgentSharing, AgentSharingUpdate, SharedWithMe, SharedWithMeAgent } from "@orcie/contract";
+export { SHARING_MAX_ROWS, addsExecute } from "@orcie/contract";
