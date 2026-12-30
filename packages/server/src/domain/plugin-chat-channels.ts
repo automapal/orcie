@@ -369,10 +369,9 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     if (info.channels.find((c) => c.id === b.channelId)?.hook !== path) return undefined;
     return { bindingId: b.bindingId, bindingRef: bindingRef(pid, info.installId, b.bindingId) };
   };
-  /** A keyed channel request's id for `hook.verify` and `channel.deliver`; any other hook gets none (nothing is held for it). The
-   *  open requests are capped by count and bytes: past the cap the oldest go first. */
-  const openRequest = (pid: string, path: string, bindingId: string | undefined, headers: Readonly<Record<string, string>>, body: Buffer): string | undefined => {
-    if (bindingId === undefined) return undefined;
+  /** A hook request's id for `hook.verify` (and, keyed, `channel.deliver`): a keyed request verifies with its binding's slots, an
+   *  install-wide one with the install's (§3.4). Every open request counts against one cap, by count and bytes: past it the oldest go first. */
+  const openRequest = (pid: string, path: string, bindingId: string | undefined, headers: Readonly<Record<string, string>>, body: Buffer): string => {
     const t = now();
     dropOld(t);
     const id = `rq_${randomBytes(9).toString("base64url")}`;

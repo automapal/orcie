@@ -41,7 +41,7 @@ function setup(opts: { eventCap?: number } = {}) {
   const ch = createPluginChatChannels({
     store, serverKey: () => Buffer.alloc(32, 7),
     audit: (kind, detail) => { audit.push({ kind, detail }); }, now: () => clock,
-    pluginSecret: () => undefined, canPost: () => true, isAgentMember: () => member, checkText: () => undefined,
+    pluginSecret: (pid, slot) => (pid === "acme" && slot === "APP_TOKEN" ? APP_CANARY : undefined), canPost: () => true, isAgentMember: () => member, checkText: () => undefined,
     postGuest: (p) => { posts.push(p); seq += 1; return { seq, threadSeq: p.parentSeq ?? seq }; },
     callPlugin: async (_pid, method, params) => { pluginCalls.push({ method, params }); return {}; },
     markChannelRemoved: (bid) => { removed.push(bid); },
@@ -68,6 +68,7 @@ function setup(opts: { eventCap?: number } = {}) {
 }
 
 const H = "[0-9a-f]{8}";
+const APP_CANARY = "app-token-canary-7c1e";
 const keyOf = (address: string | undefined) => (address ?? "").split("/").at(-1) as string;
 const hmacHex = (secret: string, data: string) => createHmac("sha256", secret).update(data).digest("hex");
 const SIG = { type: "hmac-sha256", header: "X-Sig", encoding: "hex", signed: "body" };
@@ -343,14 +344,31 @@ describe("#1662 s2: hook.verify (§3.4)", () => {
     expect(() => openChannelSecret(Buffer.alloc(32, 8), bid, "BOT_SECRET", sealed)).toThrow();
   });
 
-  it("only a keyed request is held, and the open requests are capped by count and bytes", async () => {
+  it("an install-wide hook's request verifies with a top-level secret, and a channel slot is secret_scope", async () => {
+    const t = setup();
+    await hooked(t, "G1");
+    const body = '{"ping":1}';
+    const rq = t.ch.openRequest("acme", "app-hook", undefined, { "x-sig": hmacHex(APP_CANARY, body) }, Buffer.from(body));
+    expect(rq).toMatch(/^rq_/);
+    expect(await verify(t, rq, SIG, "BOT_SECRET")).toEqual({ ok: false, code: "secret_scope" });
+    expect(await verify(t, rq, SIG, "APP_TOKEN")).toEqual({ ok: true });
+    const bad = t.ch.openRequest("acme", "app-hook", undefined, { "x-sig": "00" }, Buffer.from(body));
+    expect(await verify(t, bad, SIG, "APP_TOKEN")).toEqual({ ok: false, code: "bad_signature" });
+    // It verifies, but it is no binding's request: it can't deliver to one.
+    expect(await t.code(t.deliver("groups", "G1", { requestId: rq }))).toBe("wrong_binding");
+    expect(t.posts).toEqual([]);
+    expect(JSON.stringify([t.audit, t.pluginCalls])).not.toContain(APP_CANARY);
+  });
+
+  it("the open requests, keyed or not, are capped by count and bytes", async () => {
     const t = setup();
     const { bid } = await hooked(t, "G1");
-    // The install-wide hook holds nothing.
-    expect(t.ch.openRequest("acme", "events", undefined, {}, Buffer.from("{}"))).toBeUndefined();
     const body = "{}";
+    // An install-wide request counts against the same cap: the keyed ones after it push it out.
+    const unkeyed = t.ch.openRequest("acme", "app-hook", undefined, { "x-sig": hmacHex(APP_CANARY, body) }, Buffer.from(body));
     const sig = { "x-sig": hmacHex(CANARY, body) };
     const ids = Array.from({ length: HOOK_REQUESTS_MAX + 1 }, () => t.ch.openRequest("acme", "events", bid, sig, Buffer.from(body))!);
+    expect(await verify(t, unkeyed, SIG, "APP_TOKEN")).toEqual({ ok: false, code: "no_request" });
     expect(await verify(t, ids[0]!)).toEqual({ ok: false, code: "no_request" });
     expect(await verify(t, ids[1]!)).toEqual({ ok: true });
     expect(await verify(t, ids.at(-1)!)).toEqual({ ok: true });
