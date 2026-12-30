@@ -7,8 +7,12 @@ Builds on [plugin-host.md](plugin-host.md) (protocol, `fetch`, secret slots, lim
 (`packages/contract/src/files.ts`, `domain/files.ts`, `domain/file-tools.ts`) and the #484 shared-room file fetch
 (`room-files.ts`: placeholder rows, announced size checked against the bytes, type read from the bytes).
 
-Every rule here is generic. Core holds no vendor name, host, file id format or upload shape. The example is d1662's made-up
-`chat-bridge` at `api.chat.example`. A real adapter (#1794 part A) lives in the official plugin repo and uses this contract.
+Every rule here is generic, for every chat-channel plugin (owner #3004). All file calls are part of the generic plugin protocol
+and its schemas: the manifest `files` entry, `channel.deliver files[]`, `channel.file_get`, `fetch saveTo` / `bodyFile` /
+`multipart` and `channel.reply files[]`. Any channel plugin gets them by declaring `files`; core has no branch on plugin id or
+vendor. Core holds no vendor name, host, file id format or upload shape: file keys are opaque strings the plugin maps to its
+vendor. The example is d1662's made-up `chat-bridge` at `api.chat.example`; slice 3 proves the rule with a second fake plugin
+(§10). A real adapter (#1794 part A) lives in the official plugin repo and uses this contract.
 
 ## 0. The loop this note makes possible
 
@@ -250,11 +254,17 @@ typecheck locally.
    also attached in another room is `not_bound_room`; a file on a member's post never goes; **Files to the group** off sends text
    only; a secret in a text file is `holds_secret`; revoke during a download and during an upload cuts both within 5 s and empties
    quarantine.
+   **Acceptance, generic protocol:** a second fake channel plugin, `chat-relay-two`, with a different host (`files.relay.example`),
+   a different file key format and a different upload shape (one `bodyFile` PUT instead of `multipart`), uses the same calls with
+   no core change. The test runs the inbound and outbound cases above for both `chat-bridge` and `chat-relay-two` through the same
+   code path, and a check fails the build if core names a plugin id or vendor in the channel file code.
 4. **SDK and example.** `orcie.channel` helpers for `file_get` and reply files, the harness playing them, the generic example plugin in
-   the official plugin repo with a fake vendor that serves and accepts files. No vendor code in main. Part A's plugin then builds on it.
+   the official plugin repo with a fake vendor that serves and accepts files; the harness also ships `chat-relay-two` as a second
+   fixture. No vendor code in main. Part A's plugin then builds on it.
 5. **Web.** The card lines, the binding switches, cap and type list, the held files list, the attachment states and marks; en and zh-CN.
 6. **e2e.** The §0 loop with the fake vendor: a photo and a PDF in, one oversized file refused, a held zip let in, a file out with
-   the switch on, refused with it off, a file from another room refused, and revoke mid-download.
+   the switch on, refused with it off, a file from another room refused, and revoke mid-download; then a photo in and a file out
+   through `chat-relay-two` bound to a second room, on the same build.
 
 ## 11. Open choices, each with a recommendation
 
