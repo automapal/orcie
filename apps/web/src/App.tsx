@@ -63,6 +63,7 @@ import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, Si
 import { RoomSharing, sharingOf, withRemoteActivity, type PendingInvite, type RemoteMember, type SharedOrg } from "./RoomSharing";
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
 import { RoomControls, roomNote, roomPurpose } from "./RoomControls";
+import { RoomAdminsPanel } from "./RoomAdmins";
 import { ExternalAsks } from "./ExternalAsks";
 import { agentReport } from "./reportStatus";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
@@ -1880,7 +1881,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               browserButton={browserButton}
               channelBadge={selected.kind === "room" && isOwner && !selected.mirror
                 ? <RoomChannelsBadge key={selected.id} load={() => api.roomChannels(selected.id)} onRevoke={(b) => api.revokeRoomChannel(b)} /> : undefined}
-              roomControls={selected.kind === "room" && isOwner ? (
+              roomControls={selected.kind === "room" && !isOwner && !selected.mirror ? (
+                // #1659 slice 5 [automapal-orcie-fe-3]: a member sees the room's admins; a room admin may add their managed agents.
+                <RoomAdminsPanel key={selected.id} api={api} roomId={selected.id} title={selected.title} isOwner={false}
+                  agents={managed.map((a) => ({ id: a.id, name: a.name, status: "" }))}
+                  memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []} onChanged={() => { void refreshConversations(); }} />
+              ) : selected.kind === "room" && isOwner ? (
                 selected.mirror ? (
                   <MirrorControls mirror={selected.mirror as MirrorView} hostAgents={mirrorHost} myAgents={mirrorMine} hiddenNote={mirrorHidden}
                     onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }}
@@ -1891,6 +1897,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                     grant={{ isExternal: (id) => allAgents.find((x) => x.id === id)?.kind === "external",
                       load: (id) => api.agentRoomGrant(id, selected.id), save: (id, g) => api.setAgentRoomGrant(id, selected.id, g) }} />
                 ) : (
+                <>
                 <RoomControls pinned={pins.ids.includes(selected.id)}
                   externalAsks={<ExternalAsks load={loadExternalAsks}
                     answer={async (ask, accept) => { await api.answerExternalAgent(selected.id, ask, accept); await refreshConversations(); }} />}
@@ -1912,6 +1919,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                     onInvite={async (identifier) => { const state = await api.inviteOrcie(selected.id, identifier); await refreshConversations(); return state; }}
                     onUnshare={async (peerId) => { await api.unshareRoom(selected.id, peerId); await refreshConversations(); }}
                     onRemoveAgent={async (peerId, agentId) => { await api.removeRemoteAgent(selected.id, peerId, agentId); await refreshConversations(); }} />} />
+                <RoomAdminsPanel key={`admins-${selected.id}`} api={api} roomId={selected.id} title={selected.title} isOwner
+                  agents={sharedPick(selected).agents} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
+                  onChanged={() => { void refreshConversations(); }} />
+                </>
                 )
               ) : undefined}
               onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
