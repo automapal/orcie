@@ -151,6 +151,31 @@ describe("claims (byo-agents §9.7)", () => {
     expect(typing.at(-1)).not.toHaveProperty("claimAt");
   });
 
+  it("1d. a lapsed claim offered again drops the dead turn's step: no step on its card, and the same step name gets a fresh start", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const dm = a.agent.dmId;
+    const typing: any[] = [];
+    srv.store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "typing" && e.conversationId === dm) typing.push(e); });
+    const id = await claimed(s, a);
+    const progress = (step: string) => x(a.token, "POST", "/x/v1/progress", { conversationId: dm, claimId: id, step, status: "running" });
+    expect((await progress("reading")).status).toBe(200);
+    const first = typing.at(-1);
+    expect(first).toMatchObject({ claimId: id, step: "reading" });
+    // The runner dies; the claim lapses and the next /claim offers it again with the same id.
+    await advance(EXTERNAL_LIMITS.claimTtlMs + 60_000);
+    const again = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: dm }));
+    expect(again.claimId).toBe(id);
+    expect((await working(a, { on: true, claimId: id })).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: id, claimAt: first.claimAt });
+    expect(typing.at(-1)).not.toHaveProperty("step");
+    expect(typing.at(-1)).not.toHaveProperty("stepAt");
+    // The same step name in the new turn starts now, not when the dead turn started it.
+    expect((await progress("reading")).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ claimId: id, step: "reading" });
+    expect(Date.parse(typing.at(-1).stepAt) - Date.parse(first.stepAt)).toBeGreaterThanOrEqual(EXTERNAL_LIMITS.claimTtlMs + 60_000);
+  });
+
   it("1b. waiting is only \"session\", needs on:true and an open claim id; anything else is 400 and leaves the claim as it was", async () => {
     const s = await login();
     const a = await hire(s);
