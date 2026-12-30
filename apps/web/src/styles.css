@@ -2571,3 +2571,39 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .plugin-activity-kind { font-weight: 600; }
 .plugin-activity-detail { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 @media (max-width: 640px) { .plugin-activity button { min-height: 44px; } }
+/* #1672 slice 5 [automapal-orcie-fe-2]: "Who can do what here" on an agent's or room's page, and Person → Access. The table
+   scrolls sideways on a phone rather than squeezing its cells; every control is at least 40 px tall there. */
+.access-who { margin: 8px 0; padding: 0 12px; }
+.access-who-head { margin: 0; font-size: 15px; }
+.access-who-toggle { background: none; border: 0; padding: 6px 0; min-height: 40px; font: inherit; font-weight: 600; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.access-who-toggle::before { content: "▸"; display: inline-block; transition: transform .15s; }
+.access-who-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
+.access-who-body { display: grid; gap: 8px; }
+.access-who-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
+.access-who-table { border-collapse: collapse; min-width: 100%; font-size: 13px; }
+.access-who-table th, .access-who-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.access-who-table thead th { white-space: nowrap; font-weight: 600; }
+.access-who-table tbody th { font-weight: 600; white-space: nowrap; }
+.access-cell { min-width: 7em; }
+.access-cell > span { display: block; }
+.access-cell-effect { font-weight: 600; }
+.access-cell-allow .access-cell-effect, .access-cell-effect.access-cell-allow { color: var(--ok-text); }
+.access-cell-deny .access-cell-effect, .access-cell-effect.access-cell-deny { color: var(--bad); }
+.access-cell-none .access-cell-effect { color: var(--muted); font-weight: normal; }
+.access-cell-via, .access-cell-note { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.access-remove { margin-top: 4px; min-height: 32px; }
+.access-add-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.access-add-form label { display: grid; gap: 4px; font-size: 13px; }
+.access-add-form select, .access-add-form button { min-height: 36px; max-width: 100%; }
+.person-access { display: grid; gap: 8px; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; flex: 1 1 100%; }
+.person-access-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.person-access-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 36px; }
+.person-access-what { flex: 1 1 14em; overflow-wrap: anywhere; }
+.person-access-what .access-cell-via { margin-left: 6px; }
+.person-access-role { color: var(--muted); }
+.person-access-row .access-remove { margin-top: 0; }
+@media (max-width: 640px) {
+  .access-remove, .access-add-form select, .access-add-form button, .person-access-row { min-height: 44px; }
+  .access-add-form { display: grid; align-items: stretch; }
+  .access-add-form select, .access-add-form button { width: 100%; }
+}
