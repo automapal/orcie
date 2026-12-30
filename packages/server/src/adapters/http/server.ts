@@ -4055,6 +4055,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * #1672 slice 2 [automapal-orcie-be-3]: who asks, for evaluate() (d1672 §6), read fresh per call: grants and D125 managers.
    * `managedAgents` is lazy (lead #7792): only an agent target with a `managed` scope reads it, so a room check never walks the chart.
    */
+  // d1659 [automapal-orcie-be-4] (lead #7846): `inRoomAgents` is never filled here, so the `agent:in-room` default never
+  // fires. Harmless for now: only external agents reach talksTo, and built-in room agents are reached by room.post.
   const subjectOf = (p: Person, pass: Pass = newPass()): Subject => {
     const g = people.grants(p.id);
     let managed: readonly string[] | undefined;
@@ -9792,15 +9794,23 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             for (const [aid, rs] of shareIndex()) {
               const a = store.agent(aid);
               if (!a || !grantableAgent(aid)) continue;
-              const mine = rs.filter((r) => r.principalKind === "person" && r.principalId === me.id);
-              const ws = rs.filter((r) => r.principalKind === "workspace");
+              // Lead #7846: the grants combine every row that names me (as talksTo does); `via` is the kind that gives
+              // the most, ties going person, then workspace, then room.
               const viaRooms = [...new Set(rs.filter((r) => r.principalKind === "room" && readsRoom(me, r.principalId)).map((r) => r.principalId))];
-              const pick = mine.length ? mine : ws.length ? ws : rs.filter((r) => r.principalKind === "room" && viaRooms.includes(r.principalId));
-              if (!pick.length) continue;
-              const has = (perm: string) => pick.some((r) => r.perm === perm);
-              const grants: Grants = { see: has("agent.view"), talk: has("agent.view") && has("agent.talk"), execute: has("agent.view") && has("agent.talk") && has("agent.execute") };
+              const byKind: Array<[SharedWithMeAgent["via"], typeof rs]> = [
+                ["person", rs.filter((r) => r.principalKind === "person" && r.principalId === me.id)],
+                ["workspace", rs.filter((r) => r.principalKind === "workspace")],
+                ["room", rs.filter((r) => r.principalKind === "room" && viaRooms.includes(r.principalId))],
+              ];
+              const grantsOf = (rows: typeof rs): Grants => {
+                const has = (perm: string) => rows.some((r) => r.perm === perm);
+                return { see: has("agent.view"), talk: has("agent.view") && has("agent.talk"), execute: has("agent.view") && has("agent.talk") && has("agent.execute") };
+              };
+              const level = (g: Grants) => (g.see ? 1 : 0) + (g.talk ? 1 : 0) + (g.execute ? 1 : 0);
+              const grants = grantsOf(byKind.flatMap(([, rows]) => rows));
               if (!grants.see) continue;
-              agents.push({ id: aid, name: a.name, role: a.profile.role, grants, via: mine.length ? "person" : ws.length ? "workspace" : "room", ...(!mine.length && !ws.length ? { rooms: viaRooms } : {}) });
+              const [via] = byKind.reduce((best, k) => (level(grantsOf(k[1])) > level(grantsOf(best[1])) ? k : best));
+              agents.push({ id: aid, name: a.name, role: a.profile.role, grants, via, ...(via === "room" ? { rooms: viaRooms } : {}) });
             }
           }
           const out: SharedWithMe = { agents };

@@ -163,4 +163,26 @@ describe("#1659 slice 2: the sharing routes", () => {
     expect(await j(await call(owner, "GET", `/api/agents/${ada.id}/sharing`))).toMatchObject({ people: [], rooms: [], workspace: g(true, false, false) });
     expect(await j(await call(kai, "GET", "/api/agents/shared-with-me"))).toMatchObject({ agents: [{ id: ada.id, via: "workspace" }] });
   });
+
+  it("shared-with-me combines every grant that names the member, as the DM gate does; via is the kind that gives the most (lead #7846)", async () => {
+    const { owner, call, person, ada, inbox, put, dmOf, post } = await boot();
+    const room = await j(await call(owner, "POST", "/api/rooms", { title: "Ops", agentIds: [ada.id] }));
+    const ben = await person("ben@example.com", [room.id]);
+    const mine = async () => (await j(await call(ben, "GET", "/api/agents/shared-with-me"))).agents as any[];
+
+    // Person see-only plus workspace see+talk: Ben may talk (the DM wakes Ada), and the list says so, via the workspace.
+    expect((await put(owner, { people: [{ id: ben.id, ...g(true, false, false) }], rooms: [], workspace: g(true, true, false) })).status).toBe(204);
+    expect(await mine()).toEqual([{ id: ada.id, name: "Ada", role: expect.any(String), grants: g(true, true, false), via: "workspace" }]);
+    const dm = (await dmOf(ben))!;
+    expect((await post(ben, dm.id, "hi", "c1")).status).toBe(201);
+    expect(await inbox(dm.id)).toMatchObject({ wakes: true, grant: "discuss" });
+
+    // Room see+talk+execute beats person see-only and workspace see; rooms is set because via is the room.
+    expect((await put(owner, { people: [{ id: ben.id, ...g(true, false, false) }], rooms: [{ id: room.id, ...g(true, true, true) }], workspace: g(true, false, false) })).status).toBe(204);
+    expect(await mine()).toEqual([{ id: ada.id, name: "Ada", role: expect.any(String), grants: g(true, true, true), via: "room", rooms: [room.id] }]);
+
+    // A tie goes to the person row, and no rooms list is sent.
+    expect((await put(owner, { people: [{ id: ben.id, ...g(true, true, false) }], rooms: [{ id: room.id, ...g(true, true, false) }], workspace: g(true, true, false) })).status).toBe(204);
+    expect(await mine()).toEqual([{ id: ada.id, name: "Ada", role: expect.any(String), grants: g(true, true, false), via: "person" }]);
+  });
 });
