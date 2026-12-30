@@ -172,7 +172,10 @@ import { agentPairResolver, createToolHandlers, type BrowserHelp } from "../../d
 import { createHiring, hireCapHit, MANAGER_HIRE_CAP, type HireCaps } from "../../domain/hiring.js";
 import { BROWSER_CALLS_MS, createRouter, EXTERNAL_PROVIDER, type PluginToolTurn } from "../../domain/conversation-router.js";
 import { auditActor, openSqliteAudit } from "../sqlite-audit.js";
-import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
+import { openSecret, openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
+import { openSqliteChannels } from "../sqlite-channels.js";
+import { createChannelReplies } from "../../domain/channel-replies.js";
+import { createRedactor } from "../../domain/redact.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
 import { createVaultTools } from "../../domain/vault-tools.js";
 import { vaultToolOkOutsideRelaxed, GUEST_TURNS_FOLLOW_RELAXED, RELAXED_VAULT_ALL_PROVIDERS } from "../../domain/relaxed.js";
@@ -207,7 +210,6 @@ import { evaluate, denied, explicitlyAllowed, type PolicyRow, type Subject, type
 import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
 import { MEMBER_AGENT_ROUTES, MEMBER_BROWSER_ROUTES, memberOpenRoute } from "../../domain/member-reach.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
-import { openSqliteChannels } from "../sqlite-channels.js";
 import { CHANNEL_SWEEP_MS, ChannelOpError, createPluginChatChannels } from "../../domain/plugin-chat-channels.js";
 import { createPluginHost as createPluginRuntime, type InstalledPlugin, type PluginSigninCheck } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
@@ -1787,8 +1789,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   // #1662 slice 2 [automapal-orcie-be-2]: the chat channels (domain/plugin-chat-channels.ts): the owner's bindings, the plugin's
   // pair/deliver/verify calls and the keyed hook addresses. A guest line is tainted and wakes only the binding's agent (§4, §6).
+  // One store for both: be-2's bindings and slice 3's replies and revokes [automapal-orcie-be].
+  const channelStore = openSqliteChannels(opts.dataDir, workspaceId);
   const channels = createPluginChatChannels({
-    store: openSqliteChannels(opts.dataDir, workspaceId),
+    store: channelStore,
     serverKey: () => serverKey.load(true)!,
     audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); }, now: () => clock.now().getTime(),
     pluginSecret: () => undefined,
@@ -1805,7 +1809,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), wakeOnly: g.binding.agentId });
       return { seq: r.message.seq, threadSeq: r.thread?.parentSeq ?? r.message.seq };
     },
-    callPlugin: (pid, method, params) => pluginHost.callPlugin(pid, method, params),
+    // #1662 §9 step 4 [automapal-orcie-be]: revoke's `channel.unbound` goes through the host's queue, not a best-effort call.
+    callPlugin: (pid, method, params) => {
+      if (method !== "channel.unbound") return pluginHost.callPlugin(pid, method, params);
+      pluginHost.channelUnboundRef(pid, String((params as { bindingRef?: unknown } | undefined)?.bindingRef ?? ""));
+      return Promise.resolve({});
+    },
     markChannelRemoved: (bid) => { store.markChannelRemoved?.(bid); },
     pluginInfo: (pid) => {
       const r = pluginStore.get(pid);
@@ -1821,7 +1830,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
     // so a `{{secret:..}}` answers secret_not_set.
     fetcher: pluginFetcher({ audit, secretValue: () => undefined,
-      resolve: pluginResolve }),
+      resolve: pluginResolve,
+      // #1662 §7.3 [automapal-orcie-be]: during a channel.reply, only that binding's own `{{secret:..}}` slots are filled.
+      bindingScope: (pid) => pluginHost.bindingScope(pid), bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name) }),
     // #1601 §3 [automapal-orcie-be-2]: `messages.post` posts like a member: the room checks, the member POST's text and person checks,
     // then the append and the wake. Closures, since the store, router and canSee are made further down.
     messages: {
@@ -1848,6 +1859,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       },
     } });
   for (const p of opts.plugins?.installed ?? []) pluginHost.add(p);
+  // #1662 slice 3 [automapal-orcie-be]: answers in a channel thread go back to the bound group (§7), and revoke or plugin remove stops a
+  // binding at once (§9). The bindings are be-2's store (slice 2).
+  const channelReplies = createChannelReplies({ channels: channelStore, host: pluginHost, audit, now: () => clock.now().getTime(),
+    // Every saved secret is taken out of a reply, like a connector's output; a vault that can't be read sends nothing.
+    redact: (t) => createRedactor(vault?.redactionSecrets("") ?? []).quiet(t),
+    mark: (cid, seq, m) => { store.setChannelReply?.(cid, seq, m); },
+    markRemoved: (bid) => { store.markChannelRemoved?.(bid); } });
+  /** §2: a binding's sealed secret, for its own plugin only and only while the binding is on (sealed by be-2's owner route). */
+  const channelSecret = (pluginId: string, bindingId: string, name: string): string | undefined => channels.bindingSecret(pluginId, bindingId, name);
+  /** §8: the grant of a guest line's binding, if it is on and binds this room. */
+  const channelGrant = (cid: string, bid: string) => channelStore.inConversation(cid).find((b) => b.bindingId === bid && b.state === "on")?.grant;
   // #1440 slice 6 [automapal-orcie-be-2]: with a runtime, the routes start and stop the plugins through the supervisor, and every
   // approved plugin is added now, running if it was on. One that can't be unpacked is left out and shows as failing.
   const pluginHooks = opts.pluginHooks ?? (opts.plugins ? supervisorHooks({ host: pluginHost, unpack: pluginStore.unpack }) : undefined);
@@ -1869,6 +1891,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     ...(orcieKeys.length ? { orcieKeys } : {}),
     // #1601 §3.1 [automapal-orcie-be-2]: the target hooks are core's own, so they are there with or without a runtime.
     hooks: { ...pluginHooks,
+      // #1662 §9 [automapal-orcie-be]: Remove revokes every binding of the plugin first (its replies dropped, guest lines labelled), then
+      // its channel rows go with the install.
+      remove: async (p) => {
+        try { channelReplies.pluginRemoved(p.id); channelStore.drop(p.id); } catch (e) { console.error("plugin remove: channels", e instanceof Error ? e.message : "error"); }
+        await pluginHooks?.remove?.(p);
+      },
       targetOk: (cid, ps) => pluginTargetOk(cid) && (ps === undefined || pluginIsThread(cid, ps)),
       setTarget: (pid, e, t) => pluginRuntimeStore.setTarget(pid, e, t),
       targets: (pid) => pluginRuntimeStore.targets(pid),
@@ -3100,7 +3128,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),
   });
-  const router = createRouter({ usage, review, restricted: restrictedFor,
+  const router = createRouter({ usage, review, restricted: restrictedFor, channelGrant,
     // #194: the disk size and the last background reading (diskUsedNow), so a turn never waits on docker exec.
     diskSpace: (id) => { const a = store.agent(id); const disk = a && !noBox(a) ? opts.containers?.diskInfo?.(id) : undefined; return disk ? { diskGb: disk.diskGb, diskUsedGb: diskUsedNow(id) } : undefined; }, noneSignedIn: async () => !(await anySignedIn()), ownerWakesOnly: (id) => store.agent(id)?.providerId === HOST_PROVIDER, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined || store.conversation(c)?.kind === "peerdm", selfOrgs: () => selfOrgs(),
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
@@ -9817,7 +9845,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           req.resume();
           if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
           const pid = key === "DELETE /api/channels/bindings/:bid" ? undefined : id!;
-          return channelOp(res, 204, () => channels.revoke(pid, hit.params["bid"] ?? "", pluginBy(session!)));
+          // #1662 §9 step 3 [automapal-orcie-be]: the row goes first (its revoke sends `channel.unbound`), then the replies still waiting
+          // for it are dropped; the row is already revoked, so this sends no second unbound or audit.
+          const bid = hit.params["bid"] ?? "";
+          return channelOp(res, 204, async () => { await channels.revoke(pid, bid, pluginBy(session!)); channelReplies.revoke(pid ?? "", bid, pluginBy(session!)); });
         }
         case "DELETE /api/plugins/:id/secrets/:name": {
           req.resume();
@@ -10766,6 +10797,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const appliedSweep = setInterval(() => { try { roomPending.sweepInvites(); for (const p of peerStore.peers()) if (p.state === "active") roomPending.paired(p.name, p.id); roomOutbox?.sweep(); } catch { /* closing */ } }, opts.pendingSweepMs ?? 30_000); appliedSweep.unref();
   // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.
   const offInvites = pairingStore?.onChange(() => store.publishEvent({ type: "invites", waiting: invitesWaiting(pairingStore.list()) })) ?? (() => undefined);
+  // #1662 §7 [automapal-orcie-be]: an agent's new line in a room with a binding may answer a channel thread. A line published again
+  // (its reply mark, a delivery change) is never sent twice: only a seq past the last one seen in the room is new.
+  const channelSeen = new Map<string, number>();
+  const offChannelReplies = store.onEvent((_id, json) => {
+    let ev: { type?: string; message?: { conversationId: string; seq: number; senderId: string; senderRole: string; text: string; parentSeq?: number } };
+    try { ev = JSON.parse(json); } catch { return; }
+    const m = ev.type === "message" ? ev.message : undefined;
+    if (!m || m.senderRole !== "agent" || (channelSeen.get(m.conversationId) ?? 0) >= m.seq) return;
+    channelSeen.set(m.conversationId, m.seq);
+    // Deferred out of the append's transaction, like the mirror's replies.
+    const x = m;
+    queueMicrotask(() => {
+      try {
+        if (channelStore.inConversation(x.conversationId).length === 0) return;
+        channelReplies.agentPosted({ conversationId: x.conversationId, seq: x.seq, threadSeq: x.parentSeq ?? x.seq, agentId: x.senderId, text: x.text });
+      } catch (e) { console.error("channel reply:", e instanceof Error ? e.message : "error"); }
+    });
+  });
   const offRoomEvents = store.onEvent((_id, json) => {
     // A message in a room shared with other Orcies goes to each of them. System notices stay here; a message sent from a tainted turn goes as it is
     // (the other side treats every host text as untrusted).
@@ -10831,7 +10880,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(connectorSweep); clearInterval(providerPoll); clearInterval(gitlabRecheck); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(diskCleanupTimer); clearTimeout(diskCleanupFirst); clearInterval(fileSweep); clearInterval(appliedSweep);
       await peers?.stop();
-      roomFiles.close(); offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
+      roomFiles.close(); offRoomEvents(); offChannelReplies(); channelStore.close(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
       peerStore.close();
       await externalSync.catch(() => undefined);
       await externalApi?.stop();

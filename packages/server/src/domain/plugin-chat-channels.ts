@@ -574,10 +574,18 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     store.drop(pid);
   };
   const sweep = () => { const t = now(); lastSweep = t; store.sweep(t); dropOld(t); };
+  /** #1662 §7.3 [automapal-orcie-be]: a binding's own sealed slot, for its plugin's `fetch` during a `channel.reply`; only while it is on. */
+  const bindingSecret = (pid: string, bid: string, slot: string): string | undefined => {
+    const b = store.byId(bid);
+    if (!b || b.pluginId !== pid || b.state !== "on") return undefined;
+    const sealed = store.secret(bid, slot);
+    if (sealed === undefined) return undefined;
+    try { return openChannelSecret(deps.serverKey(), bid, slot, sealed); } catch { return undefined; }
+  };
 
   return {
     call, isChannelHook, lookup, openRequest, view, setTenants, create, patch, revoke, pairAgain, newHookKey, addSender, dropSender,
-    setSecret, roomChannels, removePlugin, sweep,
+    setSecret, roomChannels, removePlugin, sweep, bindingSecret,
     /** For tests and the room's guest id: the guest id of a sender. */
     guestIdOf: (bid: string, tenant: string, senderId: string) => guestId(bid, senderHash(bid, tenant, senderId)),
   };

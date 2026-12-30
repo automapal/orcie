@@ -113,6 +113,7 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
       + "AND created_at>? AND thread_seq IS NOT NULL"),
     addRoute: db.prepare("INSERT INTO channel_routes (workspace_id, binding_id, thread_seq, group_id, root_message_id, last_message_id) VALUES (?,?,?,?,?,?) "
       + "ON CONFLICT (workspace_id, binding_id, thread_seq) DO UPDATE SET last_message_id=excluded.last_message_id"),
+    route: db.prepare("SELECT group_id, last_message_id FROM channel_routes WHERE workspace_id=? AND binding_id=? AND thread_seq=?"),
     sweepEvents: db.prepare("DELETE FROM channel_events WHERE workspace_id=? AND ((kind='event' AND created_at<=?) OR (kind='message' AND created_at<=?))"),
     sweepFails: db.prepare("DELETE FROM channel_pair_fails WHERE workspace_id=? AND at<=?"),
   };
@@ -217,6 +218,10 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
     }),
     messageThread: (bid, hash, since) => n((q.msgThread.get(workspaceId, bid, hash, since) as { thread_seq: number | bigint | null } | undefined)?.thread_seq ?? null),
     addRoute: (bid, threadSeq, group, root, last) => { q.addRoute.run(workspaceId, bid, threadSeq, group, root, last); },
+    route: (bid, threadSeq) => {
+      const r = q.route.get(workspaceId, bid, threadSeq) as { group_id: string; last_message_id: string } | undefined;
+      return r ? { group: r.group_id, lastMessage: r.last_message_id } : undefined;
+    },
     sweep: (now) => {
       q.sweepEvents.run(workspaceId, now - L.eventKeyTtlMs, now - L.messageKeyTtlMs);
       q.sweepFails.run(workspaceId, now - L.pairBadWindowMs - L.pairLockMs);

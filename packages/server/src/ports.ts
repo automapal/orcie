@@ -232,6 +232,8 @@ export interface Store {
   setDelivery?(conversationId: string, seq: number, st: DeliveryState): MessageView | undefined;
   /** #1662 §9 [automapal-orcie-be-2]: marks a binding's guest lines `channel.removed` (the binding was revoked); returns how many. */
   markChannelRemoved?(bindingId: string): number;
+  /** #1662 §7 [automapal-orcie-be]: marks an agent line's channel reply failed or limited (MessageView.channelReply). */
+  setChannelReply?(conversationId: string, seq: number, m: { state: "failed" | "limited"; groupLabel?: string }): MessageView | undefined;
   deleteFailedPost?(conversationId: string, seq: number): boolean;
   pendingPosts?(): Array<{ conversationId: string; seq: number; text: string; clientMessageId: string; createdAt: string }>;
   pendingCount?(conversationId: string): number;
@@ -767,7 +769,7 @@ export interface MemoryStore {
   saveBlockHashes(agentId: string, conversationId: string, hashes: PromptBlockHashes): void;
 }
 
-export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system" | "guest"; readonly text: string; readonly createdAt: string; readonly tainted: boolean; /** Set when it is a reply in a thread: the thread's first message. */ readonly parentSeq?: number; /** Files attached to it (D63): the agent sees id, name and size. */ readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }>; /** C4: the other Orcie's org for a guest's line (D120 counts it to "Guests from <org>"). */ readonly senderOrg?: string; /** #1669: a to-do result's id and state. */ readonly meta?: TodoResultMeta }
+export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system" | "guest"; readonly text: string; readonly createdAt: string; readonly tainted: boolean; /** Set when it is a reply in a thread: the thread's first message. */ readonly parentSeq?: number; /** Files attached to it (D63): the agent sees id, name and size. */ readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }>; /** C4: the other Orcie's org for a guest's line (D120 counts it to "Guests from <org>"). */ readonly senderOrg?: string; /** #1669: a to-do result's id and state. */ readonly meta?: TodoResultMeta; /** #1662 §8: a chat guest's line's binding (its grant is read at each turn). */ readonly channel?: { readonly bindingId: string } }
 
 /** Who is in a conversation, what each agent has seen, and what the loop guard needs (spec 01 sections 3 and 5). */
 export interface DeliveryStore {
@@ -1036,6 +1038,11 @@ export interface PluginStore {
   queuedForgets(pluginId: string): string[];
   unqueueForget(pluginId: string, personRef: string): void;
   dropQueue(pluginId: string): void;
+  /** #1662 slice 3 [automapal-orcie-be]: bindingRefs whose `channel.unbound` waits for the plugin's next start (§9 step 4). Optional so
+   *  older fakes keep compiling; unset, an unbound for a stopped plugin is not kept. `dropQueue` clears these too. */
+  queueUnbound?(pluginId: string, bindingRef: string): void;
+  queuedUnbounds?(pluginId: string): string[];
+  unqueueUnbound?(pluginId: string, bindingRef: string): void;
   /** §4 "Link my account": the ref linked an account on this notify entry (set on `link.complete` ok). */
   setLink(pluginId: string, entryId: string, personRef: string): void;
   hasLink(pluginId: string, entryId: string, personRef: string): boolean;
@@ -1175,6 +1182,8 @@ export interface ChannelStore {
   /** §6.2: the thread of the line that came from this vendor message (by its key hash), if younger than `since`. */
   messageThread(bindingId: string, messageHash: string, since: number): number | undefined;
   addRoute(bindingId: string, threadSeq: number, group: string, rootMessage: string, lastMessage: string): void;
+  /** #1662 §7 [automapal-orcie-be]: a routed thread's group and latest vendor message, for channel.reply. */
+  route(bindingId: string, threadSeq: number): { group: string; lastMessage: string } | undefined;
   /** §5: keys past their age go (events 24 h, messages 30 d). */
   sweep(now: number): void;
 }
