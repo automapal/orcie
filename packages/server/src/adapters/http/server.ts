@@ -4356,7 +4356,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const md = store.memberDmOf(c.id), dm = md !== undefined && md.agentId === agentId;
       const unseen = routerDelivery.unseen(agentId, c.id, 10_000).filter((m) => m.senderRole === "member");
       const pids = new Set(dm ? [md!.personId] : unseen.map((m) => m.senderId));
-      return { cid: c.id, dm, unseen, talked: [...pids].filter((pid) => can(pid, c.id, dm)), passed: ext && c.kind === "room" && notSharedReaders(c.id, agentId).length === 0 };
+      const passed = ext && c.kind === "room" && notSharedReaders(c.id, agentId).length === 0;
+      return { cid: c.id, dm, unseen, talked: [...pids].filter((pid) => can(pid, c.id, dm)), readers: new Set(passed ? roomReaders(c.id).map((x) => x.p.id) : []), passed };
     });
     return () => {
       const now = clock.now(), name = store.agent(agentId)?.name ?? agentId;
@@ -4375,7 +4376,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         if (!ext && b.dm) router.stopIn(agentId, b.cid);
         roomLine(b.cid, `${name} is no longer shared with you.`, ["sharing.revoked", { agent: name }]);
       }
-      for (const b of before) if (b.passed && notSharedReaders(b.cid, agentId).length > 0) removeFromRoom(b.cid, agentId, true);
+      // Only a reader who was there and talked before counts: a reader who just gained the room (an access change) is §6's add check, not a revoke.
+      for (const b of before) if (b.passed && roomReaders(b.cid).some((x) => b.readers.has(x.p.id) && !readerTalks(x.p, agentId, b.cid))) removeFromRoom(b.cid, agentId, true);
     };
   };
   /** d1659 §9 [automapal-orcie-be]: revokeSnapshot over several agents, for a change that isn't one agent's share edit. */
