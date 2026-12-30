@@ -70,6 +70,14 @@ export function canSend(viewer: Viewer, event: Record<string, unknown>): boolean
   // #1669 [automapal-orcie-be]: a to-do queue is its recipient's own, as notify
   if (type === "todos.changed") return viewer.personId !== undefined && event["personId"] === viewer.personId;
   // #1633: a role's new keys go to the people who hold that role, never to an owner (whose keys are fixed)
+  // #1672 slice 3 [automapal-orcie-be-3] (d1672 §8): a policy change goes to owners and to the person or role it names
+  if (type === "policy.changed") {
+    if (viewer.role === "owner") return true;
+    const pid = str(event["personId"]), role = str(event["role"]);
+    if (pid !== undefined) return pid === viewer.personId;
+    if (role !== undefined) return viewer.roleNow !== undefined && viewer.roleNow() === role;
+    return false;
+  }
   if (type === "perms.changed") return viewer.role === "member" && viewer.roleNow !== undefined && str(event["role"]) !== undefined && viewer.roleNow() === event["role"];
   if (viewer.role === "owner") {
     if (viewer.hides && eventConversations(event).some((c) => viewer.hides!(c))) return false;

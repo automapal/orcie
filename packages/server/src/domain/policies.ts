@@ -139,3 +139,7 @@ export const denied = (rows: readonly PolicyRow[], s: Subject, perm: Permission,
 /** Whether an explicit allow covers the target. */
 export const explicitlyAllowed = (rows: readonly PolicyRow[], s: Subject, perm: Permission, t: Target, ctx?: CheckContext): boolean =>
   s.role !== "owner" && !t.dm && !OWNER_ONLY_VERBS.includes(perm) && applicable(rows, s, perm, ctx).some((r) => r.effect === "allow" && fits(s, r.resource, t, ctx));
+
+/** #1672 slice 3 [automapal-orcie-be-3] (§8 GET /api/access): the rows that apply and cover the target, to say why. */
+export const matching = (rows: readonly PolicyRow[], s: Subject, perm: Permission, t: Target, ctx?: CheckContext): PolicyRow[] =>
+  applicable(rows, s, perm, ctx).filter((r) => fits(s, r.resource, t, ctx));
