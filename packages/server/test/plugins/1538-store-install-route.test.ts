@@ -76,7 +76,8 @@ async function world(o: { enroll?: boolean; store?: boolean } = {}) {
   srv = await startServer({
     port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "automapal-orcie", "server.key"),
     pluginOrcieKeys: [{ kid: KID, key: orcie.publicKey }],
-    ...(o.store === false ? {} : { pluginStoreInstall: { index: () => index, download } }),
+    // [automapal-orcie-lead] no key in pluginStoreIndex keeps the pinned official store (and the network) out of the test.
+    ...(o.store === false ? { pluginStoreIndex: {} } : { pluginStoreInstall: { index: () => index, download } }),
   });
   const owner = await ownerSession(srv.url, dir, o.enroll ?? true);
   token = readFileSync(join(dir, "service-token"), "utf8").trim();

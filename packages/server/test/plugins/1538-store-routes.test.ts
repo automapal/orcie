@@ -8,6 +8,7 @@ import { ed25519Raw } from "@orcie/plugin-sdk";
 import { pluginStoreConfig, startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
 import { INDEX_URL, index, keys, memFetch, plugin, release, serveIndex } from "../../test-support/plugin-store-fixture.js";
+import { STORE_DEFAULT_KEY, STORE_DEFAULT_URL } from "../../src/domain/plugin-store-index.js";
 
 let srv: RunningServer | undefined, dir: string | undefined, keyDir: string | undefined;
 afterEach(async () => {
@@ -90,7 +91,7 @@ describe("#1538 pluginStoreConfig (§3.1)", () => {
     expect(c.hosts).toContain("github.com");
     expect(c.key?.equals(k.indexPub)).toBe(true);
     const none = pluginStoreConfig(undefined, {});
-    expect(none.key).toBeUndefined();
+    expect(none.key?.equals(pluginStoreConfig(undefined, { ORCIE_PLUGIN_STORE_URL: STORE_DEFAULT_URL, ORCIE_PLUGIN_STORE_KEY: STORE_DEFAULT_KEY }).key!)).toBe(true); // [automapal-orcie-lead] pinned official key
     expect(none.hosts).not.toContain("mirror.example");
   });
 });

@@ -20,6 +20,11 @@ import { StoreDownloadError, type StoreDownload } from "./plugin-store-install.j
 import { heldFor, runAutoUpdates, storeRowUpdate } from "./plugin-store-update.js";
 
 export const STORE_DEFAULT_URL = "https://github.com/automapal/orcie-plugins/releases/download/store/index.json";
+/**
+ * The official index public key (Ed25519, raw 32 bytes, base64url), kid index-2027 [automapal-orcie-lead]. Its private half is only the
+ * automapal/orcie-plugins Actions secret ORCIE_INDEX_KEY; a server with no ORCIE_PLUGIN_STORE_KEY verifies the index with this key.
+ */
+export const STORE_DEFAULT_KEY = "Ys0Xl9n17FKQrAAGmSyj2z09Pn7c0uNbK6nxS5BVWN4";
 export const STORE_TIMING = { dueMs: 6 * 3600_000, throttleMs: 60_000, maxLifeMs: 14 * 86400_000 } as const;
 const LIMITS = { plugins: 500, versions: 20, summary: 200, text: 64, url: 512, sigBytes: 1024 } as const;
 const CATEGORIES = new Set(["notify", "signin", "hooks"]);

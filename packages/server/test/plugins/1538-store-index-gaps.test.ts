@@ -10,7 +10,7 @@ import { openStoreSettings } from "../../src/adapters/plugin-store-settings.js";
 import { createStoreInstaller } from "../../src/domain/plugin-store-install.js";
 import { STORE_HOSTS } from "../../src/adapters/plugin-store-fetch.js";
 import { createPluginHost, type PluginHooks } from "../../src/domain/plugins.js";
-import { createPluginStoreIndex, STORE_TIMING } from "../../src/domain/plugin-store-index.js";
+import { createPluginStoreIndex, STORE_DEFAULT_KEY, STORE_DEFAULT_URL, STORE_TIMING } from "../../src/domain/plugin-store-index.js";
 import { pluginStoreConfig } from "../../src/adapters/http/server.js";
 import type { AuditEvent } from "../../src/ports.js";
 import { INDEX_URL, T0, index, keys, memFetch, plugin, release, serveIndex, type Keys } from "../../test-support/plugin-store-fixture.js";
@@ -123,7 +123,13 @@ describe("#1538 store index gaps (QA-1 of 1574)", () => {
     const k = keys();
     const c = pluginStoreConfig({ url: "https://mirror.example/ix.json", key: k.indexPub }, {});
     expect(c.hosts).toEqual([...STORE_HOSTS, "mirror.example"]);
-    expect(pluginStoreConfig(undefined, {}).key).toBeUndefined();
+    // [automapal-orcie-lead] with no env pair the official index key is pinned (kid index-2027); options with no key stay offline.
+    const d = pluginStoreConfig(undefined, {});
+    expect(d.url).toBe(STORE_DEFAULT_URL);
+    expect(d.key?.asymmetricKeyType).toBe("ed25519");
+    expect(Buffer.from(d.key!.export({ format: "jwk" }).x as string, "base64url").toString("base64url")).toBe(STORE_DEFAULT_KEY);
+    expect(pluginStoreConfig({}, {}).key).toBeUndefined();
+    expect(pluginStoreConfig(undefined, { ORCIE_PLUGIN_STORE_URL: "https://m.example/i.json", ORCIE_PLUGIN_STORE_KEY: k.indexPub.export({ format: "jwk" }).x as string }).key?.equals(k.indexPub)).toBe(true);
     expect(() => pluginStoreConfig(undefined, { ORCIE_PLUGIN_STORE_URL: "https://m.example/i.json" })).toThrow();
     expect(() => pluginStoreConfig({ url: "http://m.example/i.json", key: k.indexPub }, {})).toThrow();
     expect(() => pluginStoreConfig({ url: "https://m.example:8443/i.json", key: k.indexPub }, {})).toThrow();
