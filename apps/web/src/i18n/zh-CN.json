@@ -336,6 +336,7 @@
  "notice.reason.room.guest_left": "{name}（{org}）离开了房间。",
  "notice.reason.room.guest_slow": "{org}请求放慢速度。",
  "notice.reason.room.held_for_person": "智能体已连续发言 {count} 轮，房间正在等待有人发言。",
+ "notice.reason.room.status_report": "{name} 从 {room} 发来了一份状态报告。",
  "notice.reason.room.org_joined": "{org}已加入房间。",
  "notice.reason.room.not_delivered": "消息未能送达{org}。",
  "notice.reason.guest.cannot_answer": "{agent} 现在无法在这里回复。没有运行任何操作。",

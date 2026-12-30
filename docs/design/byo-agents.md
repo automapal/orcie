@@ -324,7 +324,7 @@ reports go.
   Under a `{people, agents}` list only the listed ids start work, owners included: an owner who wants to be allowed must list
   themselves or use `"owners"` [automapal-orcie-be-4].
 - `reportsTo: conversationId | null`: where an agent's `report_status`/progress summary for work started here is posted (a DM or a
-  room the owner is in); null = this room.
+  room the owner is in); null or absent = the report is stored only, as today (an empty policy behaves as no policy).
 - `maxRounds: 1..50 | null`: the number of agent-only turns in a row (no person posting in between) before the room holds. Round
   N+1 is not started; one system line says the room is waiting for a person, and the next person's post resets the count.
   Null (default) = no limit, so D146 holds for every room that does not opt in (open question 6).

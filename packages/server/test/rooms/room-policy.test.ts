@@ -190,3 +190,76 @@ describe("byo §9.5: recentWithNotices", () => {
     } finally { delivery.close(); store.close?.(); }
   });
 });
+
+// byo-agents §9.5 part 2 test 4 [automapal-orcie-be-4]: reportsTo. A report_status from work in room A posts one system line in
+// the set DM, not in A; null or absent stores it only; the target is checked on save (an agent's DM or a live room you can read).
+describe("byo §9.5 test 4: reportsTo", () => {
+  const ctl = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, {
+    method, headers: { authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const lines = async (call: ReturnType<typeof as>, cid: string) => ((await j(await call("GET", `/api/conversations/${cid}/messages`))).messages as any[]);
+  const reportFrom = async (call: ReturnType<typeof as>, room: string, text: string, n: number) => {
+    await ctl("POST", "/api/test/script", { replies: [{ text: "on it", tools: [{ name: "report_status", args: { text } }] }] });
+    expect((await call("POST", `/api/conversations/${room}/messages`, { text: "@echo go", clientMessageId: `r${n}` })).status).toBeLessThan(300);
+    await srv!.idle();
+    await ctl("POST", "/api/test/clock", { advanceMs: 61_000 });
+    return ((await j(await ctl("GET", "/api/test/turns"))).turns as any[]).at(-1).toolResults as Array<{ ok: boolean; out: string }>;
+  };
+  const reports = (ms: any[]) => ms.filter((m) => m.senderRole === "system" && /reports from/.test(m.text));
+
+  it("posts in the set DM, not in the room; null or absent posts nothing; a bad target is refused on save", async () => {
+    const call = await boot();
+    const a = await j(await call("POST", "/api/rooms", { title: "Build", agentIds: ["echo"] }));
+    const b = await j(await call("POST", "/api/rooms", { title: "Status", agentIds: ["echo"] }));
+
+    // Absent: stored only, as before.
+    expect((await reportFrom(call, a.id, "first pass", 1))[0]).toMatchObject({ ok: true, out: "saved" });
+    expect(reports(await lines(call, a.id))).toEqual([]);
+    expect(reports(await lines(call, "dm-echo"))).toEqual([]);
+
+    // Set to the agent's DM: one system line there, none in A.
+    expect((await call("PATCH", `/api/rooms/${a.id}`, { policy: { reportsTo: "dm-echo" } })).status).toBe(200);
+    expect((await reportFrom(call, a.id, "tests green", 2))[0]!.ok).toBe(true);
+    const dm = reports(await lines(call, "dm-echo"));
+    expect(dm).toHaveLength(1);
+    expect(dm[0].text).toBe("echo reports from Build: tests green");
+    expect(dm[0]).toMatchObject({ noticeReason: "room.status_report", noticeParams: { name: "echo", room: "Build", noted: 1 } });
+    expect(reports(await lines(call, a.id))).toEqual([]);
+
+    // Another room works as well; a report from B (no policy) goes nowhere.
+    expect((await call("PATCH", `/api/rooms/${a.id}`, { policy: { reportsTo: b.id } })).status).toBe(200);
+    await reportFrom(call, a.id, "half done", 3);
+    expect(reports(await lines(call, b.id)).map((m) => m.text)).toEqual(["echo reports from Build: half done"]);
+    await reportFrom(call, b.id, "from b", 4);
+    expect(reports(await lines(call, "dm-echo"))).toHaveLength(1);
+    expect(reports(await lines(call, b.id))).toHaveLength(1);
+
+    // Null: stored only again. The room itself as the target is the same as null.
+    for (const reportsTo of [null, a.id]) {
+      expect((await call("PATCH", `/api/rooms/${a.id}`, { policy: { reportsTo } })).status).toBe(200);
+      await reportFrom(call, a.id, `quiet ${reportsTo}`, reportsTo ? 6 : 5);
+    }
+    expect(reports(await lines(call, a.id))).toEqual([]);
+    expect(reports(await lines(call, b.id))).toHaveLength(1);
+
+    // A target that does not exist, or an archived room, is refused with the code, and nothing changes.
+    expect((await call("PATCH", `/api/rooms/${b.id}`, { archived: true })).status).toBe(200);
+    for (const reportsTo of ["nope-123", b.id]) {
+      const r = await call("PATCH", `/api/rooms/${a.id}`, { policy: { reportsTo } });
+      expect(r.status, reportsTo).toBe(400);
+      expect((await j(r)).code).toBe("bad_reports_to");
+    }
+    expect((await roomView(call, a.id)).policy).toEqual({ reportsTo: a.id });
+  });
+
+  it("a target archived after it was set: the report is stored and posted nowhere", async () => {
+    const call = await boot();
+    const a = await j(await call("POST", "/api/rooms", { title: "Build", agentIds: ["echo"] }));
+    const b = await j(await call("POST", "/api/rooms", { title: "Status", agentIds: ["echo"] }));
+    expect((await call("PATCH", `/api/rooms/${a.id}`, { policy: { reportsTo: b.id } })).status).toBe(200);
+    expect((await call("PATCH", `/api/rooms/${b.id}`, { archived: true })).status).toBe(200);
+    expect((await reportFrom(call, a.id, "late", 1))[0]).toMatchObject({ ok: true, out: "saved" });
+    expect(reports(await lines(call, b.id))).toEqual([]);
+    expect(reports(await lines(call, a.id))).toEqual([]);
+  });
+});
