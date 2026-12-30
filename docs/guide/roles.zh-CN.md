@@ -8,8 +8,9 @@
 
 ## 开始之前
 
-- 你必须是所有者。成员和查看者看不到也改不了角色和策略。
-- 你必须已设置两步登录，并在登录时通过了第二步。否则 Orcie 会拒绝对角色和策略的任何修改。见下文"第二步"。
+- 你必须是所有者。成员和查看者看不到也改不了角色和策略。有两个只读路由例外（见"给 API 客户端"）：任何已登录的人
+  都可以查询自己在某个智能体或房间上能做什么；能配置该智能体或管理该房间的人可以查看谁有权访问它。
+- 你必须已设置两步登录，并在登录时通过了第二步。否则 Orcie 会拒绝对角色和策略的任何修改，也会拒绝列出策略。见下文"第二步"。
 
 ## 什么是策略
 
@@ -125,9 +126,9 @@ Orcie 按以下顺序判断每个请求：
 
 ## 第二步
 
-角色和策略属于所有者权限，所以 Orcie 会先要求登录的第二步，与其他所有者设置一样。没有它，修改会被拒绝并返回
+角色和策略属于所有者权限，所以 Orcie 会先要求登录的第二步，与其他所有者设置一样。没有它，修改或列出策略会被拒绝并返回
 `403 2fa_setup_required`，拒绝以 `owner.refused` 写入审计日志。设置两步登录（在运行 Orcie 的机器上运行
-`orcie 2fa setup-code`），用两步重新登录，然后再试。读取默认角色不需要第二步。
+`orcie 2fa setup-code`），用两步重新登录，然后再试。读取角色、默认角色或访问权限不需要第二步。
 
 ## 当某人不被允许时
 
@@ -171,11 +172,16 @@ Orcie 按以下顺序判断每个请求：
 
 ## 给 API 客户端
 
-这里的每个路由都仅限所有者，每次修改都需要第二步（`403 2fa_setup_required`）。
+除两个 `/api/access` 路由外，这里的每个路由都仅限所有者。每次修改以及 `GET /api/policies` 都需要第二步
+（`403 2fa_setup_required`）；其他读取不需要。
+
+- `GET /api/access` 回复所有者，以及能配置该智能体（`agent.configure`）或管理该房间（`room.manage`）的人。其他人得到 `404`。
+- `GET /api/access/me` 回复任何已登录的人关于其自己的权限。如果你读不了该房间，或在该智能体上没有任何权限，回复 `404`。
+- 这两个路由都不需要第二步。
 
 | 请求 | 回复 | 错误 |
 | --- | --- | --- |
-| `GET /api/policies?principal=&resource=` | `{ "policies": [...], "version" }`（两个筛选都可选） | |
+| `GET /api/policies?principal=&resource=` | `{ "policies": [...], "version" }`（两个筛选都可选） | `403 2fa_setup_required` |
 | `POST /api/policies`，正文 `{ "principal", "effect", "perm", "resource" }` | `201` 和带 `id` 的策略 | `400 bad_request`、`400 outside_ceiling`、`400 fixed_role`、`409 exists` |
 | `DELETE /api/policies/:id` | `204` | `404`（未知或内置） |
 | `GET /api/roles` | `{ "roles", "custom", "defaultRole" }` | |

@@ -11,9 +11,11 @@ until you add your own. Owners always may do everything, and Settings stays owne
 
 ## Before you start
 
-- You must be an owner. Members and viewers can't see or change roles or policies.
+- You must be an owner. Members and viewers can't see or change roles or policies. Two read-only routes are the
+  exception (see "For API clients"): any signed-in person may ask what they may do on an agent or room, and anyone
+  who may configure that agent or manage that room may see who has access to it.
 - You must have set up two-step sign-in and passed the second step when you signed in. Without it, Orcie refuses every
-  change to roles and policies. See "The second step" below.
+  change to roles and policies, and also refuses to list policies. See "The second step" below.
 
 ## What a policy is
 
@@ -133,9 +135,9 @@ Each save is written to the audit log as `roles.set`, for example `member -rooms
 ## The second step
 
 Roles and policies are owner power, so Orcie asks for the second sign-in step first, as other owner settings do. Without
-it, a change is refused with `403 2fa_setup_required`, and the refusal is written to the audit log as `owner.refused`.
+it, a change or a policy listing is refused with `403 2fa_setup_required`, and the refusal is written to the audit log as `owner.refused`.
 Set up two-step sign-in (run `orcie 2fa setup-code` on the machine Orcie runs on), sign in again with both steps, then
-try again. Reading the default role doesn't need it.
+try again. Reading the roles, the default role or your access doesn't need it.
 
 ## When someone may not
 
@@ -181,11 +183,18 @@ Plugins report who signed in, never what they may do:
 
 ## For API clients
 
-Every route here is owner-only, and every change needs the second step (`403 2fa_setup_required`).
+Every route here is owner-only except the two `/api/access` routes. Every change, and also `GET /api/policies`,
+needs the second step (`403 2fa_setup_required`); the other reads don't.
+
+- `GET /api/access` answers the owner and anyone who may configure that agent (`agent.configure`) or manage that room
+  (`room.manage`). Anyone else gets `404`.
+- `GET /api/access/me` answers any signed-in person about themselves. It answers `404` if you can't read that room or
+  hold nothing on that agent.
+- Neither needs the second step.
 
 | Request | Answers | Errors |
 | --- | --- | --- |
-| `GET /api/policies?principal=&resource=` | `{ "policies": [...], "version" }` (both filters optional) | |
+| `GET /api/policies?principal=&resource=` | `{ "policies": [...], "version" }` (both filters optional) | `403 2fa_setup_required` |
 | `POST /api/policies` with `{ "principal", "effect", "perm", "resource" }` | `201` and the policy with its `id` | `400 bad_request`, `400 outside_ceiling`, `400 fixed_role`, `409 exists` |
 | `DELETE /api/policies/:id` | `204` | `404` unknown or built-in |
 | `GET /api/roles` | `{ "roles", "custom", "defaultRole" }` | |
