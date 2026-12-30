@@ -422,8 +422,10 @@ async function answer(me, state, item, socketPath, gone = new Set()) {
   // §9.7: while the session is held, every renewal says so (`waiting:"session"`, claim state waiting_session); the first one
   // without it clears the state. A retry keeps it for BUSY_GRACE_MS (a held session refuses at once), so the card doesn't flicker
   // on every retry; a turn still running after that is a real one and renews plain.
-  let waiting = false, retryAt, sentPlain = false;
-  const renewal = () => {
+  // Renewals go one after another [automapal-orcie-be-4]: each decides on `waiting` only once the one before it has its answer, so
+  // after a server refuses `waiting` (400) no renewal already queued sends it again, however slow that answer is.
+  let waiting = false, retryAt, sentPlain = false, renewing = Promise.resolve();
+  const renewOnce = () => {
     const w = WAITING_OK && waiting && (retryAt === undefined || Date.now() - retryAt < BUSY_GRACE_MS);
     if (!w) sentPlain = true;
     return api("POST", "/working", { conversationId: c, on: true, claimId, ...(w ? { waiting: "session" } : {}) }).catch((e) => {
@@ -432,6 +434,7 @@ async function answer(me, state, item, socketPath, gone = new Set()) {
       return api("POST", "/working", { conversationId: c, on: true, claimId }).catch(() => undefined);
     });
   };
+  const renewal = () => (renewing = renewing.then(renewOnce, renewOnce));
   await renewal();
   const renew = setInterval(renewal, renewMs());
   let r;

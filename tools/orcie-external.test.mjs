@@ -60,7 +60,11 @@ async function fakeServer(convs = ["dm1", "room1"], { oldWorking = false } = {})
       // The server's rule (external-api.ts, §9.7): `waiting` is "session", with on:true and a claimId. [automapal-orcie-be-4]
       // oldWorking: a server from before §9.7, which knows no `waiting`.
       if (Object.keys(body).some((k) => !["conversationId", "on", "claimId", ...(oldWorking ? [] : ["waiting"])].includes(k))
-        || ("waiting" in body && (body.waiting !== "session" || body.on !== true || !body.claimId))) return out(400, { code: "bad_body" });
+        || ("waiting" in body && (body.waiting !== "session" || body.on !== true || !body.claimId))) {
+        // The old server's 400 is slow (150 ms, several 40 ms ticks): renewals queued meanwhile must not try `waiting` again.
+        if (oldWorking) await sleep(150);
+        return out(400, { code: "bad_body" });
+      }
       if (body.claimId) {
         const cl = s.claims.get(body.claimId);
         if (!cl || cl.state !== "open") return out(404, { code: "not_found" });
@@ -373,8 +377,8 @@ test("12. a server that refuses waiting (from before §9.7) gets plain renewals,
   const t = setup(), srv = await fakeServer(["dm1", "room1"], { oldWorking: true });
   writeFileSync(join(t.dir, "held.txt"), "");
   srv.post("dm1", "hi");
-  // 200 ms, not 40: a tick must not go out while the first `waiting` renewal still awaits its 400 (a loaded CI took longer than 40 ms).
-  const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", "S12"], { ORCIE_EXTERNAL_RENEW_MS: "200" });
+  // 40 ms ticks against a 150 ms 400: ticks fall while the first `waiting` renewal awaits its answer, by construction, not by load.
+  const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", "S12"], { ORCIE_EXTERNAL_RENEW_MS: "40" });
   try {
     await until(() => t.runs().filter((r) => r.held).length >= 3);
     const first = srv.working.findIndex((w) => w.waiting === "session");
