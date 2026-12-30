@@ -165,9 +165,11 @@ describe("#1662 s2: chat channels through the server", () => {
     expect((await plugin.call("channel.deliver", { ...ev, tenant: "T9", event: "e2", message: "m2" })).error?.data?.code).toBe("wrong_tenant");
     const view = await j(await call(o, "GET", "/api/plugins/acme-chat/channels"));
     const audit = view.audit as Array<{ kind: string; detail: string }>;
-    expect(audit.filter((l) => l.kind === "channel.refused").map((l) => l.detail)).toEqual([
-      "acme-chat - wrong_tenant", `acme-chat ${b.bindingId} unverified`, `acme-chat ${b.bindingId} unverified`,
-    ]);
+    // §10: a refusal names the tenant and group by hash tag only (t:/g:), never by the vendor's id.
+    const refused = audit.filter((l) => l.kind === "channel.refused").map((l) => l.detail);
+    expect(refused).toHaveLength(3);
+    expect(refused[0]).toMatch(/^acme-chat - wrong_tenant t:[0-9a-f]{8} g:[0-9a-f]{8}$/);
+    expect(refused.slice(1)).toEqual([`acme-chat ${b.bindingId} unverified`, `acme-chat ${b.bindingId} unverified`]);
     expect(JSON.stringify(audit)).not.toMatch(/\bT9\b|\bU1\b/);
     // No secret value reached the plugin, the owner's view or the audit (canary).
     expect(JSON.stringify([plugin.hooks, verified, view, audit])).not.toContain(CANARY);
