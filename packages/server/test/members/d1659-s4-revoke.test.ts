@@ -218,4 +218,19 @@ describe("#1659 slice 4: revoking a share", () => {
       expect.objectContaining({ senderRole: "system", text: "Ada is no longer shared with you." })]);
     expect(await w.inbox(dm.id, 0)).toBeUndefined();
   });
+
+  // Lead follow-up (#604): an agent reached only through the lost room, with no member DM with the person.
+  it("an access PUT dropping the only room an agent is reached through withdraws its queued items there", async () => {
+    const w = await boot();
+    const ops = await j(await w.call(w.owner, "POST", "/api/rooms", { title: "Ops", agentIds: [w.ada.id] }));
+    // Shared with the room before Ben joins, and Ben never lists conversations, so no member DM is made for him.
+    expect((await w.put({ people: [], rooms: [{ id: ops.id, ...g(true, true, false) }], workspace: null })).status).toBe(204);
+    const ben = await w.person("ben@example.com", [ops.id]);
+    const claimId = await claimed(w, ben, ops.id);
+    const all = (await j(await w.call(w.owner, "GET", "/api/conversations"))).conversations as Array<{ kind: string }>;
+    expect(all.filter((c) => c.kind === "member-dm")).toEqual([]);
+    expect((await w.call(w.owner, "PUT", `/api/people/${ben.id}/access`, { role: "member", canSend: true, rooms: [] })).status).toBe(200);
+    await revoked(w, ben, ops.id, claimId, 2);
+    expect(await w.inbox(ops.id, 0)).toBeUndefined();
+  });
 });
