@@ -9,6 +9,10 @@
 //                                                    # once: trades the page's pairing code for the token, saved privately (never printed)
 //   orcie-external run [--device-name N]             # wait for messages and answer them; this machine shows on the agent's
 //                                                    # page as one device (default name: the host name)
+//   orcie-external run --session <id> [--conversation <cid>]...
+//                                                    # share one existing CLI session (for example the desktop app's) across the
+//                                                    # listed conversations, or all of them; turns on it run one at a time
+//   orcie-external sessions [--unbind <cid>]         # each conversation's session (bound or own); --unbind drops a binding
 //   orcie-external me | conversations                # check the connection
 //   orcie-external read <conversationId> [--after N] [--limit N]
 //   orcie-external send <conversationId> <text...>   # or the text on standard input
@@ -154,6 +158,8 @@ function loadState(agentId) {
   if (!v || typeof v !== "object" || !v.sessions) v = { sessions: {} };
   // byo-agents §9.2: conversationId -> {claimId, text?}; text is the CLI's saved answer, waiting to be replied under the claim.
   if (!v.pending || typeof v.pending !== "object") v.pending = {};
+  // byo-agents §9.1: conversationId -> the CLI session id `run --session` bound it to (the same id is in sessions[c]).
+  if (!v.bound || typeof v.bound !== "object" || Array.isArray(v.bound)) v.bound = {};
   // #1661 §2: one runner process is one device; its id is made once and kept with the sessions.
   if (typeof v.deviceId !== "string" || !DEVICE_ID.test(v.deviceId)) { v.deviceId = randomUUID(); saveState(agentId, v); }
   return v;
@@ -191,7 +197,7 @@ export function presetAdapter(name) {
 
 export function validateAdapter(a) {
   if (!a || typeof a !== "object" || Array.isArray(a)) throw new Error("adapter must be a JSON object");
-  for (const k of Object.keys(a)) if (!["version", "cmd", "args", "resumeArgs", "output", "system", "noTools"].includes(k)) throw new Error(`unknown adapter key: ${k}`);
+  for (const k of Object.keys(a)) if (!["version", "cmd", "args", "resumeArgs", "output", "system", "noTools", "sessionBusy"].includes(k)) throw new Error(`unknown adapter key: ${k}`);
   if (a.version !== undefined && a.version !== 1) throw new Error("adapter version must be 1");
   if (typeof a.cmd !== "string" || a.cmd.length > 200 || !/^[A-Za-z0-9_./+-]+$/.test(a.cmd)) throw new Error("adapter cmd must be one program name or path (letters, digits and _ . / + -), not a shell string");
   if (!OUTPUTS.includes(a.output)) throw new Error(`adapter output must be one of ${OUTPUTS.join(", ")}`);
@@ -214,6 +220,12 @@ export function validateAdapter(a) {
   if (a.noTools !== undefined) {
     out.noTools = list(a.noTools, "noTools");
     if (out.noTools.some((x) => /\{(system|session|extra)\}/.test(x))) throw new Error("adapter noTools takes no placeholders");
+  }
+  // byo-agents §9.7 [automapal-orcie-be-2]: what the CLI prints when another program holds the session. Plain text, never a regex.
+  if (a.sessionBusy !== undefined) {
+    const b = a.sessionBusy;
+    if (!Array.isArray(b) || b.length < 1 || b.length > 5 || !b.every((x) => typeof x === "string" && x.length >= 1 && x.length <= 200)) throw new Error("adapter sessionBusy must be an array of 1 to 5 strings of 1 to 200 characters");
+    out.sessionBusy = [...b];
   }
   return out;
 }
@@ -265,7 +277,16 @@ export function parseAgentOutput(kind, out, code, err) {
 let ADAPTER = presetAdapter("claude");
 let CLI; // the preset's name (claude, codex) for hello; undefined for an --adapter file
 
-/** One turn: the prompt on standard input; the adapter says how to start the CLI and read the reply and session. */
+/** byo-agents §9.7: true when the last 8000 characters of stderr hold one of the adapter's sessionBusy texts (case-insensitive substring
+ * match: linear, no regex). */
+export function sessionHeld(busy, err) {
+  if (!busy?.length) return false;
+  const tail = String(err).slice(-8000).toLowerCase();
+  return busy.some((b) => tail.includes(b.toLowerCase()));
+}
+
+/** One turn: the prompt on standard input; the adapter says how to start the CLI and read the reply and session. A failed resumed turn
+ * whose stderr says the session is held by another program has `sessionBusy` set. */
 function runAgent(prompt, system, session, socketPath, noTools = false) {
   let extra = [];
   if (env.ORCIE_AGENT_ARGS && !noTools) { extra = JSON.parse(env.ORCIE_AGENT_ARGS); if (!Array.isArray(extra) || !extra.every((x) => typeof x === "string")) throw new Error("ORCIE_AGENT_ARGS must be a JSON array of strings"); }
@@ -278,7 +299,10 @@ function runAgent(prompt, system, session, socketPath, noTools = false) {
     child.stderr.on("data", (d) => { err += d; if (err.length > 8000) err = err.slice(-8000); });
     child.stdout.on("data", (d) => { out += d; });
     child.on("error", reject);
-    child.on("close", (code) => { try { resolve(parseAgentOutput(ADAPTER.output, out, code, err)); } catch (e) { reject(e); } });
+    child.on("close", (code) => {
+      try { resolve(parseAgentOutput(ADAPTER.output, out, code, err)); }
+      catch (e) { if (session && !e.sessionMissing && sessionHeld(ADAPTER.sessionBusy, err)) e.sessionBusy = true; reject(e); }
+    });
     child.stdin.on("error", () => undefined);
     child.stdin.end(t.stdin);
   });
@@ -317,8 +341,12 @@ async function deliver(me, state, c, claimId, text) {
 
 // byo-agents §9.2: claim the batch, save the claim before the turn and the answer after it, so a runner killed at any point
 // either runs the turn again on the same batch (the claim lapses and comes back with the same id) or replays the saved answer.
-async function answer(me, state, item, socketPath) {
+// byo-agents §9.1: a bound conversation (state.bound[c], set by `run --session`) shares one CLI session with others; its session is never
+// replaced by a fresh one. `gone` holds the bound sessions found gone in this run: their conversations are not claimed again.
+async function answer(me, state, item, socketPath, gone = new Set()) {
   const c = item.conversationId;
+  const bound = state.bound[c];
+  if (bound && gone.has(bound)) return;
   // byo-agents §9.6: in a room shared by another Orcie, tools stay off unless the owner set its grant to execute. An adapter with no
   // tools-off form never claims there (the failure backoff spaces out the retries).
   const noTools = item.grant === "discuss";
@@ -339,12 +367,32 @@ async function answer(me, state, item, socketPath) {
   const renew = setInterval(() => { api("POST", "/working", { conversationId: c, on: true, claimId }).catch(() => undefined); }, Math.max(5000, Math.floor((claim.ttlMs ?? 600_000) / 3)));
   let r;
   try {
-    try { r = await runAgent(batch, systemPrompt(me), state.sessions[c], socketPath, noTools); }
-    catch (e) {
-      // Only a resumed session that no longer exists starts fresh; any other failure keeps the session and leaves the messages
-      // unread for a later try.
-      if (state.sessions[c] && e.sessionMissing) { delete state.sessions[c]; saveState(me.agentId, state); r = await runAgent(batch, systemPrompt(me), undefined, socketPath, noTools); }
-      else throw e;
+    for (;;) {
+      try { r = await runAgent(batch, systemPrompt(me), state.sessions[c], socketPath, noTools); break; }
+      catch (e) {
+        if (e.sessionBusy) {
+          // §9.7: another program holds the session. Keep the claim (the renewal goes on) and try again; logged once per claim.
+          if (state.pending[c]?.state !== "waiting_session") {
+            state.pending[c] = { claimId, state: "waiting_session" }; saveState(me.agentId, state);
+            log(`${c}: waiting_session: the session is held by another program; trying again every ${Math.round(BUSY_RETRY_MS / 1000)} s`);
+            api("POST", "/working", { conversationId: c, on: true, claimId }).catch(() => undefined);
+          }
+          await sleep(BUSY_RETRY_MS);
+          continue;
+        }
+        if (bound && e.sessionMissing) {
+          // §9.1: a bound session that no longer exists gets no fresh one. Nothing is posted and the claim is not released: it lapses on
+          // the server and the batch comes back after a rebind.
+          clearInterval(renew);
+          delete state.pending[c]; saveState(me.agentId, state);
+          if (!gone.has(bound)) { gone.add(bound); log(`${c}: session ${bound} is gone; nothing posted. Bind another with run --session <id>, or drop the binding with sessions --unbind <conversationId>`); }
+          return;
+        }
+        // Only a resumed session that no longer exists starts fresh; any other failure keeps the session and leaves the messages
+        // unread for a later try.
+        if (state.sessions[c] && e.sessionMissing) { delete state.sessions[c]; saveState(me.agentId, state); r = await runAgent(batch, systemPrompt(me), undefined, socketPath, noTools); break; }
+        throw e;
+      }
     }
   } catch (e) {
     // The turn failed: release the claim unread, so the next try is a new claim that also takes newer messages.
@@ -355,7 +403,7 @@ async function answer(me, state, item, socketPath) {
   }
   clearInterval(renew);
   await api("POST", "/working", { conversationId: c, on: false }).catch(() => undefined);
-  if (r.session) state.sessions[c] = r.session;
+  if (r.session && !bound) state.sessions[c] = r.session;
   let text = r.text.trim() || "NO_REPLY";
   if (text.length > TEXT_MAX) text = `${text.slice(0, TEXT_MAX - 40)}\n\n(reply cut at ${TEXT_MAX} characters)`;
   state.pending[c] = { claimId, text }; saveState(me.agentId, state);
@@ -381,12 +429,14 @@ export function deviceName(rest, host = hostname()) {
   return name || undefined;
 }
 
-/** The hello body for this runner (#1661 §3.1): the one adapter it runs, and no sessions (the runner has no bindings yet). */
+/** The hello body for this runner (#1661 §3.1): the one adapter it runs, and no sessions (bindings from `run --session` stay on this
+ * machine, byo-agents §9.1). */
 export function helloBody(deviceId, name, adapter, cli) {
   return { deviceId, ...(name ? { deviceName: name } : {}), clientVersion: CLIENT_VERSION,
     adapters: [{ name: cli ?? "custom", output: adapter.output }], capabilities: ["claim", "progress", "session"] };
 }
 
+const BUSY_RETRY_MS = Number(env.ORCIE_EXTERNAL_BUSY_RETRY_MS) > 0 ? Number(env.ORCIE_EXTERNAL_BUSY_RETRY_MS) : 30_000;
 const HELLO_RETRY_MS = Number(env.ORCIE_EXTERNAL_HELLO_RETRY_MS) > 0 ? Number(env.ORCIE_EXTERNAL_HELLO_RETRY_MS) : 600_000;
 let ACCEPTED = ["claim", "progress", "session"]; // until a hello answers; an old server without hello accepts what it always did
 
@@ -419,10 +469,41 @@ async function bye(deviceId, reason = "exit") {
     body: JSON.stringify({ deviceId, reason }) }).catch(() => undefined);
 }
 
+/** `run --session <id> [--conversation <cid>]...` (byo-agents §9.1): the id must be a plain identifier, and --conversation needs --session. */
+export function bindingArgs(rest) {
+  let session, conversations = [];
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === "--session") {
+      session = rest[++i];
+      if (typeof session !== "string" || !SESSION.test(session)) throw new Fatal("--session takes the id of an existing CLI session (letters, digits and -, at most 64)", 2);
+    } else if (rest[i] === "--conversation") {
+      const c = rest[++i];
+      if (typeof c !== "string" || !c || c.length > 200) throw new Fatal("--conversation takes a conversation id", 2);
+      conversations.push(c);
+    }
+  }
+  if (conversations.length && session === undefined) throw new Fatal("--conversation needs --session <id>", 2);
+  return session === undefined ? undefined : { session, conversations: [...new Set(conversations)] };
+}
+
 async function run(rest = []) {
   const name = deviceName(rest);
+  const binding = bindingArgs(rest);
   const me = await api("GET", "/me");
+  let bind = [];
+  if (binding) {
+    // Checked before the state is touched: a conversation the agent is not in is refused with nothing written.
+    const mine = ((await api("GET", "/conversations")).conversations ?? []).map((x) => x.conversationId);
+    const other = binding.conversations.find((x) => !mine.includes(x));
+    if (other !== undefined) throw new Fatal(`--conversation ${other}: this agent is not in that conversation (see orcie-external conversations)`, 2);
+    bind = binding.conversations.length ? binding.conversations : mine;
+  }
   const state = loadState(me.agentId);
+  if (binding) {
+    for (const c of bind) { state.sessions[c] = binding.session; state.bound[c] = binding.session; }
+    saveState(me.agentId, state);
+    log(`bound ${bind.length} conversation${bind.length === 1 ? "" : "s"} to session ${binding.session}`);
+  }
   const said = {};
   const body = helloBody(state.deviceId, name, ADAPTER, CLI);
   let helloAgain = await hello(body, said);
@@ -431,8 +512,15 @@ async function run(rest = []) {
   log(`connected as ${me.name}${DEVICE ? ` (device ${name ?? DEVICE})` : ""}; waiting for messages`);
   await replayPending(me, state);
   const failures = new Map(); // conversationId -> {n, until}
+  // byo-agents §9.1: one queue per CLI session (a bound conversation's session id, otherwise the conversation itself). A queue runs
+  // its turns one at a time in arrival order; different queues run side by side.
+  const queues = new Map(); // key -> tail promise
+  const queued = new Set(); // conversations waiting or running in a queue
+  const gone = new Set(); // bound sessions found gone in this run
+  let fatal;
   let backoff = 0;
   for (;;) {
+    if (fatal) throw fatal;
     if (helloAgain && Date.now() >= helloAgain) helloAgain = await hello(body, said);
     let inbox;
     try { inbox = await api("GET", "/inbox?wait=25"); backoff = 0; }
@@ -441,19 +529,45 @@ async function run(rest = []) {
       backoff = Math.min(60_000, (backoff || 1000) * 2); log(`cannot reach Orcie (${e.message}); retrying in ${backoff / 1000} s`); await sleep(backoff); continue;
     }
     if (inbox.blocked) { log(`stopped by the owner (${inbox.blocked}); checking again in 30 s`); await sleep(30_000); continue; }
+    let started = 0;
     for (const item of inbox.conversations ?? []) {
-      const f = failures.get(item.conversationId);
-      if (f && f.until > Date.now()) continue;
-      try { await answer(me, state, item, sock.path); failures.delete(item.conversationId); }
-      catch (e) {
-        if (e instanceof Refused && e.status === 401) throw new Error("the token was refused while answering");
-        const n = (f?.n ?? 0) + 1; failures.set(item.conversationId, { n, until: Date.now() + Math.min(600_000, 15_000 * 2 ** (n - 1)) });
-        log(`${item.conversationId}: ${e.message}; will try again later`);
-      }
+      const c = item.conversationId;
+      const f = failures.get(c);
+      if (queued.has(c) || (f && f.until > Date.now()) || (state.bound[c] && gone.has(state.bound[c]))) continue;
+      const key = state.bound[c] ? `session:${state.bound[c]}` : `conversation:${c}`;
+      queued.add(c); started++;
+      const tail = (queues.get(key) ?? Promise.resolve()).then(async () => {
+        try { await answer(me, state, item, sock.path, gone); failures.delete(c); }
+        catch (e) {
+          if (e instanceof Refused && e.status === 401) { fatal = new Error("the token was refused while answering"); return; }
+          const n = (failures.get(c)?.n ?? 0) + 1; failures.set(c, { n, until: Date.now() + Math.min(600_000, 15_000 * 2 ** (n - 1)) });
+          log(`${c}: ${e.message}; will try again later`);
+        } finally { queued.delete(c); }
+      });
+      queues.set(key, tail);
+      tail.then(() => { if (queues.get(key) === tail) queues.delete(key); });
     }
     if (!(inbox.conversations ?? []).length) continue;
-    if ([...failures.values()].some((f) => f.until > Date.now())) await sleep(2000);
+    // Nothing new to start (all running, queued, backing off or on a gone session): wait for a turn to end, at most 2 s.
+    if (!started) await Promise.race([sleep(2000), ...queues.values()]);
   }
+}
+
+/** `sessions`: each conversation's CLI session, `bound` (run --session) or `own`; `sessions --unbind <cid>` drops a binding. Local only. */
+async function sessions(rest) {
+  const i = rest.indexOf("--unbind");
+  const me = await api("GET", "/me");
+  const state = loadState(me.agentId);
+  if (i < 0) {
+    for (const [c, id] of Object.entries(state.sessions)) console.log(`${c}\t${id}\t${state.bound[c] ? "bound" : "own"}`);
+    return 0;
+  }
+  const c = rest[i + 1];
+  if (!c || !state.bound[c]) { console.error(`sessions --unbind: ${c ? `${c} is not bound` : "give a conversation id"} (see orcie-external sessions)`); return 2; }
+  delete state.bound[c]; delete state.sessions[c];
+  saveState(me.agentId, state);
+  console.log(`${c}: unbound; its next turn starts a session of its own`);
+  return 0;
 }
 
 async function readStdin() { let s = ""; for await (const c of process.stdin) s += c; return s; }
@@ -590,7 +704,7 @@ async function mcp() {
 
 async function main(argv) {
   const [cmd = "run", ...rest] = argv;
-  if (cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 26).map((l) => l.slice(3)).join("\n")); return 0; }
+  if (cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 30).map((l) => l.slice(3)).join("\n")); return 0; }
   if (cmd === "link") return link(rest);
   if (!TOKEN && !SOCKET) useSavedLink();
   if (cmd === "run") { try { ADAPTER = chooseAdapter(rest); CLI = adapterName(rest); } catch (e) { console.error(e.message.startsWith("adapter") || e.message.startsWith("--cli") ? e.message : `adapter: ${e.message}`); return 2; } }
@@ -604,6 +718,7 @@ async function main(argv) {
   try {
     if (cmd === "run") { await run(rest); return 0; }
     if (cmd === "mcp") { await mcp(); return 0; }
+    if (cmd === "sessions") return await sessions(rest);
     if (cmd === "me") { console.log(JSON.stringify(await api("GET", "/me"))); return 0; }
     if (cmd === "conversations") { for (const c of (await api("GET", "/conversations")).conversations) console.log(`${c.conversationId}\t${c.kind}\t${c.title}`); return 0; }
     if (cmd === "read") {
