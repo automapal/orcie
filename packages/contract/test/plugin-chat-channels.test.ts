@@ -56,7 +56,11 @@ describe("the chat-channel protocol types (§2, §3.3, §3.4)", () => {
     const e: PluginChatChannelEntry = { id: "groups", label: "Chat groups", hook: "events", secrets: [{ name: "BOT_SECRET", label: "Bot secret", hosts: ["api.chat.example"] }] };
     const ports: PluginPorts = { hooks: [{ path: "events" }], channels: [e] };
     expect(ports.channels?.[0]?.hook).toBe("events");
-    expectTypeOf<PluginChatChannelEntry["secrets"]>().toEqualTypeOf<readonly { readonly name: string; readonly label: string; readonly hosts: readonly string[]; readonly url?: undefined }[] | undefined>();
+    // #1795 §14.1 [automapal-orcie-be-4]: a channel's slots are host slots or rs256 key slots, never URL slots.
+    expectTypeOf<PluginChatChannelEntry["secrets"]>().toEqualTypeOf<readonly (
+      | { readonly name: string; readonly label: string; readonly hosts: readonly string[]; readonly url?: undefined; readonly key?: undefined }
+      | { readonly name: string; readonly label: string; readonly key: "rs256"; readonly hosts?: undefined; readonly url?: undefined }
+    )[] | undefined>();
   });
   it("has the plugin → core calls", () => {
     expectTypeOf<PluginPluginCalls["channel.pair"]>().toEqualTypeOf<[{ channel: string; code: string; tenant: string; group: string; groupLabel?: string }, { bindingRef: string }]>();
