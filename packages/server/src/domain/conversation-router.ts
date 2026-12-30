@@ -286,6 +286,11 @@ export interface Router {
   externalWorking(agentId: string, conversationId: string, on: boolean): void;
   /** byo-agents §9.3: the external agent's latest step, shown on its typing line (and marks it working there). Never a message. */
   externalStep(agentId: string, conversationId: string, step: string): void;
+  /**
+   * byo-agents §9.7 [automapal-orcie-be-4]: the claim waits for the agent's busy local session. With `queued` (the unseen messages
+   * after the claim's upto) the typing line says so; without it the waiting is over and the line is the plain working one.
+   */
+  externalWaiting(agentId: string, conversationId: string, queued?: number): void;
   /** What stops the agent now: its own pause, or a daily limit (every agent, D42). */
   blocked(agentId: string): "paused" | "tokens" | "actions" | undefined;
 }
@@ -1461,6 +1466,10 @@ export function createRouter(d: RouterDeps): Router {
     externalStep(agentId, conversationId, step) {
       externalWorking(agentId, conversationId, true);
       d.store.publishEvent({ type: "typing", conversationId, agentId, on: true, step });
+    },
+    externalWaiting(agentId, conversationId, queued) {
+      externalWorking(agentId, conversationId, true);
+      d.store.publishEvent({ type: "typing", conversationId, agentId, on: true, ...(queued !== undefined ? { waiting: "session" as const, queued } : {}) });
     },
     pauseAgent(agentId) {
       scheduler.cancel(agentId);

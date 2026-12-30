@@ -210,7 +210,10 @@ export type StreamEvent =
    */
   | (Base & { readonly type: "typing"; readonly conversationId: string; readonly agentId: string; readonly on: boolean
       /** byo-agents §9.3: an external agent's latest step under its open claim (plain text), while `on`. */
-      readonly step?: string })
+      readonly step?: string
+      /** byo-agents §9.7 [automapal-orcie-be-4]: the status card's "waiting for the session" and "queued (N waiting)", while `on`;
+       *  N counts the unseen messages after the claim's upto. Not a progress step. */
+      readonly waiting?: "session"; readonly queued?: number })
   /**
    * Live activity, owner stream only (web-ui design §8.3): `item` when a tool call starts, `update` with the same id when it ends.
    * The summary is built by the server from the tool name and an allowed argument, at most 120 characters, and never holds tool

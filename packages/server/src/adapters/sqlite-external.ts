@@ -34,10 +34,17 @@ export interface ExternalStore {
   linkedAt(agentId: string): string | undefined;
   /** byo-agents §9.2: the agent's open claim on the conversation (lapsed or not), or undefined. */
   openClaim(agentId: string, conversationId: string): Claim | undefined;
-  getClaim(claimId: string): Claim | undefined;
-  /** A new open claim with 128 random bits as its id. Prunes done claims older than a day. */
-  createClaim(agentId: string, conversationId: string, upto: number, expiresAt: string): Claim;
-  renewClaim(claimId: string, expiresAt: string): void;
+  /** byo-agents §9.7: with `now`, a done claim older than EXTERNAL_LIMITS.claimKeepDays is undefined (as if pruned). */
+  getClaim(claimId: string, now?: Date): Claim | undefined;
+  /**
+   * A new open claim with 128 random bits as its id. Prunes done claims older than EXTERNAL_LIMITS.claimKeepDays (§9.7).
+   * `taskId`: the Orcie task the agent runs (§9.4 createdBy set), kept for GET /x/v1/claims?taskId=.
+   */
+  createClaim(agentId: string, conversationId: string, upto: number, expiresAt: string, now: Date, taskId?: string): Claim;
+  /** A new expiry for an open claim; `waiting` (§9.7) sets or clears waiting_session. */
+  renewClaim(claimId: string, expiresAt: string, waiting?: boolean): void;
+  /** byo-agents §9.7: the agent's claims for one task, newest first, done ones within claimKeepDays, at most `limit`. */
+  listClaims(agentId: string, taskId: string, now: Date, limit: number): Claim[];
   /** A lapsed claim offered again (same id and upto): a new expiry, and the dead turn's steps are dropped. */
   reofferClaim(claimId: string, expiresAt: string): void;
   /** Drops an open claim without reading anything (the turn failed before any reply). */
@@ -99,9 +106,16 @@ const jsonArray = <T>(s: string): T[] => { try { const v = JSON.parse(s) as unkn
 export interface Claim {
   readonly claimId: string; readonly agentId: string; readonly conversationId: string; readonly upto: number;
   readonly expiresAt: string; readonly state: "open" | "done"; readonly posted: string | null;
+  /** byo-agents §9.7 [automapal-orcie-be-4]. */
+  readonly taskId?: string; readonly waiting: boolean;
 }
-type ClaimRow = { claim_id: string; agent_id: string; conversation_id: string; upto: number; expires_at: string; state: "open" | "done"; posted: string | null };
-const claimOf = (r: ClaimRow | undefined): Claim | undefined => r && { claimId: r.claim_id, agentId: r.agent_id, conversationId: r.conversation_id, upto: Number(r.upto), expiresAt: r.expires_at, state: r.state, posted: r.posted };
+type ClaimRow = { claim_id: string; agent_id: string; conversation_id: string; upto: number; expires_at: string; state: "open" | "done"; posted: string | null; task_id: string | null; waiting: number | null };
+const claimOf = (r: ClaimRow | undefined): Claim | undefined => r && {
+  claimId: r.claim_id, agentId: r.agent_id, conversationId: r.conversation_id, upto: Number(r.upto), expiresAt: r.expires_at, state: r.state, posted: r.posted,
+  ...(r.task_id ? { taskId: r.task_id } : {}), /* a done claim is "done" whatever this says (claimView) */ waiting: !!r.waiting,
+};
+/** §9.7: done_at before this is past claimKeepDays. */
+const keepFrom = (now: Date) => new Date(now.getTime() - EXTERNAL_LIMITS.claimKeepDays * 86_400_000).toISOString();
 
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
 const normCode = (c: string) => c.toUpperCase().replace(/[\s-]/g, "");
@@ -127,6 +141,11 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
   `);
   try { db.exec("ALTER TABLE external_agents ADD COLUMN linked_at TEXT"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE external_claims ADD COLUMN steps TEXT"); } catch { /* already there */ }
+  // byo-agents §9.7 [automapal-orcie-be-4]: the task a claim was made under, waiting_session, and creation order for ?taskId=.
+  try { db.exec("ALTER TABLE external_claims ADD COLUMN task_id TEXT"); } catch { /* already there */ }
+  try { db.exec("ALTER TABLE external_claims ADD COLUMN waiting INTEGER NOT NULL DEFAULT 0"); } catch { /* already there */ }
+  try { db.exec("ALTER TABLE external_claims ADD COLUMN created_at TEXT"); } catch { /* already there */ }
+  db.exec("CREATE INDEX IF NOT EXISTS external_claim_task ON external_claims (workspace_id, agent_id, task_id) WHERE task_id IS NOT NULL");
   const q = (sql: string) => db.prepare(sql);
   const readSteps = (id: string): MessageStep[] => {
     const r = q("SELECT steps FROM external_claims WHERE workspace_id=? AND claim_id=?").get(workspaceId, id) as { steps: string | null } | undefined;
@@ -208,14 +227,27 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     markLinked(a, now) { ensure(a); q("UPDATE external_agents SET linked_at=? WHERE workspace_id=? AND agent_id=?").run(now.toISOString(), workspaceId, a); },
     linkedAt(a) { return (q("SELECT linked_at FROM external_agents WHERE workspace_id=? AND agent_id=?").get(workspaceId, a) as { linked_at: string | null } | undefined)?.linked_at ?? undefined; },
     openClaim(a, c) { return claimOf(q("SELECT * FROM external_claims WHERE workspace_id=? AND agent_id=? AND conversation_id=? AND state='open'").get(workspaceId, a, c) as ClaimRow | undefined); },
-    getClaim(id) { return typeof id === "string" ? claimOf(q("SELECT * FROM external_claims WHERE workspace_id=? AND claim_id=?").get(workspaceId, id) as ClaimRow | undefined) : undefined; },
-    createClaim(a, c, upto, expiresAt) {
-      q("DELETE FROM external_claims WHERE workspace_id=? AND state='done' AND done_at < ?").run(workspaceId, new Date(Date.parse(expiresAt) - 86_400_000).toISOString());
+    getClaim(id, now) {
+      if (typeof id !== "string") return undefined;
+      const r = q("SELECT * FROM external_claims WHERE workspace_id=? AND claim_id=?").get(workspaceId, id) as (ClaimRow & { done_at: string | null }) | undefined;
+      // Not yet pruned but past its keep: answers as pruned, so a repeat reply on day 8 is 404 whether or not a claim ran since.
+      if (r && now && r.state === "done" && r.done_at !== null && r.done_at < keepFrom(now)) return undefined;
+      return claimOf(r);
+    },
+    createClaim(a, c, upto, expiresAt, now, taskId) {
+      q("DELETE FROM external_claims WHERE workspace_id=? AND state='done' AND done_at < ?").run(workspaceId, keepFrom(now));
       const id = randomBytes(16).toString("hex");
-      q("INSERT INTO external_claims (workspace_id, claim_id, agent_id, conversation_id, upto, expires_at, state) VALUES (?,?,?,?,?,?,'open')").run(workspaceId, id, a, c, upto, expiresAt);
+      q("INSERT INTO external_claims (workspace_id, claim_id, agent_id, conversation_id, upto, expires_at, state, task_id, created_at) VALUES (?,?,?,?,?,?,'open',?,?)")
+        .run(workspaceId, id, a, c, upto, expiresAt, taskId ?? null, now.toISOString());
       return claimOf(q("SELECT * FROM external_claims WHERE claim_id=?").get(id) as ClaimRow)!;
     },
-    renewClaim(id, expiresAt) { q("UPDATE external_claims SET expires_at=? WHERE workspace_id=? AND claim_id=? AND state='open'").run(expiresAt, workspaceId, id); },
+    renewClaim(id, expiresAt, waiting = false) { q("UPDATE external_claims SET expires_at=?, waiting=? WHERE workspace_id=? AND claim_id=? AND state='open'").run(expiresAt, waiting ? 1 : 0, workspaceId, id); },
+    listClaims(a, taskId, now, limit) {
+      // rowid breaks a tie within one millisecond: a later insert has a larger rowid (no rows are moved).
+      const rows = q("SELECT * FROM external_claims WHERE workspace_id=? AND agent_id=? AND task_id=? AND (state='open' OR done_at >= ?) ORDER BY created_at DESC, rowid DESC LIMIT ?")
+        .all(workspaceId, a, taskId, keepFrom(now), limit) as ClaimRow[];
+      return rows.map((r) => claimOf(r)!);
+    },
     reofferClaim(id, expiresAt) { q("UPDATE external_claims SET expires_at=?, steps=NULL WHERE workspace_id=? AND claim_id=? AND state='open'").run(expiresAt, workspaceId, id); },
     releaseClaim(id) { q("DELETE FROM external_claims WHERE workspace_id=? AND claim_id=? AND state='open'").run(workspaceId, id); },
     // Finished with no reply (ack, NO_REPLY): the steps go with it.
@@ -228,7 +260,8 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
       if (i >= 0) list[i] = st;
       else if (list.length >= EXTERNAL_LIMITS.stepsPerClaim) return "full";
       else list.push(st);
-      q("UPDATE external_claims SET steps=? WHERE workspace_id=? AND claim_id=? AND state='open'").run(JSON.stringify(list), workspaceId, id);
+      // A step clears waiting_session (§9.7): the session is running the turn.
+      q("UPDATE external_claims SET steps=?, waiting=0 WHERE workspace_id=? AND claim_id=? AND state='open'").run(JSON.stringify(list), workspaceId, id);
       return "ok";
     },
     steps: readSteps,
