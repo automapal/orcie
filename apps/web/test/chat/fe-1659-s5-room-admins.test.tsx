@@ -4,7 +4,8 @@
 // with the agents' names, and greys an agent the server refused with 403 `agent_not_shared` (aria-disabled, described by
 // roomAdmins.agentNotShared and the readers it isn't shared with). The routes are mocked. en + zh-CN.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "../../src/App";
 import { Api, ApiError } from "../../src/api";
 import { setLocale, t } from "../../src/i18n";
 import { RoomAdminsPanel, roomAdminsErrorText } from "../../src/RoomAdmins";
@@ -17,6 +18,8 @@ const PEOPLE = [
   { id: "bo", displayName: "Bo", state: "approved", role: "member", grants: { rooms: [ROOM], agents: [] } },
   { id: "cy", displayName: "Cy", state: "approved", role: "viewer", grants: { rooms: [], agents: [] } },
   { id: "dee", displayName: "Dee", state: "pending", role: "member", grants: { rooms: [], agents: [] } },
+  // A viewer who reads the room: in the room's people, never offered as an admin (§11).
+  { id: "eve", displayName: "Eve", state: "approved", role: "viewer", grants: { rooms: [ROOM], agents: [] } },
 ];
 type Call = { method: string; url: string; body?: unknown };
 type Answer = { status: number; body?: unknown };
@@ -68,8 +71,11 @@ describe.each(["en", "zh-CN"] as const)("#1659 slice 5: Admins and members (%s)"
     act(() => setLocale(locale));
     const { panel, calls } = await mount();
     const pick = within(panel).getByLabelText(t("roomAdmins.addLabel"));
-    // Only approved members who read the room and aren't admins yet: Bo (Ann is an admin, Cy is a viewer, Dee is pending).
+    // Only approved members who read the room and aren't admins yet: Bo (Ann is an admin, Cy doesn't read it, Dee is pending,
+    // Eve reads it but is a viewer).
     expect(within(pick).getAllByRole("option").map((o) => o.textContent)).toEqual([t("roomAdmins.pick"), "Bo"]);
+    const people = within(panel).getByRole("list", { name: t("roomAdmins.people") });
+    expect(within(people).getAllByTestId("room-person").map((li) => li.firstElementChild?.textContent)).toContain("Eve");
     fireEvent.change(pick, { target: { value: "bo" } });
     fireEvent.click(within(panel).getByRole("button", { name: t("roomAdmins.add") }));
     await waitFor(() => expect(screen.getByTestId("room-admins-status").textContent).toBe(t("roomAdmins.done.added", { name: "Bo" })));
@@ -168,5 +174,42 @@ describe.each(["en", "zh-CN"] as const)("#1659 slice 5: Admins and members (%s)"
   it("maps a forbidden_perm refusal to words", () => {
     act(() => setLocale(locale));
     expect(roomAdminsErrorText(new ApiError(403, "forbidden_perm"))).toBe(t("roomAdmins.err.forbidden"));
+  });
+});
+
+// The App wiring (#1659 slice 5): a member's room header carries the panel too, with only the member's managed agents and no
+// person pickers; a member DM doesn't.
+class FakeES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) {} close() { /* */ } }
+function memberApi(room: Record<string, unknown>) {
+  return {
+    session: vi.fn(async () => ({ personId: "ann", displayName: "Ann", role: "member", status: "approved", canSend: true, secondFactorPassed: true, csrfToken: "t" })),
+    conversations: vi.fn(async () => [room]), messages: vi.fn(async () => []), agents: vi.fn(async () => []), people: vi.fn(async () => { throw new ApiError(403, "forbidden"); }),
+    authMethods: vi.fn(async () => ({ google: false })), peers: vi.fn(async () => []), providers: vi.fn(async () => []), version: vi.fn(async () => ({ version: "dev" })),
+    managedOrg: vi.fn(async () => [{ id: "m1", name: "Mine" }]),
+    roomAdmins: vi.fn(async () => ({ admins: [{ personId: "zed", name: "Zed", creator: true }, { personId: "ann", name: "Ann", creator: false }], canManage: true })),
+    csrfToken: () => "t",
+  } as unknown as Api & { roomAdmins: ReturnType<typeof vi.fn>; people: ReturnType<typeof vi.fn> };
+}
+const conv = { id: ROOM, title: "Launch", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: [] as string[], lastPreview: "" };
+describe("#1659 slice 5: the panel in a member's room (App)", () => {
+  afterEach(() => { window.history.replaceState({}, "", "/"); });
+  it("a member's room shows Admins and members, with their managed agents and no person pickers", async () => {
+    const a = memberApi({ ...conv, kind: "room" });
+    window.history.replaceState({}, "", `/c/${ROOM}`);
+    render(<App api={a} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} canSend />);
+    fireEvent.click(await screen.findByTestId("room-admins"));
+    const panel = await screen.findByRole("dialog", { name: t("roomAdmins.openFor", { title: "Launch" }) });
+    await within(panel).findByTestId("room-admins-list");
+    expect(a.roomAdmins).toHaveBeenCalledWith(ROOM);
+    expect(within(panel).getAllByTestId("room-agent-candidate").map((li) => li.firstElementChild?.textContent)).toEqual(["Mine"]);
+    expect(within(panel).queryByTestId("room-people-list")).toBeNull();
+    expect(within(panel).queryByRole("combobox")).toBeNull();
+  });
+  it("a member DM has no Admins and members", async () => {
+    const a = memberApi({ ...conv, kind: "dm", title: "Ann" });
+    window.history.replaceState({}, "", `/c/${ROOM}`);
+    render(<App api={a} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} canSend />);
+    await screen.findByTestId("composer-input");
+    expect(screen.queryByTestId("room-admins")).toBeNull();
   });
 });
