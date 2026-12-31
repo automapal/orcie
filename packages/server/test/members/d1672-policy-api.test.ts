@@ -4,6 +4,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { canSend } from "../../src/domain/stream-filter.js";
@@ -209,6 +210,38 @@ describe("#1672 slice 3 Policy API (§8)", () => {
     expect((await edit(w.B)).status).toBe(404);
     // The owner reaches every agent by other routes; /api/org stays the member's list.
     expect((await json(await call(w.owner, "GET", "/api/org"))).agents).toEqual([]);
+  });
+
+  // #1672 (lead #8168) [automapal-orcie-be-2]: managerEligible bounds the policy path as it bounds D125. An allow on `*` lists the
+  // worker agents only: never HR, a host agent, a connected agent or one kept out of shared rooms. Each policy-only agent is marked
+  // viaPolicy, so the web keeps Needs, the browser and hire (which still check managedBy) on the D125 agents.
+  it("§11: an allow agent.configure on `*` lists workers only, each marked viaPolicy; a D125 agent is not marked", async () => {
+    const w = await world();
+    const mk = async (name: string) => (await json(await call(w.owner, "POST", "/api/agents", { name, providerId: "fake" }))).id as string;
+    const H = await mk("Hal"), K = await mk("Kit"), N = await mk("Ned"), D = await mk("Dee"), R = await mk("Rae");
+    expect((await call(w.owner, "PATCH", `/api/agents/${N}`, { sharedRooms: false })).status).toBe(200);
+    expect((await call(w.owner, "PATCH", `/api/agents/${D}`, { org: { managerPerson: w.mia.id }, confirmAgents: [D] })).status).toBe(200); // D125 (§ manager_confirm)
+    await w.set(`person:${w.mia.id}`, "allow", "agent.configure", "*");
+    const all = (await json(await call(w.owner, "GET", "/api/agents"))).agents as Array<{ id: string; role: string }>;
+    // A host and a connected agent can't be made through the API without a Mac or a link, and this world has no HR agent:
+    // set the provider and the role in the store.
+    await srv!.stop();
+    const db = new DatabaseSync(join(dir, "orcie.db"));
+    for (const [p, aid] of [["host", H], ["connected", K]] as const) expect(db.prepare("UPDATE agents SET provider_id = ? WHERE id = ?").run(p, aid).changes).toBe(1);
+    expect(db.prepare("UPDATE agents SET role = 'hr' WHERE id = ?").run(R).changes).toBe(1);
+    db.close();
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
+    const mia = await login({ as: "person", email: "mia@example.com" });
+    expect(mia.id).toBe(w.mia.id);
+    const org = (await json(await call(mia, "GET", "/api/org"))).agents as Array<{ id: string; viaPolicy?: boolean }>;
+    const ids = org.map((a) => a.id);
+    expect(ids).toEqual(expect.arrayContaining([w.B, w.C, D]));
+    for (const x of [R, H, K, N]) expect(ids).not.toContain(x);
+    expect(ids).toEqual(all.filter((a) => a.role === "worker" && ![R, H, K, N].includes(a.id)).map((a) => a.id).sort((a, b) => (a === D ? -1 : b === D ? 1 : 0)));
+    expect(org.find((a) => a.id === D)).not.toHaveProperty("viaPolicy");
+    for (const a of org.filter((x) => x.id !== D)) expect(a.viaPolicy).toBe(true);
+    // GET /api/requests still answers on the D125 agent alone (not 404): the policy agents don't widen it.
+    expect((await call(mia, "GET", "/api/requests?state=open")).status).toBe(200);
   });
 
   it("§11: room.read on `*` reads a room not granted but never a DM", async () => {

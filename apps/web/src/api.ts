@@ -380,7 +380,8 @@ function skillRefusalsOf(v: unknown): SkillRefusal[] {
 export const DOWNLOAD_CAP_FALLBACK_MB = 10240;
 
 /** #279 [automapal-orcie-frontend]: one agent a member manages, as GET /api/org gives it. */
-export interface ManagedOrgAgent { readonly id: string; readonly name: string; readonly role: string; readonly team: string; readonly manager: string }
+/** #1672: `viaPolicy` marks an agent the member reaches only by a policy agent.configure (not D125): no Needs, browser or hire for it. */
+export interface ManagedOrgAgent { readonly id: string; readonly name: string; readonly role: string; readonly team: string; readonly manager: string; readonly viaPolicy?: true }
 
 /** #1444: one notification channel as GET /api/me/notifications lists it. */
 export interface NotificationChannel {
@@ -2578,9 +2579,10 @@ export class Api {
     const b = await this.call<{ agents?: unknown }>("GET", "/api/org");
     const s80 = (v: unknown) => (typeof v === "string" ? v.slice(0, 80) : "");
     return (Array.isArray(b.agents) ? b.agents : []).slice(0, 500).flatMap((a: unknown) => {
-      const r = a as { id?: unknown; name?: unknown; role?: unknown; team?: unknown; manager?: unknown };
+      const r = a as { id?: unknown; name?: unknown; role?: unknown; team?: unknown; manager?: unknown; viaPolicy?: unknown };
       return isValidId(r?.id) && typeof r.name === "string"
-        ? [{ id: r.id, name: r.name.slice(0, 80), role: s80(r.role), team: s80(r.team), manager: isValidId(r.manager) && r.manager !== r.id ? r.manager : "" }]
+        ? [{ id: r.id, name: r.name.slice(0, 80), role: s80(r.role), team: s80(r.team), manager: isValidId(r.manager) && r.manager !== r.id ? r.manager : "",
+          ...(r.viaPolicy === true ? { viaPolicy: true as const } : {}) }]
         : [];
     });
   }

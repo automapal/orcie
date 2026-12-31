@@ -6034,7 +6034,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const me = session!.person;
           const ids = orgAgentIds(me); // empty for anyone but an approved member (managerPersonOk)
           const agents = ids.map((x) => store.agent(x)).filter((a): a is AgentRow => a !== undefined);
-          return send(res, 200, { agents: agents.map((a) => managedView(a, ids)) });
+          // #1672 (lead #8168): an agent reached only by a policy agent.configure is marked, so the web keeps Needs, the browser
+          // and hire (which still check managedBy) on the D125 agents.
+          const d125 = ids.length ? managedBy(me.id) : [];
+          return send(res, 200, { agents: agents.map((a) => ({ ...managedView(a, ids), ...(d125.includes(a.id) ? {} : { viaPolicy: true }) })) });
         }
         // D125 slice 4 (owner decision): a manager hires into their own chain. `reportsTo` is "me" (managerPerson = the caller) or an
         // agent they manage (manager = it); any other id is 404. The hire gets the owner's defaults (HR's provider and model, the
