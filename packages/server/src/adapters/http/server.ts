@@ -89,7 +89,7 @@ import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js
 import { createHirePlans } from "../../domain/hire-plan.js";
 import { isFileId, cleanFileName, contentDisposition, detectType, isInlineImage, ORPHAN_BYTES_MIN_AGE_MS, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
-import { createChannelFilesIn } from "../../domain/channel-files-in.js";
+import { createChannelFilesIn, heldFiles, releaseHeld } from "../../domain/channel-files-in.js";
 import { devicesPage, devicesQuery } from "../../domain/external-devices.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
 import { DiskTooSmall } from "../agent-disks.js";
@@ -311,6 +311,8 @@ export interface ServerOptions {
     readonly resolve?: (host: string) => Promise<string[]>;
     /** #1795 §14.2 [automapal-orcie-be]: replaces the guarded `jwksUrl` GET (adapters/plugin-jwks-fetch.ts); tests set a fake. */
     readonly jwks?: import("../../domain/plugin-jwks.js").JwksFetch;
+    /** #1794 [automapal-orcie-be-4]: replaces the pinned request a plugin's `fetch` makes (adapters/plugin-fetch.ts); tests set a fake. */
+    readonly request?: import("../plugin-fetch.js").PinnedRequest;
   };
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
@@ -1905,7 +1907,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
     // so a `{{secret:..}}` answers secret_not_set.
     fetcher: pluginFetcher({ audit, secretValue: () => undefined,
-      resolve: pluginResolve,
+      resolve: pluginResolve, ...(opts.plugins?.request ? { request: opts.plugins.request } : {}),
       // #1662 §7.3 [automapal-orcie-be]: during a channel.reply, only that binding's own `{{secret:..}}` slots are filled.
       bindingScope: (pid) => pluginHost.bindingScope(pid), bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name),
       // #1795 §14.3 [automapal-orcie-be-4]: a token the plugin was given is taken out of its fetch answers while it lives.
@@ -10364,6 +10366,29 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // for it are dropped; the row is already revoked, so this sends no second unbound or audit.
           const bid = hit.params["bid"] ?? "";
           return channelOp(res, 204, async () => { await channels.revoke(pid, bid, pluginBy(session!)); channelReplies.revoke(pid ?? "", bid, pluginBy(session!)); });
+        }
+        // #1794 §4.3 [automapal-orcie-be-4] (lead #8243): the held files list, from the room (by binding id) or the plugin's page. Both
+        // forms are one handler; the plugin form is 404 when the binding isn't that plugin's. Let in and delete need the second step.
+        case "GET /api/channels/bindings/:bid/held-files":
+        case "GET /api/plugins/:id/channels/bindings/:bid/held-files": {
+          req.resume();
+          const pid = key.startsWith("GET /api/plugins/") ? id! : undefined;
+          return channelOp(res, 200, () => ({ files: heldFiles(channelFilesIn.rows(channels.binding(pid, hit.params["bid"] ?? "").bindingId)) }));
+        }
+        case "POST /api/channels/bindings/:bid/held-files/:fileId/let-in":
+        case "POST /api/plugins/:id/channels/bindings/:bid/held-files/:fileId/let-in":
+        case "DELETE /api/channels/bindings/:bid/held-files/:fileId":
+        case "DELETE /api/plugins/:id/channels/bindings/:bid/held-files/:fileId": {
+          req.resume();
+          const pid = key.includes(" /api/plugins/") ? id! : undefined;
+          if (!secondStepPassed(session!)) return pluginNeeds2fa(res, pid);
+          const del = key.startsWith("DELETE ");
+          return channelOp(res, del ? 204 : 200, () => {
+            const b = channels.binding(pid, hit.params["bid"] ?? "");
+            const r = releaseHeld(channelFilesIn, b.bindingId, hit.params["fileId"] ?? "", del ? "delete" : "let_in", pluginBy(session!));
+            if (!r.ok) throw new ChannelOpError(r.code, r.status);
+            return del ? undefined : { attachment: r.attachment };
+          });
         }
         case "DELETE /api/plugins/:id/secrets/:name": {
           req.resume();

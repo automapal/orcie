@@ -18,7 +18,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, rmSync, unlinkSync, write
 import { join } from "node:path";
 import {
   PLUGIN_CHANNEL_FILE_LIMITS as FL, channelFileTypeClass, channelFileMediaType,
-  type PluginChannelDeliverFile, type PluginChannelFileInCode,
+  type ChannelHeldFile, type PluginChannelDeliverFile, type PluginChannelFileInCode,
 } from "@orcie/contract";
 import type { ChannelBindingRow } from "../ports.js";
 import type { PluginFetchSaveSlot } from "../adapters/plugin-fetch.js";
@@ -86,6 +86,26 @@ export interface ChannelFilesIn {
   /** §5: resolves when every row has settled, or after `ms` with what is known then. */
   waitFor(ids: readonly string[], ms?: number): Promise<ChannelFileInRow[]>;
   rows(bindingId: string): ChannelFileInRow[];
+}
+
+/** §4.3 GET …/held-files: a binding's held rows, oldest first, as the held files list shows them. */
+export const heldFiles = (rows: readonly ChannelFileInRow[]): ChannelHeldFile[] =>
+  rows.filter((r) => r.state === "held").sort((a, b) => a.at - b.at).map((r) => ({
+    id: r.id, bindingId: r.bindingId, conversationId: r.conversationId, seq: r.seq, name: r.name, contentType: r.contentType,
+    size: r.size, senderLabel: r.senderLabel, heldAt: new Date(r.at).toISOString(), expiresAt: new Date(r.at + FL.heldMs).toISOString(),
+  }));
+
+export type HeldRelease =
+  | { readonly ok: true; readonly attachment: ChannelFileInRow }
+  | { readonly ok: false; readonly status: 404 | 409; readonly code: "not_found" | "not_held" };
+/** §4.3 let in / delete a held file: an unknown file or another binding's is 404, one that isn't `held` (any more) 409 `not_held`. */
+export function releaseHeld(f: ChannelFilesIn, bindingId: string, id: string, how: "let_in" | "delete", who: string): HeldRelease {
+  const r = f.rows(bindingId).find((x) => x.id === id);
+  if (!r) return { ok: false, status: 404, code: "not_found" };
+  if (r.state !== "held") return { ok: false, status: 409, code: "not_held" };
+  const out = how === "let_in" ? f.letIn(bindingId, id, who) : f.remove(bindingId, id, who);
+  // Still held but not released: its quarantine file was gone. It can't be let in, so it reads as not held.
+  return out ? { ok: true, attachment: out } : { ok: false, status: 409, code: "not_held" };
 }
 
 /** §5: what the turn says for a file the wait ran out on. */

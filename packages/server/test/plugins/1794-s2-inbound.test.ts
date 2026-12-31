@@ -11,7 +11,7 @@ import { FILE_ID_PATTERN, PLUGIN_CHANNEL_FILE_LIMITS as FL, channelFileTypeClass
 import { detectType } from "../../src/domain/files.js";
 import { createPluginFetch, type PluginFetchSaveSlot } from "../../src/adapters/plugin-fetch.js";
 import {
-  createChannelFilesIn, turnNote, type ChannelFilesIn, type ChannelFilesInSettings,
+  createChannelFilesIn, heldFiles, releaseHeld, turnNote, type ChannelFilesIn, type ChannelFilesInSettings,
 } from "../../src/domain/channel-files-in.js";
 import { openSqliteChannels } from "../../src/adapters/sqlite-channels.js";
 import { createPluginChatChannels, type GuestPost, type PluginChannelsCtx } from "../../src/domain/plugin-chat-channels.js";
@@ -212,6 +212,40 @@ describe("d1794 §10.2 inbound", () => {
     expect(t.fi.rows("b-A").map((r) => [r.state, r.code])).toEqual([["deleted", undefined], ["blocked", "expired"]]);
     expect(t.files()).toEqual([]);
     expect(t.stored).toEqual([]);
+  });
+
+  it("§4.3 routes: the held list is held rows oldest first; let in / delete answer 404 for another binding's file and 409 not_held", async () => {
+    const t = setup({ content: { k1: ZIP, k2: ZIP, k3: PDF, k4: ZIP } });
+    const t0 = Date.UTC(2026, 11, 1, 12);
+    const [a] = t.fi.accept(binding("b-A"), "m1", [{ key: "k1", name: "a.zip" }], { seq: 1, senderLabel: "Ann" });
+    t.tick(1000);
+    const [b, pdf] = t.fi.accept(binding("b-A"), "m2", [{ key: "k2", name: "b.zip" }, { key: "k3", name: "c.pdf" }], { seq: 2, senderLabel: "Bo" });
+    const [other] = t.fi.accept(binding("b-B"), "m3", [{ key: "k4", name: "d.zip" }], { seq: 1 });
+    await until(t.fi, [a!.id, b!.id, pdf!.id, other!.id]);
+    expect(heldFiles(t.fi.rows("b-A"))).toEqual([
+      { id: a!.id, bindingId: "b-A", conversationId: "c-b-A", seq: 1, name: "a.zip", contentType: "application/zip", size: ZIP.length, senderLabel: "Ann",
+        heldAt: new Date(t0).toISOString(), expiresAt: new Date(t0 + FL.heldMs).toISOString() },
+      expect.objectContaining({ id: b!.id, seq: 2, senderLabel: "Bo", heldAt: new Date(t0 + 1000).toISOString() }),
+    ]);
+
+    // Another binding's file and an unknown one are 404; a file that isn't held (a let-in PDF) is 409.
+    expect(releaseHeld(t.fi, "b-A", other!.id, "let_in", "owner")).toEqual({ ok: false, status: 404, code: "not_found" });
+    expect(releaseHeld(t.fi, "b-A", "f_nope", "delete", "owner")).toEqual({ ok: false, status: 404, code: "not_found" });
+    expect(releaseHeld(t.fi, "b-A", pdf!.id, "let_in", "owner")).toEqual({ ok: false, status: 409, code: "not_held" });
+    expect(t.fi.rows("b-B")[0]!.state).toBe("held");
+
+    const inA = releaseHeld(t.fi, "b-A", a!.id, "let_in", "owner");
+    expect(inA).toMatchObject({ ok: true, attachment: { id: a!.id, state: "ready", fileId: expect.any(String), tainted: true } });
+    expect(t.audit.at(-1)).toBe(`channel.file_release ${PID} b-A ${a!.id} let_in owner`);
+    expect(releaseHeld(t.fi, "b-A", a!.id, "delete", "owner")).toEqual({ ok: false, status: 409, code: "not_held" });
+    expect(releaseHeld(t.fi, "b-A", b!.id, "delete", "owner")).toMatchObject({ ok: true, attachment: { state: "deleted" } });
+    expect(t.audit.at(-1)).toBe(`channel.file_release ${PID} b-A ${b!.id} deleted owner`);
+    expect(releaseHeld(t.fi, "b-A", b!.id, "let_in", "owner")).toEqual({ ok: false, status: 409, code: "not_held" });
+    expect(heldFiles(t.fi.rows("b-A"))).toEqual([]);
+
+    // Still held but its quarantine copy is gone: it can't be let in, so it reads as not held.
+    for (const p of t.files("b-B")) rmSync(p);
+    expect(releaseHeld(t.fi, "b-B", other!.id, "let_in", "owner")).toEqual({ ok: false, status: 409, code: "not_held" });
   });
 
   it("6: channel.file_get hands out a saveRef that is one-use, lives 2 min and fills only its own binding", async () => {

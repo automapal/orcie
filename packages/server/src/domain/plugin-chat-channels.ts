@@ -696,6 +696,8 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     filesOfBinding: (b: ChannelBindingRow) => filesOf(b, infoEntry(b.pluginId, b.channelId)),
     /** #1794 [automapal-orcie-be-4]: the approved manifest entry's `files`, if any. */
     manifestFiles: (pid: string, channelId: string) => infoEntry(pid, channelId)?.files,
+    /** #1794 §4.3 [automapal-orcie-be-4]: a live binding by id, of `pid` when one is named; else ChannelOpError not_found (404). */
+    binding: (pid: string | undefined, bid: string) => bindingOf(pid, bid),
   };
 }
 export type PluginChatChannels = ReturnType<typeof createPluginChatChannels>;

@@ -65,7 +65,7 @@ export interface PluginSecretSlot {
 /** What the owner approved (§4 `initialize`): may be less than the manifest asked for. */
 export interface PluginFetchGrants { readonly net: readonly string[]; readonly secrets: readonly PluginSecretSlot[] }
 
-type PinnedRequest = (a: { ip: string; port: number; https: boolean; host: string }, u: URL, init: LocalFetchInit, tls?: EgressTls) => Promise<Response>;
+export type PinnedRequest = (a: { ip: string; port: number; https: boolean; host: string }, u: URL, init: LocalFetchInit, tls?: EgressTls) => Promise<Response>;
 
 export interface PluginFetchOptions {
   readonly pluginId: string;
