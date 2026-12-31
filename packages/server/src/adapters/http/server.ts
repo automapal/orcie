@@ -4046,9 +4046,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const shareRows = (agentId: string): readonly PolicyRow[] => shareIndex().get(agentId) ?? [];
   const memberDmIdOf = (agentId: string, personId: string) => `dm-${agentId}-m-${createHash("sha256").update(personId).digest("hex").slice(0, 12)}`;
-  /** A subject without the D125 chart walk: a share row names a person, room or workspace, never `agent:managed`. */
+  /**
+   * #1672 criterion 5 [automapal-orcie-be-4]: the person's groups from their last sign-in through each source, as `<sourceId>:<group>`
+   * (a `group:` policy row's id). Read fresh per subject, so a re-sign-in without a group takes its access at once. Only sources a
+   * plugin still declares count: a disabled plugin, or an update that drops the port, gives nothing until it is back.
+   */
+  const groupsOf = (personId: string): readonly string[] => {
+    const rows = signinSourceStore.signinGroups(personId);
+    if (rows.length === 0) return [];
+    const live = new Set(pluginHost.signinSources().map((x) => `${x.pluginId}--${x.signinId}`));
+    return rows.filter((r) => live.has(r.source)).map((r) => `${r.source}:${r.group}`);
+  };
+  /** A subject without the D125 chart walk: a share row names a person, room, workspace or group, never `agent:managed`. */
   const lightSubject = (p: Person): Subject => ({ id: p.id, role: p.role, approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
-    grantedRooms: people.grants(p.id).rooms, grantedAgents: [], managedAgents: [] });
+    grantedRooms: people.grants(p.id).rooms, grantedAgents: [], managedAgents: [], groups: groupsOf(p.id) });
   /** Whether p reads room `rid` as a member does (canSee's room branch, without the DM and owner paths). */
   const readsRoom = (p: Person, rid: string): boolean => {
     if (!evaluate(policiesStore.rows(), lightSubject(p), "room.read", { kind: "room", id: rid }).ok) return false;
@@ -4369,7 +4380,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     let managed: readonly string[] | undefined;
     // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): a custom role's holder is matched by its name; its defaults are its base's
     return { id: p.id, role: p.customRole ?? p.role, ...(p.role !== "owner" ? { base: p.role } : {}), approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
-      grantedRooms: g.rooms, grantedAgents: g.agents, get managedAgents() { return (managed ??= p.state === "approved" ? pass.managedBy(p.id) : []); } };
+      grantedRooms: g.rooms, grantedAgents: g.agents, get managedAgents() { return (managed ??= p.state === "approved" ? pass.managedBy(p.id) : []); }, groups: groupsOf(p.id) };
   };
   const check = (p: Person, perm: Permission, t: Target) => evaluate(policiesStore.rows(), subjectOf(p), perm, t);
   // #1672 slice 2 [automapal-orcie-be-3]: `agent:granted` is list-only (the org chart); the per-agent routes read without it.

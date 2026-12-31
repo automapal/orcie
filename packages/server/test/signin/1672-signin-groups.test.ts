@@ -15,6 +15,7 @@ import type { PluginProcess, PluginProcessSpec } from "../../src/ports.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
 import { openSqliteSigninSources } from "../../src/adapters/sqlite-signin-sources.js";
 import { openSqlitePeople } from "../../src/adapters/sqlite-people.js";
+import { openSqlitePolicies } from "../../src/adapters/sqlite-policies.js";
 
 let dir = "";
 let root = "";
@@ -167,6 +168,70 @@ async function boot() {
 
 describe("#1672 criterion 5 on the server", { timeout: 60_000 }, () => {
   const stored = (personId: string) => { const st = openSqliteSigninSources(dir, "default"); try { return st.signinGroups(personId).map((g) => `${g.source}:${g.group}`); } finally { st.close(); } };
+
+  // The policy API doesn't take a `group:` row yet (d1672-policy-api: "groups are later"), so the row goes in through the store,
+  // which bumps the version the server's policy cache reads.
+  const groupRow = (principal: string, perm: "agent.configure" | "agent.view", resource: string) => {
+    const ps = openSqlitePolicies(dir, "default");
+    try { return ps.add({ principalKind: "group", principalId: principal, effect: "allow", perm, resource, createdBy: "test" }, new Date()); } finally { ps.close(); }
+  };
+  /** An approved member with a session of their own (as d1672-acceptance's person()). */
+  const member = async (w: Awaited<ReturnType<typeof boot>>, email: string) => {
+    const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+    const r = await fetch(`${w.s.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ as: "person", email }) });
+    const cookie = (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    const me = (await (await fetch(`${w.s.url}/api/session`, { headers: { cookie } })).json()) as any;
+    expect((await w.api(w.owner, "PATCH", `/api/people/${me.personId}`, { state: "approved" })).status).toBe(200);
+    expect((await w.api(w.owner, "PUT", `/api/people/${me.personId}/access`, { role: "member", canSend: true, rooms: [] })).status).toBe(200);
+    return { cookie, csrf: me.csrfToken as string, id: me.personId as string };
+  };
+  const limits = (w: Awaited<ReturnType<typeof boot>>, who: Who, aid: string) => w.api(who, "PUT", `/api/agents/${aid}/limits`, { dailyTokens: 2000 });
+
+  it("a group row matches the groups of the person's last sign-in; a re-sign-in without the group takes the access at once", async () => {
+    const w = await boot();
+    const aid = ((await w.json(w.owner, "POST", "/api/agents", { name: "Ops", providerId: "fake" })).body as any).id as string;
+    const ann = await member(w, "ann@acme.example");
+    const zed = await member(w, "zed@acme.example");
+    groupRow("acme--main:eng", "agent.configure", `agent:${aid}`);
+    expect([403, 404]).toContain((await limits(w, ann, aid)).status);
+    await w.pluginSignIn(ann.id, ["eng", "Staff"]);
+    await w.pluginSignIn(zed.id, ["sales"]);
+    expect((await limits(w, ann, aid)).status).toBe(200);
+    expect([403, 404]).toContain((await limits(w, zed, aid)).status);
+    // the same session, no new login: the next request reads the new list
+    await w.pluginSignIn(ann.id, ["Staff"]);
+    expect([403, 404]).toContain((await limits(w, ann, aid)).status);
+    await w.pluginSignIn(ann.id, ["eng"]);
+    expect((await limits(w, ann, aid)).status).toBe(200);
+    // a group of the same name from another source isn't this row's
+    groupRow("beta--sso:sales", "agent.configure", `agent:${aid}`);
+    expect([403, 404]).toContain((await limits(w, zed, aid)).status);
+  });
+
+  it("a group share row gives the member a DM with the agent (the light subject), and a re-sign-in without the group takes it", async () => {
+    const w = await boot();
+    const aid = ((await w.json(w.owner, "POST", "/api/agents", { name: "Ops", providerId: "fake" })).body as any).id as string;
+    const ann = await member(w, "ann@acme.example");
+    const dms = async () => (((await w.json(ann, "GET", "/api/conversations")).body.conversations as any[]).filter((c) => c.kind === "member-dm").map((c) => c.agentId ?? c.id));
+    groupRow("acme--main:eng", "agent.view", `agent:${aid}`);
+    expect(JSON.stringify(await dms())).not.toContain(aid);
+    await w.pluginSignIn(ann.id, ["eng"]);
+    expect(JSON.stringify(await dms())).toContain(aid);
+    await w.pluginSignIn(ann.id, []);
+    expect(JSON.stringify(await dms())).not.toContain(aid);
+  });
+
+  it("a source its plugin no longer declares gives no groups", async () => {
+    const w = await boot();
+    const aid = ((await w.json(w.owner, "POST", "/api/agents", { name: "Ops", providerId: "fake" })).body as any).id as string;
+    const ann = await member(w, "ann@acme.example");
+    groupRow("acme--alt:eng", "agent.configure", `agent:${aid}`);
+    const st = openSqliteSigninSources(dir, "default"); st.setSigninGroups("acme--alt", ann.id, ["eng"], T(0)); st.close();
+    expect([403, 404]).toContain((await limits(w, ann, aid)).status);
+    groupRow("acme--main:eng", "agent.configure", `agent:${aid}`);
+    await w.pluginSignIn(ann.id, ["eng"]);
+    expect((await limits(w, ann, aid)).status).toBe(200);
+  });
 
   it("a sign-in keeps its groups; a new sign-in replaces them; no groups field leaves them; an empty list clears them", async () => {
     const w = await boot();
