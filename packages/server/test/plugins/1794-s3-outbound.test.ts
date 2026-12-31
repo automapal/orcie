@@ -66,19 +66,20 @@ function setup(o: { view?: Partial<ChannelFilesView> | null; manifestOut?: boole
   };
   const audit: Array<{ kind: string; detail?: string }> = [];
   const fileMarks: Array<{ seq: number; fileId: string; code: string }> = [];
+  const timers: Array<{ fn: () => void; ms: number }> = []; // retry timers: a test fires them by hand
   const replies = createChannelReplies({
     channels, host, now: () => clock.now, redact: (t) => t, files: filesOut,
     audit: { record: (e: unknown) => { audit.push(e as { kind: string; detail?: string }); }, recent: () => [] } as never,
     mark: () => undefined,
     markFile: (_c, seq, fileId, m) => fileMarks.push({ seq, fileId, code: m.code }),
-    setTimer: () => ({ cancel: () => undefined }),
+    setTimer: (fn, ms) => { timers.push({ fn, ms }); return { cancel: () => undefined }; },
   });
   add("b1");
   routes.set("b1/10", { group: "G", lastMessage: "m9" });
   const post = (x: { seq?: number; threadSeq?: number; agentId?: string; files: string[]; tainted?: boolean; conversationId?: string }) =>
     replies.agentPosted({ conversationId: x.conversationId ?? "c1", seq: x.seq ?? 12, threadSeq: x.threadSeq ?? 10, agentId: x.agentId ?? "a1", text: "here", files: x.files, tainted: x.tainted });
   const fileOut = () => audit.filter((a) => a.kind === "channel.file_out").map((a) => a.detail);
-  return { rows, routes, add, put, files, quarantine, filesOut, replies, calls, audit, fileMarks, post, fileOut, clock, reads };
+  return { rows, routes, add, put, files, quarantine, filesOut, replies, calls, audit, fileMarks, post, fileOut, clock, reads, timers };
 }
 
 describe("#1794 §6.1 what may leave Orcie", () => {
@@ -278,13 +279,13 @@ describe("#1794 §7 revoke cuts the binding's transfers", () => {
 
 // §10.3 acceptance: two made-up plugins send the same file two ways. These names live in tests only; core never names them.
 describe("#1794 §10.3 acceptance: bodyFile PUT and multipart", () => {
-  function fetcher(pluginId: string, host: string, open: NonNullable<PluginFetchOptions["files"]>["open"]) {
+  function fetcher(pluginId: string, host: string, open: NonNullable<PluginFetchOptions["files"]>["open"], statuses: number[] = []) {
     const sent: Array<{ url: string; method?: string; headers: Record<string, string>; body: Buffer }> = [];
     const audit: AuditEvent[] = [];
     const request: NonNullable<PluginFetchOptions["request"]> = async (_a, u, init) => {
       const b = init.body;
       sent.push({ url: u.href, method: init.method, headers: { ...(init.headers as Record<string, string>) }, body: b === undefined ? Buffer.alloc(0) : Buffer.from(b as Uint8Array) });
-      return new Response("{\"ok\":true}", { status: 200 });
+      return new Response("{\"ok\":true}", { status: statuses.shift() ?? 200 });
     };
     const f = createPluginFetch({
       pluginId, grants: { net: [host], secrets: [] }, secretValue: () => undefined, resolve: async () => ["93.184.216.34"],
@@ -436,6 +437,69 @@ describe("#1794 §10.3 acceptance: bodyFile PUT and multipart", () => {
       });
     }
 
+    // Upload retry: the plugin answers "stopped", core tries again on its timer. The retry gets a new ref, the old ref opens
+    // nothing, and the file counts against the rate once: 19 files already went this hour, so a second count would refuse it.
+    it(`${p.id}: upload retry gets a new ref, the old ref is dead, and the file is counted once`, async () => {
+      const s = setup({ hold: true });
+      bind(s, p.id);
+      for (let i = 1; i < FL.outFilesPerHour; i++) {
+        s.put(`h${i}`, { messageSeq: 100 + i });
+        s.routes.set(`b1/${100 + i}`, { group: "G", lastMessage: "m" });
+        s.post({ seq: 100 + i, threadSeq: 100 + i, files: [`h${i}`] });
+        await flush();
+        end(s, s.calls.length - 1);
+        await flush();
+      }
+      const before = s.calls.length;
+      expect(before).toBe(FL.outFilesPerHour - 1);
+      s.put("f1", { body: "image-bytes" });
+      s.post({ files: ["f1"] });
+      await flush();
+      const old = s.calls[before]!.req.files![0]!.fileRef;
+      s.calls[before]!.done({ ok: false, code: "stopped" } as never);
+      await flush();
+      expect(s.timers).toHaveLength(1);
+      s.timers[0]!.fn();
+      await flush();
+      expect(s.calls).toHaveLength(before + 2);
+      expect(s.calls[before + 1]!.req.key).toBe(s.calls[before]!.req.key);
+      const ref = s.calls[before + 1]!.req.files![0]!.fileRef;
+      expect(ref).toBeTruthy();
+      expect(ref).not.toBe(old);
+      const x = fetcher(p.id, p.host, opener(s, p.id));
+      const e = await x.f(p.call(old) as never).then(() => "ok", (err) => err instanceof PluginFetchError ? err.code : String(err));
+      expect(e).toBe("file_scope");
+      expect(x.sent).toEqual([]);
+      await x.f(p.call(ref) as never);
+      expect(x.sent).toHaveLength(1);
+      expect(x.sent[0]!.body.toString("latin1")).toContain("image-bytes");
+      end(s, before + 1);
+      await flush();
+      expect(s.fileOut().filter((l) => / f1 /.test(l!))).toEqual([`${p.id} b1 c1 12 f1 11 ok`]);
+    });
+
+    // Upload retry at the vendor: the first upload gets a 503, the plugin sends the same ref again inside the same reply,
+    // the vendor gets the bytes once more, and the reply ends with a single ok.
+    it(`${p.id}: upload retry after a vendor 503 reuses the same ref and fileOut ends ok`, async () => {
+      const s = setup({ hold: true });
+      bind(s, p.id);
+      s.put("f1", { body: "image-bytes" });
+      s.post({ files: ["f1"] });
+      await flush();
+      const ref = s.calls[0]!.req.files![0]!.fileRef;
+      const x = fetcher(p.id, p.host, opener(s, p.id), [503]);
+      expect((await x.f(p.call(ref) as never)).status).toBe(503);
+      expect(s.filesOut.running("b1")).toBe(0);
+      expect((await x.f(p.call(ref) as never)).status).toBe(200);
+      expect(x.sent).toHaveLength(2);
+      for (const r of x.sent) expect(r.body.toString("latin1")).toContain("image-bytes");
+      expect(x.audit.map((e) => / (\d{3}) /.exec(e.detail ?? "")?.[1])).toEqual(["503", "200"]);
+      end(s, 0);
+      await flush();
+      expect(s.calls).toHaveLength(1);
+      expect(s.fileOut()).toEqual([`${p.id} b1 c1 12 f1 11 ok`]);
+    });
+
     it(`${p.id}: a member's post sends nothing at all`, async () => {
       const s = setup();
       bind(s, p.id);
@@ -491,7 +555,7 @@ describe("#1794 §10.3 core names no plugin or vendor", () => {
 
   it("the channel file sources, in and out, hold no plugin id or vendor name", () => {
     const files = scanned();
-    for (const f of ["server/src/domain/channel-files-out.ts", "server/src/domain/channel-replies.ts", "server/src/domain/plugin-channel.ts",
+    for (const f of ["server/src/domain/channel-files-in.ts", "server/src/domain/channel-files-out.ts", "server/src/domain/channel-replies.ts", "server/src/domain/plugin-channel.ts",
       "server/src/domain/plugin-chat-channels.ts", "server/src/adapters/sqlite-channels.ts", "server/src/adapters/plugin-fetch.ts", "server/src/domain/plugin-host.ts"]) {
       expect(files).toContain(f);
     }

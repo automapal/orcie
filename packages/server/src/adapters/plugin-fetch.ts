@@ -43,6 +43,13 @@ export interface PluginFetchRequest { readonly url: string; readonly method?: st
   readonly bodyFile?: string;
   /** #1794 §6.2: a multipart/form-data body of text parts and fileRef parts. */
   readonly multipart?: readonly PluginFetchPart[] }
+
+/** #1794 slice 3: what a file send reads (channel-files-out's `open`), for the binding in scope only. */
+export interface PluginFetchFiles {
+  open(scope: { readonly bindingId: string } | undefined, fileRef: string):
+    { readonly bytes: Buffer; readonly contentType: string; readonly signal: AbortSignal; done(): void } | { readonly error: PluginFetchFileError };
+}
+type OpenFile = Exclude<ReturnType<PluginFetchFiles["open"]>, { readonly error: PluginFetchFileError }>;
 /** A `saveTo` fetch answers `size` and no `body` (d1794 §3.2). */
 export type PluginFetchBodyResponse = { readonly status: number; readonly headers: Record<string, string>; readonly body: string; readonly size?: undefined };
 export type PluginFetchResponse =
@@ -66,13 +73,6 @@ export interface PluginFetchSaveSlot {
   done(size: number): void;
   fail(code: string): void;
 }
-
-/** #1794 slice 3: what a file send reads (channel-files-out's `open`), for the binding in scope only. */
-export interface PluginFetchFiles {
-  open(scope: { readonly bindingId: string } | undefined, fileRef: string):
-    { readonly bytes: Buffer; readonly contentType: string; readonly signal: AbortSignal; done(): void } | { readonly error: PluginFetchFileError };
-}
-type OpenFile = Exclude<ReturnType<PluginFetchFiles["open"]>, { readonly error: PluginFetchFileError }>;
 
 /** `urlHost` (#1440 slice 3b): a `"url": true` slot whose host the owner approved; it is used only as the whole `fetch` URL. */
 export interface PluginSecretSlot {
@@ -109,10 +109,10 @@ export interface PluginFetchOptions {
   readonly audienceSlots?: readonly string[];
   /** #1795 §14.3 [automapal-orcie-be-4]: more values to redact from the reply, read per call (the plugin's live `oauth.token` tokens). */
   extraRedactions?(): readonly string[];
-  /** #1794 slice 2 [automapal-orcie-be-4]: takes the slot a `channel.file_get` saveRef names (one use), or says why it can't. */
-  saveSlot?(ref: string): PluginFetchSaveSlot | "save_used" | "revoked";
   /** #1794 slice 3 [automapal-orcie-be]: without it `bodyFile` and `multipart` stay `bad_request`. */
   readonly files?: PluginFetchFiles;
+  /** #1794 slice 2 [automapal-orcie-be-4]: takes the slot a `channel.file_get` saveRef names (one use), or says why it can't. */
+  saveSlot?(ref: string): PluginFetchSaveSlot | "save_used" | "revoked";
 }
 
 /** d1794 §3.2: a `saveTo` transfer gets 60 s, not 10 s. */
@@ -174,20 +174,20 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
     const isFile = typeof req === "object" && req !== null && ("bodyFile" in req || "multipart" in req);
     let timer = setTimeout(() => ac.abort(), saving ? SAVE_TIMEOUT_MS : PLUGIN_FETCH_LIMITS.timeoutMs);
     const opened: OpenFile[] = [];
-    /** A slot's or an opened file's signal fired: the vendor request is aborted and the call answers `revoked`. */
-    let cut = false;
     const aborted = new Promise<never>((_ok, fail) => ac.signal.addEventListener("abort", () => fail(new Error("aborted")), { once: true }));
     aborted.catch(() => undefined);
     /** #1794 slice 2: the slot this call saves into, once taken; any refusal after that fails it, so nothing is kept. */
     let slot: PluginFetchSaveSlot | undefined;
+    /** The slot's signal fired: the vendor request is aborted and the call answers `revoked` (as a file send's open does, s3). */
+    let cut = false;
+    const why = (): "revoked" | "timeout" | "unreachable" => cut ? "revoked" : ac.signal.aborted ? "timeout" : "unreachable";
     try {
       if (typeof req !== "object" || req === null || typeof req.url !== "string") refuse("bad_request");
       if (req.body !== undefined && typeof req.body !== "string") refuse("bad_request");
-      // #1794 slice 1 [automapal-orcie-be-2]: the contract names saveTo, bodyFile and multipart (d1794 §3.2, §6).
-      // Slice 2 [automapal-orcie-be-4]: saveTo is a string saveRef, with no body (§3.2), and never with a file body.
-      // Slice 3 [automapal-orcie-be]: bodyFile and multipart go through with a `files` port.
-      if (saving && isFile) refuse("bad_request");
-      if (isFile && (!o.files || ("bodyFile" in req && "multipart" in req) || req.body !== undefined)) refuse("bad_request");
+      // #1794 slice 1 [automapal-orcie-be-2]: the contract names saveTo, bodyFile and multipart (d1794 §3.2, §6). Slice 2
+      // [automapal-orcie-be-4]: saveTo is a string saveRef, with no body (§3.2). Slice 3 [automapal-orcie-be]: bodyFile and multipart
+      // go through with a `files` port, never together with each other, a body or a saveTo.
+      if (isFile && (saving || !o.files || ("bodyFile" in req && "multipart" in req) || req.body !== undefined)) refuse("bad_request");
       if (saving) {
         if (typeof req.saveTo !== "string" || req.saveTo === "" || req.body !== undefined) refuse("bad_request");
         const s = o.saveSlot?.(req.saveTo!) ?? "save_used";
@@ -290,7 +290,6 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
         clearTimeout(timer);
         timer = setTimeout(() => ac.abort(), PLUGIN_CHANNEL_FILE_LIMITS.transferTimeoutMs);
       }
-      const why = (): PluginFetchCode => cut ? "revoked" : ac.signal.aborted ? "timeout" : "unreachable";
 
       // The address: resolved for this call, every answer public, then pinned to the checked one.
       let ips: string[];
@@ -409,7 +408,7 @@ function urlPath(v: string): string[] {
  * The supervisor's `fetcher` (plugin-host.ts): one createPluginFetch per installed plugin, its grants the owner's `net` and only the
  * slots both granted by name and given hosts. A refusal answers the plugin with its code; anything else is `unreachable`.
  */
-export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue" | "bindingSlots" | "bindingScope" | "bindingSecretValue" | "audienceSlots" | "extraRedactions" | "saveSlot" | "files"> & {
+export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue" | "bindingSlots" | "bindingScope" | "bindingSecretValue" | "audienceSlots" | "extraRedactions" | "files" | "saveSlot"> & {
   /** The value of a plugin's own slot (the `plugin:<id>` namespace), or undefined when unset. */
   secretValue(pluginId: string, name: string): string | undefined;
   /** #1662 §7.3 [automapal-orcie-be]: the binding a plugin is working for now (plugin-host's `bindingScope`). */
@@ -418,10 +417,10 @@ export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" 
   bindingSecretValue?(pluginId: string, bindingId: string, name: string): string | undefined;
   /** #1795 §14.3 [automapal-orcie-be-4]: the plugin's live `oauth.token` tokens, redacted from every reply. */
   extraRedactions?(pluginId: string): readonly string[];
-  /** #1794 slice 2 [automapal-orcie-be-4]: takes a saveRef this plugin was given on `channel.file_get`. */
-  saveSlot?(pluginId: string, ref: string): PluginFetchSaveSlot | "save_used" | "revoked";
   /** #1794 slice 3 [automapal-orcie-be]: channel-files-out's `open`, by plugin. */
   openFile?(pluginId: string, scope: { readonly bindingId: string } | undefined, fileRef: string): ReturnType<PluginFetchFiles["open"]>;
+  /** #1794 slice 2 [automapal-orcie-be-4]: takes a saveRef this plugin was given on `channel.file_get`. */
+  saveSlot?(pluginId: string, ref: string): PluginFetchSaveSlot | "save_used" | "revoked";
 }): (p: InstalledPlugin) => PluginFetcher {
   return (p) => {
     const granted = new Set(p.grants.secrets);
@@ -437,8 +436,8 @@ export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" 
       bindingScope: () => o.bindingScope?.(p.pluginId),
       bindingSecretValue: (bindingId, name) => o.bindingSecretValue?.(p.pluginId, bindingId, name),
       extraRedactions: () => o.extraRedactions?.(p.pluginId) ?? [],
-      saveSlot: (ref) => o.saveSlot?.(p.pluginId, ref) ?? "save_used",
       ...(o.openFile ? { files: { open: (scope, ref) => o.openFile!(p.pluginId, scope, ref) } } : {}),
+      saveSlot: (ref) => o.saveSlot?.(p.pluginId, ref) ?? "save_used",
     });
     return async (params) => {
       try { return await f(params as PluginFetchRequest); } catch (e) {

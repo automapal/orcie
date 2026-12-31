@@ -1919,10 +1919,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       bindingScope: (pid) => pluginHost.bindingScope(pid), bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name),
       // #1795 §14.3 [automapal-orcie-be-4]: a token the plugin was given is taken out of its fetch answers while it lives.
       extraRedactions: (pid) => pluginOAuth.liveTokens(pid),
-      // #1794 §4.1 [automapal-orcie-be-4]: `saveTo` fills only a live one-use ref's own quarantine file.
-      saveSlot: (pid, ref) => channelFilesIn.saveSlot(pid, ref),
       // #1794 slice 3 [automapal-orcie-be]: a `bodyFile` or multipart file is a ref channel-files-out gave the running reply.
-      openFile: (pid, scope, ref) => channelFilesOut.open(pid, scope, ref) }),
+      openFile: (pid, scope, ref) => channelFilesOut.open(pid, scope, ref),
+      // #1794 §4.1 [automapal-orcie-be-4]: `saveTo` fills only a live one-use ref's own quarantine file.
+      saveSlot: (pid, ref) => channelFilesIn.saveSlot(pid, ref) }),
     // #1601 §3 [automapal-orcie-be-2]: `messages.post` posts like a member: the room checks, the member POST's text and person checks,
     // then the append and the wake. Closures, since the store, router and canSee are made further down.
     messages: {
