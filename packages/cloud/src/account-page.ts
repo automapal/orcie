@@ -1,6 +1,8 @@
 // #387: the /account page. One hash-pinned script (like the email page) lists the signed-in account's Orcies from
 // GET /api/account/instances and posts release / unlink / signout with the session's CSRF token. Nothing from the API ever
 // reaches innerHTML: every value goes in with textContent, and the only link (the address) must start with https://.
+// #3242/#3243 [automapal-orcie-fe-3]: spaces the account is a member of (role "member") follow the owned ones, with a
+// Member label, an Open link and connected state only; a row with no role is an owner row (before the API sends role).
 // Author: automapal-orcie-fe-3
 import { createHash } from "node:crypto";
 import { ACCOUNT_MESSAGES } from "./i18n.js";
@@ -27,6 +29,8 @@ export const ACCOUNT_STYLE = [
   "button.danger{color:var(--bad);border-color:var(--bad)}",
   "button[disabled]{opacity:.6;cursor:default}",
   "#s{min-height:1.5em;color:var(--muted)}",
+  ".tag{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 8px;color:inherit}",
+  "a.open{display:inline-flex;align-items:center;min-height:44px;padding:0 4px;color:var(--accent)}",
   "@media (max-width:480px){.row button,.who button{width:100%}}",
 ].join("");
 
@@ -39,10 +43,11 @@ export const ACCOUNT_SCRIPT = `(()=>{const T=${JSON.stringify(ACCOUNT_MESSAGES)}
   + `const call=async(p,m)=>{let r;try{r=await fetch(p,{method:m,credentials:"same-origin",headers:m==="POST"?{"x-orcie-csrf":csrf}:{}})}catch(x){return{s:0,j:{}}}`
   + `if(r.status===401){location.assign("/account/signin");return{s:401,j:{}}}return{s:r.status,j:await r.json().catch(()=>({}))}};`
   + `const busy=(box,on)=>{for(const b of box.querySelectorAll("button"))b.disabled=on};`
-  + `const card=(i,n)=>{const label=i.name||f("unnamed",{n}),li=el("li",i.connected?"on":"");`
-  + `const h=el("h2");if(i.name&&typeof i.address==="string"&&i.address.startsWith("https://")){const a=el("a",0,i.name);a.href=i.address;a.rel="noopener noreferrer";h.append(a)}else h.textContent=i.name||f("no_name");li.append(h);`
+  + `const card=(i,n)=>{const own=i.role!=="member",web=typeof i.address==="string"&&i.address.startsWith("https://"),label=i.name||f("unnamed",{n}),li=el("li",i.connected?"on":"");`
+  + `const h=el("h2");if(own&&i.name&&web){const a=el("a",0,i.name);a.href=i.address;a.rel="noopener noreferrer";h.append(a)}else h.textContent=i.name||f("no_name");li.append(h);`
   + `if(!i.name)h.append(el("span","meta"," ("+label+")"));`
-  + `const m=el("p","meta"),dot=el("span","dot");dot.setAttribute("aria-hidden","true");m.append(dot,i.connected?M.connected:M.offline);`
+  + `const m=el("p","meta"),dot=el("span","dot");dot.setAttribute("aria-hidden","true");m.append(dot,i.connected?M.connected:M.offline);if(!own){m.append(" · ",el("span","tag",M.member));li.append(m);`
+  + `if(web){const row=el("div","row"),a=el("a","open",M.open);a.href=i.address;a.rel="noopener noreferrer";a.setAttribute("aria-label",f("open_for",{label}));row.append(a);li.append(row)}return li}`
   + `m.append(" · "+(i.last_seen?f("last_seen",{when:day(i.last_seen)}):M.never_seen));if(i.version)m.append(" · "+f("version",{v:i.version}));if(i.linked_at)m.append(" · "+f("linked",{when:day(i.linked_at)}));li.append(m);`
   + `const row=el("div","row"),box=el("div","ask");box.hidden=true;`
   + `const ask=(kind,btn)=>{box.textContent="";box.hidden=false;box.append(el("p",0,f(kind+"_ask",{name:i.name||""})));const r=el("div","row"),no=el("button",0,M.cancel),yes=el("button","danger",M[kind]);`
@@ -56,7 +61,7 @@ export const ACCOUNT_SCRIPT = `(()=>{const T=${JSON.stringify(ACCOUNT_MESSAGES)}
   + `li.append(row,box);return li};`
   + `async function load(msg){const r=await call("/api/account/instances","GET");if(r.s===401)return;`
   + `if(r.s!==200||!Array.isArray(r.j.instances)){say(M.failed);return}csrf=String(r.j.csrf||"");who.textContent=f("signed_in",{email:r.j.account&&r.j.account.email||""});list.textContent="";`
-  + `if(!r.j.instances.length)list.append(el("li","meta",M.empty));r.j.instances.forEach((i,k)=>list.append(card(i,k+1)));say(msg||"");`
+  + `if(!r.j.instances.length)list.append(el("li","meta",M.empty));[...r.j.instances.filter(i=>i.role!=="member"),...r.j.instances.filter(i=>i.role==="member")].forEach((i,k)=>list.append(card(i,k+1)));say(msg||"");`
   + `if(msg){const h=document.getElementById("t");h.tabIndex=-1;h.focus()}}`
   + `out.onclick=async()=>{out.disabled=true;const r=await call("/api/account/signout","POST");if(r.s===200)location.assign("/account/signin");else{out.disabled=false;say(M.signout_failed)}};`
   + `say(M.loading);load();})();`;
