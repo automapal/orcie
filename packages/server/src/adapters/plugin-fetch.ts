@@ -60,6 +60,8 @@ export interface PluginFetchFn {
  */
 export interface PluginFetchSaveSlot {
   readonly bindingId: string; readonly channelId: string; readonly maxBytes: number;
+  /** Aborted when the slot dies before `done` (the binding is revoked, or the row settles): the transfer is cut, `revoked`. */
+  readonly signal: AbortSignal;
   write(chunk: Uint8Array): void;
   done(size: number): void;
   fail(code: string): void;
@@ -81,7 +83,7 @@ export interface PluginSecretSlot {
 /** What the owner approved (§4 `initialize`): may be less than the manifest asked for. */
 export interface PluginFetchGrants { readonly net: readonly string[]; readonly secrets: readonly PluginSecretSlot[] }
 
-type PinnedRequest = (a: { ip: string; port: number; https: boolean; host: string }, u: URL, init: LocalFetchInit, tls?: EgressTls) => Promise<Response>;
+export type PinnedRequest = (a: { ip: string; port: number; https: boolean; host: string }, u: URL, init: LocalFetchInit, tls?: EgressTls) => Promise<Response>;
 
 export interface PluginFetchOptions {
   readonly pluginId: string;
@@ -172,6 +174,7 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
     const isFile = typeof req === "object" && req !== null && ("bodyFile" in req || "multipart" in req);
     let timer = setTimeout(() => ac.abort(), saving ? SAVE_TIMEOUT_MS : PLUGIN_FETCH_LIMITS.timeoutMs);
     const opened: OpenFile[] = [];
+    /** A slot's or an opened file's signal fired: the vendor request is aborted and the call answers `revoked`. */
     let cut = false;
     const aborted = new Promise<never>((_ok, fail) => ac.signal.addEventListener("abort", () => fail(new Error("aborted")), { once: true }));
     aborted.catch(() => undefined);
@@ -190,6 +193,8 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
         const s = o.saveSlot?.(req.saveTo!) ?? "save_used";
         if (s === "save_used" || s === "revoked") refuse(s);
         slot = s as PluginFetchSaveSlot;
+        slot.signal.addEventListener("abort", () => { cut = true; ac.abort(); }, { once: true });
+        if (slot.signal.aborted) { cut = true; ac.abort(); }
       }
       const method = (req.method ?? "GET").toUpperCase();
       if (!METHODS.has(method)) refuse("bad_method");
@@ -290,6 +295,7 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
       // The address: resolved for this call, every answer public, then pinned to the checked one.
       let ips: string[];
       try { ips = await Promise.race([o.resolve(h), aborted]); } catch { return refuse(why()); }
+      if (cut) refuse("revoked");
       if (ips.length === 0) refuse("unreachable");
       const own = o.own ?? ownAddresses();
       if (ips.some((ip) => refusedAddress(ip, false, own) !== undefined)) refuse("private_address");
@@ -333,6 +339,7 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
       // A redirect from an owner-set URL loses its Location: the target is often the same secret URL, or a path that is part of it.
       const dropLocation = whole !== null && res.status >= 300 && res.status < 400;
       res.headers.forEach((v, k) => { if (!(dropLocation && k === "location")) out[k] = redact(v, secrets); });
+      if (cut) refuse("revoked"); // cut after the last chunk: nothing is kept
       if (slot) {
         // §8: `save <bytes>` is what was kept (0 for a non-2xx, which fails the slot).
         const size = saveOk ? n : 0;
@@ -347,7 +354,7 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
       o.audit.record({ kind: "plugin.fetch", detail: `${o.pluginId} ${method} ${h} ${res.status} ${now() - t0}${isFile ? ` file ${fileBytes}` : ""}` }, new Date(now()));
       return { status: res.status, headers: out, body: text };
     } catch (e) {
-      if (slot) { const s = slot; slot = undefined; s.fail(e instanceof PluginFetchError && e.code === "too_large" ? "too_large" : "fetch_failed"); }
+      if (slot) { const s = slot; slot = undefined; s.fail(e instanceof PluginFetchError && (e.code === "too_large" || e.code === "revoked") ? e.code : "fetch_failed"); }
       throw e;
     } finally { clearTimeout(timer); for (const f of opened) f.done(); }
   };

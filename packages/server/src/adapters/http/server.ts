@@ -89,7 +89,7 @@ import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js
 import { createHirePlans } from "../../domain/hire-plan.js";
 import { isFileId, cleanFileName, contentDisposition, detectType, isInlineImage, ORPHAN_BYTES_MIN_AGE_MS, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
-import { createChannelFilesIn } from "../../domain/channel-files-in.js";
+import { createChannelFilesIn, guestTurnFiles, heldFiles, releaseHeld } from "../../domain/channel-files-in.js";
 import { devicesPage, devicesQuery } from "../../domain/external-devices.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
 import { DiskTooSmall } from "../agent-disks.js";
@@ -215,7 +215,7 @@ import { BUILTIN_DEFAULTS, evaluate, denied, explicitlyAllowed, matching, type P
 import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
 import { MEMBER_AGENT_ROUTES, MEMBER_BROWSER_ROUTES, memberOpenRoute } from "../../domain/member-reach.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
-import { CHANNEL_SWEEP_MS, ChannelOpError, createPluginChatChannels } from "../../domain/plugin-chat-channels.js";
+import { CHANNEL_SWEEP_MS, ChannelOpError, createPluginChatChannels, heldWake } from "../../domain/plugin-chat-channels.js";
 import { createPluginHost as createPluginRuntime, type InstalledPlugin, type PluginSigninCheck } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
 import { createJwksFetch } from "../plugin-jwks-fetch.js";
@@ -312,6 +312,8 @@ export interface ServerOptions {
     readonly resolve?: (host: string) => Promise<string[]>;
     /** #1795 §14.2 [automapal-orcie-be]: replaces the guarded `jwksUrl` GET (adapters/plugin-jwks-fetch.ts); tests set a fake. */
     readonly jwks?: import("../../domain/plugin-jwks.js").JwksFetch;
+    /** #1794 [automapal-orcie-be-4]: replaces the pinned request a plugin's `fetch` makes (adapters/plugin-fetch.ts); tests set a fake. */
+    readonly request?: import("../plugin-fetch.js").PinnedRequest;
   };
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
@@ -1837,9 +1839,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         ...(g.parentSeq !== undefined ? { parentSeq: g.parentSeq } : {}),
         channel: { bindingId: g.binding.bindingId, groupLabel: g.binding.groupLabel, entryLabel: g.entryLabel } });
       if (r.status !== "created") throw new Error(`guest post: ${r.status}`);
-      router.onMessage(cid, { senderId: g.senderId, senderRole: "guest", text: g.text,
+      const wake = () => router.onMessage(cid, { senderId: g.senderId, senderRole: "guest", text: g.text,
         ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), wakeOnly: g.binding.agentId });
-      return { seq: r.message.seq, threadSeq: r.thread?.parentSeq ?? r.message.seq };
+      const posted = { seq: r.message.seq, threadSeq: r.thread?.parentSeq ?? r.message.seq };
+      if (!g.holdWake) { wake(); return posted; }
+      // #1794 §5 [automapal-orcie-be-4]: the turn waits for the line's files to leave `scanning` (waitFor: up to 60 s), then starts.
+      return { ...posted, wake: heldWake(wake) };
     },
     // #1662 §9 step 4 [automapal-orcie-be]: revoke's `channel.unbound` goes through the host's queue, not a best-effort call.
     callPlugin: (pid, method, params) => {
@@ -1858,7 +1863,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     recentAudit: (pid) => audit.page({ limit: 500, kind: "channel." }).filter((e) => e.detail.startsWith(`${pid} `))
       .map((e) => ({ at: e.at, kind: e.kind, detail: e.detail })),
     oauthDrop: (pid, bid) => { pluginOAuth.drop(pid, bid); },
-    filesIn: (b, key, fs, posted) => { channelFilesIn.accept(b, key, fs, posted); },
+    filesIn: (b, key, fs, posted) => channelFilesIn.waitFor(channelFilesIn.accept(b, key, fs, posted).map((f) => f.id)),
     filesRevoked: (bid) => { channelFilesIn.revoke(bid); },
   });
   // #1794 slice 2 [automapal-orcie-be-4]: files from the group (domain/channel-files-in.ts, d1794 §3-§5). A let-in file is written
@@ -1885,7 +1890,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     quarantineDir: join(opts.dataDir, "quarantine"),
     storedBytes: () => store.fileBytes(),
   });
-  setInterval(() => { try { channelFilesIn.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS).unref();
+  // lead #8238 [automapal-orcie-be-4]: handle kept so stop() clears it with fileSweep.
+  const channelFilesSweep = setInterval(() => { try { channelFilesIn.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS);
+  channelFilesSweep.unref();
   // #1795 slice (c) [automapal-orcie-be-4]: `oauth.token` (d1662 §14.3). The key slots are the approved manifest's, as granted; an install
   // slot's value is the plugin store's, a binding's is its sealed channel secret (only while the binding is on).
   const pluginOAuth = createPluginOAuth({ audit, resolve: pluginResolve,
@@ -1899,14 +1906,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     },
     secretValue: (pid, name) => { try { return pluginStore.secret(pid, name); } catch { return undefined; } },
     bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name) });
-  setInterval(() => { try { channels.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS).unref();
+  const channelsSweep = setInterval(() => { try { channels.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS);
+  channelsSweep.unref();
   const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(), channels,
     oauth: pluginOAuth,
     processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
     // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
     // so a `{{secret:..}}` answers secret_not_set.
     fetcher: pluginFetcher({ audit, secretValue: () => undefined,
-      resolve: pluginResolve,
+      resolve: pluginResolve, ...(opts.plugins?.request ? { request: opts.plugins.request } : {}),
       // #1662 §7.3 [automapal-orcie-be]: during a channel.reply, only that binding's own `{{secret:..}}` slots are filled.
       bindingScope: (pid) => pluginHost.bindingScope(pid), bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name),
       // #1795 §14.3 [automapal-orcie-be-4]: a token the plugin was given is taken out of its fetch answers while it lives.
@@ -3169,6 +3177,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     for await (const c of f.stream) parts.push(c as Buffer);
     return Buffer.concat(parts).toString("base64");
   };
+  // #1794 §5 [automapal-orcie-be-4]: a stored file's first `max` bytes (a guest text file's quote).
+  const fileHead = async (fileId: string, max: number): Promise<Uint8Array | undefined> => {
+    const f = fileDisk.open(fileId);
+    if (!f) return undefined;
+    const parts: Buffer[] = [];
+    let n = 0;
+    for await (const c of f.stream) { parts.push(c as Buffer); n += (c as Buffer).length; if (n >= max) { f.stream.destroy(); break; } }
+    return Buffer.concat(parts).subarray(0, max);
+  };
   // D66: the code-host credential for git in an agent's container. Only providers whose turns run in an agent container count
   // (external and any host-session agent never do); the test provider only on a test server.
   // #1017, D73 amendment: a GitLab token (glpat-) goes to an agent with sudo only while its last check with that GitLab passed
@@ -3242,7 +3259,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => picksOf(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, allowed: mcpAllowed, approve: mcpApprove, local: connectorsLocal, plugin: pluginToolCall, isPlugin: (sv) => !mcpStore.get(sv) && pluginStore.get(sv) !== undefined }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => picksOf(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, allowed: mcpAllowed, approve: mcpApprove, local: connectorsLocal, plugin: pluginToolCall, isPlugin: (sv) => !mcpStore.get(sv) && pluginStore.get(sv) !== undefined }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, guestFiles: (bid, seq) => guestTurnFiles(channelFilesIn.rows(bid), seq, fileHead), egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -10383,6 +10400,29 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const bid = hit.params["bid"] ?? "";
           return channelOp(res, 204, async () => { await channels.revoke(pid, bid, pluginBy(session!)); channelReplies.revoke(pid ?? "", bid, pluginBy(session!)); });
         }
+        // #1794 §4.3 [automapal-orcie-be-4] (lead #8243): the held files list, from the room (by binding id) or the plugin's page. Both
+        // forms are one handler; the plugin form is 404 when the binding isn't that plugin's. Let in and delete need the second step.
+        case "GET /api/channels/bindings/:bid/held-files":
+        case "GET /api/plugins/:id/channels/bindings/:bid/held-files": {
+          req.resume();
+          const pid = key.startsWith("GET /api/plugins/") ? id! : undefined;
+          return channelOp(res, 200, () => ({ files: heldFiles(channelFilesIn.rows(channels.binding(pid, hit.params["bid"] ?? "").bindingId)) }));
+        }
+        case "POST /api/channels/bindings/:bid/held-files/:fileId/let-in":
+        case "POST /api/plugins/:id/channels/bindings/:bid/held-files/:fileId/let-in":
+        case "DELETE /api/channels/bindings/:bid/held-files/:fileId":
+        case "DELETE /api/plugins/:id/channels/bindings/:bid/held-files/:fileId": {
+          req.resume();
+          const pid = key.includes(" /api/plugins/") ? id! : undefined;
+          if (!secondStepPassed(session!)) return pluginNeeds2fa(res, pid);
+          const del = key.startsWith("DELETE ");
+          return channelOp(res, del ? 204 : 200, () => {
+            const b = channels.binding(pid, hit.params["bid"] ?? "");
+            const r = releaseHeld(channelFilesIn, b.bindingId, hit.params["fileId"] ?? "", del ? "delete" : "let_in", pluginBy(session!));
+            if (!r.ok) throw new ChannelOpError(r.code, r.status);
+            return del ? undefined : { attachment: r.attachment };
+          });
+        }
         case "DELETE /api/plugins/:id/secrets/:name": {
           req.resume();
           if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
@@ -11414,7 +11454,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(connectorSweep); clearInterval(providerPoll); clearInterval(gitlabRecheck); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
-      clearInterval(reminderTimer); clearInterval(diskCleanupTimer); clearTimeout(diskCleanupFirst); clearInterval(fileSweep); clearInterval(appliedSweep);
+      clearInterval(reminderTimer); clearInterval(diskCleanupTimer); clearTimeout(diskCleanupFirst); clearInterval(fileSweep); clearInterval(channelFilesSweep); clearInterval(channelsSweep); clearInterval(appliedSweep);
       await peers?.stop();
       roomFiles.close(); offRoomEvents(); offChannelReplies(); channelStore.close(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
       peerStore.close();

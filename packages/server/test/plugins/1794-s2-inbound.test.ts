@@ -11,10 +11,10 @@ import { FILE_ID_PATTERN, PLUGIN_CHANNEL_FILE_LIMITS as FL, channelFileTypeClass
 import { detectType } from "../../src/domain/files.js";
 import { createPluginFetch, type PluginFetchSaveSlot } from "../../src/adapters/plugin-fetch.js";
 import {
-  createChannelFilesIn, turnNote, type ChannelFilesIn, type ChannelFilesInSettings,
+  createChannelFilesIn, heldFiles, releaseHeld, turnNote, type ChannelFilesIn, type ChannelFilesInSettings,
 } from "../../src/domain/channel-files-in.js";
 import { openSqliteChannels } from "../../src/adapters/sqlite-channels.js";
-import { createPluginChatChannels, type GuestPost, type PluginChannelsCtx } from "../../src/domain/plugin-chat-channels.js";
+import { createPluginChatChannels, heldWake, type GuestPost, type PluginChannelsCtx } from "../../src/domain/plugin-chat-channels.js";
 import type { AuditEvent, ChannelBindingRow } from "../../src/ports.js";
 
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -214,6 +214,40 @@ describe("d1794 §10.2 inbound", () => {
     expect(t.stored).toEqual([]);
   });
 
+  it("§4.3 routes: the held list is held rows oldest first; let in / delete answer 404 for another binding's file and 409 not_held", async () => {
+    const t = setup({ content: { k1: ZIP, k2: ZIP, k3: PDF, k4: ZIP } });
+    const t0 = Date.UTC(2026, 11, 1, 12);
+    const [a] = t.fi.accept(binding("b-A"), "m1", [{ key: "k1", name: "a.zip" }], { seq: 1, senderLabel: "Ann" });
+    t.tick(1000);
+    const [b, pdf] = t.fi.accept(binding("b-A"), "m2", [{ key: "k2", name: "b.zip" }, { key: "k3", name: "c.pdf" }], { seq: 2, senderLabel: "Bo" });
+    const [other] = t.fi.accept(binding("b-B"), "m3", [{ key: "k4", name: "d.zip" }], { seq: 1 });
+    await until(t.fi, [a!.id, b!.id, pdf!.id, other!.id]);
+    expect(heldFiles(t.fi.rows("b-A"))).toEqual([
+      { id: a!.id, bindingId: "b-A", conversationId: "c-b-A", seq: 1, name: "a.zip", contentType: "application/zip", size: ZIP.length, senderLabel: "Ann",
+        heldAt: new Date(t0).toISOString(), expiresAt: new Date(t0 + FL.heldMs).toISOString() },
+      expect.objectContaining({ id: b!.id, seq: 2, senderLabel: "Bo", heldAt: new Date(t0 + 1000).toISOString() }),
+    ]);
+
+    // Another binding's file and an unknown one are 404; a file that isn't held (a let-in PDF) is 409.
+    expect(releaseHeld(t.fi, "b-A", other!.id, "let_in", "owner")).toEqual({ ok: false, status: 404, code: "not_found" });
+    expect(releaseHeld(t.fi, "b-A", "f_nope", "delete", "owner")).toEqual({ ok: false, status: 404, code: "not_found" });
+    expect(releaseHeld(t.fi, "b-A", pdf!.id, "let_in", "owner")).toEqual({ ok: false, status: 409, code: "not_held" });
+    expect(t.fi.rows("b-B")[0]!.state).toBe("held");
+
+    const inA = releaseHeld(t.fi, "b-A", a!.id, "let_in", "owner");
+    expect(inA).toMatchObject({ ok: true, attachment: { id: a!.id, state: "ready", fileId: expect.any(String), tainted: true } });
+    expect(t.audit.at(-1)).toBe(`channel.file_release ${PID} b-A ${a!.id} let_in owner`);
+    expect(releaseHeld(t.fi, "b-A", a!.id, "delete", "owner")).toEqual({ ok: false, status: 409, code: "not_held" });
+    expect(releaseHeld(t.fi, "b-A", b!.id, "delete", "owner")).toMatchObject({ ok: true, attachment: { state: "deleted" } });
+    expect(t.audit.at(-1)).toBe(`channel.file_release ${PID} b-A ${b!.id} deleted owner`);
+    expect(releaseHeld(t.fi, "b-A", b!.id, "let_in", "owner")).toEqual({ ok: false, status: 409, code: "not_held" });
+    expect(heldFiles(t.fi.rows("b-A"))).toEqual([]);
+
+    // Still held but its quarantine copy is gone: it can't be let in, so it reads as not held.
+    for (const p of t.files("b-B")) rmSync(p);
+    expect(releaseHeld(t.fi, "b-B", other!.id, "let_in", "owner")).toEqual({ ok: false, status: 409, code: "not_held" });
+  });
+
   it("6: channel.file_get hands out a saveRef that is one-use, lives 2 min and fills only its own binding", async () => {
     const pending: FileGet[] = [];
     const t = setup({ serve: async (_fi, c) => { pending.push(c); return new Promise(() => {}); } });
@@ -253,6 +287,27 @@ describe("d1794 §10.2 inbound", () => {
     expect(t.files()).toEqual([]);
     t.fi.revoke("b-A");
     expect(t.fi.rows("b-A")[0]).toMatchObject({ state: "failed", code: "revoked" });
+  });
+
+  it("lead #8249: a revoke or a stall aborts the slot's signal (the vendor request); a finished slot's never is", async () => {
+    vi.useFakeTimers();
+    const pending: FileGet[] = [];
+    const t = setup({ serve: async (_fi, c) => { pending.push(c); return new Promise(() => {}); } });
+    t.fi.accept(binding("b-A"), "m1", [{ key: "ka", name: "a.png" }, { key: "kb", name: "b.png" }], { seq: 1 });
+    t.fi.accept(binding("b-B"), "m1", [{ key: "kc", name: "c.png" }], { seq: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    const [sa, sb, sc] = pending.map((c) => t.fi.saveSlot(PID, c.saveRef) as PluginFetchSaveSlot);
+    // a is done: its signal stays as it was, even when the binding goes later.
+    sa!.write(PNG); sa!.done(PNG.length);
+    sb!.write(PNG.subarray(0, 4));
+    expect([sa!.signal.aborted, sb!.signal.aborted, sc!.signal.aborted]).toEqual([false, false, false]);
+    // Revoke mid-download: b's transfer is cut, B's binding's isn't.
+    t.fi.revoke("b-A");
+    expect([sa!.signal.aborted, sb!.signal.aborted, sc!.signal.aborted]).toEqual([false, true, false]);
+    // A stall (nothing saved in 2 min) cuts c's transfer before the retry.
+    await vi.advanceTimersByTimeAsync(FL.stalledMs);
+    expect(sc!.signal.aborted).toBe(true);
+    expect(t.fi.rows("b-B")[0]).toMatchObject({ state: "scanning" });
   });
 
   it("7: plugin A's channel.file_get call can't fill binding B's slot", async () => {
@@ -382,7 +437,7 @@ describe("d1794 §5 turn wait", () => {
     expect(late).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
     expect(late?.map((r) => r.state)).toEqual(["scanning", "ready"]);
-    expect(late!.map(turnNote)).toEqual(["slow.png: still being checked", undefined]);
+    expect(late!.map(turnNote)).toEqual(["still being checked", undefined]);
   });
 });
 
@@ -397,15 +452,17 @@ describe("d1794 §3.1 channel.deliver files[]", () => {
     const posts: GuestPost[] = [];
     const handed: Array<{ bid: string; key: string; files: unknown[]; seq: number; senderLabel?: string }> = [];
     const checked: string[] = [];
+    const woken: Array<Promise<unknown> | undefined> = [];
+    let filesWait: Promise<unknown> | undefined;
     let seq = 0;
     const ch = createPluginChatChannels({
       store, serverKey: () => Buffer.alloc(32, 7), audit: () => {}, now: () => Date.UTC(2026, 11, 1, 12),
       pluginSecret: () => undefined, canPost: () => true, isAgentMember: () => true,
       checkText: (text) => { checked.push(text); return text.includes("sk-live-") ? "holds_secret" : undefined; },
-      postGuest: (p) => { posts.push(p); seq += 1; return { seq, threadSeq: seq }; },
+      postGuest: (p) => { posts.push(p); seq += 1; return { seq, threadSeq: seq, ...(p.holdWake ? { wake: (a?: Promise<unknown>) => { woken.push(a); } } : {}) }; },
       callPlugin: async () => ({}), markChannelRemoved: () => {},
       pluginInfo: (pid) => (pid === "acme" ? { name: "Acme", installId: "inst-1", channels: entries } : undefined),
-      filesIn: (b, key, files, posted) => { handed.push({ bid: b.bindingId, key, files: [...files], seq: posted.seq, senderLabel: posted.senderLabel }); },
+      filesIn: (b, key, files, posted) => { handed.push({ bid: b.bindingId, key, files: [...files], seq: posted.seq, senderLabel: posted.senderLabel }); return filesWait; },
     });
     const ctx: PluginChannelsCtx = { pluginId: "acme", installId: "inst-1", grants, name: "Acme", registered: new Set(["plain"]), running: true, threadRef: () => "ref" };
     ch.setTenants("acme", ["T1"], "owner");
@@ -414,9 +471,40 @@ describe("d1794 §3.1 channel.deliver files[]", () => {
       channel: "plain", tenant: "T1", group: "G1", event: "ev1", message: "m1", sender: { id: "U1", name: "Ann" }, text: "hello", mention: false, ...o,
     });
     const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e) { return (e as { code?: string }).code; } };
-    return { deliver, code, posts, handed, checked };
+    return { deliver, code, posts, handed, checked, woken, setWait: (p: Promise<unknown> | undefined) => { filesWait = p; } };
   }
   const file = (i: number) => ({ key: `k${i}`, name: `f${i}.png`, size: 10, contentType: "image/png" });
+
+  it("§5 turn wait: a line with files is posted with its wake held, and woken after the files' wait; one without wakes at once", async () => {
+    const t = deliverSetup();
+    const wait = new Promise<void>(() => {});
+    t.setWait(wait);
+    expect(await t.code(t.deliver({ files: [file(1)] }))).toBe("ok");
+    expect(t.posts[0]!.holdWake).toBe(true);
+    expect(t.woken).toEqual([wait]);
+    expect(t.woken[0]).toBe(wait);
+    expect(await t.code(t.deliver({ event: "e2", message: "m2" }))).toBe("ok");
+    expect(t.posts[1]!.holdWake).toBeUndefined();
+    expect(t.woken).toHaveLength(1);
+  });
+
+  it("§5 heldWake: wakes once, only after the wait settles (resolved or rejected), or at once without one", async () => {
+    let n = 0;
+    let open!: () => void;
+    heldWake(() => { n++; })(new Promise<void>((r) => { open = r; }));
+    await Promise.resolve();
+    expect(n).toBe(0);
+    open(); await new Promise((r) => setTimeout(r, 0));
+    expect(n).toBe(1);
+    let m = 0;
+    heldWake(() => { m++; })(Promise.reject(new Error("x")));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(m).toBe(1);
+    let k = 0;
+    const w = heldWake(() => { k++; });
+    w(); w();
+    expect(k).toBe(1);
+  });
 
   it("refuses more than 10 files with too_many_files and a malformed list or entry with bad_file", async () => {
     const t = deliverSetup();

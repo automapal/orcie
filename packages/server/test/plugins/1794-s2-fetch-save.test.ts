@@ -6,13 +6,14 @@ import { createPluginFetch, PluginFetchError, type PluginFetchOptions, type Plug
 import type { AuditEvent } from "../../src/ports.js";
 
 type Sent = { url: string; headers: Record<string, string> };
-interface Sink { slot: PluginFetchSaveSlot; got: number[]; done?: number; failed?: string }
+interface Sink { slot: PluginFetchSaveSlot; got: number[]; done?: number; failed?: string; cut: AbortController }
 
 function sink(bindingId: string, channelId: string, maxBytes: number): Sink {
+  const cut = new AbortController();
   const s: Sink = {
-    got: [],
+    got: [], cut,
     slot: {
-      bindingId, channelId, maxBytes,
+      bindingId, channelId, maxBytes, signal: cut.signal,
       write: (c) => { s.got.push(...c); },
       done: (n) => { s.done = n; },
       fail: (c) => { s.failed = c; s.got = []; },
@@ -25,7 +26,12 @@ function make(reply: () => Response = () => new Response(new Uint8Array([1, 2, 3
   const lines: string[] = [];
   const sent: Sent[] = [];
   const refs = new Map<string, Sink | "revoked">();
-  const request: NonNullable<PluginFetchOptions["request"]> = async (_a, u, init) => { sent.push({ url: u.href, headers: { ...(init.headers ?? {}) } }); return reply(); };
+  const signals: AbortSignal[] = [];
+  const request: NonNullable<PluginFetchOptions["request"]> = async (_a, u, init) => {
+    sent.push({ url: u.href, headers: { ...(init.headers ?? {}) } });
+    if (init.signal) signals.push(init.signal);
+    return reply();
+  };
   const values: Record<string, string> = { "b-A:TOKEN": "token-of-A", "b-B:TOKEN": "token-of-B" };
   const f = createPluginFetch({
     pluginId: "acme-chat",
@@ -40,7 +46,7 @@ function make(reply: () => Response = () => new Response(new Uint8Array([1, 2, 3
     bindingSecretValue: (bid, name) => values[`${bid}:${name}`],
     saveSlot: (ref) => { const s = refs.get(ref); if (s === undefined) return "save_used"; refs.delete(ref); return s === "revoked" ? "revoked" : s.slot; },
   });
-  return { f, lines, sent, refs };
+  return { f, lines, sent, refs, signals };
 }
 const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e) { return e instanceof PluginFetchError ? e.code : `other: ${String(e)}`; } };
 const URL_ = "https://files.acme.example/f/1";
@@ -111,6 +117,33 @@ describe("#1794 s2: fetch saveTo", () => {
     refs.set("r1", "revoked");
     expect(await code(f({ url: URL_, method: "GET", saveTo: "r1" }))).toBe("revoked");
     expect(sent).toEqual([]);
+  });
+
+  it("lead #8249: the slot's signal mid-download aborts the vendor request; the call is revoked and nothing is kept", async () => {
+    let cancelled = false;
+    const { f, refs, signals } = make(() => new Response(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array([1, 2])); }, cancel() { cancelled = true; } }), { status: 200 }));
+    const s = sink("b-A", "chat", 1000);
+    refs.set("r1", s);
+    const p = code(f({ url: URL_, method: "GET", saveTo: "r1" }));
+    for (let i = 0; i < 50 && s.got.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(s.got).toEqual([1, 2]);
+    expect(signals[0]!.aborted).toBe(false);
+    s.cut.abort(); // the binding is revoked while the body is still coming
+    expect(signals[0]!.aborted).toBe(true);
+    expect(await p).toBe("revoked");
+    expect(s.done).toBeUndefined();
+    expect(s.failed).toBe("revoked");
+    expect(cancelled).toBe(true); // the body is cut, not read to its end
+  });
+
+  it("a slot already cut sends nothing to keep: revoked", async () => {
+    const { f, refs, signals } = make();
+    const s = sink("b-A", "chat", 1000);
+    s.cut.abort();
+    refs.set("r1", s);
+    expect(await code(f({ url: URL_, method: "GET", saveTo: "r1" }))).toBe("revoked");
+    expect(signals).toEqual([]);
+    expect(s.done).toBeUndefined();
   });
 
   it("a non-2xx saves nothing and fails the slot", async () => {
