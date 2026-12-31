@@ -23,7 +23,7 @@ A policy has four parts:
 
 | Part | What it says | Examples |
 | --- | --- | --- |
-| Principal | Who it is about | `person:<id>`, `role:member`, `role:ops` |
+| Principal | Who it is about | `person:<id>`, `role:member`, `role:ops`, `group:acme--main:eng` |
 | Effect | `allow` or `deny` | `deny` |
 | Permission | What they may do | `agent.configure` |
 | Resource | Where | `agent:<id>`, `room:<id>`, `*` |
@@ -122,6 +122,24 @@ If your sign-in source sends groups, you can map each group to a role with `PUT 
 A person in several mapped groups gets the role with the highest base. A mapping to a role that no longer exists is
 skipped.
 
+## Policies for a sign-in group
+
+A policy can also name a sign-in group, `group:<sourceId>:<group>`, without mapping the group to a role. `<sourceId>` is
+the source's id from `GET /api/settings/signin` (a plugin source is `<pluginId>--<signinId>`, for example `acme--main`),
+and `<group>` is the group name exactly as the source sends it. So `group:acme--main:eng` names everyone whose last
+sign-in through `acme--main` listed the group `eng`.
+
+- **Union.** A person's rights are the union of every policy that names them: their person policies, their role's
+  policies and the policies of each group they are in. A matching deny from any of them still wins.
+- **Who can do what.** Where a group policy gives someone access, `GET /api/access` shows `via: "group"` with the
+  `policyId`, and the who-can views on agent and room settings label it **Group**.
+- **Losing a group.** Orcie keeps each person's groups from their last sign-in through each source. When they sign in
+  again without the group, or you remove the person or the source, the group's policies stop applying at once: the next
+  request is checked without them, open pages get `policy.changed` with their `personId`, and queued agent work from
+  them that they may no longer give is dropped, as when you delete a policy.
+- Groups from a source you turned off or removed no longer count. A person in no group of a source gets nothing from that
+  source's group policies.
+
 ## Turn keys off for a whole role
 
 **Settings → People → Roles** still shows the older permission keys (`rooms.read`, `rooms.post`, `agents.view`,
@@ -153,8 +171,8 @@ them it's there. For an area turned off with the old keys, `perm` names the key.
 ## Who can do what here
 
 `GET /api/access?resource=agent:<id>` (or `room:<id>`) lists, for each permission, who is allowed or denied and why:
-`via` is `owner`, `role`, `person` or `scope` (the person's given rooms or agents), with the `policyId` when a policy
-decided it. Owners can read it, and so can a person who may configure that agent (or manage that room).
+`via` is `owner`, `role`, `person`, `group` (a sign-in group's policy) or `scope` (the person's given rooms or agents),
+with the `policyId` when a policy decided it. Owners can read it, and so can a person who may configure that agent (or manage that room).
 
 `GET /api/access/me?resource=…` answers `{ "perms": [...] }`, what the signed-in person may do there, or `404` if they
 can't see it. A client can use it to hide buttons a person can't use.
@@ -168,7 +186,8 @@ people it is about:
 { "type": "policy.changed", "version": 42, "role": "member" }
 ```
 
-It names a `role` or a `personId`. A client should read `GET /api/access/me` again for what it shows. Saving on
+It names a `role` or a `personId`. A person who gains or loses a group at sign-in gets one with their
+`personId`. A client should read `GET /api/access/me` again for what it shows. Saving on
 **Settings → People → Roles** also sends the older `perms.changed` event with the role's full key list, for one release.
 Events are live only: a client that was offline should read again after it reconnects.
 
@@ -205,7 +224,19 @@ needs the second step (`403 2fa_setup_required`); the other reads don't.
 | `GET /api/access?resource=` | `{ "rows": [...] }` | `400 bad_request`, `404` |
 | `GET /api/access/me?resource=` | `{ "perms": [...] }` | `400 bad_request`, `404` |
 
+For example, to let everyone in the `eng` group of the `acme--main` source configure agent `a1`:
+
+```http
+POST /api/policies
+Content-Type: application/json
+
+{ "principal": "group:acme--main:eng", "effect": "allow", "perm": "agent.configure", "resource": "agent:a1" }
+```
+
+Orcie answers `201` with the policy and its `id`. `GET /api/policies?principal=group:acme--main:eng` lists that group's
+policies, and `DELETE /api/policies/:id` removes one.
+
 The audit log records `policy.set` (`+allow agent.configure agent:a1 role:ops`, or `-…` when removed), `role.create`
 (`ops base=member`), `role.delete` (`ops`), `role.default` (`viewer→ops`) and `roles.set`.
 
-Signed: [automapal-orcie-be-3]
+Signed: [automapal-orcie-be-3]. Group policies: [automapal-orcie-be-4]
