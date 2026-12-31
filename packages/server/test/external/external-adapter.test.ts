@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 // @ts-expect-error a plain .mjs tool with no types
-import { validateAdapter, presetAdapter, buildCommand, parseAgentOutput } from "@orcie/tools/orcie-external";
+import { validateAdapter, shippedAdapter, shippedAdapters, defaultAdapterName, buildCommand, parseAgentOutput } from "@orcie/tools/orcie-external";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const TOOL = createRequire(import.meta.url).resolve("@orcie/tools/orcie-external"); // the runner users copy stays at tools/orcie-external.mjs
@@ -43,18 +43,25 @@ describe("adapter validation", () => {
     expect(() => validateAdapter({ ...ok, args: Array.from({ length: 65 }, () => "x") })).toThrow(/args/);
     expect(() => validateAdapter({ ...ok, args: ["x".repeat(2001)] })).toThrow(/args/);
   });
-  it("ships presets for claude and codex that pass their own validation", () => {
-    for (const n of ["claude", "codex"]) expect(() => validateAdapter(presetAdapter(n)), n).not.toThrow();
-    expect(() => presetAdapter("other")).toThrow(/claude|codex/);
-    expect(presetAdapter("codex").cmd).toBe("codex");
-    expect(presetAdapter("codex").output).toBe("codex-jsonl");
-    expect(presetAdapter("claude").output).toBe("claude-json");
+  it("--cli <name> loads the shipped tools/adapters/<name>.json, which passes its own validation (byo-agents §9.8)", () => {
+    expect(shippedAdapters()).toEqual(["claude", "codex", "deepseek"]);
+    expect(defaultAdapterName()).toBe("claude");
+    for (const n of shippedAdapters()) expect(() => validateAdapter(shippedAdapter(n)), n).not.toThrow();
+    expect(() => shippedAdapter("other")).toThrow(/--cli must be one of claude, codex, deepseek/);
+    expect(() => shippedAdapter("index")).toThrow(/--cli/); // the index names the default; it is not an adapter
+    expect(() => shippedAdapter("../package")).toThrow(/--cli/);
+    expect(shippedAdapter("codex").cmd).toBe("codex");
+    expect(shippedAdapter("codex").output).toBe("jsonl-events");
+    expect(shippedAdapter("claude").output).toBe("json-result");
+  });
+  it("the old output names are refused with the new list", () => {
+    for (const output of ["claude-json", "codex-jsonl"]) expect(() => validateAdapter({ ...ok, output }), output).toThrow("adapter output must be one of json-result, jsonl-events, text");
   });
 });
 
 describe("building a turn's command", () => {
   it("codex: first turn has no resume; later turns resume the session; the prompt is never an argument", () => {
-    const a = validateAdapter(presetAdapter("codex"));
+    const a = validateAdapter(shippedAdapter("codex"));
     const first = buildCommand(a, { system: "SYS", prompt: "hello", session: undefined, extra: [] });
     expect(first.cmd).toBe("codex");
     expect(first.args).toContain("exec"); expect(first.args).toContain("--json"); expect(first.args).not.toContain("resume");
@@ -66,7 +73,7 @@ describe("building a turn's command", () => {
     expect(again.args.indexOf("resume") + 1).toBe(again.args.indexOf("019a-bc12"));
   });
   it("claude keeps today's arguments: the system text as its own argument, --resume <id>", () => {
-    const a = validateAdapter(presetAdapter("claude"));
+    const a = validateAdapter(shippedAdapter("claude"));
     const t = buildCommand(a, { system: "SYS", prompt: "p", session: "sess-1", extra: ["--allowedTools", "X"] });
     expect(t.args.slice(0, 3)).toEqual(["-p", "--output-format", "json"]);
     expect(t.args[t.args.indexOf("--append-system-prompt") + 1]).toBe("SYS");
@@ -79,7 +86,7 @@ describe("building a turn's command", () => {
     expect(buildCommand(validateAdapter({ cmd: "c", args: ["a"], output: "text" }), { system: "S", prompt: "p", extra: ["X"] }).args).toEqual(["a", "X"]);
   });
   it("refuses a session id that could be read as an option or carry a path", () => {
-    const a = validateAdapter(presetAdapter("codex"));
+    const a = validateAdapter(shippedAdapter("codex"));
     for (const s of ["--dangerously-bypass-approvals-and-sandbox", "-c", "../x", "a b", "a;b", "", "x".repeat(65)]) expect(() => buildCommand(a, { system: "S", prompt: "p", session: s, extra: [] }), s).toThrow(/session/);
   });
   it("{system} is one argument however many lines it has, and no argument carries the token", () => {
@@ -94,18 +101,18 @@ describe("building a turn's command", () => {
 // adapter that has no tools-off form cannot take it.
 describe("a discuss turn runs with tools off", () => {
   it("both presets carry a noTools form, and it replaces the owner's extra arguments", () => {
-    const claude = validateAdapter(presetAdapter("claude"));
+    const claude = validateAdapter(shippedAdapter("claude"));
     const t = buildCommand(claude, { system: "S", prompt: "p", session: "sess-1", extra: ["--allowedTools", "Bash"], noTools: true });
     expect(t.args.slice(-3)).toEqual(["--tools", "", "--strict-mcp-config"]);
     expect(t.args).not.toContain("Bash");
-    const codex = validateAdapter(presetAdapter("codex"));
+    const codex = validateAdapter(shippedAdapter("codex"));
     const c = buildCommand(codex, { system: "S", prompt: "p", session: "019a-bc12", extra: ["--dangerously-bypass-approvals-and-sandbox"], noTools: true });
     expect(c.args).not.toContain("--dangerously-bypass-approvals-and-sandbox");
     expect(c.args.indexOf("--sandbox") + 1).toBe(c.args.indexOf("read-only"));
     expect(c.args.indexOf("read-only")).toBeLessThan(c.args.indexOf("resume")); // an exec option, before the subcommand
   });
   it("an execute turn (or a direct chat) keeps today's arguments", () => {
-    const t = buildCommand(validateAdapter(presetAdapter("claude")), { system: "S", prompt: "p", extra: ["--allowedTools", "X"] });
+    const t = buildCommand(validateAdapter(shippedAdapter("claude")), { system: "S", prompt: "p", extra: ["--allowedTools", "X"] });
     expect(t.args).not.toContain("--tools");
     expect(t.args.slice(-2)).toEqual(["--allowedTools", "X"]);
   });
@@ -129,27 +136,27 @@ describe("reading a CLI's output", () => {
     { type: "item.completed", item: { id: "i2", type: "agent_message", text: "done: 4 files" } },
     { type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5 } },
   ].map((o) => JSON.stringify(o)).join("\n");
-  it("codex-jsonl: the session is the thread id and the reply is the last agent message, not tool output", () => {
-    expect(parseAgentOutput("codex-jsonl", codex, 0, "")).toEqual({ text: "done: 4 files", session: "019a-bc12" });
+  it("jsonl-events: the session is the thread id and the reply is the last agent message, not tool output", () => {
+    expect(parseAgentOutput("jsonl-events", codex, 0, "")).toEqual({ text: "done: 4 files", session: "019a-bc12" });
   });
-  it("codex-jsonl: a failed turn or an error event is a failure, even with exit 0", () => {
+  it("jsonl-events: a failed turn or an error event is a failure, even with exit 0", () => {
     const failed = JSON.stringify({ type: "turn.failed", error: { message: "rate limited" } });
-    expect(() => parseAgentOutput("codex-jsonl", `${codex.split("\n")[0]}\n${failed}`, 0, "")).toThrow(/failed/);
-    expect(() => parseAgentOutput("codex-jsonl", codex, 1, "")).toThrow(/exit 1/);
-    expect(() => parseAgentOutput("codex-jsonl", "not json", 0, "")).toThrow(/output/);
+    expect(() => parseAgentOutput("jsonl-events", `${codex.split("\n")[0]}\n${failed}`, 0, "")).toThrow(/failed/);
+    expect(() => parseAgentOutput("jsonl-events", codex, 1, "")).toThrow(/exit 1/);
+    expect(() => parseAgentOutput("jsonl-events", "not json", 0, "")).toThrow(/output/);
   });
-  it("codex-jsonl: a resumed thread that no longer exists is marked sessionMissing, nothing else is", () => {
-    let e: any; try { parseAgentOutput("codex-jsonl", "", 1, "Error: no rollout found for thread id 019a-bc12"); } catch (x) { e = x; }
+  it("jsonl-events: a resumed thread that no longer exists is marked sessionMissing, nothing else is", () => {
+    let e: any; try { parseAgentOutput("jsonl-events", "", 1, "Error: no rollout found for thread id 019a-bc12"); } catch (x) { e = x; }
     expect(e?.sessionMissing).toBe(true);
-    try { parseAgentOutput("codex-jsonl", "", 1, "rate limited"); } catch (x) { e = x; }
+    try { parseAgentOutput("jsonl-events", "", 1, "rate limited"); } catch (x) { e = x; }
     expect(e?.sessionMissing).toBe(false);
   });
-  it("codex-jsonl: an invalid thread id is not kept as the session", () => {
+  it("jsonl-events: an invalid thread id is not kept as the session", () => {
     const bad = JSON.stringify({ type: "thread.started", thread_id: "--evil" }) + "\n" + JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "x" } });
-    expect(parseAgentOutput("codex-jsonl", bad, 0, "").session).toBeUndefined();
+    expect(parseAgentOutput("jsonl-events", bad, 0, "").session).toBeUndefined();
   });
-  it("claude-json and text keep their meaning", () => {
-    expect(parseAgentOutput("claude-json", JSON.stringify({ type: "result", is_error: false, result: "hi", session_id: "s-1" }), 0, "")).toEqual({ text: "hi", session: "s-1" });
+  it("json-result and text keep their meaning", () => {
+    expect(parseAgentOutput("json-result", JSON.stringify({ type: "result", is_error: false, result: "hi", session_id: "s-1" }), 0, "")).toEqual({ text: "hi", session: "s-1" });
     expect(parseAgentOutput("text", "plain reply\n", 0, "")).toEqual({ text: "plain reply", session: undefined });
     expect(() => parseAgentOutput("text", "", 2, "boom")).toThrow(/exit 2/);
   });

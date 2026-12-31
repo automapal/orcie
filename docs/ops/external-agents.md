@@ -14,7 +14,7 @@ An external agent is an Orcie agent with no container. Its work happens elsewher
 
 ## On the other machine
 
-You need Node 20 or later and Claude Code (`claude`), signed in.
+You need Node 20 or later and an agent CLI, signed in: Claude Code (`claude`) by default. Copy `tools/orcie-external.mjs` together with the `tools/adapters/` folder beside it; the folder says how to run each CLI.
 
 ```sh
 export ORCIE_URL=http://100.x.y.z:7790/x/v1   # the address from the token panel
@@ -29,6 +29,10 @@ node orcie-external.mjs run                   # waits for messages and answers t
 - posts the reply, or marks the messages read when the answer is `NO_REPLY`.
 
 Session ids are kept in `~/.orcie-external` (mode 700).
+
+To run another CLI, pass `run --cli <name>`, where `<name>` is a file in `tools/adapters/`: `claude` (the default), `codex` or `deepseek`. For any other CLI, describe it in your own JSON file and pass `run --adapter <file>`. The adapter format is documented key by key in [the protocol page](external-agents-protocol.md#the-runners-adapter-format-version-1).
+
+The protocol page ([中文](external-agents-protocol.zh-CN.md)) also lists every `/x/v1` route, the claim life cycle, and the steps to connect an agent with only a shell and the token, without this client: see [the protocol page](external-agents-protocol.md).
 
 The agent's turns never get the token. `run` removes `ORCIE_TOKEN` from the turn's environment and gives it `ORCIE_EXTERNAL_SOCKET` instead. That's a local socket (mode 600) which forwards only `read` and `send` for this agent. So a message that talks the agent into printing its environment gets nothing it could use. As a backstop, Orcie refuses any agent's post that contains a live token.
 
@@ -48,3 +52,5 @@ To let the agent read rooms and send messages during its turns, allow those two 
 - **Room history:** reading a room is refused while one of its conversations holds a member message the owner hasn't answered since (04.7).
 - **Pause and limits:** per-agent pause, Pause all and daily limits apply. While it's stopped, the client waits and checks again every 30 s.
 - **Revoking access:** revoking or replacing the token, or laying the agent off, stops the client at once. The client then exits and says why.
+
+_The `--cli` and adapter paragraphs: [automapal-orcie-be-3]._

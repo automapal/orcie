@@ -63,6 +63,13 @@ export interface Orcie {
      *  audience in the binding's `slot`. The plugin picks only the header and its prefix. */
     verifyJwt(p: { requestId: string; header: string; prefix?: string; slot: string }): Promise<PluginPluginCalls["hook.verify"][1]>;
   };
+  /** #1795 §14.3 [automapal-orcie-be-4]: an access token minted by the host with an RS256 key slot; the key never reaches the plugin. */
+  readonly oauth: {
+    /** The host's answer as is: `{accessToken, expiresAt}` or `{error: {code}}`. */
+    token(p: PluginPluginCalls["oauth.token"][0]): Promise<PluginPluginCalls["oauth.token"][1]>;
+    /** `"Bearer <token>"` for an Authorization header; a refusal throws PluginError with its code. */
+    bearer(p: PluginPluginCalls["oauth.token"][0]): Promise<string>;
+  };
 }
 
 export type HookRequest = PluginHostCalls["hook.request"][0];
@@ -258,6 +265,14 @@ export function definePlugin(def: PluginDefinition): Plugin {
       hook: {
         verify: (p) => call("hook.verify", p),
         verifyJwt: (p) => call("hook.verify", { requestId: p.requestId, slot: p.slot, scheme: { type: "jwt-rs256", header: p.header, ...(p.prefix !== undefined ? { prefix: p.prefix } : {}) } }),
+      },
+      oauth: {
+        token: (p) => call("oauth.token", p),
+        async bearer(p) {
+          const r = await call("oauth.token", p);
+          if ("error" in r) throw new PluginError(r.error.code);
+          return `Bearer ${r.accessToken}`;
+        },
       },
     };
 

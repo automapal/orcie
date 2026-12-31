@@ -176,7 +176,9 @@ One function decides each inbox item and each built-in wake: `deliveryGrant(agen
 
 ## 9. Revoke
 
-Deleting a sharing row (or a person's room grant, or an admin) runs in one transaction with the version bump, then:
+Deleting a sharing row (or a person's room grant, or an admin) runs in one transaction with the version bump, then
+(whichever route made it: the sharing PUT, the Policy API's DELETE or deny POST, `PUT /api/people/:id/access`, or
+removing a person from a room):
 
 1. **The next request is refused** (d1672: the version row per request). Open tabs get `policy.changed` and refetch
    within 5 s.
@@ -187,7 +189,7 @@ Deleting a sharing row (or a person's room grant, or an admin) runs in one trans
 3. **They are told**: one system line to each affected requester in the DM or room, `sharing.revoked`.
 4. **Rooms are re-checked** (external agents only; a built-in stays in its rooms and keeps answering readers through
    `agent:in-room`, as today): for every room where A no longer passes §6's add rule, A is removed from the room with a
-   system line `sharing.removedFromRoom`, audited `room.agent_removed (unshared)`.
+   system line `sharing.removed_from_room`, audited `room.agent_removed (unshared)`.
 5. Within 5 s no new work starts: inbox polls and router wakes read `deliveryGrant` fresh, never a cached grant.
 
 ## 10. API (types in `packages/contract/src/sharing.ts`)
@@ -227,7 +229,7 @@ Deleting a sharing row (or a person's room grant, or an admin) runs in one trans
 | `sharing.roomsOnly` | {agent} is shared with some rooms only. Talk to it there. | {agent} 仅共享给部分房间，请在那里与它对话。 |
 | `sharing.wontAnswer` | {agent} isn't shared with you, so it won't answer. | {agent} 未共享给你，因此不会回复。 |
 | `sharing.revoked` | {agent} is no longer shared with you. | {agent} 已不再共享给你。 |
-| `sharing.removedFromRoom` | {agent} left this room: it is no longer shared here. | {agent} 已离开此房间：它不再共享到这里。 |
+| `sharing.removed_from_room` | {agent} left this room: it is no longer shared here. | {agent} 已离开此房间：它不再共享到这里。 |
 | `sharing.notSharedRoom` | Not shared with everyone in this room | 未共享给此房间的所有人 |
 | `sharing.peerNoExecute` | Agents on other Orcies never run tools for you | 其他 Orcie 上的智能体不会为你运行工具 |
 | `sharing.sharedWithMe` | Shared with me | 共享给我的 |

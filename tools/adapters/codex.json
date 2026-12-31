@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "cmd": "codex",
+  "output": "jsonl-events",
+  "system": "prompt",
+  "args": ["exec", "--json", "--skip-git-repo-check", "{extra}", "-"],
+  "resumeArgs": ["exec", "--json", "--skip-git-repo-check", "{extra}", "resume", "{session}", "-"],
+  "noTools": ["--sandbox", "read-only"]
+}

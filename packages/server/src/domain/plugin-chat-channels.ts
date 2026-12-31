@@ -10,6 +10,7 @@ import type { ChannelBindingRow, ChannelGrant, ChannelKeys, ChannelSenders, Chan
 import { PluginRpcError } from "./plugin-rpc.js";
 import { openChannelSecret, sealChannelSecret } from "../adapters/sqlite-channels.js";
 import { createJwksCache, type JwksFetch } from "./plugin-jwks.js";
+import { parseKey } from "../adapters/plugin-oauth.js";
 
 const BINDING_REF_PURPOSE = "orcie-plugin-binding-ref/v1";
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -42,6 +43,8 @@ export interface PluginChannelsCtx {
   readonly running: boolean;
   /** The `messages.post` thread ref for a room thread. */
   threadRef(conversationId: string, seq: number): string;
+  /** #1795 §14.1 [automapal-orcie-be-4]: the install's `key:"rs256"` slots, which `hook.verify` refuses. */
+  readonly keySlots?: readonly string[];
 }
 
 export interface GuestPost {
@@ -78,6 +81,8 @@ export interface PluginChannelsDeps {
   readonly eventCap?: number;
   /** #1795 §14.2 [automapal-orcie-be]: one guarded GET of a manifest's `jwksUrl`; without it `jwt-rs256` answers `no_keys`. */
   readonly jwks?: JwksFetch;
+  /** #1795 §14.3 [automapal-orcie-be-4]: forget a binding's cached `oauth.token` answers (slot set/clear, revoke). */
+  oauthDrop?(pluginId: string, bindingId: string): void;
 }
 
 export interface ChannelBindingView {
@@ -313,12 +318,12 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       const b = store.byId(r.bindingId);
       const e = b ? entryOf(ctx.grants, b.channelId) : undefined;
       const def = e?.secrets?.find((s) => s.name === p.slot);
-      // #1795 §14.2: jwt-rs256 takes only an audience slot of an entry with `jwt`; hmac and token never take one.
-      if (!b || !e || !def || jwt !== isPluginAudienceSlot(def) || (jwt && !e.jwt)) return fail("secret_scope");
+      // #1795 §14.2: never a key slot (§14.1); jwt-rs256 takes only an audience slot of an entry with `jwt`; hmac and token never take one.
+      if (!b || !e || !def || def.key !== undefined || jwt !== isPluginAudienceSlot(def) || (jwt && !e.jwt)) return fail("secret_scope");
       const sealed = store.secret(b.bindingId, p.slot);
       if (sealed !== undefined) { try { value = openChannelSecret(deps.serverKey(), b.bindingId, p.slot, sealed); } catch { value = undefined; } }
     } else {
-      if (!ctx.grants.secrets.includes(p.slot)) return fail("secret_scope");
+      if (!ctx.grants.secrets.includes(p.slot) || ctx.keySlots?.includes(p.slot)) return fail("secret_scope");
       if (jwt) return fail("secret_scope");
       value = deps.pluginSecret(pid, p.slot);
     }
@@ -444,6 +449,8 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     const def = e.secrets?.find((s) => s.name === slot);
     if (!def) throw new ChannelOpError("not_found", 404);
     if (typeof value !== "string" || value.length > SECRET_MAX) throw new ChannelOpError("bad_params", 400);
+    // #1795 §14.1 [automapal-orcie-be-4]: a key slot holds `{clientId, privateKey, keyId?}` or nothing.
+    if (def.key === "rs256" && value !== "" && !parseKey(value)) throw new ChannelOpError("bad_key", 400);
     // #1795 §14.1: an audience value is 1–255 printable ASCII ("" clears it).
     if (isPluginAudienceSlot(def) && value !== "" && (value.length > L.audienceChars || !/^[\x20-\x7e]+$/.test(value))) throw new ChannelOpError("bad_params", 400);
     store.setSecret(b.bindingId, slot, value === "" ? undefined : sealChannelSecret(deps.serverKey(), b.bindingId, slot, value));
@@ -525,6 +532,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     if (b.state === "revoked") return;
     if (!store.revoke(b.bindingId, who, now())) return;
     audit("channel.revoked", `${b.pluginId} ${b.bindingId} by ${who}`);
+    deps.oauthDrop?.(b.pluginId, b.bindingId);
     if (pluginRemoved) { try { deps.markChannelRemoved(b.bindingId); } catch { /* the badge catches up on reload */ } }
     const info = deps.pluginInfo(b.pluginId);
     if (info) {
@@ -579,6 +587,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     const e = info.channels.find((c) => c.id === b.channelId);
     if (!e) throw new ChannelOpError("not_found", 404);
     putSecret(b, e, slot, value);
+    deps.oauthDrop?.(pid, bid);
     audit("channel.binding", `${pid} ${bid} secret ${slot} by ${who}`);
   };
   const roomChannels = (cid: string) => ({

@@ -11,6 +11,7 @@ import type { AuditLog, NotificationPrefs, PluginTarget } from "../ports.js";
 import type { Notifier } from "./notifications.js";
 import { pluginChannelId } from "./plugin-channel.js";
 import type { PendingVersion, PluginRecord, PluginStore, PluginVersion } from "../adapters/plugin-store.js";
+import { parseKey } from "../adapters/plugin-oauth.js";
 import { checkUrlSlot, planSecretsPut, urlGrantText, type UrlSlotDeps, type UrlSlotReason } from "../adapters/plugin-url-slot.js";
 
 /** What the supervisor reports for a plugin that is on (§3); absent means it is running. */
@@ -23,7 +24,7 @@ export interface PluginRunStatus { readonly state: "starting" | "running" | "res
 export interface PluginStartArgs {
   readonly id: string; readonly installId: string; readonly version: string; readonly digest: string; readonly manifest: PluginManifest;
   readonly grants: PluginGrants; readonly packagePath: string;
-  readonly secretSlots: readonly { readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string }[];
+  readonly secretSlots: readonly { readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string; readonly key?: true }[];
 }
 
 /** What the supervisor does for the host. Every hook is optional, so the routes work (and are tested) before the supervisor lands. */
@@ -38,6 +39,8 @@ export interface PluginHooks {
   signinOnly?(id: string): string[];
   /** Remove: drops the plugin's kv, people links and queued forgets. */
   remove?(p: { id: string; installId: string }): Promise<void> | void;
+  /** #1795 §14.3 [automapal-orcie-be-4]: an install slot was set or cleared (`oauth.token` forgets its cached answers). */
+  secretChanged?(id: string): void;
   /** False when Docker isn't there, so nothing can run (plugins-settings-ui.md §9.1). Absent means it is. */
   docker?(): boolean;
   /** The supervisor's state for an enabled plugin. */
@@ -73,6 +76,8 @@ export type PluginState = "off" | "starting" | "running" | "restarting" | "faili
 /** `url` marks an owner-set URL slot (#6728); `urlHost` is the host the owner approved for it, absent until one is. */
 export interface PluginSlotView {
   readonly name: string; readonly label: string; readonly hosts: readonly string[]; readonly url?: true; readonly urlHost?: string;
+  /** #1795 §14.1 [automapal-orcie-be-4]: an RS256 key slot (the owner pastes `{clientId, privateKey, keyId?}`). */
+  readonly key?: "rs256";
   readonly set: boolean; readonly setAt?: string;
 }
 /** One row of the Settings list (plugins-settings-ui.md §8). Never a secret value: only which slots are filled, and when. */
@@ -180,7 +185,8 @@ const portKeys = (p: PluginPorts) => ({
  * so an update that adds a channel, points one at another hook, or adds or widens one of its slots is held for the owner (d1662 §2).
  */
 const chanHookKey = (e: PluginChatChannelEntry) => `${e.id}>${e.hook ?? ""}`;
-const chanSecretKeys = (e: PluginChatChannelEntry) => (e.secrets ?? []).map((s) => `${e.id}/${s.name}=${s.hosts ? [...s.hosts].sort().join("+") : "audience"}`);
+const chanSecretKeys = (e: PluginChatChannelEntry) =>
+  (e.secrets ?? []).map((s) => `${e.id}/${s.name}=${s.key === "rs256" ? "key:rs256" : s.hosts ? [...s.hosts].sort().join("+") : "audience"}`);
 /** #1795 §14.1 [automapal-orcie-be]: who signs a channel's events is a grant too; adding or changing `jwt` holds the update. */
 const chanJwtKey = (e: PluginChatChannelEntry) => `${e.id}>${e.jwt ? `${e.jwt.issuer} ${e.jwt.jwksUrl}` : ""}`;
 /** #1601: an entry that may also post as a member is a different grant from one that posts only as itself. */
@@ -354,7 +360,9 @@ export function createPluginHost(o: {
   /** A pending update that asks for more than the running version holds: it waits for the owner and doesn't expire (§3 "Not now"). */
   // #1601 §4.4 [automapal-orcie-be-3]: a new or changed tool holds it, too.
   const isHeld = (r: PluginRecord): boolean => !!(r.pending && r.current?.grants && (!grantsWithin(requestedGrants(r.pending.manifest), r.current.grants)
-    || (() => { const c = toolChanges(r.current.manifest.tools, r.pending.manifest.tools); return c.added.length + c.changed.length > 0; })()));
+    || (() => { const c = toolChanges(r.current.manifest.tools, r.pending.manifest.tools); return c.added.length + c.changed.length > 0; })()
+    // #1795 §14.1 [automapal-orcie-be-4]: a new, changed or dropped `oauth` (token URL or scopes) waits for the owner too.
+    || JSON.stringify(r.current.manifest.oauth ?? null) !== JSON.stringify(r.pending.manifest.oauth ?? null)));
   /** Takes the pending upload off the record: the whole record when nothing was approved yet, else only its package. */
   const dropPending = (r: PluginRecord) => {
     if (!r.pending) return;
@@ -397,6 +405,7 @@ export function createPluginHost(o: {
       const host = s.url === true ? r.current?.urlHosts?.[s.name] : undefined;
       return {
         name: s.name, label: s.label, hosts: s.hosts ?? [], ...(s.url === true ? { url: true as const } : {}), ...(host ? { urlHost: host } : {}),
+        ...(s.key === "rs256" ? { key: "rs256" as const } : {}),
         set: filled.has(s.name), ...(at ? { setAt: at } : {}),
       };
     });
@@ -430,7 +439,7 @@ export function createPluginHost(o: {
     packagePath: store.packagePath(r.id, v.version),
     secretSlots: (v.manifest.secrets ?? []).filter((s) => v.grants!.secrets.includes(s.name)).map((s) => {
       const host = s.url === true ? v.urlHosts?.[s.name] : undefined;
-      return { name: s.name, hosts: s.hosts ?? [], ...(host ? { urlHost: host } : {}) };
+      return { name: s.name, hosts: s.hosts ?? [], ...(host ? { urlHost: host } : {}), ...(s.key === "rs256" ? { key: true as const } : {}) };
     }),
   });
   /** Starts the approved version; on a throw takes back any channel it registered. */
@@ -466,6 +475,7 @@ export function createPluginHost(o: {
     const was = [...names].map((n) => ({ n, v: store.secret(id, n), at: store.secretSetAt(id, n) }));
     for (const [name, v] of Object.entries(secrets)) store.setSecret(id, name, v, o.now());
     for (const name of store.secretNames(id)) if (!g.secrets.includes(name)) store.dropSecret(id, name);
+    if (names.size) hooks.secretChanged?.(id);
     return () => {
       for (const w of was) {
         if (w.v === undefined) store.dropSecret(id, w.n);
@@ -585,6 +595,8 @@ export function createPluginHost(o: {
         for (const [name, v] of Object.entries(secrets)) {
           if (!PLUGIN_SECRET_NAME.test(name) || typeof v !== "string" || v === "" || v.length > SECRET_VALUE_MAX) return fail(400, "bad_body");
           if (!g.secrets.includes(name)) return fail(400, "secret_not_granted");
+          // #1795 §14.1 [automapal-orcie-be-4]: a key slot's value is `{clientId, privateKey, keyId?}` with an RSA 2048–4096 key.
+          if (p.manifest.secrets?.find((x) => x.name === name)?.key === "rs256" && !parseKey(v)) return fail(400, "bad_key", { field: name });
         }
         // #6728: each granted URL slot given a value is checked before anything is staged; a bad one is refused with nothing granted.
         // Its host is the one approved. A granted URL slot with no value keeps the host approved before, if it had one.
@@ -705,6 +717,7 @@ export function createPluginHost(o: {
       if (!r.current?.grants?.secrets.includes(name)) return fail(404, "not_found");
       const value = isObj(body) && Object.keys(body).length === 1 ? body.value : undefined;
       if (typeof value !== "string" || value === "" || value.length > SECRET_VALUE_MAX) return fail(400, "bad_body");
+      if (r.current.manifest.secrets?.find((x) => x.name === name)?.key === "rs256" && !parseKey(value)) return fail(400, "bad_key", { field: name });
       const plan = await planSecretsPut({ slots: r.current.manifest.secrets ?? [], approved: r.current.urlHosts ?? {}, values: { [name]: value } }, urlDeps);
       if (plan.kind === "refused") return fail(400, "url_refused", { field: plan.name, reason: plan.reason });
       if (plan.kind === "held") {
@@ -714,6 +727,7 @@ export function createPluginHost(o: {
       }
       const at = o.now();
       store.setSecret(id, name, value, at);
+      hooks.secretChanged?.(id);
       audit("plugin.secret.set", `${id} ${name}`);
       return { ok: true, status: 200, value: { name, set: true, setAt: at.toISOString() } };
     },
@@ -722,7 +736,7 @@ export function createPluginHost(o: {
       const r = store.get(id);
       if (!r) return fail(404, "not_found");
       if (!PLUGIN_SECRET_NAME.test(name)) return fail(404, "not_found");
-      if (store.secretNames(id).includes(name)) { store.dropSecret(id, name); audit("plugin.secret.cleared", `${id} ${name}`); }
+      if (store.secretNames(id).includes(name)) { store.dropSecret(id, name); hooks.secretChanged?.(id); audit("plugin.secret.cleared", `${id} ${name}`); }
       return { ok: true, status: 200, value: { name, set: false } };
     },
 

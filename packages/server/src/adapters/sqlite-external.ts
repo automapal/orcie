@@ -58,6 +58,12 @@ export interface ExternalStore {
   markStalled(claimId: string, now: Date): boolean;
   /** Drops an open claim without reading anything (the turn failed before any reply). */
   releaseClaim(claimId: string): void;
+  /** #1659 §9 [automapal-orcie-be]: the requester lost talk. The claim stays open; its next renewal or reply is told to stop (409 revoked). */
+  revokeClaim(claimId: string): void;
+  /** #1659 §9: queued items (by seq) taken out of the agent's work; never handed out again. Returns how many were newly withdrawn. */
+  withdraw(agentId: string, conversationId: string, seqs: readonly number[], reason: "revoked", now: Date): number;
+  /** The seqs withdrawn from the agent's work in the conversation. */
+  withdrawnSeqs(agentId: string, conversationId: string): Set<number>;
   /** Marks the claim done, keeping what the reply returned (JSON, or null) so a repeat returns the same. */
   finishClaim(claimId: string, posted: string | null, now: Date): void;
   /**
@@ -117,6 +123,8 @@ export interface Claim {
   readonly expiresAt: string; readonly state: "open" | "done"; readonly posted: string | null;
   /** byo-agents §9.7 [automapal-orcie-be-4]. */
   readonly taskId?: string; readonly waiting: boolean;
+  /** #1659 §9 [automapal-orcie-be]: the requester no longer talks to the agent; the claim's work is to stop. */
+  readonly revoked?: true;
   /** byo-agents §9.7 [automapal-orcie-be-4]: the status card's times, set by the server. When the claim was made (absent on a
    *  claim made before 1782), the step the last progress call named and when that step first appeared under the claim. */
   readonly createdAt?: string; readonly step?: string; readonly stepAt?: string;
@@ -125,7 +133,7 @@ export interface Claim {
   /** byo-agents §9.5 assigner wake [automapal-orcie-be-4]: the person or agent whose post started the claim's work, when known. */
   readonly startedBy?: string;
 }
-type ClaimRow = { claim_id: string; agent_id: string; conversation_id: string; upto: number; expires_at: string; state: "open" | "done"; posted: string | null; task_id: string | null; waiting: number | null; created_at?: string | null; last_step?: string | null; step_starts?: string | null; progress_at?: string | null; stalled_at?: string | null; started_by?: string | null };
+type ClaimRow = { claim_id: string; agent_id: string; conversation_id: string; upto: number; expires_at: string; state: "open" | "done"; posted: string | null; task_id: string | null; waiting: number | null; created_at?: string | null; last_step?: string | null; step_starts?: string | null; progress_at?: string | null; stalled_at?: string | null; started_by?: string | null; revoked?: number | null };
 /** step_starts: [[step, iso]] pairs (a list, not an object, since step names come from the agent). */
 const startsOf = (json: string | null): [string, string][] => {
   try { const v = JSON.parse(json ?? "[]") as unknown; return Array.isArray(v) ? v.filter((p): p is [string, string] => Array.isArray(p) && typeof p[0] === "string" && typeof p[1] === "string") : []; } catch { return []; }
@@ -141,7 +149,7 @@ const claimOf = (r: ClaimRow | undefined): Claim | undefined => r && {
   ...(r.task_id ? { taskId: r.task_id } : {}), /* a done claim is "done" whatever this says (claimView) */ waiting: !!r.waiting,
   ...(r.created_at ? { createdAt: r.created_at } : {}), ...stepOf(r),
   ...(r.progress_at ? { progressAt: r.progress_at } : {}), ...(r.stalled_at ? { stalledAt: r.stalled_at } : {}),
-  ...(r.started_by ? { startedBy: r.started_by } : {}),
+  ...(r.started_by ? { startedBy: r.started_by } : {}), ...(r.revoked ? { revoked: true as const } : {}),
 };
 /** §9.7: done_at before this is past claimKeepDays. */
 const keepFrom = (now: Date) => new Date(now.getTime() - EXTERNAL_LIMITS.claimKeepDays * 86_400_000).toISOString();
@@ -164,12 +172,14 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     CREATE UNIQUE INDEX IF NOT EXISTS external_token ON external_agents (token_hash) WHERE token_hash IS NOT NULL;
     CREATE TABLE IF NOT EXISTS external_claims (workspace_id TEXT NOT NULL, claim_id TEXT NOT NULL PRIMARY KEY, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, upto INTEGER NOT NULL, expires_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open', posted TEXT, done_at TEXT);
     CREATE UNIQUE INDEX IF NOT EXISTS external_claim_open ON external_claims (workspace_id, agent_id, conversation_id) WHERE state = 'open';
+    CREATE TABLE IF NOT EXISTS external_withdrawn (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, message_seq INTEGER NOT NULL, reason TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id, conversation_id, message_seq));
     CREATE TABLE IF NOT EXISTS external_devices (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', client_version TEXT NOT NULL, adapters_json TEXT NOT NULL DEFAULT '[]', capabilities_json TEXT NOT NULL DEFAULT '[]', first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, last_hello_at TEXT, offline_reason TEXT, offline_at TEXT, PRIMARY KEY (workspace_id, agent_id, id));
     CREATE INDEX IF NOT EXISTS external_devices_seen ON external_devices (workspace_id, last_seen_at);
     CREATE TABLE IF NOT EXISTS external_device_sessions (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, device_id TEXT NOT NULL, conversation_id TEXT NOT NULL, adapter TEXT NOT NULL, last_claim_at TEXT, PRIMARY KEY (workspace_id, agent_id, device_id, conversation_id));
   `);
   try { db.exec("ALTER TABLE external_agents ADD COLUMN linked_at TEXT"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE external_claims ADD COLUMN steps TEXT"); } catch { /* already there */ }
+  try { db.exec("ALTER TABLE external_claims ADD COLUMN revoked INTEGER"); } catch { /* already there */ }
   // byo-agents §9.7 [automapal-orcie-be-4]: the task a claim was made under, waiting_session, and creation order for ?taskId=.
   try { db.exec("ALTER TABLE external_claims ADD COLUMN task_id TEXT"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE external_claims ADD COLUMN waiting INTEGER NOT NULL DEFAULT 0"); } catch { /* already there */ }
@@ -297,6 +307,16 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     },
     markStalled(id, now) { return Number(q("UPDATE external_claims SET stalled_at=? WHERE workspace_id=? AND claim_id=? AND state='open' AND stalled_at IS NULL").run(now.toISOString(), workspaceId, id).changes) > 0; },
     releaseClaim(id) { q("DELETE FROM external_claims WHERE workspace_id=? AND claim_id=? AND state='open'").run(workspaceId, id); },
+    revokeClaim(id) { q("UPDATE external_claims SET revoked=1 WHERE workspace_id=? AND claim_id=? AND state='open'").run(workspaceId, id); },
+    withdraw(a, c, seqs, reason, now) {
+      const ins = q("INSERT OR IGNORE INTO external_withdrawn (workspace_id, agent_id, conversation_id, message_seq, reason, at) VALUES (?,?,?,?,?,?)");
+      let n = 0;
+      for (const seq of seqs) n += Number(ins.run(workspaceId, a, c, seq, reason, now.toISOString()).changes);
+      return n;
+    },
+    withdrawnSeqs(a, c) {
+      return new Set((q("SELECT message_seq FROM external_withdrawn WHERE workspace_id=? AND agent_id=? AND conversation_id=?").all(workspaceId, a, c) as Array<{ message_seq: number }>).map((r) => Number(r.message_seq)));
+    },
     // Finished with no reply (ack, NO_REPLY): the steps go with it.
     finishClaim(id, posted, now) {
       // §9.5: the posted message's seq, so its reply can be traced back to the claim (and its startedBy).

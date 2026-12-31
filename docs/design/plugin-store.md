@@ -111,6 +111,11 @@ no userinfo, every resolved address through the private-address guard, the conne
 Redirects are followed by the server itself, at most 3 hops, and every hop is checked again against this list. Limits: 15 s per
 request, 2 MB for the index, `PLUGIN_LIMITS.packageBytes` for a package.
 
+**The default key.** With neither server options nor the env pair, the server fetches the default URL and checks `index.json.sig`
+against the pinned public key `STORE_DEFAULT_KEY` in `domain/plugin-store-index.ts`: kid `index-2027`, raw Ed25519
+`Ys0Xl9n17FKQrAAGmSyj2z09Pn7c0uNbK6nxS5BVWN4`. Its private half is only the orcie-plugins `ORCIE_INDEX_KEY` secret (kid in the
+`ORCIE_INDEX_KID` variable). Rotating it needs an Orcie release (§9, choice 2). [automapal-orcie-lead]
+
 **A mirror.** `ORCIE_PLUGIN_STORE_URL` and `ORCIE_PLUGIN_STORE_KEY` (the index public key, base64url) point a server at another copy of
 the index, for example a mirror inside mainland China, where GitHub downloads are often slow. Both are set or neither is; one alone is a
 startup error. The mirror's host joins the allowlist, and so does each host its index `url`s name, but only when that host is the
@@ -185,8 +190,8 @@ the index. That version then shows "Verified" everywhere after the next refresh.
 **Pulling a version.** Removing `releases/<version>.sig` drops the version from the next index. Servers that already installed it keep
 it, but it is no longer offered and never auto-updated to.
 
-The repo's `tools/ci/check.yml` isn't active yet because the agents' token can't push workflow files. Turning it on, and adding the
-index key as a CI secret, is an owner step (§9, choice 2).
+The index key (kid `index-2027`) is the `ORCIE_INDEX_KEY` CI secret, and its public key is pinned in the server (§3.1). The workflows
+move under `.github/workflows/` through an owner-run PR, since the agents' token can't push workflow files (§9, choice 2).
 
 ## 5. Install from the store
 
@@ -305,8 +310,8 @@ index, and the `orcie plugin publish` guide in en and zh-CN.
 2. **Which key signs the index.** (a) a separate index key, held as an orcie-plugins CI secret, whose public key is pinned in the
    server like the cloud root; (b) the Orcie counter-sign key; (c) a key list under `PLUGIN_KEY_LIST_TYP`. **Recommend (a) now and
    (c) later.** The index key must sign on every merge, so it lives in CI, and §2.3 explains why that is safe. The counter-sign key
-   must not live in CI. Rotating a pinned key needs an Orcie release, which is acceptable until the key list exists. **This waits on the
-   owner:** making the key, adding it as a CI secret and turning on `tools/ci/check.yml` all need access the agents don't have.
+   must not live in CI. Rotating a pinned key needs an Orcie release, which is acceptable until the key list exists. **Done:** the
+   key `index-2027` is the `ORCIE_INDEX_KEY` secret and its public key is `STORE_DEFAULT_KEY` (§3.1).
 3. **Plugins outside orcie-plugins.** (a) v1 lists only plugins whose source is in orcie-plugins, added by PR; (b) an index entry may
    point at an author's own release. **Recommend (a).** §4.3's rebuild check only works when the source is in the repo, and review
    needs the source anyway. Authors who don't want that keep sideloading a file, as now.

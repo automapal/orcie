@@ -50,7 +50,7 @@ import { openPluginStore } from "../plugin-store.js";
 import { openStoreSettings } from "../plugin-store-settings.js";
 import { createStoreInstaller } from "../../domain/plugin-store-install.js";
 import { createStoreFetch, STORE_HOSTS, storeUrlHost, type StoreFetch } from "../plugin-store-fetch.js";
-import { createPluginStoreIndex, STORE_DEFAULT_URL, STORE_TIMING } from "../../domain/plugin-store-index.js";
+import { createPluginStoreIndex, STORE_DEFAULT_KEY, STORE_DEFAULT_URL, STORE_TIMING } from "../../domain/plugin-store-index.js";
 import { ed25519PublicKey } from "@orcie/plugin-sdk";
 import { supervisorHooks } from "../../domain/plugin-supervisor-hooks.js";
 import { createPluginHost, type PluginFailure, type PluginResult } from "../../domain/plugins.js";
@@ -218,6 +218,7 @@ import { createPluginHost as createPluginRuntime, type InstalledPlugin, type Plu
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
 import { createJwksFetch } from "../plugin-jwks-fetch.js";
 import { pluginFetcher } from "../plugin-fetch.js";
+import { createPluginOAuth } from "../plugin-oauth.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
 import { createNotifier } from "../../domain/notifications.js";
 import { agentRequestView, answerMessage, APPROVAL_TTL_MS, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
@@ -288,7 +289,7 @@ export interface ServerOptions {
   readonly pluginStoreInstall?: Pick<import("../../domain/plugin-store-install.js").StoreInstallerOptions, "index" | "download">;
   /**
    * #1538 [automapal-orcie-be]: the plugin store (plugin-store.md §3.1). Unset reads ORCIE_PLUGIN_STORE_URL and ORCIE_PLUGIN_STORE_KEY
-   * (both or neither); with no index key the store is offline. Tests inject the fetcher.
+   * (both or neither), else the default URL and pinned key; options without a key leave the store offline. Tests inject the fetcher.
    */
   readonly pluginStoreIndex?: {
     readonly url?: string; readonly key?: import("node:crypto").KeyObject | string;
@@ -1694,13 +1695,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     connectors.revokeConsent(agentId, cid);
     if (ref) void connectorFor(agentId)?.end(ref).catch(() => undefined);
   };
-  const removeFromRoom = (cid: string, agentId: string): "ok" | "no-room" | "not-member" => {
+  /** `unshared` (d1659 §9.4): it left because a share was withdrawn and the room no longer passes §6's add rule. */
+  const removeFromRoom = (cid: string, agentId: string, unshared = false): "ok" | "no-room" | "not-member" => {
     const r = store.removeRoomMember(cid, agentId);
     if (r !== "ok") return r;
     if (store.agent(agentId)?.providerId === CONNECTED_PROVIDER) endConnectorConversation(agentId, cid);
     sessionStore.end(agentId, cid); // it loses that room's session; a turn still running there cannot post (router checks membership)
     audit.record({ kind: "room.member_removed", agentId, detail: cid }, clock.now());
-    roomLine(cid, `${store.agent(agentId)?.name ?? agentId} left the room.`, ["room.agent_left", { agent: store.agent(agentId)?.name ?? agentId }]);
+    const name = store.agent(agentId)?.name ?? agentId;
+    if (unshared) {
+      audit.record({ kind: "room.agent_removed", agentId, detail: `room ${cid}: agent ${agentId} removed (unshared)` }, clock.now());
+      roomLine(cid, `${name} left this room: it is no longer shared here.`, ["sharing.removed_from_room", { agent: name }]);
+    } else roomLine(cid, `${name} left the room.`, ["room.agent_left", { agent: name }]);
     pushRoster(cid); // #357: the room's roster changed for every Orcie it is shared with
     try { todoService?.agentLeft(agentId, cid); } catch (e) { console.error("to-do withdraw failed:", e instanceof Error ? e.message : "unknown error"); } // #1669 §7
     return "ok";
@@ -1849,16 +1855,33 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     jwks: opts.plugins?.jwks ?? createJwksFetch({ resolve: pluginResolve }),
     recentAudit: (pid) => audit.page({ limit: 500, kind: "channel." }).filter((e) => e.detail.startsWith(`${pid} `))
       .map((e) => ({ at: e.at, kind: e.kind, detail: e.detail })),
+    oauthDrop: (pid, bid) => { pluginOAuth.drop(pid, bid); },
   });
+  // #1795 slice (c) [automapal-orcie-be-4]: `oauth.token` (d1662 §14.3). The key slots are the approved manifest's, as granted; an install
+  // slot's value is the plugin store's, a binding's is its sealed channel secret (only while the binding is on).
+  const pluginOAuth = createPluginOAuth({ audit, resolve: pluginResolve,
+    plugin: (pid) => {
+      const v = pluginStore.get(pid)?.current;
+      if (!v?.grants) return undefined;
+      const g = v.grants;
+      const installKeys = (v.manifest.secrets ?? []).filter((s) => s.key === "rs256" && g.secrets.includes(s.name)).map((s) => s.name);
+      const channelKeys = Object.fromEntries((g.ports.channels ?? []).map((e) => [e.id, (e.secrets ?? []).filter((s) => s.key === "rs256").map((s) => s.name)]));
+      return { ...(v.manifest.oauth ? { oauth: v.manifest.oauth } : {}), installKeys, channelKeys };
+    },
+    secretValue: (pid, name) => { try { return pluginStore.secret(pid, name); } catch { return undefined; } },
+    bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name) });
   setInterval(() => { try { channels.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS).unref();
   const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(), channels,
+    oauth: pluginOAuth,
     processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
     // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
     // so a `{{secret:..}}` answers secret_not_set.
     fetcher: pluginFetcher({ audit, secretValue: () => undefined,
       resolve: pluginResolve,
       // #1662 §7.3 [automapal-orcie-be]: during a channel.reply, only that binding's own `{{secret:..}}` slots are filled.
-      bindingScope: (pid) => pluginHost.bindingScope(pid), bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name) }),
+      bindingScope: (pid) => pluginHost.bindingScope(pid), bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name),
+      // #1795 §14.3 [automapal-orcie-be-4]: a token the plugin was given is taken out of its fetch answers while it lives.
+      extraRedactions: (pid) => pluginOAuth.liveTokens(pid) }),
     // #1601 §3 [automapal-orcie-be-2]: `messages.post` posts like a member: the room checks, the member POST's text and person checks,
     // then the append and the wake. Closures, since the store, router and canSee are made further down.
     messages: {
@@ -1950,7 +1973,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const at = clock.now().toISOString();
         for (const tool of held) mcpStore.setLabel(pid, tool, "write", LABEL_HELD_BY, at);
       },
-      roomTitle: (cid) => store.conversation(cid)?.title } });
+      roomTitle: (cid) => store.conversation(cid)?.title,
+      // #1795 §14.3 [automapal-orcie-be-4]: an install slot set or cleared forgets the plugin's cached tokens.
+      secretChanged: (pid) => { pluginOAuth.drop(pid); } } });
   // #1538 [automapal-orcie-be]: the plugin store's index and its 6-hour refresh (domain/plugin-store-index.ts).
   const storeConf = pluginStoreConfig(opts.pluginStoreIndex, process.env, loopback);
   const storeIndex = createPluginStoreIndex({
@@ -4446,6 +4471,62 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** d1659 §6 `agent_not_shared {members}`: the readers (by the names they see) who couldn't talk to A here; `skip` is the caller. */
   const notSharedReaders = (rid: string, agentId: string, skip?: string): string[] =>
     roomReaders(rid).filter((x) => x.p.id !== skip && !readerTalks(x.p, agentId, rid)).map((x) => x.name);
+  /**
+   * d1659 §9 [automapal-orcie-be]: called before a share edit; the function it returns, called after, acts on what was lost.
+   * In every conversation A is in, a requester (the member of A's member DM, or a member whose posts A has not read in a room)
+   * who talked to A before and doesn't now has their unread posts withdrawn (an open claim over them is revoked, a built-in
+   * agent's turn in the DM is stopped) and gets one `sharing.revoked` line there. An external A then leaves every room that
+   * passed §6's add rule before and fails it now. Losing only execute changes nothing here: the inbox re-marks it (§7).
+   */
+  const revokeSnapshot = (agentId: string): (() => void) => {
+    const ext = isExternal(agentId);
+    const convs = [
+      ...people.list().flatMap((p) => store.memberDmsOf(p.id).filter((d) => d.agentId === agentId).map((d) => ({ id: d.conversationId, kind: "member-dm" }))),
+      ...store.conversations().filter((c) => c.kind === "room" && c.memberIds.includes(agentId)),
+    ];
+    const can = (pid: string, cid: string, dm: boolean): boolean => {
+      const p = people.get(pid);
+      if (!p || p.role !== "member" || p.state !== "approved") return false;
+      return (dm || readsRoom(p, cid)) && talksTo(p, agentId, { conversation: { id: cid, kind: dm ? "dm" : "room" } });
+    };
+    const before = convs.map((c) => {
+      const md = store.memberDmOf(c.id), dm = md !== undefined && md.agentId === agentId;
+      const unseen = routerDelivery.unseen(agentId, c.id, 10_000).filter((m) => m.senderRole === "member");
+      const pids = new Set(dm ? [md!.personId] : unseen.map((m) => m.senderId));
+      const passed = ext && c.kind === "room" && notSharedReaders(c.id, agentId).length === 0;
+      return { cid: c.id, dm, unseen, talked: [...pids].filter((pid) => can(pid, c.id, dm)), readers: new Set(passed ? roomReaders(c.id).map((x) => x.p.id) : []), passed };
+    });
+    return () => {
+      const now = clock.now(), name = store.agent(agentId)?.name ?? agentId;
+      for (const b of before) {
+        const gone = b.talked.filter((pid) => !can(pid, b.cid, b.dm));
+        if (!gone.length) continue;
+        for (const pid of gone) {
+          const seqs = b.unseen.filter((m) => m.senderId === pid).map((m) => m.seq);
+          if (ext && seqs.length) {
+            const n = external.withdraw(agentId, b.cid, seqs, "revoked", now);
+            if (n > 0) audit.record({ kind: "sharing.withdrawn", agentId, conversationId: b.cid, detail: `${agentId} ${n} item(s) (person:${pid})` }, now);
+            const cl = external.openClaim(agentId, b.cid);
+            if (cl && seqs.some((q) => q <= cl.upto)) external.revokeClaim(cl.claimId);
+          }
+        }
+        if (!ext && b.dm) router.stopIn(agentId, b.cid);
+        roomLine(b.cid, `${name} is no longer shared with you.`, ["sharing.revoked", { agent: name }]);
+      }
+      // Only a reader who was there and talked before counts: a reader who just gained the room (an access change) is §6's add check, not a revoke.
+      for (const b of before) if (b.passed && roomReaders(b.cid).some((x) => b.readers.has(x.p.id) && !readerTalks(x.p, agentId, b.cid))) removeFromRoom(b.cid, agentId, true);
+    };
+  };
+  /** d1659 §9 [automapal-orcie-be]: revokeSnapshot over several agents, for a change that isn't one agent's share edit. */
+  const revokeSnapshotOf = (agentIds: Iterable<string>): (() => void) => {
+    const after = [...new Set(agentIds)].filter((a) => store.agent(a)).map(revokeSnapshot);
+    return () => { for (const f of after) f(); };
+  };
+  /** d1659 §9: the agents a person's access change can take talk from: those in a room they read before or after, and their member DMs'. */
+  const agentsReachedBy = (personId: string, rooms: Iterable<string>): string[] => [
+    ...[...new Set([...people.grants(personId).rooms, ...rooms])].flatMap((r) => store.conversation(r)?.memberIds ?? []),
+    ...store.memberDmsOf(personId).map((d) => d.agentId),
+  ];
   /** d1659 §6: the external agents in room `rid` shared with people only, that person p couldn't talk to (by name). */
   const blockedAgentsFor = (p: Person, rid: string): string[] =>
     (store.conversation(rid)?.memberIds ?? []).filter((aid) => {
@@ -6261,6 +6342,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             audit.record({ kind: "owner.refused", detail: `${routeKey} needs_2fa` }, clock.now());
             return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
           }
+          /** d1659 §9: the agents a row on `resource` can take talk from: that agent, that room's, or (all, `*`) every agent. */
+          const policyAgents = (resource: string): string[] => {
+            const t = parseResource(resource);
+            if (t && t.kind === "agent" && "id" in t) return [t.id];
+            if (t && t.kind === "room" && "id" in t) return [...(store.conversation(t.id)?.memberIds ?? [])];
+            return store.agents().map((a) => a.id);
+          };
           const principalOf = (r: PolicyRow) => `${r.principalKind}:${r.principalId}`;
           const shown = (r: PolicyRow) => ({ id: r.id, principal: principalOf(r), effect: r.effect, perm: r.perm, resource: r.resource });
           const changed = (r: PolicyRow, sign: "+" | "-") => {
@@ -6277,8 +6365,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (method === "DELETE") {
             const row = policiesStore.rows().find((r) => r.id === hit.params["id"]);
-            if (!row || !policiesStore.remove(row.id!)) return notFound(res);
+            if (!row) return notFound(res);
+            const lost = revokeSnapshotOf(policyAgents(row.resource)); // d1659 §9: a revoke made here acts as the sharing PUT's does
+            if (!policiesStore.remove(row.id!)) return notFound(res);
             changed(row, "-");
+            lost();
             res.writeHead(204); return void res.end();
           }
           const body = await readJson(req);
@@ -6304,8 +6395,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           const want = { principalKind: pr.kind, principalId: pr.id, effect, perm, resource };
           if (policiesStore.rows().some((r) => r.principalKind === want.principalKind && r.principalId === want.principalId && r.effect === effect && r.perm === perm && r.resource === resource)) return send(res, 409, { error: "exists", code: "exists" });
+          const lost = revokeSnapshotOf(policyAgents(resource));
           const id = policiesStore.add({ ...want, createdBy: session!.person.id }, clock.now());
           changed({ ...want, id }, "+");
+          lost();
           return send(res, 201, { id, principal: `${pr.kind}:${pr.id}`, effect, perm, resource });
         }
         // #1672 slice 3 [automapal-orcie-be-3] (d1672 §8): who may do what on one agent or room, and why. The owner, a scoped owner
@@ -6378,7 +6471,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!agentIds.every((a) => known.has(a))) return send(res, 400, { error: "bad_request", detail: "unknown agent" });
           const role = b!["role"] as string, can = b!["canSend"] === true && given.base === "member"; // a viewer never sends
           const before = { state: person.state, canSend: person.canSend, rooms: people.grants(person.id).rooms };
+          const lost = revokeSnapshotOf(agentsReachedBy(person.id, rooms)); // d1659 §9: a lost room grant (or role) withdraws as a lost share does
           setAccessAudited(person.id, { role: given.base, customRole: given.custom, canSend: can, rooms, agents: agentIds });
+          lost();
           if (role !== (person.customRole ?? person.role)) people.setRoleMarks(person.id, { byHand: true }); // #1632 slice 4: a co-owner's demotion too (person.role was owner)
           reportWidening(session!, person, before, { state: person.state, canSend: can, rooms });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
@@ -9869,7 +9964,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (!roomAdmin(me, room.id)) return refuse();
             const g = people.grants(person.id);
             if (!g.rooms.includes(room.id)) return send(res, 404, { error: "not a member of this room", code: "not_a_member" });
+            const lost = revokeSnapshotOf(room.memberIds); // d1659 §9
             setAccessAudited(person.id, { role: person.role, canSend: person.canSend, rooms: g.rooms.filter((r) => r !== room.id), agents: g.agents });
+            lost();
             audit.record({ kind: "room.member", detail: `-${person.id} ${room.id} (by ${me.id})` }, clock.now());
             recheckTodos();
             res.writeHead(204).end();
@@ -10344,6 +10441,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           for (const r of u.people) cells("person", r.id, r);
           for (const r of u.rooms) cells("room", r.id, r);
           if (u.workspace) cells("workspace", "*", u.workspace);
+          const lost = revokeSnapshot(id!);
           const { added, removed } = policiesStore.replaceAgentShares(id!, next, me.id, clock.now());
           const line = (sign: "+" | "-", r: PolicyRow) => audit.record({ kind: "policy.set", agentId: id!, detail: `${sign}allow ${r.perm} agent:${id} ${r.principalKind}:${r.principalId} (by ${me.id})` }, clock.now());
           for (const r of removed) line("-", r);
@@ -10352,6 +10450,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const changed = [...added, ...removed];
           const wide = changed.some((r) => r.principalKind !== "person");
           for (const p of people.list()) if (wide || changed.some((r) => r.principalId === p.id)) ensureMemberDms(p);
+          if (removed.length) lost();
           res.writeHead(204).end();
           return;
         }
@@ -11302,13 +11401,14 @@ function isSafeStaticPath(path: string): boolean {
 
 /**
  * #1538 [automapal-orcie-be]: the store's index URL, key and hosts (plugin-store.md §3.1). The env pair must come together; a mirror's
- * host joins the allowlist. No key leaves the store offline (the real index key isn't published yet).
+ * host joins the allowlist. With neither options nor env the default URL uses the pinned STORE_DEFAULT_KEY (kid index-2027)
+ * [automapal-orcie-lead]; options without a key leave the store offline (store_disabled).
  */
 export function pluginStoreConfig(o: ServerOptions["pluginStoreIndex"], env: NodeJS.ProcessEnv = process.env, loopback = false) {
   const eu = env["ORCIE_PLUGIN_STORE_URL"], ek = env["ORCIE_PLUGIN_STORE_KEY"];
   if (!o && (eu === undefined) !== (ek === undefined)) throw new Error("ORCIE_PLUGIN_STORE_URL and ORCIE_PLUGIN_STORE_KEY must be set together");
   const url = o?.url ?? eu ?? STORE_DEFAULT_URL;
-  const rawKey = o ? o.key : ek;
+  const rawKey = o ? o.key : (ek ?? STORE_DEFAULT_KEY.key);
   const key = rawKey === undefined ? undefined : typeof rawKey === "string" ? ed25519PublicKey(rawKey) : rawKey;
   if (rawKey !== undefined && !key) throw new Error("plugin store key is not an Ed25519 public key");
   const host = storeUrlHost(url, loopback);

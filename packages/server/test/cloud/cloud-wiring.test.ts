@@ -80,7 +80,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   gitlabFetch: "test injection (#1017, [automapal-orcie-be-3]): a fake GitLab for the D73 token check; production uses the global fetch",
   pluginHooks: "#1440 slice 5 [automapal-orcie-be-2]: tests only; production derives the hooks from `plugins` (domain/plugin-supervisor-hooks.ts)",
   pluginOrcieKeys: "#1440 [automapal-orcie-be-2]: tests pass their own publisher key; production has no Orcie publisher key yet (plugin-host.md §8), so no package reads \"verified\"",
-  pluginStoreIndex: "#1538 [automapal-orcie-be]: tests pass an in-memory fetch and key; production reads ORCIE_PLUGIN_STORE_URL/ORCIE_PLUGIN_STORE_KEY in pluginStoreConfig, and with no key the store is offline (store_disabled)",
+  pluginStoreIndex: "#1538 [automapal-orcie-be]: tests pass an in-memory fetch and key; production reads ORCIE_PLUGIN_STORE_URL/ORCIE_PLUGIN_STORE_KEY in pluginStoreConfig, else the default URL with the pinned index-2027 key [automapal-orcie-lead]",
   restricted: "C3/C4: set by the peer DM store once C3 lands; tests set it to exercise the router's restricted turn",
   peerTimers: "default on",
   notificationChannels: "#1444 [automapal-orcie-be]: outside channels plug in here; production has only the built-in inbox channel until one is added",
