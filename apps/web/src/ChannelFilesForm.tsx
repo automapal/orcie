@@ -38,13 +38,13 @@ export function ChannelFilesForm({ api, row, b, files, first, close, run, put, o
     if (asking) { yesRef.current?.focus(); return; }
     if (capBad) { capRef.current?.focus(); return; }
     void run(async () => {
-      const patch = {
-        ...(files.in && filesIn !== was.in ? { filesIn } : {}),
-        ...(files.out && filesOut !== was.out ? { filesOut } : {}),
-        ...(files.in && filesIn && bytes !== undefined && bytes !== was.maxBytes ? { fileCap: bytes } : {}),
+      const changed = {
+        ...(files.in && filesIn !== was.in ? { in: filesIn } : {}),
+        ...(files.out && filesOut !== was.out ? { out: filesOut } : {}),
+        ...(files.in && filesIn && bytes !== undefined && bytes !== was.maxBytes ? { maxBytes: bytes } : {}),
         ...(files.in && filesIn && !sameSet(letIn, was.letIn) ? { letIn } : {}),
       };
-      const r = Object.keys(patch).length ? await api.editChannelBinding(row.id, b.bindingId, patch) : b;
+      const r = Object.keys(changed).length ? await api.editChannelBinding(row.id, b.bindingId, { files: changed }) : b;
       put(r);
       onNote({ id: `${row.id}/channels/${b.bindingId}`, text: tr("plugins.channels.saved", { label: cutText(r.groupLabel, 40) }), alert: false });
       close();

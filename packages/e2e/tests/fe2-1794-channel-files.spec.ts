@@ -1,6 +1,6 @@
 // #1794 slice 5a [automapal-orcie-fe-2] (docs/design/d1794-channel-files.md §2, §4.2, §9): a binding's Files panel on the Channels
-// page, at 1280 and 390 px in en and zh-CN, by keyboard. The plugin and channel routes are mocked in the provisional shape (slice 2
-// isn't merged). Focus starts on Files from the group; a cap over the entry's maxBytes is refused in place; Files to the group asks
+// page, at 1280 and 390 px in en and zh-CN, by keyboard. The plugin and channel routes are mocked in the slice 2 shape (PATCH body
+// `{files: {in, out, maxBytes, letIn}}`). Focus starts on Files from the group; a cap over the entry's maxBytes is refused in place; Files to the group asks
 // first; Save sends only what changed. Nothing scrolls sideways, every control is at least 40 px tall at 390 px, and axe (ORCIE_AXE)
 // finds nothing at each step.
 import { readFileSync } from "node:fs";
@@ -54,8 +54,9 @@ for (const lang of ["en", "zh-CN"]) for (const width of [1280, 390]) test(`chann
     const q = r.request(), path = new URL(q.url()).pathname, m = q.method();
     if (path.endsWith("/channels") && m === "GET") return r.fulfill({ json: { tenants: ["T1"], bindings: [bind()], audit: [], refusesGuests: [] } });
     if (path.endsWith(`/channels/bindings/${B1}`) && m === "PATCH") {
-      const p = q.postDataJSON() as { filesIn?: boolean; filesOut?: boolean; fileCap?: number; letIn?: string[] }; patches.push(p);
-      files = { in: p.filesIn ?? files.in, out: p.filesOut ?? files.out, maxBytes: p.fileCap ?? files.maxBytes, letIn: p.letIn ?? files.letIn };
+      const body = q.postDataJSON() as { files?: { in?: boolean; out?: boolean; maxBytes?: number; letIn?: string[] } }; patches.push(body);
+      const p = body.files ?? {};
+      files = { in: p.in ?? files.in, out: p.out ?? files.out, maxBytes: p.maxBytes ?? files.maxBytes, letIn: p.letIn ?? files.letIn };
       return r.fulfill({ json: bind() });
     }
     return r.fulfill({ status: 404, json: { error: "unmocked" } });
@@ -109,6 +110,6 @@ for (const lang of ["en", "zh-CN"]) for (const width of [1280, 390]) test(`chann
   await f.getByTestId("plugins-channel-files-save").focus();
   await page.keyboard.press("Enter");
   await expect(f).toHaveCount(0);
-  expect(patches).toEqual([{ filesOut: true, fileCap: 2.5 * MB, letIn: ["application/zip"] }]);
+  expect(patches).toEqual([{ files: { out: true, maxBytes: 2.5 * MB, letIn: ["application/zip"] } }]);
   await expect(page.getByTestId("plugins-note")).toContainText("G1 sales");
 });

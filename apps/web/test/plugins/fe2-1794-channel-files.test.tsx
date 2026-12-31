@@ -30,9 +30,9 @@ const CONVS = [{ id: "c_1", kind: "room", title: "Support", unread: 0, lastSeq: 
 
 function setup(opts: { b?: ChannelBinding; files?: unknown; edit?: (...a: unknown[]) => Promise<ChannelBinding> } = {}) {
   const edit = vi.fn(opts.edit ?? (async (_id: unknown, _b: unknown, patch: unknown) => {
-    const p = patch as { filesIn?: boolean; filesOut?: boolean; fileCap?: number; letIn?: string[] };
+    const p = (patch as { files?: { in?: boolean; out?: boolean; maxBytes?: number; letIn?: string[] } }).files ?? {};
     const was = opts.b?.files ?? { in: true, out: false, maxBytes: 10 * MB, letIn: [] };
-    return binding({ files: { in: p.filesIn ?? was.in, out: p.filesOut ?? was.out, maxBytes: p.fileCap ?? was.maxBytes, letIn: p.letIn ?? was.letIn } });
+    return binding({ files: { in: p.in ?? was.in, out: p.out ?? was.out, maxBytes: p.maxBytes ?? was.maxBytes, letIn: p.letIn ?? was.letIn } });
   }));
   const api = {
     pluginChannels: vi.fn(async () => view(opts.b)), agents: vi.fn(async () => []), editChannelBinding: edit,
@@ -160,7 +160,7 @@ describe("#1794 binding files", () => {
     fireEvent.click(within(typeRow("application/zip")).getByTestId("plugins-channel-files-letin"));
     expect(screen.getByTestId("plugins-channel-files-types-noscan")).toBeTruthy();
     fireEvent.click(screen.getByTestId("plugins-channel-files-save"));
-    await waitFor(() => expect(edit).toHaveBeenCalledWith("bridge", B1, { fileCap: 2.5 * MB, letIn: ["application/zip"] }));
+    await waitFor(() => expect(edit).toHaveBeenCalledWith("bridge", B1, { files: { maxBytes: 2.5 * MB, letIn: ["application/zip"] } }));
     await waitFor(() => expect(onNote).toHaveBeenCalledWith(expect.objectContaining({ text: "Saved G1 sales.", alert: false })));
     await waitFor(() => expect(screen.queryByTestId("plugins-channel-files-form")).toBeNull());
   });
@@ -177,14 +177,14 @@ describe("#1794 binding files", () => {
     expect(box("plugins-channel-files-out-switch").checked).toBe(false);
     expect(document.activeElement).toBe(box("plugins-channel-files-out-switch"));
   });
-  it("turns Files to the group on after Yes and saves filesOut", async () => {
+  it("turns Files to the group on after Yes and saves files.out", async () => {
     const { edit } = setup();
     await openFiles();
     fireEvent.click(box("plugins-channel-files-out-switch"));
     fireEvent.click(screen.getByTestId("plugins-channel-files-out-yes"));
     expect(box("plugins-channel-files-out-switch").checked).toBe(true);
     fireEvent.click(screen.getByTestId("plugins-channel-files-save"));
-    await waitFor(() => expect(edit).toHaveBeenCalledWith("bridge", B1, { filesOut: true }));
+    await waitFor(() => expect(edit).toHaveBeenCalledWith("bridge", B1, { files: { out: true } }));
   });
   it("turns Files to the group off without asking", async () => {
     const { edit } = setup({ b: binding({ files: { in: true, out: true, maxBytes: 10 * MB, letIn: [] } }) });
@@ -192,7 +192,7 @@ describe("#1794 binding files", () => {
     fireEvent.click(box("plugins-channel-files-out-switch"));
     expect(screen.queryByTestId("plugins-channel-files-out-warn")).toBeNull();
     fireEvent.click(screen.getByTestId("plugins-channel-files-save"));
-    await waitFor(() => expect(edit).toHaveBeenCalledWith("bridge", B1, { filesOut: false }));
+    await waitFor(() => expect(edit).toHaveBeenCalledWith("bridge", B1, { files: { out: false } }));
   });
   it("hands a two-step refusal to fail2fa and says owner-only refusals", async () => {
     const { fail2fa, onNote } = setup({ edit: async () => { throw new ApiError(403, "owner_only"); } });
