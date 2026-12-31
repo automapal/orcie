@@ -132,7 +132,7 @@ sign-in through `acme--main` listed the group `eng`.
 - **Union.** A person's rights are the union of every policy that names them: their person policies, their role's
   policies and the policies of each group they are in. A matching deny from any of them still wins.
 - **Who can do what.** Where a group policy gives someone access, `GET /api/access` shows `via: "group"` with the
-  `policyId`, and the who-can views on agent and room settings label it **Group**.
+  `policyId` and `group` (the `<sourceId>:<group>` it names, for example `acme--main:eng`), and the who-can views on agent and room settings label it **Group**.
 - **Losing a group.** Orcie keeps each person's groups from their last sign-in through each source. When they sign in
   again without the group, or you remove the person or the source, the group's policies stop applying at once: the next
   request is checked without them, open pages get `policy.changed` with their `personId`, and queued agent work from
