@@ -323,6 +323,25 @@ describe("d1794 §10.2 inbound", () => {
     await Promise.resolve();
     expect(pending).toHaveLength(FL.downloadsPerInstall + 1);
   });
+
+  it("§3.2: file 20 pending on a binding is taken, file 21 is blocked busy, and one settling makes room again", async () => {
+    const pending: FileGet[] = [];
+    const t = setup({ serve: async (_fi, c) => { pending.push(c); return new Promise(() => {}); } });
+    const twenty = Array.from({ length: FL.pendingPerBinding }, (_, i) => ({ key: `k${i}`, name: `f${i}.png` }));
+    const rows = t.fi.accept(binding("b-A"), "m1", twenty, { seq: 1 });
+    expect(rows.map((r) => r.state)).toEqual(Array(FL.pendingPerBinding).fill("scanning"));
+    const [busy] = t.fi.accept(binding("b-A"), "m2", [{ key: "k20", name: "f20.png" }], { seq: 2 });
+    expect(busy).toMatchObject({ state: "blocked", code: "busy", tainted: true });
+    expect(t.audit).toContain(`channel.file_in ${PID} b-A ${busy!.id} 0 - blocked busy`);
+    // Another binding has its own 20.
+    const [other] = t.fi.accept(binding("b-B"), "m1", [{ key: "k0", name: "f0.png" }], { seq: 1 });
+    expect(other!.state).toBe("scanning");
+    await Promise.resolve();
+    const s = t.fi.saveSlot(PID, pending[0]!.saveRef) as PluginFetchSaveSlot;
+    s.write(PNG); s.done(PNG.length);
+    const [next] = t.fi.accept(binding("b-A"), "m3", [{ key: "k21", name: "f21.png" }], { seq: 3 });
+    expect(next!.state).toBe("scanning");
+  });
 });
 
 describe("d1794 §5 turn wait", () => {
