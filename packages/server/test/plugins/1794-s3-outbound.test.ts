@@ -279,13 +279,13 @@ describe("#1794 §7 revoke cuts the binding's transfers", () => {
 
 // §10.3 acceptance: two made-up plugins send the same file two ways. These names live in tests only; core never names them.
 describe("#1794 §10.3 acceptance: bodyFile PUT and multipart", () => {
-  function fetcher(pluginId: string, host: string, open: NonNullable<PluginFetchOptions["files"]>["open"]) {
+  function fetcher(pluginId: string, host: string, open: NonNullable<PluginFetchOptions["files"]>["open"], statuses: number[] = []) {
     const sent: Array<{ url: string; method?: string; headers: Record<string, string>; body: Buffer }> = [];
     const audit: AuditEvent[] = [];
     const request: NonNullable<PluginFetchOptions["request"]> = async (_a, u, init) => {
       const b = init.body;
       sent.push({ url: u.href, method: init.method, headers: { ...(init.headers as Record<string, string>) }, body: b === undefined ? Buffer.alloc(0) : Buffer.from(b as Uint8Array) });
-      return new Response("{\"ok\":true}", { status: 200 });
+      return new Response("{\"ok\":true}", { status: statuses.shift() ?? 200 });
     };
     const f = createPluginFetch({
       pluginId, grants: { net: [host], secrets: [] }, secretValue: () => undefined, resolve: async () => ["93.184.216.34"],
@@ -476,6 +476,28 @@ describe("#1794 §10.3 acceptance: bodyFile PUT and multipart", () => {
       end(s, before + 1);
       await flush();
       expect(s.fileOut().filter((l) => / f1 /.test(l!))).toEqual([`${p.id} b1 c1 12 f1 11 ok`]);
+    });
+
+    // Upload retry at the vendor: the first upload gets a 503, the plugin sends the same ref again inside the same reply,
+    // the vendor gets the bytes once more, and the reply ends with a single ok.
+    it(`${p.id}: upload retry after a vendor 503 reuses the same ref and fileOut ends ok`, async () => {
+      const s = setup({ hold: true });
+      bind(s, p.id);
+      s.put("f1", { body: "image-bytes" });
+      s.post({ files: ["f1"] });
+      await flush();
+      const ref = s.calls[0]!.req.files![0]!.fileRef;
+      const x = fetcher(p.id, p.host, opener(s, p.id), [503]);
+      expect((await x.f(p.call(ref) as never)).status).toBe(503);
+      expect(s.filesOut.running("b1")).toBe(0);
+      expect((await x.f(p.call(ref) as never)).status).toBe(200);
+      expect(x.sent).toHaveLength(2);
+      for (const r of x.sent) expect(r.body.toString("latin1")).toContain("image-bytes");
+      expect(x.audit.map((e) => / (\d{3}) /.exec(e.detail ?? "")?.[1])).toEqual(["503", "200"]);
+      end(s, 0);
+      await flush();
+      expect(s.calls).toHaveLength(1);
+      expect(s.fileOut()).toEqual([`${p.id} b1 c1 12 f1 11 ok`]);
     });
 
     it(`${p.id}: a member's post sends nothing at all`, async () => {
