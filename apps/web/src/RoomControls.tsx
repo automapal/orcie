@@ -60,7 +60,7 @@ export function usePopover() {
  * Owner controls in a room header (U2), adapted under D38 from the earlier Orcie room header: "Agents (N)" opens a checklist
  * of all agents (tick adds, untick removes, at once), and the room menu renames, sets how replies work, and archives.
  */
-export function RoomControls({ title, purpose, note, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust, hiddenNote, connectorService, pinned, onPin, externalAsks, openRequest }: {
+export function RoomControls({ title, purpose, note, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust, hiddenNote, connectorService, pinned, onPin, externalAsks, openRequest, policy }: {
   /** D119: why some agents aren't listed (set to "Don't add to shared rooms" while the room is shared). */
   hiddenNote?: string | undefined;
   /** C4: the Share control, shown next to Add (owner only). */
@@ -82,6 +82,8 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
   externalAsks?: ReactNode;
   /** A changed number opens the members panel (the room.external_ask notice's action). */
   openRequest?: number | undefined;
+  /** byo-agents §9.5 [automapal-orcie-fe-3]: the Policy section of Room settings (owner or co-owner only), shown while not archived. */
+  policy?: ReactNode;
 }) {
   const tr = useT();
   const people = usePopover();
@@ -255,6 +257,7 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
                 </label>
               ))}
             </fieldset> : null}
+            {!archived && policy ? policy : null}
             {onTrust && !archived ? (trusted ? (
               <button type="button" className="pop-action" data-testid="room-untrust" aria-disabled={isBusy || undefined} aria-describedby={describe("trust", "menu")}
                 onClick={() => void run("trust", () => onTrust(false), () => tr("room.done.untrusted")).finally(() => focusAfter({ testid: "room-trust" }))}>{TRUST_TEXT.untrust}</button>
