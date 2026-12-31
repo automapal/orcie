@@ -18,6 +18,10 @@ export {
   type PluginRuntime, type PluginPeopleGrant, type PluginPortEntry, type PluginNotifyEntry, type PluginHookEntry, type PluginPorts,
   type PluginSecretSlot, type PluginHostSecretSlot, type PluginUrlSecretSlot, type PluginManifest, type PluginSignatureFile, type PluginBadge, type PluginGrants, type PluginNotice,
   type PluginHostCalls, type PluginPluginCalls, type PluginHostMethod, type PluginPluginMethod,
+  // #1794 slice 4 [automapal-orcie-be-3]: channel files (d1794-channel-files.md §2, §3, §6).
+  PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_CHANNEL_FILE_IN_CODES, PLUGIN_CHANNEL_FILE_OUT_CODES, PLUGIN_FETCH_FILE_ERRORS, PLUGIN_CHANNEL_FILE_TYPES,
+  channelFileMediaType, channelFileTypeClass, type PluginChatChannelFiles, type PluginChannelDeliverFile, type PluginChannelReplyFile,
+  type PluginFetchPart, type PluginFetchSaveResult, type PluginFetchBodyResult,
 } from "@orcie/contract";
 export { validateManifest, manifestPorts, isNetHost, isJwtIssuer, isJwksUrl, type ManifestCheck, type ManifestProblem } from "./manifest.js";
 export { isSemver, parseApiRange, apiSatisfies, type ApiRange } from "./semver.js";
@@ -34,7 +38,13 @@ export {
   definePlugin, PluginError, originKey, type Plugin, type PluginDefinition, type PluginLink, type PluginEndpoint, type Orcie,
   type ToolDefinition, type ToolCall, type ToolInput, type ToolResult, type HookRequest, type HookResponse,
   bindingKey, findPairingCode, type ChannelReply, type ChannelBinding, type ChannelDefinition,
+  type ChannelReplyFileResult, type ChannelFileGet,
 } from "./runtime.js";
 export { checkInput } from "./schema.js";
-export { pluginHarness, fakeTokenEndpoint, type FakeTokenEndpoint, type PluginHarness, type HarnessOptions, type HarnessBinding, type HarnessDelivery } from "./harness.js";
+export {
+  pluginHarness, fakeTokenEndpoint, type FakeTokenEndpoint, type PluginHarness, type HarnessOptions, type HarnessBinding, type HarnessDelivery,
+  type HarnessReplyFile, type HarnessSaved, type HarnessUpload,
+} from "./harness.js";
+// #1794 slice 4 [automapal-orcie-be-3]: a second fake channel plugin for harness tests (d1794 §10.3).
+export { chatRelayTwo, chatRelayTwoGrants, relayTwoVendor, RELAY_TWO, type RelayTwoEvent, type RelayTwoVendor } from "./fixtures/chat-relay-two.js";
 export { runPluginCli, versionRule, publishedState, AUTHOR_KEY_FILE, PLUGIN_CLI_USAGE, type PluginCliIo, type PublishedState } from "./cli.js";
