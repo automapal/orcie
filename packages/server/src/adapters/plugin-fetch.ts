@@ -9,7 +9,12 @@
 // The 10 s covers the whole call, DNS lookup included. Refusals throw PluginFetchError with a fixed code and audit
 // `plugin.refused <id> <code>` (rate_limited at most once a minute, so a looping plugin can't flood the audit); a reply audits
 // `plugin.fetch <id> <METHOD> <host> <status> <ms>` (no path or query). `pluginFetcher` plugs it into the supervisor's JSON-RPC.
+// #1794 slice 3 [automapal-orcie-be]: `bodyFile` (the file is the whole body) and `multipart` (core builds the boundary) send a
+// file the reply was given a ref for (d1794 §6.2), each in its own function below. Only with a `files` port, and only for the binding
+// in scope; a revoke cuts the upload (`revoked`). A file send has 60 s and the file's cap, and its audit line ends ` file <bytes>`.
+import { randomBytes } from "node:crypto";
 import { isIP } from "node:net";
+import { PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_FETCH_FILE_ERRORS, type PluginFetchFileError, type PluginFetchPart } from "@orcie/contract";
 import type { AuditLog } from "../ports.js";
 import type { InstalledPlugin, PluginFetcher } from "../domain/plugin-host.js";
 import { PluginRpcError } from "../domain/plugin-rpc.js";
@@ -24,7 +29,7 @@ export const PLUGIN_FETCH_LIMITS = { perMinute: 60, timeoutMs: 10_000, requestMa
 export const PLUGIN_FETCH_CODES = [
   "bad_request", "bad_url", "not_https", "bad_port", "userinfo", "host_not_granted", "private_address", "unreachable", "bad_method",
   "bad_header", "unknown_secret", "secret_not_set", "secret_not_allowed", "rate_limited", "too_big", "response_too_big", "timeout",
-  "secret_scope", "save_used", "too_large", "revoked",
+  "secret_scope", ...PLUGIN_FETCH_FILE_ERRORS,
 ] as const;
 export type PluginFetchCode = (typeof PLUGIN_FETCH_CODES)[number];
 
@@ -33,7 +38,18 @@ export class PluginFetchError extends Error {
   constructor(readonly code: PluginFetchCode) { super(code); this.name = "PluginFetchError"; }
 }
 
-export interface PluginFetchRequest { readonly url: string; readonly method?: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string; readonly saveTo?: string }
+export interface PluginFetchRequest { readonly url: string; readonly method?: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string; readonly saveTo?: string;
+  /** #1794 §6.2: a fileRef from this reply; the file is the whole body. */
+  readonly bodyFile?: string;
+  /** #1794 §6.2: a multipart/form-data body of text parts and fileRef parts. */
+  readonly multipart?: readonly PluginFetchPart[] }
+
+/** #1794 slice 3: what a file send reads (channel-files-out's `open`), for the binding in scope only. */
+export interface PluginFetchFiles {
+  open(scope: { readonly bindingId: string } | undefined, fileRef: string):
+    { readonly bytes: Buffer; readonly contentType: string; readonly signal: AbortSignal; done(): void } | { readonly error: PluginFetchFileError };
+}
+type OpenFile = Exclude<ReturnType<PluginFetchFiles["open"]>, { readonly error: PluginFetchFileError }>;
 /** A `saveTo` fetch answers `size` and no `body` (d1794 §3.2). */
 export type PluginFetchBodyResponse = { readonly status: number; readonly headers: Record<string, string>; readonly body: string; readonly size?: undefined };
 export type PluginFetchResponse =
@@ -93,6 +109,8 @@ export interface PluginFetchOptions {
   readonly audienceSlots?: readonly string[];
   /** #1795 §14.3 [automapal-orcie-be-4]: more values to redact from the reply, read per call (the plugin's live `oauth.token` tokens). */
   extraRedactions?(): readonly string[];
+  /** #1794 slice 3 [automapal-orcie-be]: without it `bodyFile` and `multipart` stay `bad_request`. */
+  readonly files?: PluginFetchFiles;
   /** #1794 slice 2 [automapal-orcie-be-4]: takes the slot a `channel.file_get` saveRef names (one use), or says why it can't. */
   saveSlot?(ref: string): PluginFetchSaveSlot | "save_used" | "revoked";
 }
@@ -153,7 +171,9 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
     // One budget for the whole call (10 s, or 60 s for a saveTo): started before the DNS lookup, so a stalled resolver can't hold it open.
     const ac = new AbortController();
     const saving = typeof req === "object" && req !== null && "saveTo" in req;
-    const timer = setTimeout(() => ac.abort(), saving ? SAVE_TIMEOUT_MS : PLUGIN_FETCH_LIMITS.timeoutMs);
+    const isFile = typeof req === "object" && req !== null && ("bodyFile" in req || "multipart" in req);
+    let timer = setTimeout(() => ac.abort(), saving ? SAVE_TIMEOUT_MS : PLUGIN_FETCH_LIMITS.timeoutMs);
+    const opened: OpenFile[] = [];
     const aborted = new Promise<never>((_ok, fail) => ac.signal.addEventListener("abort", () => fail(new Error("aborted")), { once: true }));
     aborted.catch(() => undefined);
     /** #1794 slice 2: the slot this call saves into, once taken; any refusal after that fails it, so nothing is kept. */
@@ -164,9 +184,10 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
     try {
       if (typeof req !== "object" || req === null || typeof req.url !== "string") refuse("bad_request");
       if (req.body !== undefined && typeof req.body !== "string") refuse("bad_request");
-      // #1794 slice 1 [automapal-orcie-be-2]: bodyFile and multipart (d1794 §6) are slice 3; until then each is refused here rather
-      // than sent as a plain fetch. Slice 2 [automapal-orcie-be-4]: saveTo is a string saveRef, with no body (§3.2).
-      if (["bodyFile", "multipart"].some((k) => k in req)) refuse("bad_request");
+      // #1794 slice 1 [automapal-orcie-be-2]: the contract names saveTo, bodyFile and multipart (d1794 §3.2, §6). Slice 2
+      // [automapal-orcie-be-4]: saveTo is a string saveRef, with no body (§3.2). Slice 3 [automapal-orcie-be]: bodyFile and multipart
+      // go through with a `files` port, never together with each other, a body or a saveTo.
+      if (isFile && (saving || !o.files || ("bodyFile" in req && "multipart" in req) || req.body !== undefined)) refuse("bad_request");
       if (saving) {
         if (typeof req.saveTo !== "string" || req.saveTo === "" || req.body !== undefined) refuse("bad_request");
         const s = o.saveSlot?.(req.saveTo!) ?? "save_used";
@@ -241,8 +262,34 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
         headers[k] = fill(v);
       }
       for (const v of Object.values(headers)) if (/[\r\n\0]/.test(v)) refuse("bad_header"); // a secret value can't split a header
-      const body = req.body === undefined ? undefined : fill(req.body);
+      let body: string | Buffer | undefined = req.body === undefined ? undefined : fill(req.body);
       if (body !== undefined && Buffer.byteLength(body) > PLUGIN_FETCH_LIMITS.requestMaxBytes) refuse("too_big");
+      let fileBytes = 0;
+      if (isFile) {
+        if (method === "GET" || method === "HEAD") refuse("bad_request");
+        // The file is opened only for the binding in scope now; an upload of any other binding's file is `file_scope`.
+        const fscope = o.bindingScope?.();
+        const openRef = (ref: unknown): OpenFile => {
+          const f = typeof ref === "string" ? o.files!.open(fscope, ref) : { error: "file_scope" as const };
+          if ("error" in f) return refuse(f.error);
+          opened.push(f);
+          f.signal.addEventListener("abort", () => { cut = true; ac.abort(); }, { once: true });
+          if (f.signal.aborted) { cut = true; ac.abort(); }
+          return f;
+        };
+        const built = req.bodyFile !== undefined ? bodyFileBody(req.bodyFile, openRef) : multipartBody(req.multipart, openRef, fill);
+        if (!built) return refuse("bad_request");
+        body = built.body;
+        fileBytes = built.fileBytes;
+        if (!Object.keys(headers).some((k) => k.toLowerCase() === "content-type") || req.multipart !== undefined) {
+          for (const k of Object.keys(headers)) if (k.toLowerCase() === "content-type") delete headers[k];
+          headers["content-type"] = built.contentType;
+        }
+        if (body.byteLength > PLUGIN_CHANNEL_FILE_LIMITS.maxBytes + PLUGIN_FETCH_LIMITS.requestMaxBytes) refuse("too_large");
+        // §6.2: a file send has 60 s from here.
+        clearTimeout(timer);
+        timer = setTimeout(() => ac.abort(), PLUGIN_CHANNEL_FILE_LIMITS.transferTimeoutMs);
+      }
 
       // The address: resolved for this call, every answer public, then pinned to the checked one.
       let ips: string[];
@@ -302,14 +349,50 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
         return { status: res.status, headers: out, size };
       }
       const text = redact(Buffer.concat(chunks).toString("utf8"), secrets);
-      o.audit.record({ kind: "plugin.fetch", detail: `${o.pluginId} ${method} ${h} ${res.status} ${now() - t0}` }, new Date(now()));
+      if (cut) refuse("revoked");
+      o.audit.record({ kind: "plugin.fetch", detail: `${o.pluginId} ${method} ${h} ${res.status} ${now() - t0}${isFile ? ` file ${fileBytes}` : ""}` }, new Date(now()));
       return { status: res.status, headers: out, body: text };
     } catch (e) {
       if (slot) { const s = slot; slot = undefined; s.fail(e instanceof PluginFetchError && (e.code === "too_large" || e.code === "revoked") ? e.code : "fetch_failed"); }
       throw e;
-    } finally { clearTimeout(timer); }
+    } finally { clearTimeout(timer); for (const f of opened) f.done(); }
   };
   return fetchOne as PluginFetchFn;
+}
+
+type Built = { readonly body: Buffer; readonly contentType: string; readonly fileBytes: number };
+
+/** #1794 §6.2 `bodyFile`: the file is the whole body, sent as its stored type unless the plugin set one. */
+function bodyFileBody(ref: unknown, open: (ref: unknown) => OpenFile): Built | undefined {
+  if (typeof ref !== "string" || ref === "") return undefined;
+  const f = open(ref);
+  return { body: f.bytes, contentType: f.contentType, fileBytes: f.bytes.byteLength };
+}
+
+const PART_NAME = /^[A-Za-z0-9._-]{1,64}$/;
+/** #1794 §6.2 `multipart`: text parts (secrets filled as in a body) and file parts; core picks the boundary and the part headers. */
+function multipartBody(parts: unknown, open: (ref: unknown) => OpenFile, fill: (s: string) => string): Built | undefined {
+  if (!Array.isArray(parts) || parts.length === 0 || parts.length > 2 * PLUGIN_CHANNEL_FILE_LIMITS.filesPerMessage + 10) return undefined;
+  const boundary = `orcie-${randomBytes(12).toString("hex")}`;
+  const out: Buffer[] = [];
+  let fileBytes = 0;
+  const q = (s: string) => s.replace(/["\\]/g, "_");
+  for (const p of parts as unknown[]) {
+    if (typeof p !== "object" || p === null) return undefined;
+    const { name, value, fileRef, filename } = p as Record<string, unknown>;
+    if (typeof name !== "string" || !PART_NAME.test(name)) return undefined;
+    if (typeof fileRef === "string") {
+      if (value !== undefined || typeof filename !== "string" || filename === "" || filename.length > 200 || /[\r\n\0]/.test(filename)) return undefined;
+      const f = open(fileRef);
+      fileBytes += f.bytes.byteLength;
+      out.push(Buffer.from(`--${boundary}\r\ncontent-disposition: form-data; name="${name}"; filename="${q(filename)}"\r\ncontent-type: ${f.contentType.replace(/[\r\n]/g, "")}\r\n\r\n`), f.bytes, Buffer.from("\r\n"));
+    } else if (typeof value === "string" && fileRef === undefined && filename === undefined) {
+      out.push(Buffer.from(`--${boundary}\r\ncontent-disposition: form-data; name="${name}"\r\n\r\n${fill(value)}\r\n`));
+    } else return undefined;
+  }
+  if (fileBytes === 0 && !parts.some((p) => typeof (p as { fileRef?: unknown }).fileRef === "string")) return undefined; // a multipart without a file is a plain body
+  out.push(Buffer.from(`--${boundary}--\r\n`));
+  return { body: Buffer.concat(out), contentType: `multipart/form-data; boundary=${boundary}`, fileBytes };
 }
 
 /** A URL slot value's path+query and its path alone, raw and as the URL parser writes them, when there is more than "/". */
@@ -325,7 +408,7 @@ function urlPath(v: string): string[] {
  * The supervisor's `fetcher` (plugin-host.ts): one createPluginFetch per installed plugin, its grants the owner's `net` and only the
  * slots both granted by name and given hosts. A refusal answers the plugin with its code; anything else is `unreachable`.
  */
-export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue" | "bindingSlots" | "bindingScope" | "bindingSecretValue" | "audienceSlots" | "extraRedactions" | "saveSlot"> & {
+export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue" | "bindingSlots" | "bindingScope" | "bindingSecretValue" | "audienceSlots" | "extraRedactions" | "files" | "saveSlot"> & {
   /** The value of a plugin's own slot (the `plugin:<id>` namespace), or undefined when unset. */
   secretValue(pluginId: string, name: string): string | undefined;
   /** #1662 §7.3 [automapal-orcie-be]: the binding a plugin is working for now (plugin-host's `bindingScope`). */
@@ -334,6 +417,8 @@ export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" 
   bindingSecretValue?(pluginId: string, bindingId: string, name: string): string | undefined;
   /** #1795 §14.3 [automapal-orcie-be-4]: the plugin's live `oauth.token` tokens, redacted from every reply. */
   extraRedactions?(pluginId: string): readonly string[];
+  /** #1794 slice 3 [automapal-orcie-be]: channel-files-out's `open`, by plugin. */
+  openFile?(pluginId: string, scope: { readonly bindingId: string } | undefined, fileRef: string): ReturnType<PluginFetchFiles["open"]>;
   /** #1794 slice 2 [automapal-orcie-be-4]: takes a saveRef this plugin was given on `channel.file_get`. */
   saveSlot?(pluginId: string, ref: string): PluginFetchSaveSlot | "save_used" | "revoked";
 }): (p: InstalledPlugin) => PluginFetcher {
@@ -351,6 +436,7 @@ export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" 
       bindingScope: () => o.bindingScope?.(p.pluginId),
       bindingSecretValue: (bindingId, name) => o.bindingSecretValue?.(p.pluginId, bindingId, name),
       extraRedactions: () => o.extraRedactions?.(p.pluginId) ?? [],
+      ...(o.openFile ? { files: { open: (scope, ref) => o.openFile!(p.pluginId, scope, ref) } } : {}),
       saveSlot: (ref) => o.saveSlot?.(p.pluginId, ref) ?? "save_used",
     });
     return async (params) => {
