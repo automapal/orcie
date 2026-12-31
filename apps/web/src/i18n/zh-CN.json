@@ -3282,6 +3282,7 @@
  "externalCard.s": "{n} 秒",
  "externalCard.min": "{n} 分钟",
  "externalCard.h": "{h} 小时 {m} 分钟",
+ "externalCard.stalled": "已 {n} 分钟没有进展",
  "activity.lead": "智能体的每一次工具调用，最新的在前：工具、简短摘要、耗时以及结果。工具输出从不保存。调用记录保留 30 天。",
  "activity.agent": "智能体",
  "activity.allAgents": "所有智能体",

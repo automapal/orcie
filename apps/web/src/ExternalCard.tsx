@@ -19,6 +19,16 @@ export function cardTime(fromIso: string | undefined, now: number): string {
   return t("externalCard.h", { h: Math.floor(min / 60), m: min % 60 });
 }
 
+/**
+ * byo-agents §9.5 [automapal-orcie-fe-3]: whole minutes with no progress on a stalled claim, from `progressAt` (else the claim's
+ * start). At least 1: the server marks a claim stalled only after stallMinutes (1 or more), so a clock behind the server's still
+ * reads sensibly.
+ */
+export function stalledMinutes(c: ExternalCardView, now: number): number {
+  const at = Date.parse(c.progressAt ?? c.claimAt ?? "");
+  return Math.max(1, Number.isFinite(at) ? Math.floor((now - at) / 60_000) : 1);
+}
+
 export function ExternalCards({ cards, names }: { cards: Readonly<Record<string, ExternalCardView>>; names: Readonly<Record<string, string>> }) {
   const tr = useT();
   const ids = Object.keys(cards).sort((a, b) => (names[a] ?? a).localeCompare(names[b] ?? b));
@@ -45,6 +55,7 @@ export function ExternalCards({ cards, names }: { cards: Readonly<Record<string,
               {onStep ? <> <span data-testid="room-external-card-step-time">{tr("externalCard.stepTime", { time: onStep })}</span></> : null}</> : null}
             {c.waiting ? <> · <span data-testid="room-external-card-waiting">{tr("externalCard.waiting")}</span>
               {c.waiting.queued > 0 ? <> <span data-testid="room-external-card-queued">{tr("externalCard.queued", { count: c.waiting.queued })}</span></> : null}</> : null}
+            {c.stalled ? <> · <span className="external-card-stalled" data-testid="room-external-card-stalled">{tr("externalCard.stalled", { n: stalledMinutes(c, now) })}</span></> : null}
           </li>
         );
       })}
