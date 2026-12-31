@@ -4623,12 +4623,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     ...[...new Set([...people.grants(personId).rooms, ...rooms])].flatMap((r) => store.conversation(r)?.memberIds ?? []),
     ...store.memberDmsOf(personId).map((d) => d.agentId),
   ];
-  /** d1659 §6: the external agents in room `rid` shared with people only, that person p couldn't talk to (by name). */
+  /**
+   * d1659 §6: the external agents in room `rid` shared with people only, that person p couldn't talk to (by name). A group row
+   * names people too (lead #8371 [automapal-orcie-be]), so it counts as a person row here; a room or workspace row doesn't.
+   */
   const blockedAgentsFor = (p: Person, rid: string): string[] =>
     (store.conversation(rid)?.memberIds ?? []).filter((aid) => {
       if (!isExternal(aid)) return false;
       const rs = shareRows(aid);
-      return rs.length > 0 && rs.every((r) => r.principalKind === "person") && !talksTo(p, aid, { conversation: { id: rid, kind: "room" } });
+      return rs.length > 0 && rs.every((r) => r.principalKind === "person" || r.principalKind === "group") && !talksTo(p, aid, { conversation: { id: rid, kind: "room" } });
     }).map((aid) => store.agent(aid)?.name ?? aid);
   /** d1659 §6: the appointed-admin rows of room `rid`, `(person, allow, room.manage, room:rid)`. */
   const roomAdminRows = (rid: string) => policiesStore.rows().filter((r) =>
