@@ -112,3 +112,6 @@ export { TODO_STATES, TODO_ACTIONS, TODO_LIMITS } from "@orcie/contract";
 // #1659 slice 5 [automapal-orcie-fe-2]: agent sharing (d1659 §10, §11).
 export type { Grants, SharingRow, AgentSharing, AgentSharingUpdate, SharedWithMe, SharedWithMeAgent } from "@orcie/contract";
 export { SHARING_MAX_ROWS, addsExecute } from "@orcie/contract";
+// #1794 slice 5b [automapal-orcie-fe-3]: channel files, the held files list and the file reasons (d1794 §4, §6, §7, §10 item 5).
+export { FILE_ID_PATTERN, PLUGIN_CHANNEL_FILE_IN_CODES, PLUGIN_CHANNEL_FILE_OUT_CODES, channelFileMediaType } from "@orcie/contract";
+export type { ChannelHeldFile, ChannelHeldFilesView, PluginChannelFileInCode, PluginChannelFileOutCode, PluginChannelFileTypeClass } from "@orcie/contract";

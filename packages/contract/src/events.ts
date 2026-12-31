@@ -8,6 +8,7 @@ import type { AgentBrowserStatus, HirePlanView } from "./agents.js";
 import type { UploadResponse } from "./index.js";
 import type { REMOTE_DM_EVENT, RemoteDmUpdated } from "./shared-agents.js";
 import type { RoomActivityState } from "./room-frames.js";
+import type { PluginChannelFileInCode } from "./plugins.js";
 import type { ProviderSetupStatus } from "./providers.js";
 import type { HeldProposal } from "./self-edit.js";
 import type { EditableRole, PermissionKey } from "./permissions.js";
@@ -125,7 +126,20 @@ export type AttachmentState = (typeof ATTACHMENT_STATES)[number];
  * and `state`; while it is not `ready`, `url` is "" and the client shows a card without a link. `name` and `contentType` are
  * untrusted display text from the other Orcie.
  */
-export type MessageAttachment = UploadResponse & { readonly id?: string; readonly state?: AttachmentState };
+export type MessageAttachment = UploadResponse & {
+  readonly id?: string;
+  readonly state?: AttachmentState;
+  /** #1794 §4, §8 [automapal-orcie-fe-3]: why a `blocked` or `failed` file wasn't let in (a PLUGIN_CHANNEL_FILE_IN_CODES code). */
+  readonly code?: PluginChannelFileInCode;
+  /** #1794 §4.4: a file a guest sent over a chat channel. Never the owner's, whatever its state. */
+  readonly origin?: { readonly senderRole: "guest"; readonly bindingId: string };
+  /** #1794 §4.4: set on every guest file; a turn that opens it is tainted (D63). */
+  readonly tainted?: true;
+  /** #1794 §6: on the agent's outbound attachment, the group it was not sent to and why (a PLUGIN_CHANNEL_FILE_OUT_CODES code, or a
+   *  plugin's own `error <code>`).
+   *  The text of the reply still went. `groupLabel` is the vendor's untrusted display text. */
+  readonly notSent?: { readonly bindingId: string; readonly code: string; readonly groupLabel?: string };
+};
 
 /** byo-agents §9.3: one step an external agent published. `ms` and `publicNote` only when it sent them. */
 export interface MessageStep {

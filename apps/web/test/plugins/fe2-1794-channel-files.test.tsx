@@ -36,11 +36,12 @@ function setup(opts: { b?: ChannelBinding; files?: unknown; edit?: (...a: unknow
   }));
   const api = {
     pluginChannels: vi.fn(async () => view(opts.b)), agents: vi.fn(async () => []), editChannelBinding: edit,
+    heldFiles: vi.fn(async () => []), // #1794 slice 5b [automapal-orcie-fe-3]: the held files list in the slot
   };
   const onNote = vi.fn(), fail2fa = vi.fn();
   render(<PluginChannels api={api as unknown as Api} row={row(opts.files)} rowId="p1" blocked={undefined} noteFor={() => undefined}
     onNote={onNote} signedOut={() => false} fail2fa={fail2fa} markBusy={() => true} isBusy={() => false} conversations={CONVS} now={() => NOW} />);
-  return { edit, onNote, fail2fa };
+  return { edit, onNote, fail2fa, api };
 }
 const openFiles = async () => { fireEvent.click(await screen.findByTestId("plugins-channel-files-open")); return screen.getByTestId("plugins-channel-files-form"); };
 const box = (id: string) => screen.getByTestId(id) as HTMLInputElement;
@@ -232,5 +233,12 @@ describe("#1794 binding files", () => {
     expect(f.textContent).toMatch(/向群发送文件/);
     fireEvent.click(box("plugins-channel-files-out-switch"));
     expect(screen.getByTestId("plugins-channel-files-out-warn").textContent).toMatch(/智能体在此聊天室中附加的文件会发送给群里的所有人。/);
+  });
+  it("shows this binding's held files list in the held slot [automapal-orcie-fe-3]", async () => {
+    const { api } = setup();
+    await openFiles();
+    const slot = screen.getByTestId("plugins-channel-files-held-slot");
+    expect(within(slot).getByTestId("held-files")).toBeTruthy();
+    expect(api.heldFiles).toHaveBeenCalledWith(B1);
   });
 });

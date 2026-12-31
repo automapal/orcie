@@ -74,6 +74,10 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "DELETE /api/plugins/:id/channels/bindings/:bid/senders/:ruleId",
   "POST /api/channels/bindings/:bid/senders",
   "DELETE /api/channels/bindings/:bid",
+  "POST /api/channels/bindings/:bid/held-files/:fileId/let-in", // #1794 [automapal-orcie-fe-3]: letting a held file in to the agents is owner power
+  "DELETE /api/channels/bindings/:bid/held-files/:fileId", // #1794
+  "POST /api/plugins/:id/channels/bindings/:bid/held-files/:fileId/let-in", // #1794
+  "DELETE /api/plugins/:id/channels/bindings/:bid/held-files/:fileId", // #1794
   "PUT /api/plugins/store/auto-update", // #1538 [automapal-orcie-be-4]: the store's automatic-updates switch installs code
   "POST /api/plugins/store/:id/install", // #1538 [automapal-orcie-be-4]: installing from the store is an upload
   "POST /api/agents/:id/browser/downloads/clear",
@@ -201,6 +205,8 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/plugins/:id/audit",
   "GET /api/plugins/:id/channels", // #1662 [automapal-orcie-be-2]: no secret values, no hook keys
   "GET /api/conversations/:id/channels",
+  "GET /api/channels/bindings/:bid/held-files", // #1794 [automapal-orcie-fe-3]: names, types and senders of held files, no contents
+  "GET /api/plugins/:id/channels/bindings/:bid/held-files", // #1794
   "GET /api/plugins/store", // #1538 [automapal-orcie-be]: the public store index, plus installed versions
   "POST /api/plugins/:id/disable", // #1440: the kill switch, like pausing
   "PUT /api/cloud/access",
