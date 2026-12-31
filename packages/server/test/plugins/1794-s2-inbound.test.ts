@@ -289,6 +289,27 @@ describe("d1794 §10.2 inbound", () => {
     expect(t.fi.rows("b-A")[0]).toMatchObject({ state: "failed", code: "revoked" });
   });
 
+  it("lead #8249: a revoke or a stall aborts the slot's signal (the vendor request); a finished slot's never is", async () => {
+    vi.useFakeTimers();
+    const pending: FileGet[] = [];
+    const t = setup({ serve: async (_fi, c) => { pending.push(c); return new Promise(() => {}); } });
+    t.fi.accept(binding("b-A"), "m1", [{ key: "ka", name: "a.png" }, { key: "kb", name: "b.png" }], { seq: 1 });
+    t.fi.accept(binding("b-B"), "m1", [{ key: "kc", name: "c.png" }], { seq: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    const [sa, sb, sc] = pending.map((c) => t.fi.saveSlot(PID, c.saveRef) as PluginFetchSaveSlot);
+    // a is done: its signal stays as it was, even when the binding goes later.
+    sa!.write(PNG); sa!.done(PNG.length);
+    sb!.write(PNG.subarray(0, 4));
+    expect([sa!.signal.aborted, sb!.signal.aborted, sc!.signal.aborted]).toEqual([false, false, false]);
+    // Revoke mid-download: b's transfer is cut, B's binding's isn't.
+    t.fi.revoke("b-A");
+    expect([sa!.signal.aborted, sb!.signal.aborted, sc!.signal.aborted]).toEqual([false, true, false]);
+    // A stall (nothing saved in 2 min) cuts c's transfer before the retry.
+    await vi.advanceTimersByTimeAsync(FL.stalledMs);
+    expect(sc!.signal.aborted).toBe(true);
+    expect(t.fi.rows("b-B")[0]).toMatchObject({ state: "scanning" });
+  });
+
   it("7: plugin A's channel.file_get call can't fill binding B's slot", async () => {
     const pending: FileGet[] = [];
     const t = setup({ serve: async (_fi, c) => { pending.push(c); return new Promise(() => {}); } });

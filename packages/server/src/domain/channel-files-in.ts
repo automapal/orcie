@@ -139,6 +139,8 @@ interface Row {
   state: ChannelFileInState; code?: PluginChannelFileInCode; fileId?: string; at: number;
   binding: ChannelBindingRow; key?: string; path?: string; cap: number; letIn: readonly string[]; attempts: number;
   timer?: ReturnType<typeof setTimeout>; ref?: string; running: boolean;
+  /** The taken slot's transfer, until its done/fail: aborted when the row stops waiting for it (lead #8249). */
+  transfer?: AbortController;
 }
 interface Ref { rowId: string; pluginId: string; bindingId: string; at: number; used: boolean }
 
@@ -166,6 +168,8 @@ export function createChannelFilesIn(d: ChannelFilesInDeps): ChannelFilesIn {
   const unlink = (r: Row) => { if (r.path) { try { unlinkSync(r.path); } catch { /* already gone */ } r.path = undefined; } };
   const clearTimer = (r: Row) => { if (r.timer) { clearTimeout(r.timer); r.timer = undefined; } };
   const killRef = (r: Row) => { if (r.ref) { refs.delete(r.ref); r.ref = undefined; } };
+  /** Cuts a download still running for this row (a revoke, a stall, a delete): the vendor request is aborted, not left to finish. */
+  const cutTransfer = (r: Row) => { const t = r.transfer; r.transfer = undefined; t?.abort(); };
   const stopRunning = (r: Row) => {
     if (!r.running) return;
     r.running = false;
@@ -173,7 +177,7 @@ export function createChannelFilesIn(d: ChannelFilesInDeps): ChannelFilesIn {
     pump();
   };
   const settle = (r: Row, state: ChannelFileInState, code?: PluginChannelFileInCode) => {
-    clearTimer(r); killRef(r);
+    clearTimer(r); killRef(r); cutTransfer(r);
     r.state = state; r.code = code;
     if (state !== "held") r.key = undefined;
     if (state === "blocked" || state === "failed" || state === "deleted") unlink(r);
@@ -219,7 +223,7 @@ export function createChannelFilesIn(d: ChannelFilesInDeps): ChannelFilesIn {
   /** One attempt failed: the first is retried after 30 s with a new ref, the second settles `failed`. */
   function attemptFailed(r: Row, ref: string, code: PluginChannelFileInCode) {
     if (r.state !== "scanning" || r.ref !== ref) return;
-    clearTimer(r); killRef(r); unlink(r);
+    clearTimer(r); killRef(r); cutTransfer(r); unlink(r);
     if (r.attempts >= 2) { settle(r, "failed", code); return; }
     stopRunning(r);
     r.timer = setTimeout(() => { r.timer = undefined; if (r.state === "scanning") { queue.push(r); pump(); } }, FL.retryAfterMs);
@@ -293,10 +297,15 @@ export function createChannelFilesIn(d: ChannelFilesInDeps): ChannelFilesIn {
       const fd = openSync(path, "wx", 0o600);
       r.path = path;
       let open = true;
-      const close = () => { if (open) { open = false; try { closeSync(fd); } catch { /* closed */ } } };
+      const transfer = new AbortController();
+      r.transfer = transfer;
+      const close = () => {
+        if (r.transfer === transfer) r.transfer = undefined; // finished: nothing left to cut
+        if (open) { open = false; try { closeSync(fd); } catch { /* closed */ } }
+      };
       const live = () => r.state === "scanning" && r.path === path;
       return {
-        bindingId: r.bindingId, channelId: r.binding.channelId, maxBytes: r.cap,
+        bindingId: r.bindingId, channelId: r.binding.channelId, maxBytes: r.cap, signal: transfer.signal,
         write: (chunk) => { if (live() && open) writeSync(fd, chunk); },
         done: (size) => { close(); if (live()) saved(r, size); },
         fail: (code) => {

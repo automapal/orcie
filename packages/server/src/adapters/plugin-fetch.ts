@@ -51,6 +51,8 @@ export interface PluginFetchFn {
  */
 export interface PluginFetchSaveSlot {
   readonly bindingId: string; readonly channelId: string; readonly maxBytes: number;
+  /** Aborted when the slot dies before `done` (the binding is revoked, or the row settles): the transfer is cut, `revoked`. */
+  readonly signal: AbortSignal;
   write(chunk: Uint8Array): void;
   done(size: number): void;
   fail(code: string): void;
@@ -156,6 +158,9 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
     aborted.catch(() => undefined);
     /** #1794 slice 2: the slot this call saves into, once taken; any refusal after that fails it, so nothing is kept. */
     let slot: PluginFetchSaveSlot | undefined;
+    /** The slot's signal fired: the vendor request is aborted and the call answers `revoked` (as a file send's open does, s3). */
+    let cut = false;
+    const why = (): "revoked" | "timeout" | "unreachable" => cut ? "revoked" : ac.signal.aborted ? "timeout" : "unreachable";
     try {
       if (typeof req !== "object" || req === null || typeof req.url !== "string") refuse("bad_request");
       if (req.body !== undefined && typeof req.body !== "string") refuse("bad_request");
@@ -167,6 +172,8 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
         const s = o.saveSlot?.(req.saveTo!) ?? "save_used";
         if (s === "save_used" || s === "revoked") refuse(s);
         slot = s as PluginFetchSaveSlot;
+        slot.signal.addEventListener("abort", () => { cut = true; ac.abort(); }, { once: true });
+        if (slot.signal.aborted) { cut = true; ac.abort(); }
       }
       const method = (req.method ?? "GET").toUpperCase();
       if (!METHODS.has(method)) refuse("bad_method");
@@ -239,7 +246,8 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
 
       // The address: resolved for this call, every answer public, then pinned to the checked one.
       let ips: string[];
-      try { ips = await Promise.race([o.resolve(h), aborted]); } catch { return refuse(ac.signal.aborted ? "timeout" : "unreachable"); }
+      try { ips = await Promise.race([o.resolve(h), aborted]); } catch { return refuse(why()); }
+      if (cut) refuse("revoked");
       if (ips.length === 0) refuse("unreachable");
       const own = o.own ?? ownAddresses();
       if (ips.some((ip) => refusedAddress(ip, false, own) !== undefined)) refuse("private_address");
@@ -251,7 +259,7 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
       let res: Response;
       try {
         res = await send({ ip: ips[0]!, port: 443, https: true, host: h }, u, { method, headers, ...(body !== undefined && method !== "GET" && method !== "HEAD" ? { body } : {}), signal: ac.signal }, o.tls);
-      } catch { return refuse(ac.signal.aborted ? "timeout" : "unreachable"); }
+      } catch { return refuse(why()); }
       const chunks: Buffer[] = [];
       let n = 0;
       // §3.2: a non-2xx saves nothing; its body isn't read.
@@ -276,13 +284,14 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
         } catch (e) {
           if (e instanceof PluginFetchError) throw e;
           void reader.cancel().catch(() => undefined);
-          return refuse(ac.signal.aborted ? "timeout" : "unreachable");
+          return refuse(why());
         }
       }
       const out: Record<string, string> = {};
       // A redirect from an owner-set URL loses its Location: the target is often the same secret URL, or a path that is part of it.
       const dropLocation = whole !== null && res.status >= 300 && res.status < 400;
       res.headers.forEach((v, k) => { if (!(dropLocation && k === "location")) out[k] = redact(v, secrets); });
+      if (cut) refuse("revoked"); // cut after the last chunk: nothing is kept
       if (slot) {
         // §8: `save <bytes>` is what was kept (0 for a non-2xx, which fails the slot).
         const size = saveOk ? n : 0;
@@ -296,7 +305,7 @@ export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
       o.audit.record({ kind: "plugin.fetch", detail: `${o.pluginId} ${method} ${h} ${res.status} ${now() - t0}` }, new Date(now()));
       return { status: res.status, headers: out, body: text };
     } catch (e) {
-      if (slot) { const s = slot; slot = undefined; s.fail(e instanceof PluginFetchError && e.code === "too_large" ? "too_large" : "fetch_failed"); }
+      if (slot) { const s = slot; slot = undefined; s.fail(e instanceof PluginFetchError && (e.code === "too_large" || e.code === "revoked") ? e.code : "fetch_failed"); }
       throw e;
     } finally { clearTimeout(timer); }
   };

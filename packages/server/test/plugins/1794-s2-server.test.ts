@@ -221,4 +221,59 @@ describe("#1794 s2: files from the group through the server", () => {
     expect(audit.filter((a) => a.kind === "channel.file_release").map((a) => a.detail.split(" ").slice(2, 4))).toEqual([[z2, "deleted"], [z1, "let_in"]]);
     expect(JSON.stringify(audit)).not.toContain(CANARY);
   });
+
+  it("lead #8249: a revoke mid-download aborts the vendor GET", async () => {
+    const dataDir = tmp("orcie-1794srv-"), keyDir = tmp("orcie-1794srv-key-");
+    const procs: FakePlugin[] = [];
+    const signals: AbortSignal[] = [];
+    let sent = 0;
+    srv = await startServer({
+      port: 0, dataDir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "automapal-orcie", "server.key"),
+      plugins: {
+        processes: (spec) => { const p = new FakePlugin(spec); procs.push(p); return p; },
+        resolve: async () => ["93.184.216.34"],
+        // A body that never ends: the first bytes come, then nothing.
+        request: async (_a, _u, init) => {
+          if (init.signal) signals.push(init.signal);
+          return new Response(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array(PNG.subarray(0, 8))); sent++; } }), { status: 200 });
+        },
+      },
+    });
+    const o = await ownerSession(srv.url, dataDir, true);
+    const bytes = pkg();
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const fd = new FormData();
+    fd.append("file", new Blob([bytes as Uint8Array<ArrayBuffer>]), "plugin.tgz");
+    fd.append("sig", new Blob([Buffer.from(encodeSignatureFile(signPackage({ id: "acme-chat", version: "1.0.0", bytes, privateKey })))]), "plugin.sig");
+    const up = await fetch(`${srv.url}/api/plugins/packages`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf }, body: fd });
+    expect((await call(o, "POST", "/api/plugins/acme-chat/approve", { pendingId: (await j(up)).pendingId })).status).toBe(200);
+    const plugin = procs.at(-1)!;
+    const agent = ((await j(await call(o, "GET", "/api/agents"))).agents as any[])[0];
+    const room = (await j(await call(o, "POST", "/api/rooms", { title: "Support", agentIds: [agent.id] }))).id as string;
+    expect((await call(o, "PUT", "/api/plugins/acme-chat/channels/tenants", { tenants: ["T1"] })).status).toBe(200);
+    const r = await call(o, "POST", "/api/plugins/acme-chat/channels/bindings", { channelId: "groups", grant: "discuss", senders: "all",
+      groupLabel: "#G1", conversationId: room, agentId: agent.id, tenant: "T1", group: "G1", secrets: { BOT_SECRET: CANARY } });
+    expect(r.status).toBe(201);
+    const b = (await j(r)).binding as { bindingId: string; hookAddress: string };
+
+    const body = '{"text":"file"}';
+    const sig = createHmac("sha256", CANARY).update(body).digest("hex");
+    expect((await fetch(`${srv.url}${b.hookAddress}`, { method: "POST", headers: { "content-type": "application/json", "x-sig": sig }, body })).status).toBe(200);
+    await until(() => plugin.hooks.length > 0);
+    const requestId = plugin.hooks[0]!["requestId"] as string;
+    await plugin.call("hook.verify", { requestId, slot: "BOT_SECRET", scheme: { type: "hmac-sha256", header: "X-Sig", encoding: "hex", signed: "body" } });
+    await plugin.call("channel.deliver", {
+      requestId, channel: "groups", tenant: "T1", group: "G1", event: "e1", message: "m1", sender: { id: "U1", name: "Ann" }, text: "big one", mention: false,
+      files: [{ key: "k_big", name: "big.png" }],
+    });
+    // The download is running: the first bytes are in, the request still open.
+    await until(() => sent > 0);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]!.aborted).toBe(false);
+
+    expect((await call(o, "DELETE", `/api/channels/bindings/${b.bindingId}`)).status).toBe(204);
+    await until(() => signals[0]!.aborted);
+    expect(signals[0]!.aborted).toBe(true);
+    expect(existsSync(join(dataDir, "quarantine", b.bindingId))).toBe(false);
+  });
 });
