@@ -24,7 +24,7 @@ export const PLUGIN_FETCH_LIMITS = { perMinute: 60, timeoutMs: 10_000, requestMa
 export const PLUGIN_FETCH_CODES = [
   "bad_request", "bad_url", "not_https", "bad_port", "userinfo", "host_not_granted", "private_address", "unreachable", "bad_method",
   "bad_header", "unknown_secret", "secret_not_set", "secret_not_allowed", "rate_limited", "too_big", "response_too_big", "timeout",
-  "secret_scope",
+  "secret_scope", "save_used", "too_large", "revoked",
 ] as const;
 export type PluginFetchCode = (typeof PLUGIN_FETCH_CODES)[number];
 
@@ -33,8 +33,28 @@ export class PluginFetchError extends Error {
   constructor(readonly code: PluginFetchCode) { super(code); this.name = "PluginFetchError"; }
 }
 
-export interface PluginFetchRequest { readonly url: string; readonly method?: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string }
-export interface PluginFetchResponse { readonly status: number; readonly headers: Record<string, string>; readonly body: string }
+export interface PluginFetchRequest { readonly url: string; readonly method?: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string; readonly saveTo?: string }
+/** A `saveTo` fetch answers `size` and no `body` (d1794 §3.2). */
+export type PluginFetchBodyResponse = { readonly status: number; readonly headers: Record<string, string>; readonly body: string; readonly size?: undefined };
+export type PluginFetchResponse =
+  | PluginFetchBodyResponse
+  | { readonly status: number; readonly headers: Record<string, string>; readonly size: number; readonly body?: undefined };
+/** A fetch without `saveTo` always answers a `body`. */
+export interface PluginFetchFn {
+  (req: PluginFetchRequest & { readonly saveTo?: undefined }): Promise<PluginFetchBodyResponse>;
+  (req: PluginFetchRequest): Promise<PluginFetchResponse>;
+}
+
+/**
+ * #1794 slice 2 [automapal-orcie-be-4]: where a `saveTo` fetch writes (d1794 §3.2). Taking a slot uses its saveRef up. The bytes go to
+ * `write` as they arrive; then exactly one of `done` (a 2xx, every byte under `maxBytes`) or `fail` (anything else: nothing is kept).
+ */
+export interface PluginFetchSaveSlot {
+  readonly bindingId: string; readonly channelId: string; readonly maxBytes: number;
+  write(chunk: Uint8Array): void;
+  done(size: number): void;
+  fail(code: string): void;
+}
 
 /** `urlHost` (#1440 slice 3b): a `"url": true` slot whose host the owner approved; it is used only as the whole `fetch` URL. */
 export interface PluginSecretSlot {
@@ -71,7 +91,12 @@ export interface PluginFetchOptions {
   readonly audienceSlots?: readonly string[];
   /** #1795 §14.3 [automapal-orcie-be-4]: more values to redact from the reply, read per call (the plugin's live `oauth.token` tokens). */
   extraRedactions?(): readonly string[];
+  /** #1794 slice 2 [automapal-orcie-be-4]: takes the slot a `channel.file_get` saveRef names (one use), or says why it can't. */
+  saveSlot?(ref: string): PluginFetchSaveSlot | "save_used" | "revoked";
 }
+
+/** d1794 §3.2: a `saveTo` transfer gets 60 s, not 10 s. */
+const SAVE_TIMEOUT_MS = 60_000;
 
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 /** Set by the host, never by the plugin: the Host header must stay the checked name, and the length is the filled-in body's. */
@@ -81,7 +106,7 @@ const PLACEHOLDER = /\{\{secret:([A-Za-z0-9_]{1,64})\}\}/g;
 const WHOLE_URL = /^\{\{secret:([A-Za-z0-9_]{1,64})\}\}$/;
 const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
-export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchRequest) => Promise<PluginFetchResponse> {
+export function createPluginFetch(o: PluginFetchOptions): PluginFetchFn {
   const now = o.now ?? Date.now;
   const net = new Set(o.grants.net.map((h) => h.toLowerCase()));
   const slots = new Map(o.grants.secrets.map((s) => [s.name, new Set((s.hosts ?? []).map((h) => h.toLowerCase()))]));
@@ -117,23 +142,32 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
     .sort((a, b) => b.length - a.length);
   const redact = (s: string, secrets: readonly string[]): string => secrets.reduce((acc, v) => acc.split(v).join("[secret]"), s);
 
-  return async (req) => {
+  const fetchOne = async (req: PluginFetchRequest): Promise<PluginFetchResponse> => {
     const t0 = now();
     calls = calls.filter((t) => t > t0 - 60_000);
     if (calls.length >= PLUGIN_FETCH_LIMITS.perMinute) refuse("rate_limited");
     calls.push(t0);
 
-    // One 10 s budget for the whole call: started before the DNS lookup, so a stalled resolver can't hold the call open.
+    // One budget for the whole call (10 s, or 60 s for a saveTo): started before the DNS lookup, so a stalled resolver can't hold it open.
     const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), PLUGIN_FETCH_LIMITS.timeoutMs);
+    const saving = typeof req === "object" && req !== null && "saveTo" in req;
+    const timer = setTimeout(() => ac.abort(), saving ? SAVE_TIMEOUT_MS : PLUGIN_FETCH_LIMITS.timeoutMs);
     const aborted = new Promise<never>((_ok, fail) => ac.signal.addEventListener("abort", () => fail(new Error("aborted")), { once: true }));
     aborted.catch(() => undefined);
+    /** #1794 slice 2: the slot this call saves into, once taken; any refusal after that fails it, so nothing is kept. */
+    let slot: PluginFetchSaveSlot | undefined;
     try {
       if (typeof req !== "object" || req === null || typeof req.url !== "string") refuse("bad_request");
       if (req.body !== undefined && typeof req.body !== "string") refuse("bad_request");
-      // #1794 slice 1 [automapal-orcie-be-2]: the contract names saveTo, bodyFile and multipart (d1794 §3.2, §6); the host carries
-      // no files until slice 2, so each is refused here rather than sent as a plain fetch.
-      if (["saveTo", "bodyFile", "multipart"].some((k) => k in req)) refuse("bad_request");
+      // #1794 slice 1 [automapal-orcie-be-2]: bodyFile and multipart (d1794 §6) are slice 3; until then each is refused here rather
+      // than sent as a plain fetch. Slice 2 [automapal-orcie-be-4]: saveTo is a string saveRef, with no body (§3.2).
+      if (["bodyFile", "multipart"].some((k) => k in req)) refuse("bad_request");
+      if (saving) {
+        if (typeof req.saveTo !== "string" || req.saveTo === "" || req.body !== undefined) refuse("bad_request");
+        const s = o.saveSlot?.(req.saveTo!) ?? "save_used";
+        if (s === "save_used" || s === "revoked") refuse(s);
+        slot = s as PluginFetchSaveSlot;
+      }
       const method = (req.method ?? "GET").toUpperCase();
       if (!METHODS.has(method)) refuse("bad_method");
 
@@ -171,7 +205,8 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
       if (typeof raw !== "object" || Array.isArray(raw)) refuse("bad_header");
       // #1662 §7.3: a per-binding slot is filled only from the one binding in scope, and only with a slot of that binding's channel.
       // Read once, so the fill and the redaction see the same binding. Another binding's slot, or none in scope: secret_scope (audited).
-      const scope = bindingNames.size > 0 ? o.bindingScope?.() : undefined;
+      // A saveTo is for the saveRef's own binding (§3.2), whatever else is in flight.
+      const scope = slot ? { bindingId: slot.bindingId, channelId: slot.channelId } : bindingNames.size > 0 ? o.bindingScope?.() : undefined;
       const fill = (s: string): string => s.replace(PLACEHOLDER, (_m, name: string) => {
         if (!slots.has(name) && audienceNames.has(name)) return refuse("secret_scope");
         if (keySlots.has(name)) return refuse("secret_scope"); // #1795 §14.1: a key slot is for `oauth.token` only
@@ -219,13 +254,22 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
       } catch { return refuse(ac.signal.aborted ? "timeout" : "unreachable"); }
       const chunks: Buffer[] = [];
       let n = 0;
-      if (res.body) {
+      // §3.2: a non-2xx saves nothing; its body isn't read.
+      const saveOk = slot !== undefined && res.status >= 200 && res.status < 300;
+      if (slot && !saveOk) void res.body?.cancel().catch(() => undefined);
+      else if (res.body) {
         const reader = res.body.getReader();
         try {
           for (;;) {
             const r = await Promise.race([reader.read(), aborted]); // a stalled body still ends at the 10 s mark
             if (r.done) break;
             n += r.value.byteLength;
+            if (slot) {
+              // §3.2: the stream stops at cap+1 and nothing is kept.
+              if (n > slot.maxBytes) { ac.abort(); void reader.cancel().catch(() => undefined); return refuse("too_large"); }
+              slot.write(r.value);
+              continue;
+            }
             if (n > PLUGIN_FETCH_LIMITS.responseMaxBytes) { ac.abort(); void reader.cancel().catch(() => undefined); return refuse("response_too_big"); }
             chunks.push(Buffer.from(r.value));
           }
@@ -239,11 +283,24 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
       // A redirect from an owner-set URL loses its Location: the target is often the same secret URL, or a path that is part of it.
       const dropLocation = whole !== null && res.status >= 300 && res.status < 400;
       res.headers.forEach((v, k) => { if (!(dropLocation && k === "location")) out[k] = redact(v, secrets); });
+      if (slot) {
+        // §8: `save <bytes>` is what was kept (0 for a non-2xx, which fails the slot).
+        const size = saveOk ? n : 0;
+        o.audit.record({ kind: "plugin.fetch", detail: `${o.pluginId} ${method} ${h} ${res.status} ${now() - t0} save ${size}` }, new Date(now()));
+        const s = slot;
+        slot = undefined;
+        if (saveOk) s.done(size); else s.fail("fetch_failed");
+        return { status: res.status, headers: out, size };
+      }
       const text = redact(Buffer.concat(chunks).toString("utf8"), secrets);
       o.audit.record({ kind: "plugin.fetch", detail: `${o.pluginId} ${method} ${h} ${res.status} ${now() - t0}` }, new Date(now()));
       return { status: res.status, headers: out, body: text };
+    } catch (e) {
+      if (slot) { const s = slot; slot = undefined; s.fail(e instanceof PluginFetchError && e.code === "too_large" ? "too_large" : "fetch_failed"); }
+      throw e;
     } finally { clearTimeout(timer); }
   };
+  return fetchOne as PluginFetchFn;
 }
 
 /** A URL slot value's path+query and its path alone, raw and as the URL parser writes them, when there is more than "/". */
@@ -259,7 +316,7 @@ function urlPath(v: string): string[] {
  * The supervisor's `fetcher` (plugin-host.ts): one createPluginFetch per installed plugin, its grants the owner's `net` and only the
  * slots both granted by name and given hosts. A refusal answers the plugin with its code; anything else is `unreachable`.
  */
-export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue" | "bindingSlots" | "bindingScope" | "bindingSecretValue" | "audienceSlots" | "extraRedactions"> & {
+export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue" | "bindingSlots" | "bindingScope" | "bindingSecretValue" | "audienceSlots" | "extraRedactions" | "saveSlot"> & {
   /** The value of a plugin's own slot (the `plugin:<id>` namespace), or undefined when unset. */
   secretValue(pluginId: string, name: string): string | undefined;
   /** #1662 §7.3 [automapal-orcie-be]: the binding a plugin is working for now (plugin-host's `bindingScope`). */
@@ -268,6 +325,8 @@ export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" 
   bindingSecretValue?(pluginId: string, bindingId: string, name: string): string | undefined;
   /** #1795 §14.3 [automapal-orcie-be-4]: the plugin's live `oauth.token` tokens, redacted from every reply. */
   extraRedactions?(pluginId: string): readonly string[];
+  /** #1794 slice 2 [automapal-orcie-be-4]: takes a saveRef this plugin was given on `channel.file_get`. */
+  saveSlot?(pluginId: string, ref: string): PluginFetchSaveSlot | "save_used" | "revoked";
 }): (p: InstalledPlugin) => PluginFetcher {
   return (p) => {
     const granted = new Set(p.grants.secrets);
@@ -283,6 +342,7 @@ export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" 
       bindingScope: () => o.bindingScope?.(p.pluginId),
       bindingSecretValue: (bindingId, name) => o.bindingSecretValue?.(p.pluginId, bindingId, name),
       extraRedactions: () => o.extraRedactions?.(p.pluginId) ?? [],
+      saveSlot: (ref) => o.saveSlot?.(p.pluginId, ref) ?? "save_used",
     });
     return async (params) => {
       try { return await f(params as PluginFetchRequest); } catch (e) {
