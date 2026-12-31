@@ -35,7 +35,7 @@ export { checkPackage, type CheckOptions, type CheckedPackage, type PackageCheck
 export { packPlugin, packTar, pluginFiles, PLUGIN_DEV_ONLY } from "./pack.js";
 // #1601 slice 3 [automapal-orcie-be-3]: the plugin runtime and a host stand-in for its tests.
 export {
-  definePlugin, PluginError, originKey, type Plugin, type PluginDefinition, type PluginLink, type PluginEndpoint, type Orcie,
+  definePlugin, deliverShapeError, PluginError, originKey, type Plugin, type PluginDefinition, type PluginLink, type PluginEndpoint, type Orcie,
   type ToolDefinition, type ToolCall, type ToolInput, type ToolResult, type HookRequest, type HookResponse,
   bindingKey, findPairingCode, type ChannelReply, type ChannelBinding, type ChannelDefinition,
   type ChannelReplyFileResult, type ChannelFileGet,

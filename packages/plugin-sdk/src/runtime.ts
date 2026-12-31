@@ -18,11 +18,36 @@ import { createInterface } from "node:readline";
 import {
   PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_PATH, PLUGIN_SIGNIN_CHECK_REASONS, PLUGIN_PORT_ID,
   PLUGIN_TOOL_ERROR_CODE, PLUGIN_TOOL_LABELS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_TOOL_NAME, PLUGIN_CHANNEL_FILE_LIMITS,
-  type PluginChannelReplyFile, type PluginFetchPart,
+  type PluginChannelDeliverError, type PluginChannelReplyFile, type PluginFetchPart,
   type PluginFetchBodyResult, type PluginFetchRequest, type PluginFetchResult, type PluginFetchSaveRequest, type PluginFetchSaveResult,
   type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginSigninCheckReason, type PluginToolLabel,
 } from "@orcie/contract";
 import { checkInput } from "./schema.js";
+
+/**
+ * #1794 §3.1 [automapal-orcie-be-3]: the host's own shape checks on `channel.deliver`, in its order (packages/server
+ * plugin-chat-channels.ts §4.8): `files` not a list or an entry that isn't `{key, name, size?, contentType?}` is `bad_file`,
+ * more than `filesPerMessage` is `too_many_files`, no text and no files is `empty`, text over `deliverTextChars` code points is
+ * `too_long`. The codes are the contract's PLUGIN_CHANNEL_DELIVER_ERRORS, so the SDK and harness can't drift from core.
+ */
+export function deliverShapeError(text: unknown, files: unknown): PluginChannelDeliverError | undefined {
+  // Core turns a non-string text away before these checks; the SDK has always called that too_long.
+  if (typeof text !== "string") return "too_long";
+  if (files !== undefined && !Array.isArray(files)) return "bad_file";
+  const fs = (files ?? []) as unknown[];
+  if (fs.length > PLUGIN_CHANNEL_FILE_LIMITS.filesPerMessage) return "too_many_files";
+  if (!fs.every(isDeliverFileShape)) return "bad_file";
+  if (text.trim() === "" && fs.length === 0) return "empty";
+  if ([...text].length > PLUGIN_CHAT_CHANNEL_LIMITS.deliverTextChars) return "too_long";
+  return undefined;
+}
+const isDeliverFileShape = (f: unknown): boolean => {
+  if (typeof f !== "object" || f === null || Array.isArray(f)) return false;
+  const o = f as Record<string, unknown>;
+  return typeof o.key === "string" && o.key.length >= 1 && o.key.length <= PLUGIN_CHANNEL_FILE_LIMITS.keyChars && typeof o.name === "string"
+    && (o.size === undefined || (Number.isSafeInteger(o.size) && (o.size as number) >= 0))
+    && (o.contentType === undefined || typeof o.contentType === "string");
+};
 
 /** A refusal with a short code (a-z, 0-9, _) Orcie can show. The host's refusals reach the plugin as these, and back. */
 export class PluginError extends Error {
@@ -301,13 +326,9 @@ export function definePlugin(def: PluginDefinition): Plugin {
           return res;
         },
         async deliver(p) {
-          // The host refuses these too (§3.2), in the same words.
-          if (typeof p.text !== "string" || p.text.length > PLUGIN_CHAT_CHANNEL_LIMITS.deliverTextChars) throw new PluginError("too_long");
-          // #1794 §3.1: a message with files but no text is fine; one with neither is `empty`.
-          const files = p.files ?? [];
-          if (!Array.isArray(files) || files.length > PLUGIN_CHANNEL_FILE_LIMITS.filesPerMessage) throw new PluginError("too_many_files");
-          if (files.some((f) => typeof f?.key !== "string" || f.key === "" || f.key.length > PLUGIN_CHANNEL_FILE_LIMITS.keyChars)) throw new PluginError("bad_file");
-          if (p.text.trim() === "" && files.length === 0) throw new PluginError("empty");
+          // The host refuses these too (§3.2, §4.8), in the same words and order.
+          const bad = deliverShapeError(p.text, p.files);
+          if (bad !== undefined) throw new PluginError(bad);
           return call("channel.deliver", p);
         },
         async saveFile(saveRef, { url, method = "GET", headers }) {

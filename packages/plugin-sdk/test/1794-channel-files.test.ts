@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { PluginFetchResult } from "@orcie/contract";
 import {
-  PLUGIN_CHANNEL_FILE_LIMITS, PluginError, RELAY_TWO, chatRelayTwo, chatRelayTwoGrants, definePlugin, pluginHarness, relayTwoVendor,
+  PLUGIN_CHANNEL_DELIVER_ERRORS, PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_CHAT_CHANNEL_LIMITS, PluginError, deliverShapeError, RELAY_TWO, chatRelayTwo, chatRelayTwoGrants, definePlugin, pluginHarness, relayTwoVendor,
   type ChannelDefinition, type ChannelFileGet, type ChannelReply, type HarnessOptions, type HarnessReplyFile, type RelayTwoEvent,
 } from "../src/index.js";
 
@@ -62,9 +62,11 @@ describe("§3.1 channel.deliver with files", () => {
     await expect(h.asPlugin("channel.deliver", deliverOf({ event: "e-2", message: "m-2", text: " " }))).rejects.toMatchObject({ code: "empty" });
   });
 
-  it("refuses files on an entry without `files`, too many, a bad key and a name that holds a secret", async () => {
+  it("blocks files on an entry without `files`; refuses too many, a bad key and a name that holds a secret", async () => {
     const off = await started(multipartBridge(), { grants: grants(null) });
-    await expect(off.h.asPlugin("channel.deliver", deliverOf({ files: [{ key: "k", name: "a" }] }))).rejects.toMatchObject({ code: "files_off" });
+    // Core takes the message and posts its files blocked files_off (files_off isn't a deliver code).
+    await expect(off.h.asPlugin("channel.deliver", deliverOf({ files: [{ key: "k", name: "a" }] }))).resolves.toMatchObject({ seq: 1 });
+    expect(off.h.deliveries.at(-1)).toMatchObject({ files: [{ key: "k", name: "a" }], filesBlocked: "files_off" });
     const { h } = await started();
     const many = Array.from({ length: PLUGIN_CHANNEL_FILE_LIMITS.filesPerMessage + 1 }, (_, i) => ({ key: `k-${i}`, name: "a" }));
     await expect(h.asPlugin("channel.deliver", deliverOf({ files: many }))).rejects.toMatchObject({ code: "too_many_files" });
@@ -82,10 +84,30 @@ describe("§3.1 channel.deliver with files", () => {
     if (orcieRef === undefined) throw new Error("no orcie");
     const send = (over: Record<string, unknown>) => orcieRef!.channel.deliver(deliverOf(over) as never);
     await expect(send({ files: Array.from({ length: 11 }, () => ({ key: "k", name: "a" })) })).rejects.toMatchObject({ code: "too_many_files" });
-    await expect(send({ files: "nope" })).rejects.toMatchObject({ code: "too_many_files" });
+    // Core's codes (plugin-chat-channels §4.8): a non-list is bad_file, and an entry needs a string name, a whole size and a string type.
+    await expect(send({ files: "nope" })).rejects.toMatchObject({ code: "bad_file" });
     await expect(send({ files: [{ key: 7, name: "a" }] })).rejects.toMatchObject({ code: "bad_file" });
+    await expect(send({ files: [{ key: "k" }] })).rejects.toMatchObject({ code: "bad_file" });
+    await expect(send({ files: [{ key: "k", name: "a", size: -1 }] })).rejects.toMatchObject({ code: "bad_file" });
+    await expect(send({ files: [{ key: "k", name: "a", size: 1.5 }] })).rejects.toMatchObject({ code: "bad_file" });
+    await expect(send({ files: [{ key: "k", name: "a", contentType: 3 }] })).rejects.toMatchObject({ code: "bad_file" });
+    await expect(send({ files: [null] })).rejects.toMatchObject({ code: "bad_file" });
     await expect(send({ text: "", files: [] })).rejects.toMatchObject({ code: "empty" });
+    // Core checks empty before too_long, and counts code points, not UTF-16 units.
+    await expect(send({ text: "😀".repeat(PLUGIN_CHAT_CHANNEL_LIMITS.deliverTextChars) })).resolves.toBeDefined();
+    await expect(send({ text: "x".repeat(PLUGIN_CHAT_CHANNEL_LIMITS.deliverTextChars + 1) })).rejects.toMatchObject({ code: "too_long" });
     expect(h.fetches).toHaveLength(0);
+  });
+
+  it("refuses only with contract PLUGIN_CHANNEL_DELIVER_ERRORS codes for file shapes", () => {
+    const cases: [unknown, unknown][] = [
+      ["x", "nope"], ["x", [{ key: "k" }]], ["x", Array.from({ length: PLUGIN_CHANNEL_FILE_LIMITS.filesPerMessage + 1 }, () => ({ key: "k", name: "a" }))],
+      ["", []], ["x".repeat(PLUGIN_CHAT_CHANNEL_LIMITS.deliverTextChars + 1), undefined], [7, undefined],
+    ];
+    const codes = cases.map(([t, f]) => deliverShapeError(t, f));
+    expect(codes).toEqual(["bad_file", "bad_file", "too_many_files", "empty", "too_long", "too_long"]);
+    for (const c of codes) expect(PLUGIN_CHANNEL_DELIVER_ERRORS).toContain(c);
+    expect(deliverShapeError("", [{ key: "k", name: "a", size: 0, contentType: "text/plain" }])).toBeUndefined();
   });
 });
 
