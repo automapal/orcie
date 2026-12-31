@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PLUGIN_CHANNEL_FILE_LIMITS as FL, channelFileTypeClass, type PluginChatChannelEntry, type PluginGrants } from "@orcie/contract";
+import { FILE_ID_PATTERN, PLUGIN_CHANNEL_FILE_LIMITS as FL, channelFileTypeClass, type PluginChatChannelEntry, type PluginGrants } from "@orcie/contract";
 import { detectType } from "../../src/domain/files.js";
 import { createPluginFetch, type PluginFetchSaveSlot } from "../../src/adapters/plugin-fetch.js";
 import {
@@ -186,6 +186,18 @@ describe("d1794 §10.2 inbound", () => {
     expect(t.fi.letIn("b-A", row!.id, "owner")).toBeUndefined();
     expect(t.stored).toHaveLength(1);
   });
+  it("§4.3: a row carries the room, the guest's shown name and an id the held-files routes accept", () => {
+    const fi = createChannelFilesIn({
+      settings: () => undefined, manifestIn: () => true, bindingRef: () => "r", fileGet: async () => ({}), store: () => "x",
+      on: () => true, audit: () => {}, now: () => 0, quarantineDir: join(tmp("orcie-1794id-"), "quarantine"),
+    });
+    const [r] = fi.accept(binding("b-A"), "m1", [{ key: "k1", name: "a.zip" }], { seq: 3, senderLabel: "Ann (guest · Acme · #g)" });
+    expect(r!.id).toMatch(FILE_ID_PATTERN);
+    expect(r).toMatchObject({ conversationId: "c-b-A", senderLabel: "Ann (guest · Acme · #g)", seq: 3, state: "blocked", code: "files_off" });
+    // No label handed over: an empty one, not undefined.
+    expect(fi.accept(binding("b-A"), "m2", [{ key: "k2", name: "b.zip" }], { seq: 4 })[0]!.senderLabel).toBe("");
+  });
+
   it("5: a held file the owner deletes is gone and audited; one left 7 days is blocked expired", async () => {
     const t = setup({ content: { k1: ZIP, k2: ZIP } });
     const rows = t.fi.accept(binding("b-A"), "m1", [{ key: "k1", name: "a.zip" }, { key: "k2", name: "b.zip" }], { seq: 1 });
@@ -383,7 +395,7 @@ describe("d1794 §3.1 channel.deliver files[]", () => {
     const store = openSqliteChannels(dir, "w1");
     closers.push(() => store.close());
     const posts: GuestPost[] = [];
-    const handed: Array<{ bid: string; key: string; files: unknown[]; seq: number }> = [];
+    const handed: Array<{ bid: string; key: string; files: unknown[]; seq: number; senderLabel?: string }> = [];
     const checked: string[] = [];
     let seq = 0;
     const ch = createPluginChatChannels({
@@ -393,7 +405,7 @@ describe("d1794 §3.1 channel.deliver files[]", () => {
       postGuest: (p) => { posts.push(p); seq += 1; return { seq, threadSeq: seq }; },
       callPlugin: async () => ({}), markChannelRemoved: () => {},
       pluginInfo: (pid) => (pid === "acme" ? { name: "Acme", installId: "inst-1", channels: entries } : undefined),
-      filesIn: (b, key, files, posted) => { handed.push({ bid: b.bindingId, key, files: [...files], seq: posted.seq }); },
+      filesIn: (b, key, files, posted) => { handed.push({ bid: b.bindingId, key, files: [...files], seq: posted.seq, senderLabel: posted.senderLabel }); },
     });
     const ctx: PluginChannelsCtx = { pluginId: "acme", installId: "inst-1", grants, name: "Acme", registered: new Set(["plain"]), running: true, threadRef: () => "ref" };
     ch.setTenants("acme", ["T1"], "owner");
@@ -423,7 +435,8 @@ describe("d1794 §3.1 channel.deliver files[]", () => {
   it("a files-only message isn't empty; no text and no files still is", async () => {
     const t = deliverSetup();
     expect(await t.code(t.deliver({ text: "", files: [file(1)] }))).toBe("ok");
-    expect(t.handed).toEqual([{ bid: expect.any(String), key: expect.any(String), files: [file(1)], seq: 1 }]);
+    expect(t.handed).toEqual([{ bid: expect.any(String), key: expect.any(String), files: [file(1)], seq: 1, senderLabel: t.posts[0]!.senderName }]);
+    expect(t.posts[0]!.senderName).toContain("Ann");
     expect(await t.code(t.deliver({ event: "e2", message: "m2", text: "", files: [] }))).toBe("empty");
   });
 

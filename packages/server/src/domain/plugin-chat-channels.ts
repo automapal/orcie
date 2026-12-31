@@ -84,7 +84,7 @@ export interface PluginChannelsDeps {
   /** #1795 §14.3 [automapal-orcie-be-4]: forget a binding's cached `oauth.token` answers (slot set/clear, revoke). */
   oauthDrop?(pluginId: string, bindingId: string): void;
   /** #1794 §3 [automapal-orcie-be-4]: a posted line's `files[]` (channel-files-in.ts); only a new line's, never a duplicate's. */
-  filesIn?(binding: ChannelBindingRow, messageKey: string, files: readonly PluginChannelDeliverFile[], posted: { seq: number }): void;
+  filesIn?(binding: ChannelBindingRow, messageKey: string, files: readonly PluginChannelDeliverFile[], posted: { seq: number; senderLabel?: string }): void;
   /** #1794 §7 [automapal-orcie-be-4]: the binding was revoked (by the owner or a plugin remove): its running and held files end. */
   filesRevoked?(bindingId: string): void;
 }
@@ -317,8 +317,9 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
         ? store.messageThread(bid, keysOf("", p.thread as string).message, t - L.messageKeyTtlMs) : undefined;
       const info = deps.pluginInfo(pid);
       const pname = info?.name ?? ctx.name ?? pid;
+      const senderName = `${guestName(sender.name)} (guest · ${pname} · ${b.groupLabel})`;
       const posted = deps.postGuest({
-        binding: b, senderId: guestId(bid, sh), senderName: `${guestName(sender.name)} (guest · ${pname} · ${b.groupLabel})`, text,
+        binding: b, senderId: guestId(bid, sh), senderName, text,
         ...(parentSeq !== undefined ? { parentSeq } : {}), entryLabel: entry.label,
       });
       store.settle(bid, keys, posted.seq, posted.threadSeq);
@@ -327,7 +328,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       store.update(bid, { lastDeliveryAt: t });
       bump(bid, "delivered");
       audit("channel.delivered", `${pid} ${bid} ${cid} ${posted.seq}`);
-      if (fs.length > 0) deps.filesIn?.(b, keys.message, fs as PluginChannelDeliverFile[], posted);
+      if (fs.length > 0) deps.filesIn?.(b, keys.message, fs as PluginChannelDeliverFile[], { seq: posted.seq, senderLabel: senderName });
       return { seq: posted.seq, thread: `${posted.threadSeq}.${ctx.threadRef(cid, posted.threadSeq)}` };
     } catch (e) {
       store.unreserve(bid, keys);

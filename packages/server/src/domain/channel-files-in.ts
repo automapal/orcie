@@ -57,6 +57,9 @@ export interface ChannelFileInRow {
   readonly id: string;
   readonly bindingId: string;
   readonly pluginId: string;
+  readonly conversationId: string;
+  /** The guest's shown name on the line (untrusted vendor text). */
+  readonly senderLabel: string;
   readonly seq: number;
   readonly name: string;
   readonly size: number;
@@ -69,7 +72,7 @@ export interface ChannelFileInRow {
 }
 
 export interface ChannelFilesIn {
-  accept(b: ChannelBindingRow, messageKey: string, files: readonly PluginChannelDeliverFile[], posted: { seq: number }): ChannelFileInRow[];
+  accept(b: ChannelBindingRow, messageKey: string, files: readonly PluginChannelDeliverFile[], posted: { seq: number; senderLabel?: string }): ChannelFileInRow[];
   /** For pluginFetcher's `saveSlot`. */
   saveSlot(pluginId: string, ref: string): PluginFetchSaveSlot | "save_used" | "revoked";
   /** §4.3: the owner lets a held file in. */
@@ -112,7 +115,7 @@ export function fixExtension(name: string, contentType: string): string {
 }
 
 interface Row {
-  id: string; bindingId: string; pluginId: string; seq: number; name: string; size: number; claimed?: number; contentType: string;
+  id: string; bindingId: string; pluginId: string; conversationId: string; senderLabel: string; seq: number; name: string; size: number; claimed?: number; contentType: string;
   state: ChannelFileInState; code?: PluginChannelFileInCode; fileId?: string; at: number;
   binding: ChannelBindingRow; key?: string; path?: string; cap: number; letIn: readonly string[]; attempts: number;
   timer?: ReturnType<typeof setTimeout>; ref?: string; running: boolean;
@@ -133,7 +136,7 @@ export function createChannelFilesIn(d: ChannelFilesInDeps): ChannelFilesIn {
   const waiters = new Set<() => void>();
 
   const view = (r: Row): ChannelFileInRow => ({
-    id: r.id, bindingId: r.bindingId, pluginId: r.pluginId, seq: r.seq, name: r.name, size: r.size, contentType: r.contentType,
+    id: r.id, bindingId: r.bindingId, pluginId: r.pluginId, conversationId: r.conversationId, senderLabel: r.senderLabel, seq: r.seq, name: r.name, size: r.size, contentType: r.contentType,
     state: r.state, ...(r.code ? { code: r.code } : {}), ...(r.fileId ? { fileId: r.fileId } : {}), tainted: true, at: r.at,
   });
   const auditIn = (r: Row) => {
@@ -234,7 +237,9 @@ export function createChannelFilesIn(d: ChannelFilesInDeps): ChannelFilesIn {
         const had = seen.get(dk);
         if (had) { const r = rows.get(had); if (r) out.push(view(r)); continue; }
         const r: Row = {
-          id: `cf_${rand()}`, bindingId: b.bindingId, pluginId: b.pluginId, seq: posted.seq, name: shownName(f.name),
+          // The held list's `fileId` (contract FILE_ID_PATTERN): f_ and 22 base64url characters.
+          id: `f_${rand()}`, bindingId: b.bindingId, pluginId: b.pluginId, conversationId: b.conversationId, senderLabel: posted.senderLabel ?? "",
+          seq: posted.seq, name: shownName(f.name),
           size: f.size ?? 0, claimed: f.size, contentType: f.contentType ?? "", state: "scanning", at: d.now(), binding: b, key: f.key,
           cap, letIn: s?.letIn ?? [], attempts: 0, running: false,
         };
