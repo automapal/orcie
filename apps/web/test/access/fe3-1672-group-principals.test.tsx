@@ -94,7 +94,13 @@ describe("#1672 criterion 5 Roles & policies: the Sign-in groups tab", () => {
     expect(posts(calls)).toEqual([{ principal: "group:acme--sso:eng", effect: "allow", perm: "agent.view", resource: "*" }]);
     expect(row.getAttribute("data-principal")).toBe("group:acme--sso:eng");
     expect(within(row).getByTestId("roles-policies-row-group-label")).toHaveTextContent(/^Group$/);
-    expect(row.textContent).toContain("eng (Acme SSO)");
+    // a table like the who-can view: a header per column, the group as the row header, the source in its own cell
+    const table = screen.getByTestId("roles-policies-groups");
+    expect(table.tagName).toBe("TABLE");
+    expect([...table.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual(["Who", "Sign-in source", "Permission", "On", "Allow or deny", "Remove"]);
+    expect(within(row).getByRole("rowheader")).toHaveTextContent(/^Group\s*eng$/);
+    expect(row.querySelector(".roles-row-source")).toHaveTextContent(/^Acme SSO$/);
+    expect(within(row).getByTestId("roles-policies-remove-pol_1").closest("td")).toBe(row.lastElementChild);
     expect(row.textContent).not.toMatch(/\bRole\b/);
     expect(screen.getByTestId("roles-policies-status").textContent).toMatch(/group eng/);
     const remove = screen.getByTestId("roles-policies-remove-pol_1");
@@ -126,7 +132,9 @@ describe("#1672 criterion 5 Roles & policies: the Sign-in groups tab", () => {
     expect(screen.getByTestId("roles-policies-groups-none").getAttribute("role")).toBe("note");
     expect(screen.queryByTestId("roles-policies-add-group")).toBeNull();
     // an unknown source reads by its id
-    expect(screen.getByTestId("roles-policies-row-pol_9").textContent).toContain("ops (old--idp)");
+    const old = screen.getByTestId("roles-policies-row-pol_9");
+    expect(within(old).getByRole("rowheader")).toHaveTextContent(/^Group\s*ops$/);
+    expect(old.querySelector(".roles-row-source")).toHaveTextContent(/^old--idp$/);
   });
 
   it("group rows never show on a role's tab", async () => {
@@ -144,8 +152,28 @@ describe("#1672 criterion 5 Roles & policies: the Sign-in groups tab", () => {
     expect(tab).toHaveTextContent("登录群组");
     fireEvent.click(tab);
     expect(screen.getByTestId("roles-policies-row-group-label")).toHaveTextContent(/^群组$/);
-    expect(screen.getByTestId("roles-policies-row-pol_9").textContent).toContain("eng（Acme SSO）");
+    const row = screen.getByTestId("roles-policies-row-pol_9");
+    expect(within(row).getByRole("rowheader")).toHaveTextContent(/^群组\s*eng$/);
+    expect(row.querySelector(".roles-row-source")).toHaveTextContent(/^Acme SSO$/);
+    expect(screen.getByTestId("roles-policies-groups").querySelector("thead th")).toHaveTextContent(zh["access.who.who"]);
     expect(screen.getByLabelText("群组名称")).toBe(screen.getByTestId("roles-policies-add-group"));
+  });
+
+  it("zh-CN: a refused group name is an alert tied to the input by aria-invalid and aria-describedby", async () => {
+    act(() => setLocale("zh-CN"));
+    const { api, calls } = await server();
+    render(<RolesPoliciesSection api={api} onSignedOut={() => {}} />);
+    fireEvent.click(await screen.findByTestId("roles-policies-groups-tab"));
+    const name = screen.getByLabelText("群组名称");
+    fireEvent.change(name, { target: { value: "big team" } });
+    fireEvent.click(screen.getByTestId("roles-policies-add-submit"));
+    const err = await screen.findByTestId("roles-policies-add-group-error");
+    expect(err).toHaveTextContent(zh["access.group.err.name"]);
+    expect(err.getAttribute("role")).toBe("alert");
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect((name.getAttribute("aria-describedby") ?? "").split(" ")).toContain(err.id);
+    expect(document.activeElement).toBe(name);
+    expect(posts(calls)).toEqual([]);
   });
 });
 
@@ -236,5 +264,26 @@ describe("#1672 criterion 5 Who can do what here: groups", () => {
     expect(await screen.findByTestId("access-row-group-label")).toHaveTextContent(/^群组$/);
     expect(screen.getByTestId("access-cell-group:acme--sso:eng-agent.view")).toHaveTextContent("为此群组设置");
     expect(screen.getByLabelText("授予")).toBe(screen.getByTestId("access-add-who"));
+    expect(screen.getByRole("columnheader", { name: zh["access.who.who"] })).toBeTruthy();
+  });
+
+  it("zh-CN: a bad group name is an alert tied to the input by aria-invalid and aria-describedby", async () => {
+    act(() => setLocale("zh-CN"));
+    const { api, calls } = await server();
+    render(<AccessTable api={api} kind="agent" id="a1" isOwner onSignedOut={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("access-who-toggle"));
+    const name = await screen.findByLabelText("群组名称");
+    expect(name).toBe(screen.getByTestId("access-add-group"));
+    fireEvent.click(screen.getByTestId("access-add"));
+    const err = await screen.findByTestId("access-add-group-error");
+    expect(err).toHaveTextContent(zh["access.group.err.name"]);
+    expect(err.getAttribute("role")).toBe("alert");
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect((name.getAttribute("aria-describedby") ?? "").split(" ")).toContain(err.id);
+    expect(document.activeElement).toBe(name);
+    fireEvent.change(name, { target: { value: "eng" } });
+    expect(name.getAttribute("aria-invalid")).toBeNull();
+    expect(name.getAttribute("aria-describedby") ?? "").not.toContain(err.id);
+    expect(posts(calls)).toEqual([]);
   });
 });

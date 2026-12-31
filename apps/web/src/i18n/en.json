@@ -4449,7 +4449,7 @@
  "access.who.lead": "Owners can do everything. Each cell says what a person can do here and where that comes from.",
  "access.who.loading": "Loading…",
  "access.who.empty": "No one but owners can do anything here yet.",
- "access.who.person": "Person",
+ "access.who.who": "Who",
  "access.who.allow": "Allow",
  "access.who.deny": "Deny",
  "access.who.none": "Can't",

@@ -4388,7 +4388,7 @@
  "access.who.lead": "所有者可以做任何事。每一格说明此人在这里能做什么，以及来自何处。",
  "access.who.loading": "正在加载…",
  "access.who.empty": "目前除了所有者，没有人可以在这里做任何事。",
- "access.who.person": "人员",
+ "access.who.who": "对象",
  "access.who.allow": "允许",
  "access.who.deny": "拒绝",
  "access.who.none": "不可以",

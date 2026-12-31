@@ -139,7 +139,7 @@ export function AccessTable({ api, kind, id, isOwner, policyVersion = 0, onSigne
               <div className="access-who-scroll" tabIndex={0} role="region" aria-labelledby={`${idBase}-t`}>
                 <table className="access-who-table">
                   <thead>
-                    <tr><th scope="col">{tr("access.who.person")}</th>{verbs.map((v) => <th scope="col" key={v}>{permLabel(v)}</th>)}</tr>
+                    <tr><th scope="col">{tr("access.who.who")}</th>{verbs.map((v) => <th scope="col" key={v}>{permLabel(v)}</th>)}</tr>
                   </thead>
                   <tbody>
                     {lines.map((line) => {
@@ -208,7 +208,7 @@ export function AccessTable({ api, kind, id, isOwner, policyVersion = 0, onSigne
                       <option value="deny">{tr("access.who.deny")}</option>
                     </select>
                   </label>
-                  <button type="button" data-testid="access-add" aria-disabled={busy} onClick={() => void add()}>{tr("access.who.add")}</button>
+                  <button type="button" className="field-row-button" data-testid="access-add" aria-disabled={busy} onClick={() => void add()}>{tr("access.who.add")}</button>
                 </div>
               )) : null}
             </>

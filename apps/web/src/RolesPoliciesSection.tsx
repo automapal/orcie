@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError, CUSTOM_ROLE_LABEL_MAX, SignedOutError, type Api } from "./api";
 import { EDITABLE_ROLES, IMPLICIT_ONLY_VERBS, OWNER_ONLY_VERBS, PERMISSION_VERBS, PERMISSIONS, RESOURCE_SCOPES, isCustomRoleName, resourceFits, type CustomRole, type EditableRole, type Permission, type Policy, type PolicyEffect, type Principal, type Resource } from "./contract";
-import { GroupPicker, groupOf, groupPrincipal, groupSources, useGroupText, type GroupPick, type GroupSource } from "./GroupPicker";
+import { GroupPicker, groupOf, groupPrincipal, groupSources, type GroupPick, type GroupSource } from "./GroupPicker";
 import { InlineConfirm } from "./InlineConfirm";
 import { tryAgainText } from "./notEncrypted";
 import { t, useT, type TKey } from "./i18n";
@@ -225,9 +225,10 @@ function GroupsPanel({ policies, sources, busy, resourceLabel, rooms, agents, on
 }) {
   const tr = useT();
   const ids = useId();
-  const groupText = useGroupText(sources);
-  const rows = policies.flatMap((p) => { const g = !p.builtin && p.id ? groupOf(p.principal) : undefined; return g ? [{ p, g, text: groupText(g) }] : []; })
-    .sort((a, b) => a.text.localeCompare(b.text) || POLICY_VERBS.indexOf(a.p.perm) - POLICY_VERBS.indexOf(b.p.perm));
+  // an unknown source (removed since) reads by its id
+  const sourceLabel = (id: string) => sources.find((s) => s.id === id)?.label ?? id;
+  const rows = policies.flatMap((p) => { const g = !p.builtin && p.id ? groupOf(p.principal) : undefined; return g ? [{ p, g, source: sourceLabel(g.source) }] : []; })
+    .sort((a, b) => a.g.group.localeCompare(b.g.group) || a.source.localeCompare(b.source) || POLICY_VERBS.indexOf(a.p.perm) - POLICY_VERBS.indexOf(b.p.perm));
   const disabled = busy !== undefined;
 
   return (
@@ -235,20 +236,37 @@ function GroupsPanel({ policies, sources, busy, resourceLabel, rooms, agents, on
       <h3 id={`${ids}-title`}>{tr("roles.groups.title")}</h3>
       <p className="admin-sub">{tr("roles.groups.lead")}</p>
       {rows.length === 0 ? <p className="admin-sub" data-testid="roles-policies-groups-empty">{tr("roles.groups.empty")}</p> : (
-        <ul className="roles-rows" aria-labelledby={`${ids}-title`} data-testid="roles-policies-groups">
-          {rows.map(({ p, g, text }) => (
-            <li key={p.id} data-testid={`roles-policies-row-${p.id}`} data-principal={p.principal}>
-              <span className="roles-row-kind" data-testid="roles-policies-row-group-label">{tr("access.group.label")}</span>{" "}
-              <span className="roles-row-who">{text}</span>{" "}
-              <span className="roles-row-perm">{permLabel(p.perm)}</span>{" "}
-              <span className="roles-row-res">{resourceLabel(p.resource)}</span>{" "}
-              <span className="roles-row-effect">{p.effect === "deny" ? tr("roles.deny") : tr("roles.allow")}</span>{" "}
-              <button type="button" data-testid={`roles-policies-remove-${p.id}`} aria-disabled={disabled || undefined}
-                aria-label={tr("roles.groups.remove.label", { perm: permLabel(p.perm), resource: resourceLabel(p.resource), group: g.group })}
-                onClick={() => { if (!disabled) onRemove(p); }}>{tr("roles.remove")}</button>
-            </li>
-          ))}
-        </ul>
+        // a table like "Who can do what here": one row per stored group row, each column one thing, Remove in its own cell
+        <div className="access-who-scroll" tabIndex={0} role="region" aria-labelledby={`${ids}-title`}>
+          <table className="access-who-table roles-groups-table" data-testid="roles-policies-groups">
+            <thead>
+              <tr>
+                <th scope="col">{tr("access.who.who")}</th>
+                <th scope="col">{tr("access.group.source")}</th>
+                <th scope="col">{tr("roles.add.perm")}</th>
+                <th scope="col">{tr("roles.add.resource")}</th>
+                <th scope="col">{tr("roles.add.effect")}</th>
+                <th scope="col"><span className="sr-only">{tr("roles.remove")}</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ p, g, source }) => (
+                <tr key={p.id} data-testid={`roles-policies-row-${p.id}`} data-principal={p.principal}>
+                  <th scope="row"><span className="access-row-kind" data-testid="roles-policies-row-group-label">{tr("access.group.label")}</span> <span className="roles-row-who">{g.group}</span></th>
+                  <td className="roles-row-source">{source}</td>
+                  <td className="roles-row-perm">{permLabel(p.perm)}</td>
+                  <td className="roles-row-res">{resourceLabel(p.resource)}</td>
+                  <td className={`roles-row-effect access-cell-effect access-cell-${p.effect}`}>{p.effect === "deny" ? tr("roles.deny") : tr("roles.allow")}</td>
+                  <td>
+                    <button type="button" className="access-remove" data-testid={`roles-policies-remove-${p.id}`} aria-disabled={disabled || undefined}
+                      aria-label={tr("roles.groups.remove.label", { perm: permLabel(p.perm), resource: resourceLabel(p.resource), group: g.group })}
+                      onClick={() => { if (!disabled) onRemove(p); }}>{tr("roles.remove")}</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {sources.length === 0 ? <p className="admin-sub" role="note" data-testid="roles-policies-groups-none">{tr("access.group.none")}</p> : (
         <AddForm busy={busy === "add"} disabled={disabled} rooms={rooms} agents={agents} resourceLabel={resourceLabel} groupSources={sources}
@@ -360,22 +378,30 @@ function AddForm({ busy, disabled, rooms, agents, resourceLabel, groupSources: s
       void onAdd(perm, res, effect).then((ok) => { if (ok) { setResource("*"); setEffect("allow"); } });
     }}>
       <h3 id={`${ids}-title`}>{tr("roles.add")}</h3>
-      {sources ? <GroupPicker ref={groupRef} idBase={ids} testid="roles-policies-add" sources={sources} value={group} invalid={groupInvalid}
-        onChange={(v) => { setGroup(v); if (groupInvalid) setGroupInvalid(false); }} /> : null}
-      <label htmlFor={`${ids}-perm`}>{tr("roles.add.perm")}</label>
-      <select id={`${ids}-perm`} data-testid="roles-policies-add-perm" value={perm} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined} onChange={(e) => setPerm(e.target.value as Permission)}>
-        {POLICY_VERBS.map((v) => <option key={v} value={v}>{OWNER_ONLY_VERBS.includes(v) ? tr("roles.add.ownerOnlyOption", { perm: permLabel(v) }) : permLabel(v)}</option>)}
-      </select>
-      <label htmlFor={`${ids}-res`}>{tr("roles.add.resource")}</label>
-      <select id={`${ids}-res`} data-testid="roles-policies-add-resource" value={res} onChange={(e) => setResource(e.target.value)}>
-        {choices.map((r) => <option key={r} value={r}>{resourceLabel(r)}</option>)}
-      </select>
-      <label htmlFor={`${ids}-effect`}>{tr("roles.add.effect")}</label>
-      <select id={`${ids}-effect`} data-testid="roles-policies-add-effect" value={effect} onChange={(e) => setEffect(e.target.value as PolicyEffect)}>
-        <option value="allow">{tr("roles.allow")}</option>
-        <option value="deny">{tr("roles.deny")}</option>
-      </select>
-      <button type="submit" data-testid="roles-policies-add-submit" aria-disabled={blocked || undefined} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined}>{busy ? tr("roles.adding") : tr("roles.add")}</button>
+      <div className="roles-add-fields">
+        {sources ? <GroupPicker ref={groupRef} idBase={ids} testid="roles-policies-add" sources={sources} value={group} invalid={groupInvalid}
+          onChange={(v) => { setGroup(v); if (groupInvalid) setGroupInvalid(false); }} /> : null}
+        <div className="group-pick-field">
+          <label htmlFor={`${ids}-perm`}>{tr("roles.add.perm")}</label>
+          <select id={`${ids}-perm`} data-testid="roles-policies-add-perm" value={perm} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined} onChange={(e) => setPerm(e.target.value as Permission)}>
+            {POLICY_VERBS.map((v) => <option key={v} value={v}>{OWNER_ONLY_VERBS.includes(v) ? tr("roles.add.ownerOnlyOption", { perm: permLabel(v) }) : permLabel(v)}</option>)}
+          </select>
+        </div>
+        <div className="group-pick-field">
+          <label htmlFor={`${ids}-res`}>{tr("roles.add.resource")}</label>
+          <select id={`${ids}-res`} data-testid="roles-policies-add-resource" value={res} onChange={(e) => setResource(e.target.value)}>
+            {choices.map((r) => <option key={r} value={r}>{resourceLabel(r)}</option>)}
+          </select>
+        </div>
+        <div className="group-pick-field">
+          <label htmlFor={`${ids}-effect`}>{tr("roles.add.effect")}</label>
+          <select id={`${ids}-effect`} data-testid="roles-policies-add-effect" value={effect} onChange={(e) => setEffect(e.target.value as PolicyEffect)}>
+            <option value="allow">{tr("roles.allow")}</option>
+            <option value="deny">{tr("roles.deny")}</option>
+          </select>
+        </div>
+        <button type="submit" className="field-row-button" data-testid="roles-policies-add-submit" aria-disabled={blocked || undefined} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined}>{busy ? tr("roles.adding") : tr("roles.add")}</button>
+      </div>
       {ownerOnly ? <p className="admin-sub" id={`${ids}-ceiling`} data-testid="roles-policies-ceiling">{tr("roles.ceiling")}</p> : null}
     </form>
   );
