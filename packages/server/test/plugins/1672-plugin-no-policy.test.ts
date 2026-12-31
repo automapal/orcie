@@ -1,7 +1,7 @@
 // #1672 acceptance audit [automapal-orcie-be] (lead #613; d1672-policies.md §5 item 6), criterion 8: a plugin can't widen
 // access through policies. 1633-plugin-no-widen covers roles and role_perms_off; this covers the d1672 tables: no host call
-// or plugin route reaches /api/policies, /api/access or the custom roles, and policies, custom_roles, role_default and
-// policy_version stay empty. A fake process stands in for the container, as in 1633.
+// or plugin route reaches /api/policies, /api/access or the custom roles, and policies, custom_roles and role_default stay
+// empty and policy_version stays at the boot migration's version 1. A fake process stands in for the container, as in 1633.
 import { createRequire } from "node:module";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
