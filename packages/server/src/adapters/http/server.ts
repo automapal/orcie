@@ -3732,7 +3732,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     groupRoles: ({ sourceId, personId, groups }) => {
       const person = people.get(personId);
       if (!person) return;
+      const regrouped = watchGroups([personId]); // #1672 criterion 9 [automapal-orcie-be-2]: a lost group takes effect on open pages too
       try { signinSourceStore.setSigninGroups(sourceId, personId, groups, clock.now()); } catch (e) { console.error("sign-in groups", e instanceof Error ? e.message : "error"); }
+      regrouped();
       // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): the map may name a custom role; it ranks as its base and sets both
       const d = groupRoleDecision(person, groups, signinSourceStore.groupRoles(sourceId), roleBaseOf);
       const to = d.kind === "set" ? resolveRole(d.to) : undefined;
@@ -4718,6 +4720,35 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     try { if (removed) todoService?.requesterRemoved(removed); todoService?.recheckAll(); } catch (e) { console.error("to-do recheck failed:", e instanceof Error ? e.message : "unknown error"); }
   };
   try { todoService.sweep(); } catch (e) { console.error("to-do sweep failed:", e instanceof Error ? e.message : "unknown error"); }
+  /** d1659 §9: the agents a row on `resource` can take talk from: that agent, that room's, or (all, `*`) every agent. */
+  const policyAgents = (resource: string): string[] => {
+    const t = parseResource(resource);
+    if (t && t.kind === "agent" && "id" in t) return [t.id];
+    if (t && t.kind === "room" && "id" in t) return [...(store.conversation(t.id)?.memberIds ?? [])];
+    return store.agents().map((a) => a.id);
+  };
+  /**
+   * #1672 criterion 9 [automapal-orcie-be-2]: call before a change to these people's sign-in groups; call what it answers after. Each
+   * person whose group set changed gets policy.changed (their open pages re-read), and the queued work that only a lost group's rows
+   * allowed is dropped, as a policy revoke does (d1659 §9). Only the agents a `group:` row they held names are snapshotted.
+   */
+  // People with a stored sign-in group from one of this plugin's sources (source ids are "<plugin>--<slot>").
+  const pluginGroupHolders = (pluginId: string): string[] => people.list().filter((p) => signinSourceStore.signinGroups(p.id).some((g) => g.source.startsWith(`${pluginId}--`))).map((p) => p.id);
+  const watchGroups = (personIds: Iterable<string>): (() => void) => {
+    const ids = [...new Set(personIds)];
+    const key = (id: string) => [...groupsOf(id)].sort().join("\n");
+    const before = new Map(ids.map((id) => [id, key(id)]));
+    const held = new Set(ids.flatMap((id) => groupsOf(id)));
+    const rows = held.size ? policiesStore.rows().filter((r) => r.principalKind === "group" && held.has(r.principalId)) : [];
+    const lost = rows.length ? revokeSnapshotOf(rows.flatMap((r) => policyAgents(r.resource))) : () => {};
+    return () => {
+      const moved = ids.filter((id) => key(id) !== before.get(id));
+      if (moved.length === 0) return;
+      for (const personId of moved) store.publishEvent({ type: "policy.changed", version: policiesStore.version(), personId });
+      try { lost(); } catch (e) { console.error("group loss: queued work", e instanceof Error ? e.message : "error"); }
+      recheckTodos();
+    };
+  };
   /**
    * D88a: the agents a member may address in a conversation: every agent in that room when they can post there, otherwise none.
    * Only this room's agents (a room the member can't see, or a DM, gives none), so a post in one room never wakes another room's agent.
@@ -6472,19 +6503,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
           }
           /** d1659 §9: the agents a row on `resource` can take talk from: that agent, that room's, or (all, `*`) every agent. */
-          const policyAgents = (resource: string): string[] => {
-            const t = parseResource(resource);
-            if (t && t.kind === "agent" && "id" in t) return [t.id];
-            if (t && t.kind === "room" && "id" in t) return [...(store.conversation(t.id)?.memberIds ?? [])];
-            return store.agents().map((a) => a.id);
-          };
           const principalOf = (r: PolicyRow) => `${r.principalKind}:${r.principalId}`;
           const shown = (r: PolicyRow) => ({ id: r.id, principal: principalOf(r), effect: r.effect, perm: r.perm, resource: r.resource });
           const changed = (r: PolicyRow, sign: "+" | "-") => {
             // #1672 criterion 10 [automapal-orcie-be-3]: who, like the share and room-admin lines.
             audit.record({ kind: "policy.set", detail: `${sign}${r.effect} ${r.perm} ${r.resource} ${principalOf(r)} (by ${session!.person.id})` }, clock.now());
             // §8: open sessions of the person or role it names re-read their access (stream-filter: owners and those holders)
-            store.publishEvent({ type: "policy.changed", version: policiesStore.version(), ...(r.principalKind === "person" ? { personId: r.principalId } : { role: r.principalId }) });
+            const version = policiesStore.version();
+            // #1672 criterion 9: a group: row is neither a person nor a role, so tell each person whose stored sign-in groups hold it.
+            if (r.principalKind === "group") {
+              const holders = people.list().filter((p) => signinSourceStore.signinGroups(p.id).some((g) => `${g.source}:${g.group}` === r.principalId));
+              for (const p of holders) store.publishEvent({ type: "policy.changed", version, personId: p.id });
+              // Nobody holds it: owners still see the change (stream-filter sends one that names nobody to owners only).
+              if (holders.length === 0) store.publishEvent({ type: "policy.changed", version });
+            } else store.publishEvent({ type: "policy.changed", version, ...(r.principalKind === "person" ? { personId: r.principalId } : { role: r.principalId }) });
             recheckTodos();
           };
           if (method === "GET") {
@@ -10373,12 +10405,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // The kill switch: never behind two-step (§8).
         case "POST /api/plugins/:id/disable": {
           req.resume();
-          return pluginSend(res, await plugins.disable(id!, pluginBy(session!)));
+          // #1672 criterion 9 [automapal-orcie-be-2]: turning a plugin off hides its sign-in groups the same way removing it does.
+          const ungrouped = watchGroups(pluginGroupHolders(id!));
+          const out = await plugins.disable(id!, pluginBy(session!));
+          ungrouped();
+          return pluginSend(res, out);
         }
         case "DELETE /api/plugins/:id": {
           req.resume();
           if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
-          return pluginSend(res, await plugins.remove(id!));
+          // #1672 criterion 9 [automapal-orcie-be-2]: taken here, not in the remove hook: the stop before it already hides the groups.
+          const ungrouped = watchGroups(pluginGroupHolders(id!));
+          const out = await plugins.remove(id!);
+          ungrouped();
+          return pluginSend(res, out);
         }
         case "PUT /api/plugins/:id/secrets/:name": {
           if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
