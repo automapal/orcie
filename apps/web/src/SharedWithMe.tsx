@@ -48,9 +48,15 @@ export function SharedWithMe({ api, conversations, onSelect, onSignedOut }: {
                 <span className="shared-agent-name">{a.name}</span>{a.role ? <span className="shared-agent-role"> · {a.role}</span> : null}
                 {dm ? <button type="button" className="section-extra" data-testid="shared-dm" aria-label={tr("sharing.dmFor", { agent: a.name })} onClick={() => onSelect(dm)}>{tr("sharing.dm")}</button> : null}
                 {a.via === "room" ? (
-                  <p className="section-empty" data-testid="shared-rooms-only">{tr("sharing.roomsOnly", { agent: a.name })}
-                    {rooms.map((c) => <button key={c.id} type="button" className="section-extra" data-testid="shared-room" data-id={c.id} onClick={() => onSelect(c)}>{c.title}</button>)}
-                  </p>
+                  <>
+                    <p className="section-empty" data-testid="shared-rooms-only">{tr("sharing.roomsOnly", { agent: a.name })}</p>
+                    {rooms.length > 0 ? (
+                      <ul className="shared-rooms" data-testid="shared-rooms">
+                        {rooms.map((c) => <li key={c.id}><button type="button" className="section-extra" data-testid="shared-room" data-id={c.id} onClick={() => onSelect(c)}>
+                          <span className="hash" aria-hidden="true">#</span>{c.title}</button></li>)}
+                      </ul>
+                    ) : null}
+                  </>
                 ) : null}
               </li>
             );

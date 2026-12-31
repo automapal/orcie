@@ -165,8 +165,10 @@ export function SharingPanel({ api, agentId, name, external, people, rooms, onSi
             {saved.peers.map((p) => (
               <li key={p.peerId} data-testid="sharing-peer-row" data-id={p.peerId}>
                 <span className="sharing-name">{p.name}</span>
+                <span className="sharing-cells">
                 <label className="sharing-cell"><input type="checkbox" data-testid={`sharing-peer-${p.peerId}-talk`} checked disabled aria-label={cellLabel("talk", p.name)} />{tr("sharing.talk")}</label>
                 {external ? <label className="sharing-cell" title={tr("sharing.peerNoExecute")}><input type="checkbox" data-testid={`sharing-peer-${p.peerId}-execute`} checked={false} disabled aria-label={cellLabel("execute", p.name)} />{tr("sharing.execute")}</label> : null}
+                </span>
               </li>
             ))}
           </ul>

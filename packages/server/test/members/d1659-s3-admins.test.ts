@@ -163,4 +163,25 @@ describe("#1659 slice 3: room admins", () => {
     expect((await call(owner, "PUT", `/api/agents/${ada.id}/sharing`, { people: [{ id: ben.id, ...g(true, true, false) }], rooms: [{ id: ops, ...g(true, true, false) }], workspace: null })).status).toBe(204);
     expect((await addPerson(owner, ops, pat.id)).status).toBe(200);
   });
+
+  // Lead #8371 nit on #1851 [automapal-orcie-be]: shareIndex now holds group rows. A group names people as person rows do, so an
+  // agent shared with people plus a group is still people-only, and adding someone outside both is refused.
+  it("an agent shared with people plus a group still refuses a person who can't talk to it, 403 {agents}", async () => {
+    const { owner, person, ada, room, share, addPerson, sees } = await boot();
+    const ops = await room([ada.id]);
+    const ben = await person("ben@example.com", [ops]), pat = await person("pat@example.com");
+    expect((await share([ben])).status).toBe(204);
+    // Group rows are written as the deny row above is (no group: route on this branch yet); Pat is in no group.
+    const d = new DatabaseSync(join(dir, "orcie.db"));
+    try {
+      d.exec("PRAGMA busy_timeout = 5000");
+      const ins = d.prepare("INSERT INTO policies VALUES ('default',?,?,?,?,?,?,'test',?)");
+      for (const perm of ["agent.view", "agent.talk"]) ins.run(`grp-${perm}`, "group", "src1:eng", "allow", perm, `agent:${ada.id}`, Date.now());
+      d.exec("INSERT INTO policy_version VALUES ('default', 1) ON CONFLICT(workspace_id) DO UPDATE SET version=version+1");
+    } finally { d.close(); }
+
+    const r = await addPerson(owner, ops, pat.id);
+    expect([r.status, await j(r)]).toEqual([403, expect.objectContaining({ code: "agent_not_shared", agents: ["Ada"] })]);
+    expect(await sees(pat, ops)).toBe(false);
+  });
 });
