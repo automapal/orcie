@@ -68,6 +68,7 @@ import { RoomSharing, sharingOf, withRemoteActivity, type PendingInvite, type Re
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
 import { RoomControls, roomNote, roomPurpose } from "./RoomControls";
 import { RoomAdminsPanel } from "./RoomAdmins";
+import { RoomPolicySection, type PolicyTarget } from "./RoomPolicy";
 import { ExternalAsks } from "./ExternalAsks";
 import { agentReport } from "./reportStatus";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
@@ -1385,6 +1386,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const loadPaired = useCallback(async () => (await api.peers()).peers.filter((p) => p.state === "active").map((p) => ({ id: p.id, name: p.name, connected: p.connected })), [api]);
   // byo-agents §9.6 [automapal-orcie-frontend]: another Orcie's agents waiting to join this room (stable per room, so the panel loads once
   // each time it opens); a room.external_ask notice's button opens that panel.
+  // byo-agents §9.5 [automapal-orcie-fe-3]: the people a room policy can list, loaded when the owner opens the list (owner only).
+  const loadPolicyPeople = useCallback(async () => (await api.people()).filter((p) => p.state === "approved").map((p) => ({ id: p.id, name: p.displayName, owner: p.role === "owner" })), [api]);
   const loadExternalAsks = useCallback(() => (selectedId ? api.externalAgents(selectedId) : Promise.resolve([])), [api, selectedId]);
   const [membersReq, setMembersReq] = useState<{ id: string; n: number } | undefined>(undefined);
   useEffect(() => { setMembersReq(undefined); }, [selectedId]);
@@ -1913,7 +1916,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 // #1659 slice 5 [automapal-orcie-fe-3]: a member sees the room's admins; a room admin may add their managed agents.
                 <RoomAdminsPanel key={selected.id} api={api} roomId={selected.id} title={selected.title} isOwner={false}
                   agents={managed.map((a) => ({ id: a.id, name: a.name, status: "" }))}
-                  memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []} onChanged={() => { void refreshConversations(); }} />
+                  memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []} policyVersion={policyVersion}
+                  onChanged={() => { void refreshConversations(); }} />
               ) : selected.kind === "room" && isOwner ? (
                 selected.mirror ? (
                   <MirrorControls mirror={selected.mirror as MirrorView} hostAgents={mirrorHost} myAgents={mirrorMine} hiddenNote={mirrorHidden}
@@ -1927,6 +1931,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 ) : (
                 <>
                 <RoomControls pinned={pins.ids.includes(selected.id)}
+                  policy={<RoomPolicySection key={`policy-${selected.id}`} policy={selected.policy}
+                    agents={((selected as { memberIds?: readonly string[] }).memberIds ?? []).flatMap((id) => { const a = allAgents.find((x) => x.id === id); return a ? [{ id, name: a.name }] : []; })}
+                    targets={conversations.flatMap((c): PolicyTarget[] => c.id === selected.id || c.mirror || c.archived ? [] : c.kind === "owner-dm" ? [{ id: c.id, title: c.title, kind: "dm" as const }] : c.kind === "room" ? [{ id: c.id, title: c.title, kind: "room" as const }] : [])}
+                    loadPeople={loadPolicyPeople}
+                    onSave={async (p) => { await api.updateRoom(selected.id, { policy: p }); await refreshConversations(); }} />}
                   externalAsks={<ExternalAsks load={loadExternalAsks}
                     answer={async (ask, accept) => { await api.answerExternalAgent(selected.id, ask, accept); await refreshConversations(); }} />}
                   openRequest={membersReq?.id === selected.id ? membersReq.n : undefined}
@@ -1949,7 +1958,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                     onRemoveAgent={async (peerId, agentId) => { await api.removeRemoteAgent(selected.id, peerId, agentId); await refreshConversations(); }} />} />
                 <RoomAdminsPanel key={`admins-${selected.id}`} api={api} roomId={selected.id} title={selected.title} isOwner
                   agents={sharedPick(selected).agents} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
-                  onChanged={() => { void refreshConversations(); }} />
+                  policyVersion={policyVersion} onChanged={() => { void refreshConversations(); }} />
                 </>
                 )
               ) : undefined}
