@@ -3,10 +3,10 @@
 // Vendor ids never reach the audit; sender ids are kept only as hashes; secret values never reach the plugin.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
-  PLUGIN_CHAT_CHANNEL_LIMITS as L, PLUGIN_CHANNEL_FILE_LIMITS as FL, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY, PLUGIN_UNSAFE_TEXT, isChannelVendorId, isPluginAudienceSlot,
-  type PluginChannelDeliverFile, type PluginChatChannelEntry, type PluginGrants, type PluginHookVerifyCode, type PluginHookVerifyScheme,
+  PLUGIN_CHAT_CHANNEL_LIMITS as L, PLUGIN_CHANNEL_FILE_LIMITS as FL, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY, PLUGIN_UNSAFE_TEXT, PLUGIN_CHANNEL_FILE_TYPES, channelFileMediaType, isChannelVendorId, isPluginAudienceSlot,
+  type ChannelBindingFilesView, type PluginChannelDeliverFile, type PluginChatChannelEntry, type PluginGrants, type PluginHookVerifyCode, type PluginHookVerifyScheme,
 } from "@orcie/contract";
-import type { ChannelBindingRow, ChannelGrant, ChannelKeys, ChannelSenders, ChannelStore } from "../ports.js";
+import type { ChannelBindingFiles, ChannelBindingRow, ChannelGrant, ChannelKeys, ChannelSenders, ChannelStore } from "../ports.js";
 import { PluginRpcError } from "./plugin-rpc.js";
 import { openChannelSecret, sealChannelSecret } from "../adapters/sqlite-channels.js";
 import { createJwksCache, type JwksFetch } from "./plugin-jwks.js";
@@ -99,6 +99,22 @@ export interface ChannelBindingView {
   readonly broken?: "no_agent" | "no_room"; readonly pairExpiresAt?: string; readonly hookAddress?: string; readonly lastDeliveryAt?: string;
   readonly deliveredToday: number; readonly refusedToday: number;
   readonly rules: Array<{ ruleId: string; rule: "allow" | "block"; label: string }>; readonly createdAt: string;
+  /** #1794 §9: only when the channel's manifest entry has `files`. */
+  readonly files?: ChannelBindingFilesView;
+}
+
+/**
+ * #1794 §9 [automapal-orcie-be-4]: a binding's file settings as they apply: the owner's (or the defaults: in on, out off, 10 MB, no
+ * let-in types) bounded by the manifest entry. Undefined when the entry has no `files`: the channel takes no files either way.
+ */
+export function filesOf(b: Pick<ChannelBindingRow, "files">, entry: Pick<PluginChatChannelEntry, "files"> | undefined): ChannelBindingFilesView | undefined {
+  const m = entry?.files;
+  if (!m) return undefined;
+  const f = b.files;
+  return {
+    in: m.in && (f?.in ?? true), out: m.out && (f?.out ?? false),
+    maxBytes: Math.min(f?.maxBytes ?? FL.bindingBytesDefault, m.maxBytes), letIn: f?.letIn ?? [],
+  };
 }
 
 interface OpenRequest {
@@ -427,6 +443,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
 
   const viewOf = (b: ChannelBindingRow, hookAddress?: string): ChannelBindingView => {
     const c = counts(b.bindingId);
+    const files = filesOf(b, infoEntry(b.pluginId, b.channelId));
     return {
       bindingId: b.bindingId, channelId: b.channelId, groupLabel: b.groupLabel, conversationId: b.conversationId, agentId: b.agentId,
       grant: b.grant, senders: b.senders, state: b.state, ...(b.state === "broken" && b.brokenReason ? { broken: b.brokenReason } : {}),
@@ -435,6 +452,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       deliveredToday: c.delivered, refusedToday: c.refused,
       rules: b.state === "revoked" ? [] : store.rules(b.bindingId).map((r) => ({ ruleId: r.ruleId, rule: r.rule, label: r.label })),
       createdAt: iso(b.createdAt) as string,
+      ...(files ? { files } : {}),
     };
   };
   const installed = (pid: string) => { const i = deps.pluginInfo(pid); if (!i) throw new ChannelOpError("not_found", 404); return i; };
@@ -522,6 +540,38 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     const b = store.get(pid, row.bindingId) as ChannelBindingRow;
     return { binding: viewOf(b, address), ...(pc ?? {}) };
   };
+  /**
+   * #1794 §9 [automapal-orcie-be-4]: the `files` part of a PATCH, checked whole before anything is stored. A way the manifest lacks
+   * can't be turned on; the cap is 1 KB to the manifest's; `letIn` names only held types (§4.2 step 4). The route is owner-only behind
+   * the two-step, which is what turning `out` on needs. Audit (§8): `files_in on|off`, `files_out on|off`, `file_cap <bytes>`, `types <list>`.
+   */
+  const filesPatch = (b: ChannelBindingRow, v: unknown, changes: string[]): ChannelBindingFiles => {
+    const entry = infoEntry(b.pluginId, b.channelId);
+    const cur = filesOf(b, entry);
+    if (!cur || !entry?.files || !isObj(v)) throw new ChannelOpError("bad_params", 400);
+    if (Object.keys(v).some((k) => !["in", "out", "maxBytes", "letIn"].includes(k))) throw new ChannelOpError("bad_params", 400);
+    for (const k of ["in", "out"] as const) {
+      if (v[k] !== undefined && typeof v[k] !== "boolean") throw new ChannelOpError("bad_params", 400);
+      if (v[k] === true && !entry.files[k]) throw new ChannelOpError("bad_params", 400);
+    }
+    const mb = v.maxBytes;
+    if (mb !== undefined && (!Number.isSafeInteger(mb) || (mb as number) < FL.maxBytesMin || (mb as number) > entry.files.maxBytes)) throw new ChannelOpError("bad_params", 400);
+    let letIn: string[] | undefined;
+    if (v.letIn !== undefined) {
+      if (!Array.isArray(v.letIn) || v.letIn.some((t) => typeof t !== "string")) throw new ChannelOpError("bad_params", 400);
+      letIn = [...new Set((v.letIn as string[]).map(channelFileMediaType))].sort();
+      if (letIn.some((t) => !(PLUGIN_CHANNEL_FILE_TYPES.held as readonly string[]).includes(t))) throw new ChannelOpError("bad_params", 400);
+    }
+    const next: ChannelBindingFiles = {
+      in: (v.in as boolean | undefined) ?? cur.in, out: (v.out as boolean | undefined) ?? cur.out,
+      maxBytes: (mb as number | undefined) ?? b.files?.maxBytes ?? FL.bindingBytesDefault, letIn: letIn ?? [...cur.letIn],
+    };
+    if (next.in !== cur.in) changes.push(`files_in ${next.in ? "on" : "off"}`);
+    if (next.out !== cur.out) changes.push(`files_out ${next.out ? "on" : "off"}`);
+    if (mb !== undefined && mb !== cur.maxBytes) changes.push(`file_cap ${mb}`);
+    if (letIn && letIn.join(",") !== cur.letIn.join(",")) changes.push(`types ${letIn.length ? letIn.join(",") : "none"}`);
+    return next;
+  };
   const patch = (pid: string, bid: string, body: unknown, who: string) => {
     installed(pid);
     const b = bindingOf(pid, bid);
@@ -534,9 +584,10 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     if (o.grant !== undefined && o.grant !== b.grant) changes.push(`grant ${o.grant}`);
     if (o.senders !== undefined && o.senders !== b.senders) changes.push(`senders ${o.senders}`);
     if (gl !== undefined && gl !== b.groupLabel) changes.push("label");
+    const files = o.files === undefined ? undefined : filesPatch(b, o.files, changes);
     store.update(bid, {
       ...(o.grant !== undefined ? { grant: o.grant as ChannelGrant } : {}), ...(o.senders !== undefined ? { senders: o.senders as ChannelSenders } : {}),
-      ...(gl !== undefined ? { groupLabel: gl } : {}),
+      ...(gl !== undefined ? { groupLabel: gl } : {}), ...(files ? { files } : {}),
     });
     if (changes.length) audit("channel.binding", `${pid} ${bid} ${changes.join(" ")} by ${who}`);
     return viewOf(store.get(pid, bid) as ChannelBindingRow);

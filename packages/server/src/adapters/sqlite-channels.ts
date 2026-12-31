@@ -8,7 +8,7 @@ import { PLUGIN_CHAT_CHANNEL_LIMITS as L } from "@orcie/contract";
 import { beginSetup } from "./sqlite-setup.js";
 import { derive } from "./server-key.js";
 import { openSecret, sealSecret } from "./sqlite-vault.js";
-import type { ChannelBindingRow, ChannelReserve, ChannelSenderRule, ChannelStore } from "../ports.js";
+import type { ChannelBindingFiles, ChannelBindingRow, ChannelReserve, ChannelSenderRule, ChannelStore } from "../ports.js";
 
 /** The one way a binding's secret slot is sealed and opened ([automapal-orcie-be-2]): the owner's secret route seals and
  * `channel.reply`'s fetch opens with the same derived key and namespace, so the two can't drift. */
@@ -25,7 +25,7 @@ type BRow = {
   binding_id: string; plugin_id: string; channel_id: string; tenant: string | null; group_id: string | null; group_label: string;
   conversation_id: string; agent_id: string; grant_kind: string; senders: string; state: string; broken_reason: string | null;
   created_by: string; created_at: number | bigint; revoked_at: number | bigint | null; revoked_by: string | null;
-  pair_expires_at: number | bigint | null; hook_hash: string | null; last_delivery_at: number | bigint | null;
+  pair_expires_at: number | bigint | null; hook_hash: string | null; last_delivery_at: number | bigint | null; files: string | null;
 };
 type SRow = { rule_id: string; sender_hash: string; rule: string; label: string; created_by: string; created_at: number | bigint };
 
@@ -59,14 +59,16 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
       group_id TEXT NOT NULL, root_message_id TEXT NOT NULL, last_message_id TEXT NOT NULL, PRIMARY KEY (workspace_id, binding_id, thread_seq));
     CREATE TABLE IF NOT EXISTS channel_pair_fails (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, at INTEGER NOT NULL);
   `);
+  // #1794 §9 [automapal-orcie-be-4]: the binding's file settings (JSON); older rows have none and take the defaults.
+  if (!(db.prepare("PRAGMA table_info(channel_bindings)").all() as Array<{ name: string }>).some((c) => c.name === "files")) db.exec("ALTER TABLE channel_bindings ADD COLUMN files TEXT");
   setupDone();
   const cols = "binding_id, plugin_id, channel_id, tenant, group_id, group_label, conversation_id, agent_id, grant_kind, senders, state, "
-    + "broken_reason, created_by, created_at, revoked_at, revoked_by, pair_expires_at, hook_hash, last_delivery_at";
+    + "broken_reason, created_by, created_at, revoked_at, revoked_by, pair_expires_at, hook_hash, last_delivery_at, files";
   const q = {
     tenants: db.prepare("SELECT tenant FROM channel_tenants WHERE workspace_id=? AND plugin_id=? ORDER BY tenant"),
     dropTenants: db.prepare("DELETE FROM channel_tenants WHERE workspace_id=? AND plugin_id=?"),
     addTenant: db.prepare("INSERT OR IGNORE INTO channel_tenants (workspace_id, plugin_id, tenant) VALUES (?,?,?)"),
-    insert: db.prepare(`INSERT INTO channel_bindings (workspace_id, ${cols}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
+    insert: db.prepare(`INSERT INTO channel_bindings (workspace_id, ${cols}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
     get: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND plugin_id=? AND binding_id=?`),
     byId: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND binding_id=?`),
     list: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND plugin_id=? ORDER BY created_at, rowid`),
@@ -128,6 +130,7 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
     ...(r.revoked_at !== null ? { revokedAt: Number(r.revoked_at) } : {}), ...(r.revoked_by !== null ? { revokedBy: r.revoked_by } : {}),
     ...(r.pair_expires_at !== null ? { pairExpiresAt: Number(r.pair_expires_at) } : {}),
     hasHookKey: r.hook_hash !== null, ...(r.last_delivery_at !== null ? { lastDeliveryAt: Number(r.last_delivery_at) } : {}),
+    ...(r.files !== null ? { files: JSON.parse(r.files) as ChannelBindingFiles } : {}),
   });
   const one = (r: unknown) => (r ? row(r as BRow) : undefined);
   const rule = (r: SRow): ChannelSenderRule => ({ ruleId: r.rule_id, senderHash: r.sender_hash, rule: r.rule as "allow" | "block", label: r.label, createdBy: r.created_by, createdAt: Number(r.created_at) });
@@ -143,7 +146,7 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
       try {
         q.insert.run(workspaceId, b.bindingId, b.pluginId, b.channelId, b.tenant ?? null, b.group ?? null, b.groupLabel, b.conversationId, b.agentId,
           b.grant, b.senders, b.state, b.brokenReason ?? null, b.createdBy, b.createdAt, b.revokedAt ?? null, b.revokedBy ?? null,
-          b.pairExpiresAt ?? null, null, b.lastDeliveryAt ?? null);
+          b.pairExpiresAt ?? null, null, b.lastDeliveryAt ?? null, b.files ? JSON.stringify(b.files) : null);
         return "ok";
       } catch (e) { if (unique(e)) return "group_bound"; throw e; }
     },
@@ -169,6 +172,7 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
       if (p.state !== undefined) put("state", p.state);
       if (p.brokenReason !== undefined) put("broken_reason", p.brokenReason);
       if (p.lastDeliveryAt !== undefined) put("last_delivery_at", p.lastDeliveryAt);
+      if (p.files !== undefined) put("files", JSON.stringify(p.files));
       if (!sets.length) return;
       // Never touches a revoked row: revoked is final (§9).
       db.prepare(`UPDATE channel_bindings SET ${sets.join(", ")} WHERE workspace_id=? AND binding_id=? AND state<>'revoked'`).run(...vals, workspaceId, bid);

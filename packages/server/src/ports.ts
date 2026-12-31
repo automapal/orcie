@@ -1117,7 +1117,11 @@ export interface ChannelBindingRow {
   readonly pairExpiresAt?: number;
   readonly hasHookKey: boolean;
   readonly lastDeliveryAt?: number;
+  /** #1794 §9 [automapal-orcie-be-4]: the owner's file settings; absent until first set (in on, out off, the 10 MB cap, no let-in types). */
+  readonly files?: ChannelBindingFiles;
 }
+/** #1794 §9: what the owner set on a binding; the manifest's `files` still bounds it (plugin-chat-channels.ts `filesOf`). */
+export interface ChannelBindingFiles { readonly in: boolean; readonly out: boolean; readonly maxBytes: number; readonly letIn: readonly string[] }
 export interface ChannelSenderRule { readonly ruleId: string; readonly senderHash: string; readonly rule: "allow" | "block"; readonly label: string; readonly createdBy: string; readonly createdAt: number }
 export interface ChannelKeys { readonly event: string; readonly message: string }
 /** §5: a reservation of a delivery's two keys. `pending`: another delivery holds them and hasn't posted yet. */
@@ -1134,6 +1138,7 @@ export interface ChannelBindingPatch {
   readonly state?: "on" | "broken";
   readonly brokenReason?: "no_agent" | "no_room" | null;
   readonly lastDeliveryAt?: number;
+  readonly files?: ChannelBindingFiles;
 }
 /** #1662 §3–§6: core's chat-channel rows. Vendor ids only in bindings and routes; dedupe keys and sender ids only as hashes. */
 export interface ChannelStore {
