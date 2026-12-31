@@ -1,5 +1,5 @@
 // [automapal-orcie-fe-3] byo-agents §9.5: the room policy in Room settings (PATCH /api/rooms/:id {policy}).
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../src/api";
 import type { RoomPolicy } from "../../src/contract";
@@ -88,6 +88,19 @@ describe("byo §9.5 room policy", () => {
     expect(screen.queryByTestId("room-policy-no-owner")).toBeNull();
     fireEvent.click(screen.getByTestId("room-policy-save"));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({ assign: { people: ["p2", "p1"], agents: ["a1"] } }));
+  });
+
+  it("a failed people load says so once and does not retry while the list stays open", async () => {
+    const loadPeople = vi.fn(async (): Promise<PolicyPerson[]> => { throw new ApiError(500); });
+    show(undefined, undefined, loadPeople);
+    fireEvent.click(screen.getByTestId("room-policy-assign-list"));
+    const box = screen.getByTestId("room-policy-people");
+    await waitFor(() => expect(within(box).getByRole("alert")).toHaveTextContent("People could not be loaded."));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(loadPeople).toHaveBeenCalledTimes(1);
+    expect(within(box).queryByRole("status")).toBeNull();
+    expect(screen.queryAllByTestId("room-policy-person")).toHaveLength(0);
+    expect(screen.queryByTestId("room-policy-no-owner")).toBeNull();
   });
 
   it("shows the server's refusals inline: bad_reports_to, another 400, and 404", async () => {
