@@ -271,7 +271,7 @@ describe("#1672 criterion 9: losing a sign-in group", { timeout: 60_000 }, () =>
     expect(x.X).toBeTruthy();
   });
 
-  it("removing the plugin: the member's open stream gets policy.changed within 5 s, and their queued post is dropped", async () => {
+  it.each([["removing", "DELETE", "/api/plugins/acme"], ["turning off", "POST", "/api/plugins/acme/disable"]] as const)("%s the plugin: the member's open stream gets policy.changed within 5 s, and their queued post is dropped", async (_what, method, path) => {
     root = mkdtempSync(join(tmpdir(), "orcie-1672gl-"));
     dir = join(root, "data");
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true, serverKeyPath: join(root, "key", "server.key"), plugins: { processes: (spec) => new FakePlugin(spec, { initialize: (_p, fp) => { fp.call("ready", {}); return {}; } }) } });
@@ -294,7 +294,7 @@ describe("#1672 criterion 9: losing a sign-in group", { timeout: 60_000 }, () =>
     await srv.idle();
     const s = await stream(url, ann);
     try {
-      expect((await call("DELETE", "/api/plugins/acme")).status).toBe(204);
+      expect((await call(method, path)).status).toBe(method === "DELETE" ? 204 : 200);
       expect(await within(5000, () => s.of("policy.changed").length > 0)).toBeLessThan(5000);
       expect(s.of("policy.changed").at(-1)).toMatchObject({ personId: ann.id });
     } finally { s.stop(); }

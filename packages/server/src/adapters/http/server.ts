@@ -4703,6 +4703,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * person whose group set changed gets policy.changed (their open pages re-read), and the queued work that only a lost group's rows
    * allowed is dropped, as a policy revoke does (d1659 §9). Only the agents a `group:` row they held names are snapshotted.
    */
+  // People with a stored sign-in group from one of this plugin's sources (source ids are "<plugin>--<slot>").
+  const pluginGroupHolders = (pluginId: string): string[] => people.list().filter((p) => signinSourceStore.signinGroups(p.id).some((g) => g.source.startsWith(`${pluginId}--`))).map((p) => p.id);
   const watchGroups = (personIds: Iterable<string>): (() => void) => {
     const ids = [...new Set(personIds)];
     const key = (id: string) => [...groupsOf(id)].sort().join("\n");
@@ -10366,13 +10368,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // The kill switch: never behind two-step (§8).
         case "POST /api/plugins/:id/disable": {
           req.resume();
-          return pluginSend(res, await plugins.disable(id!, pluginBy(session!)));
+          // #1672 criterion 9 [automapal-orcie-be-2]: turning a plugin off hides its sign-in groups the same way removing it does.
+          const ungrouped = watchGroups(pluginGroupHolders(id!));
+          const out = await plugins.disable(id!, pluginBy(session!));
+          ungrouped();
+          return pluginSend(res, out);
         }
         case "DELETE /api/plugins/:id": {
           req.resume();
           if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
           // #1672 criterion 9 [automapal-orcie-be-2]: taken here, not in the remove hook: the stop before it already hides the groups.
-          const ungrouped = watchGroups(people.list().filter((p) => signinSourceStore.signinGroups(p.id).some((g) => g.source.startsWith(`${id!}--`))).map((p) => p.id));
+          const ungrouped = watchGroups(pluginGroupHolders(id!));
           const out = await plugins.remove(id!);
           ungrouped();
           return pluginSend(res, out);
