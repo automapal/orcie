@@ -17,6 +17,7 @@ import { httpsHost } from "../domain/vault-egress.js";
 import { pinnedRequest, type LocalFetchInit } from "./local-fetch.js";
 import { ownAddresses, refusedAddress, type EgressTls, type Resolve } from "./mcp-egress.js";
 import { urlSlotSyntax } from "./plugin-url-slot.js";
+import { isPluginAudienceSlot, type PluginHostSecretSlot, type PluginKeySecretSlot } from "@orcie/contract";
 
 export const PLUGIN_FETCH_LIMITS = { perMinute: 60, timeoutMs: 10_000, requestMaxBytes: 1024 * 1024, responseMaxBytes: 5 * 1024 * 1024 } as const;
 
@@ -66,6 +67,8 @@ export interface PluginFetchOptions {
   bindingScope?(): { readonly bindingId: string; readonly channelId: string } | undefined;
   /** That binding's own value for a slot of its channel, or undefined when unset. */
   bindingSecretValue?(bindingId: string, name: string): string | undefined;
+  /** #1795 §14.6 [automapal-orcie-be]: the channels' audience slots. They are read only by `jwt-rs256`, never sent: secret_scope. */
+  readonly audienceSlots?: readonly string[];
   /** #1795 §14.3 [automapal-orcie-be-4]: more values to redact from the reply, read per call (the plugin's live `oauth.token` tokens). */
   extraRedactions?(): readonly string[];
 }
@@ -93,6 +96,7 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
     const s = (o.bindingSlots?.[channelId] ?? []).find((x) => x.name === name);
     return s ? new Set((s.hosts ?? []).map((h) => h.toLowerCase())) : undefined;
   };
+  const audienceNames = new Set(o.audienceSlots ?? []);
   let calls: number[] = [];
   let rateAuditedAt = -Infinity;
 
@@ -166,6 +170,7 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
       // Read once, so the fill and the redaction see the same binding. Another binding's slot, or none in scope: secret_scope (audited).
       const scope = bindingNames.size > 0 ? o.bindingScope?.() : undefined;
       const fill = (s: string): string => s.replace(PLACEHOLDER, (_m, name: string) => {
+        if (!slots.has(name) && audienceNames.has(name)) return refuse("secret_scope");
         if (keySlots.has(name)) return refuse("secret_scope"); // #1795 §14.1: a key slot is for `oauth.token` only
         if (!slots.has(name) && bindingNames.has(name)) {
           const hosts = scope ? bindingHosts(scope.channelId, name) : undefined;
@@ -251,7 +256,7 @@ function urlPath(v: string): string[] {
  * The supervisor's `fetcher` (plugin-host.ts): one createPluginFetch per installed plugin, its grants the owner's `net` and only the
  * slots both granted by name and given hosts. A refusal answers the plugin with its code; anything else is `unreachable`.
  */
-export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue" | "bindingSlots" | "bindingScope" | "bindingSecretValue" | "extraRedactions"> & {
+export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue" | "bindingSlots" | "bindingScope" | "bindingSecretValue" | "audienceSlots" | "extraRedactions"> & {
   /** The value of a plugin's own slot (the `plugin:<id>` namespace), or undefined when unset. */
   secretValue(pluginId: string, name: string): string | undefined;
   /** #1662 §7.3 [automapal-orcie-be]: the binding a plugin is working for now (plugin-host's `bindingScope`). */
@@ -270,7 +275,8 @@ export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" 
       secretValue: (name) => o.secretValue(p.pluginId, name),
       // §7.3: the per-binding slots are the granted channels' own (the owner approved their hosts with the channel).
       bindingSlots: Object.fromEntries((p.grants.ports?.channels ?? []).filter((c) => c.secrets?.length)
-        .map((c) => [c.id, c.secrets!.map((x) => x.key === "rs256" ? { name: x.name, hosts: [], key: true as const } : { name: x.name, hosts: x.hosts })])),
+        .map((c) => [c.id, c.secrets!.filter((s): s is PluginHostSecretSlot | PluginKeySecretSlot => !isPluginAudienceSlot(s)).map((x) => x.key === "rs256" ? { name: x.name, hosts: [], key: true as const } : { name: x.name, hosts: x.hosts })])),
+      audienceSlots: (p.grants.ports?.channels ?? []).flatMap((c) => (c.secrets ?? []).filter((s) => isPluginAudienceSlot(s)).map((s) => s.name)),
       bindingScope: () => o.bindingScope?.(p.pluginId),
       bindingSecretValue: (bindingId, name) => o.bindingSecretValue?.(p.pluginId, bindingId, name),
       extraRedactions: () => o.extraRedactions?.(p.pluginId) ?? [],

@@ -59,6 +59,9 @@ export interface Orcie {
   readonly hook: {
     /** §3.4: check the current hook request against a secret slot; the secret never reaches the plugin. */
     verify(p: PluginPluginCalls["hook.verify"][0]): Promise<PluginPluginCalls["hook.verify"][1]>;
+    /** #1795 (d1662 §14.2): check a token the chat service signed, against the keys and issuer the manifest's `jwt` names and the
+     *  audience in the binding's `slot`. The plugin picks only the header and its prefix. */
+    verifyJwt(p: { requestId: string; header: string; prefix?: string; slot: string }): Promise<PluginPluginCalls["hook.verify"][1]>;
   };
   /** #1795 §14.3 [automapal-orcie-be-4]: an access token minted by the host with an RS256 key slot; the key never reaches the plugin. */
   readonly oauth: {
@@ -259,7 +262,10 @@ export function definePlugin(def: PluginDefinition): Plugin {
           return call("channel.deliver", p);
         },
       },
-      hook: { verify: (p) => call("hook.verify", p) },
+      hook: {
+        verify: (p) => call("hook.verify", p),
+        verifyJwt: (p) => call("hook.verify", { requestId: p.requestId, slot: p.slot, scheme: { type: "jwt-rs256", header: p.header, ...(p.prefix !== undefined ? { prefix: p.prefix } : {}) } }),
+      },
       oauth: {
         token: (p) => call("oauth.token", p),
         async bearer(p) {

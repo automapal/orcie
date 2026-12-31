@@ -28,6 +28,20 @@ export function isNetHost(h: unknown): h is string {
   return labels.length >= 2 && labels.every((l) => LABEL.test(l)) && !/^[0-9]+$/.test(labels[labels.length - 1]!);
 }
 
+const PRINTABLE = /^[\x20-\x7e]+$/;
+/** #1795 §14.1: 1-255 printable ASCII, compared byte for byte; a URL issuer must be `https:`. */
+export function isJwtIssuer(v: unknown): v is string {
+  if (typeof v !== "string" || v.length > PLUGIN_CHAT_CHANNEL_LIMITS.issuerChars || !PRINTABLE.test(v)) return false;
+  return !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(v) || /^https:\/\/[^/?#\s]+/.test(v);
+}
+/** #1795 §14.1: the key-set URL: `https:`, port 443, no userinfo, no `{{secret:…}}`. */
+export function isJwksUrl(v: unknown): v is string {
+  if (typeof v !== "string" || v.length > 2048 || !PRINTABLE.test(v) || v.includes("{{")) return false;
+  let u: URL;
+  try { u = new URL(v); } catch { return false; }
+  return u.protocol === "https:" && u.port === "" && u.username === "" && u.password === "" && u.hostname !== "";
+}
+
 /** #1795 §14.1 [automapal-orcie-be-4]: `oauth.tokenUrl` is https on 443, no userinfo or placeholder, and its host a `net`-style name. */
 export function isTokenUrl(v: unknown): v is string {
   if (typeof v !== "string" || v.length > 2048 || /\{\{secret:|%7B%7Bsecret:/i.test(v) || PLUGIN_UNSAFE_TEXT.test(v) || /\s/.test(v)) return false;
@@ -162,7 +176,7 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
       const p = `ports.channels[${i}]`;
       portCount++;
       if (!isObj(e)) { bad(p, "not_object", `${p} must be an object`); return; }
-      fields(p, e, ["id", "label", "hook", "secrets"]);
+      fields(p, e, ["id", "label", "hook", "jwt", "secrets"]);
       const pid = e["id"];
       if (typeof pid !== "string" || pid.length > PLUGIN_ID_MAX || !PLUGIN_PORT_ID.test(pid)) bad(`${p}.id`, "port_id_invalid", `${p}.id must be a-z, 0-9 and single inner "-", starting with a letter`);
       else if (chIds.has(pid)) bad(`${p}.id`, "duplicate", `${p}.id "${pid}" is listed twice`);
@@ -174,17 +188,35 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
         else if (chHooks.has(hk)) bad(`${p}.hook`, "duplicate", `${p}.hook "${hk}" is used by another channel`);
         else chHooks.add(hk);
       }
+      // #1795 §14.1 [automapal-orcie-be]: where `jwt-rs256` tokens for this entry come from. Core fetches the key set, so its host is
+      // not in `net`; the rule is the §5 one (https, 443, no userinfo), checked again by the fetch guard.
+      if ("jwt" in e) {
+        const jw = e["jwt"];
+        if (!("hook" in e)) bad(`${p}.jwt`, "jwt_without_hook", `${p}.jwt needs a hook on the same channel`);
+        if (!isObj(jw)) bad(`${p}.jwt`, "not_object", `${p}.jwt must be an object`);
+        else {
+          fields(`${p}.jwt`, jw, ["issuer", "jwksUrl"]);
+          if (!isJwtIssuer(jw["issuer"])) bad(`${p}.jwt.issuer`, "issuer_invalid", `${p}.jwt.issuer must be 1 to ${PLUGIN_CHAT_CHANNEL_LIMITS.issuerChars} printable ASCII characters, and an https: URL when it is a URL`);
+          if (!isJwksUrl(jw["jwksUrl"])) bad(`${p}.jwt.jwksUrl`, "jwks_url_invalid", `${p}.jwt.jwksUrl must be an https: URL on port 443, with no user name, password or {{secret:…}}`);
+        }
+      }
       const slotNames = new Set<string>();
       list(`${p}.secrets`, e["secrets"], PLUGIN_CHAT_CHANNEL_LIMITS.channelSecrets, false).forEach((s, j) => {
         const sp = `${p}.secrets[${j}]`;
         if (!isObj(s)) { bad(sp, "not_object", `${sp} must be an object`); return; }
-        fields(sp, s, ["name", "label", "hosts", "url", "key"]);
+        fields(sp, s, ["name", "label", "hosts", "url", "audience", "key"]);
         if ("url" in s) { bad(`${sp}.url`, "url_not_allowed", `${sp} is a binding secret, so it names hosts, not an owner-set URL`); return; }
         const n = s["name"];
         if (typeof n !== "string" || !PLUGIN_SECRET_NAME.test(n)) bad(`${sp}.name`, "secret_name_invalid", `${sp}.name must be upper case: A-Z, 0-9 and _, starting with a letter`);
         else if (slotNames.has(n)) bad(`${sp}.name`, "duplicate", `${sp}.name "${n}" is listed twice`);
         else slotNames.add(n);
         text(`${sp}.label`, s["label"], PLUGIN_LIMITS.labelChars);
+        // #1795 §14.1: an audience slot holds the binding's `aud` value for `jwt-rs256`; it is never sent anywhere, so no hosts.
+        if ("audience" in s) {
+          if (s["audience"] !== true) bad(`${sp}.audience`, "audience_invalid", `${sp}.audience must be true (or left out)`);
+          if ("hosts" in s) bad(`${sp}.hosts`, "hosts_with_audience", `${sp} is an audience slot, so it can't list hosts`);
+          return;
+        }
         if ("key" in s) { keySlot(sp, s); return; }
         const hosts = list(`${sp}.hosts`, s["hosts"], PLUGIN_LIMITS.netHosts, true);
         if (Array.isArray(s["hosts"]) && hosts.length === 0) bad(`${sp}.hosts`, "required", `${sp}.hosts must name at least one host`);
