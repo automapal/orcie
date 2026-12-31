@@ -587,7 +587,14 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .archived-tag { margin-left: 8px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--muted); vertical-align: middle; }
 .pick-agents { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow: auto; }
 .create-form .pick-agent { flex-direction: row; align-items: center; gap: 8px; padding: 4px 2px; }
-@media (max-width: 640px) { .hdr-btn { padding: 0 8px; } .room-controls .pop, .room-admins .pop { position: fixed; left: 8px; right: 8px; top: 64px; max-width: none; } }
+@media (max-width: 640px) { .hdr-btn { padding: 0 8px; } }
+/* #630 [automapal-orcie-fe-3]: on a phone the room popovers were pinned at top: 64px, which covered the sign-in banner (and any
+   other notice) above the header. They now open full width just under the header itself, wherever the header sits. */
+@media (max-width: 640px) {
+  .chat-header:has(> .room-controls, > .room-admins) { position: relative; }
+  .chat-header .room-controls .hdr-pop, .chat-header > .room-admins { position: static; }
+  .room-controls .pop, .room-admins .pop { position: absolute; left: 8px; right: 8px; top: calc(100% + 4px); max-width: none; max-height: min(60vh, 520px); }
+}
 /* #624 [automapal-orcie-fe-3]: Room settings → Admins and members. The lists had browser bullets and indent, a remove button
    wrapped under a long name and the creator badge sat glued to the name; the pick-and-add rows squeezed their button onto two lines. */
 .pop-list { list-style: none; margin: 0 0 6px; padding: 0; }

@@ -97,6 +97,9 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
   const addable = agents.filter((a) => !memberIds.includes(a.id));
   const nameOf = (id: string) => (people ?? []).find((p) => p.id === id)?.displayName ?? view?.admins.find((a) => a.personId === id)?.name ?? "";
   const isBusy = busy !== undefined;
+  // #630 [automapal-orcie-fe-3]: every owner is an admin of every room (d1659 §1), so an owner's row (an owner who made the room)
+  // has no Remove: removing it would only clear the creator mark. The signed-in owner counts even before /api/people answers.
+  const ownerIds = new Set([...(people ?? []).filter((p) => p.role === "owner").map((p) => p.id), ...(isOwner && api.personId ? [api.personId] : [])]);
 
   return (
     <div className="hdr-pop room-admins" ref={pop.box}>
@@ -116,7 +119,7 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
                     <li key={a.personId} data-testid="room-admin">
                       <span className="pop-list-name">{a.name}</span>
                       {a.creator ? <span className="badge" data-testid="room-admin-creator">{tr("roomAdmins.creator")}</span> : null}
-                      {canManage && (!a.creator || isOwner) ? (
+                      {canManage && (!a.creator || isOwner) && !ownerIds.has(a.personId) ? (
                         <button type="button" data-testid="room-admin-remove" aria-label={tr("roomAdmins.removeFor", { name: a.name })}
                           aria-disabled={isBusy || undefined} aria-describedby={describe(`admin-${a.personId}`)}
                           onClick={() => void run(`admin-${a.personId}`, () => api.removeRoomAdmin(roomId, a.personId), () => tr("roomAdmins.done.removed", { name: a.name }))}>

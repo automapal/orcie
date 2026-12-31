@@ -8,6 +8,8 @@
 // 3. Shared with me: the rooms of a room-only agent were buttons inside the sentence's <p>, run together. Now they are their own
 //    list (testid shared-rooms) under the sentence, one room per line.
 // 4. Devices: a long device name and the "This device" badge had no wrap or gap from the lines below (.device-head).
+// 5. (lead #630) The owner's own row ("Created this room") offered Remove; every owner is an admin anyway, so it has none now.
+// 6. (lead #630) On a phone the popover was pinned at top: 64px over the sign-in banner; it now opens under the header itself.
 // en + zh-CN. Fails on main: the classes, the shared-rooms list and the CSS rules don't exist there.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,12 +34,12 @@ const PEOPLE = [
   { id: "cy", displayName: "Cy", state: "approved", role: "member", grants: { rooms: [], agents: [] } },
 ];
 
-async function openAdmins() {
+async function openAdmins(creator = "zed") {
   const api = new Api({ fetch: (async (url: string | URL | Request) => {
     const u = String(url);
     if (u === "/api/session") return json({ personId: "owner", displayName: "O", role: "owner", secondFactorPassed: true, csrfToken: "tok" });
     if (u === "/api/people") return json({ people: PEOPLE });
-    if (u === `/api/rooms/${ROOM}/admins`) return json({ admins: [{ personId: "zed", name: "Zed", creator: true }, { personId: "ann", name: PEOPLE[0]!.displayName, creator: false }], canManage: true });
+    if (u === `/api/rooms/${ROOM}/admins`) return json({ admins: [{ personId: creator, name: creator === "owner" ? "Owner" : "Zed", creator: true }, { personId: "ann", name: PEOPLE[0]!.displayName, creator: false }], canManage: true });
     return json({ error: "missing" }, 404);
   }) as unknown as typeof fetch });
   await api.session();
@@ -73,9 +75,27 @@ describe.each(["en", "zh-CN"] as const)("#624 web UI pass (%s)", (locale) => {
       expect(select.parentElement).toHaveClass("pop-inline");
       expect(select.parentElement).toContainElement(within(panel).getByTestId(add));
     }
-    expect(css).toMatch(/\.room-admins \.pop \{ position: fixed; left: 8px; right: 8px;/);
+    expect(css).toMatch(/\.room-controls \.pop, \.room-admins \.pop \{ position: absolute; left: 8px; right: 8px; top: calc\(100% \+ 4px\);/);
     expect(css).toMatch(/\.pop-list li \{[^}]*flex-wrap: wrap/);
     expect(css).toMatch(/\.pop-list-name \{[^}]*overflow-wrap: anywhere/);
+  });
+
+  it("Admins and members: the owner's own row has no Remove; another creator's row and an appointed admin's do", async () => {
+    act(() => setLocale(locale));
+    const mine = await openAdmins("owner");
+    const [own, ann] = within(mine.panel).getAllByTestId("room-admin");
+    expect(own).toHaveTextContent(t("roomAdmins.creator"));
+    expect(within(own!).queryByTestId("room-admin-remove")).toBeNull();
+    expect(within(ann!).getByTestId("room-admin-remove")).toBeInTheDocument();
+    cleanup();
+    const other = await openAdmins();
+    expect(within(other.panel).getAllByTestId("room-admin-remove")).toHaveLength(2);   // an owner may still remove Zed (d1659 §6)
+  });
+
+  it("Admins and members: on a phone the popovers open under the header, not over the banner above it", () => {
+    expect(css).not.toMatch(/\.room-admins \.pop \{ position: fixed/);
+    expect(css).toMatch(/\.chat-header:has\(> \.room-controls, > \.room-admins\) \{ position: relative; \}/);
+    expect(css).toMatch(/\.chat-header \.room-controls \.hdr-pop, \.chat-header > \.room-admins \{ position: static; \}/);
   });
 
   it("Sharing panel: person and peer rows group their cells, and the rows are a grid", async () => {
