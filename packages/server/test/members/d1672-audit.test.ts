@@ -108,9 +108,9 @@ describe("#1672 audit: criterion 5, effective permissions are the union", () => 
 });
 
 describe("#1672 audit: criterion 3, agent.configure on B only reaches the web's managed list", () => {
-  // Gap: GET /api/org lists only D125-managed agents (managedBy), so an agent.configure policy never shows B as editable in the
-  // web; this is the server half of fe-2's GAP_ORG in packages/e2e/tests/d1672-access-e2e.spec.ts. Fix: automapal-orcie-be-3.
-  it.fails("GET /api/org lists B for a member allowed agent.configure on B, and not C", async () => {
+  // Was a gap (GET /api/org listed only D125-managed agents). Closed by PR 1824 [automapal-orcie-be-2]: an agent.configure
+  // policy now lists B, marked viaPolicy.
+  it("GET /api/org lists B for a member allowed agent.configure on B, and not C", async () => {
     const w = await world();
     await w.allow(`person:${w.mia.id}`, "agent.configure", `agent:${w.B}`);
     const ids = ((await json(await call(w.mia, "GET", "/api/org"))).agents as Array<{ id: string }>).map((a) => a.id);
