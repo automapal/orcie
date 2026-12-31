@@ -244,7 +244,7 @@ export function createChannelFilesIn(d: ChannelFilesInDeps): ChannelFilesIn {
         if (!filesOn) settle(r, "blocked", "files_off");
         else if (u.files >= FL.inFilesPerDay || u.bytes + (f.size ?? 0) > FL.inBytesPerDay || (d.storedBytes?.() ?? 0) + (f.size ?? 0) > FL.storedBytes) settle(r, "blocked", "quota");
         else if (f.size !== undefined && f.size > cap) settle(r, "blocked", "too_large");
-        else if (pendingOf(b.bindingId) > FL.pendingPerBinding) settle(r, "failed", "busy");
+        else if (pendingOf(b.bindingId) > FL.pendingPerBinding) settle(r, "blocked", "busy");
         else {
           taken.get(b.bindingId)!.push({ at: d.now(), bytes: f.size ?? 0 });
           queue.push(r);
