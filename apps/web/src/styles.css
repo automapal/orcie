@@ -2630,9 +2630,13 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .group-pick-field input { width: 14em; min-height: 36px; max-width: 100%; padding: 6px 8px; font: inherit; font-size: 14px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .group-pick-field input[aria-invalid="true"] { border-color: var(--bad); }
 .roles-add { margin: 12px 0; }
-.roles-groups-table td.roles-row-source { color: var(--muted); overflow-wrap: anywhere; }
-.roles-groups-table td.roles-row-res { min-width: 8em; }
+/* the group list fits its panel: a long group or source name wraps in its cell, and Remove stays on one line in the last column */
+.roles-groups-table { width: 100%; }
+.roles-groups-table tbody th { white-space: normal; overflow-wrap: anywhere; min-width: 9em; }
+.roles-groups-table td.roles-row-source { color: var(--muted); overflow-wrap: anywhere; min-width: 7em; }
+.roles-groups-table td:last-child { width: 1%; white-space: nowrap; }
 .roles-groups-table .access-remove { margin-top: 0; }
+.group-pick-field .error { color: var(--bad); }
 .person-access { display: grid; gap: 8px; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; flex: 1 1 100%; }
 .person-access-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .person-access-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 36px; }
