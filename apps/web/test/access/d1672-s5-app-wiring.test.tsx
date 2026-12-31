@@ -66,6 +66,51 @@ describe.each(["en", "zh-CN"] as const)("#1672 slice 5: the App wiring (%s)", (l
     expect(screen.queryByTestId("managed-profile")).toBeNull();
   });
 
+  // #1672 GAP_ORG [automapal-orcie-be-2]: GET /api/org lists policy-held agents too, so policy.changed reads it again: a granted
+  // agent becomes one the member manages, and a revoked one drops out (with its controls) without a reload.
+  it("d1672-app-policy-org: a policy.changed event reads GET /api/org again, and a revoked agent's controls go", async () => {
+    act(() => setLocale(locale));
+    const api = memberApi(DM, () => ["agent.run", "agent.configure"]);
+    const managedOrg = api.managedOrg as unknown as ReturnType<typeof vi.fn>;
+    mount(api, DM);
+    expect(await screen.findByTestId("managed-profile")).toBeInTheDocument();
+    await waitFor(() => expect(FakeES.last).toBeDefined());
+    const reads = managedOrg.mock.calls.length;
+    managedOrg.mockImplementation(async () => []);
+    act(() => FakeES.last!.emit({ id: 7, type: "policy.changed" }));
+    await waitFor(() => expect(managedOrg.mock.calls.length).toBeGreaterThan(reads));
+    await waitFor(() => expect(screen.queryByTestId("managed-profile")).toBeNull());
+    expect(screen.queryByTestId("managed-controls")).toBeNull();
+  });
+
+  // #1672 (lead #8168) [automapal-orcie-be-2]: an agent GET /api/org marks viaPolicy (a policy agent.configure, not D125) stays
+  // on the chart and the profile, but GET /api/requests and the browser still check managedBy: no Needs, no browser probe for it.
+  it.each([
+    ["a D125 agent", false],
+    ["a policy-only agent (viaPolicy)", true],
+  ] as const)("d1672-app-via-policy: %s and Needs and the browser", async (_, viaPolicy) => {
+    act(() => setLocale(locale));
+    const api = memberApi(DM, () => ["agent.run", "agent.configure"]);
+    const extra = api as unknown as Record<string, unknown>;
+    extra.session = vi.fn(async () => ({ personId: "m1", displayName: "Mia", role: "member", status: "approved", canSend: true, secondFactorPassed: true, csrfToken: "t",
+      perms: ["rooms.read", "rooms.post", "agents.view"], features: { requests: true, browser: true } }));
+    extra.managedOrg = vi.fn(async () => [{ id: "a1", name: "Dev", role: "", team: "", manager: "m1", ...(viaPolicy ? { viaPolicy: true } : {}) }]);
+    const requests = vi.fn(async () => ({ requests: [] })), browserView = vi.fn(async () => undefined);
+    Object.assign(extra, { requests, browserView });
+    mount(api, DM);
+    expect(await screen.findByTestId("managed-profile")).toBeInTheDocument(); // the org list was read either way
+    if (!viaPolicy) {
+      await waitFor(() => expect(requests).toHaveBeenCalled());
+      await waitFor(() => expect(browserView).toHaveBeenCalledWith("a1"));
+      expect(screen.getByTestId("open-needs")).toBeInTheDocument();
+    } else {
+      await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+      expect(requests).not.toHaveBeenCalled();
+      expect(browserView).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("open-needs")).toBeNull();
+    }
+  });
+
   it("d1672-app-managed-profile: the managed-profile button needs agent.configure", async () => {
     act(() => setLocale(locale));
     const without = memberApi(DM, () => ["agent.run"]);

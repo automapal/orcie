@@ -19,7 +19,7 @@ export {
   type PluginSecretSlot, type PluginHostSecretSlot, type PluginUrlSecretSlot, type PluginManifest, type PluginSignatureFile, type PluginBadge, type PluginGrants, type PluginNotice,
   type PluginHostCalls, type PluginPluginCalls, type PluginHostMethod, type PluginPluginMethod,
 } from "@orcie/contract";
-export { validateManifest, manifestPorts, isNetHost, type ManifestCheck, type ManifestProblem } from "./manifest.js";
+export { validateManifest, manifestPorts, isNetHost, isJwtIssuer, isJwksUrl, type ManifestCheck, type ManifestProblem } from "./manifest.js";
 export { isSemver, parseApiRange, apiSatisfies, type ApiRange } from "./semver.js";
 export { safePath } from "./paths.js";
 export { readTar, type PackageFile, type TarRead, type TarRefusal } from "./tar.js";

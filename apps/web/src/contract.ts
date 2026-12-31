@@ -19,6 +19,8 @@ export { SESSION_ENDED_CODES, sessionEndedCode, SIGNIN_UNAVAILABLE_HEADER } from
 export type { SessionEndedBody, SessionEndedCode } from "@orcie/contract";
 export type { SessionBody, PostMessageBody, MessagesQuery, AgentView, CreateAgentBody, CreateRoomBody } from "@orcie/contract";
 export { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, ROOM_NOTE_MAX } from "@orcie/contract";
+export { ROOM_POLICY_LIMITS } from "@orcie/contract"; // byo-agents §9.5 [automapal-orcie-fe-3]
+export type { RoomPolicy, RoomAssign } from "@orcie/contract";
 export type { AgentRole, AgentResources } from "@orcie/contract";
 export type { AgentCreateRefusal, AgentProfile, ProfileRefusal, UpdateAgentBody } from "@orcie/contract";
 export { PROFILE_LIMITS, ORG_LIMITS } from "@orcie/contract";
