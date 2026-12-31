@@ -2,6 +2,7 @@
 // pure rules the page and the chat lines use, so they are tested without a DOM. The answer shapes are provisional until slice 2's
 // server routes land; every parser drops what it doesn't know, so a wrong shape shows nothing instead of something wrong.
 import { PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_CHAT_CHANNEL_LIMITS, type MessageView } from "./contract";
+import { bindingFilesOf, type ChannelBindingFiles } from "./channelFiles";
 
 export type ChannelGrant = "discuss" | "execute";
 export type ChannelSenders = "all" | "listed";
@@ -34,6 +35,8 @@ export interface ChannelBinding {
   readonly refusedToday: number;
   readonly rules: readonly ChannelSenderRule[];
   readonly createdAt: string;
+  /** #1794 [automapal-orcie-fe-2]: the binding's files rules, when its entry has `files` (provisional shape). */
+  readonly files?: ChannelBindingFiles;
 }
 
 export interface ChannelAuditLine { readonly at: string; readonly kind: string; readonly detail: string }
@@ -91,6 +94,7 @@ export function channelBindingOf(v: unknown): ChannelBinding | undefined {
     const o = obj(r);
     return o && str(o.ruleId) && str(o.label) && (o.rule === "allow" || o.rule === "block") ? [{ ruleId: o.ruleId, rule: o.rule, label: o.label }] : [];
   });
+  const files = bindingFilesOf(b.files);
   return {
     bindingId: b.bindingId, channelId: b.channelId, groupLabel: b.groupLabel, conversationId: b.conversationId, agentId: b.agentId,
     grant, senders, state, ...(state === "broken" && broken ? { broken } : {}),
@@ -98,6 +102,7 @@ export function channelBindingOf(v: unknown): ChannelBinding | undefined {
     ...(str(b.hookAddress) ? { hookAddress: b.hookAddress } : {}),
     ...(str(b.lastDeliveryAt) ? { lastDeliveryAt: b.lastDeliveryAt } : {}),
     deliveredToday: count(b.deliveredToday), refusedToday: count(b.refusedToday), rules, createdAt: b.createdAt,
+    ...(files ? { files } : {}),
   };
 }
 
