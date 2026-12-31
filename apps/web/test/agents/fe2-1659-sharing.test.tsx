@@ -159,7 +159,9 @@ describe("#1659 slice 5: Shared with me", () => {
     expect(onSelect).toHaveBeenCalledWith(convs[0]);
     expect(screen.getByTestId("shared-rooms-only")).toHaveTextContent("Cy is shared with some rooms only");
     const roomButtons = screen.getAllByTestId("shared-room");
-    expect(roomButtons.map((b) => b.textContent)).toEqual(["Ops"]);
+    // #624 [automapal-orcie-fe-3]: the button shows an aria-hidden "#", so its name is the title alone.
+    expect(roomButtons.map((b) => b.textContent)).toEqual(["#Ops"]);
+    expect(roomButtons[0]).toHaveAccessibleName("Ops");
     fireEvent.click(screen.getByTestId("toggle-section-shared"));
     expect(screen.queryByTestId("shared-agent")).toBeNull();
   });
