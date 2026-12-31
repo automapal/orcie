@@ -9,6 +9,7 @@
 //    list (testid shared-rooms) under the sentence, one room per line.
 // 4. Devices: a long device name and the "This device" badge had no wrap or gap from the lines below (.device-head).
 // 5. (lead #630) The owner's own row ("Created this room") offered Remove; every owner is an admin anyway, so it has none now.
+//    (lead #633) The same holds for another owner who made the room, known from /api/people.
 // 6. (lead #630) On a phone the popover was pinned at top: 64px over the sign-in banner; it now opens under the header itself.
 // en + zh-CN. Fails on main: the classes, the shared-rooms list and the CSS rules don't exist there.
 import { readFileSync } from "node:fs";
@@ -34,12 +35,12 @@ const PEOPLE = [
   { id: "cy", displayName: "Cy", state: "approved", role: "member", grants: { rooms: [], agents: [] } },
 ];
 
-async function openAdmins(creator = "zed") {
+async function openAdmins(creator = "zed", extraPeople: readonly unknown[] = []) {
   const api = new Api({ fetch: (async (url: string | URL | Request) => {
     const u = String(url);
     if (u === "/api/session") return json({ personId: "owner", displayName: "O", role: "owner", secondFactorPassed: true, csrfToken: "tok" });
-    if (u === "/api/people") return json({ people: PEOPLE });
-    if (u === `/api/rooms/${ROOM}/admins`) return json({ admins: [{ personId: creator, name: creator === "owner" ? "Owner" : "Zed", creator: true }, { personId: "ann", name: PEOPLE[0]!.displayName, creator: false }], canManage: true });
+    if (u === "/api/people") return json({ people: [...PEOPLE, ...extraPeople] });
+    if (u === `/api/rooms/${ROOM}/admins`) return json({ admins: [{ personId: creator, name: creator === "owner" ? "Owner" : creator === "dee" ? "Dee" : "Zed", creator: true }, { personId: "ann", name: PEOPLE[0]!.displayName, creator: false }], canManage: true });
     return json({ error: "missing" }, 404);
   }) as unknown as typeof fetch });
   await api.session();
@@ -90,6 +91,18 @@ describe.each(["en", "zh-CN"] as const)("#624 web UI pass (%s)", (locale) => {
     cleanup();
     const other = await openAdmins();
     expect(within(other.panel).getAllByTestId("room-admin-remove")).toHaveLength(2);   // an owner may still remove Zed (d1659 §6)
+  });
+
+  // #633 [automapal-orcie-fe-3]: another owner (known only from /api/people) who made the room has no Remove either.
+  it("Admins and members: another owner's creator row, known from /api/people, has no Remove", async () => {
+    act(() => setLocale(locale));
+    const { panel } = await openAdmins("dee", [{ id: "dee", displayName: "Dee", state: "approved", role: "owner", grants: { rooms: [], agents: [] } }]);
+    const [dee, ann] = within(panel).getAllByTestId("room-admin");
+    expect(dee).toHaveTextContent("Dee");
+    expect(within(dee!).queryByTestId("room-admin-remove")).toBeNull();
+    expect(within(ann!).getByTestId("room-admin-remove")).toBeInTheDocument();
+    // An owner isn't offered as an admin candidate (they are an admin of every room already).
+    expect(within(panel).queryByText("Dee", { selector: "option" })).toBeNull();
   });
 
   it("Admins and members: on a phone the popovers open under the header, not over the banner above it", () => {
