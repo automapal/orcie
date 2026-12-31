@@ -5,12 +5,11 @@
 // fake vendor's file host. Two plugins run in the same build: acme-chat (files.acme.example, `k-<n>` keys, a multipart POST out) and
 // chat-relay-two (files.relay.example, `blob:` keys, one `bodyFile` PUT out), each bound to its own room (§10.3: no core change).
 //
-// What runs now, on slice 1: the text loop through both plugins and rooms, and the slice 1 guard (a `saveTo`, `bodyFile` or
-// `multipart` fetch through the real host is refused `bad_request`, and the vendor's file host is never reached). The §10.6 file
-// cases are written against the design and skipped until their slice lands: SLICE2 (be-4: inbound, quarantine, checks, held),
-// SLICE3 (be: outbound, rate, revoke), SLICE4 (be-3: the SDK's `channel.file_get` handler and reply files). The harness plays the
-// SDK side of slice 4 (see `inProcess`) so that slices 2 and 3 can be unskipped on their own.
-import { mkdtempSync, rmSync } from "node:fs";
+// Restacked on slices 2-4 (#1832 inbound, #1835 outbound/revoke, #1833 SDK): the harness wires channel-files-in and
+// channel-files-out the way server.ts would (server.ts doesn't wire them yet: no filesIn, saveSlot or fileGet, and files out's
+// settings are `() => undefined`), with the binding's file settings in a map (§0: in on, out off). The plugin uses the SDK's
+// `onFileGet` / `saveFile` and returns its per-file results from `onReply`. A made-up `saveTo` or fileRef is refused before the network.
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -23,6 +22,8 @@ import { createNotifier } from "../../src/domain/notifications.js";
 import { createPluginHost, type InstalledPlugin } from "../../src/domain/plugin-host.js";
 import { createPluginChatChannels } from "../../src/domain/plugin-chat-channels.js";
 import { createChannelReplies, type ChannelReplies } from "../../src/domain/channel-replies.js";
+import { createChannelFilesIn, type ChannelFilesInSettings } from "../../src/domain/channel-files-in.js";
+import { createChannelFilesOut } from "../../src/domain/channel-files-out.js";
 import { pluginFetcher } from "../../src/adapters/plugin-fetch.js";
 import { FakeProvider } from "../../src/adapters/fake-provider.js";
 import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
@@ -37,9 +38,9 @@ import { openSqliteNotificationPrefs } from "../../src/adapters/sqlite-notificat
 import type { PluginProcess } from "../../src/ports.js";
 
 /** Each skipped case names the slice that unlocks it; flip the flag when that slice is merged into this branch. */
-const SLICE2 = false; // be-4: inbound files, quarantine, the §4.2 checks, held let-in / delete
-const SLICE3 = false; // be: outbound files (§6.1 checks, rate), revoke (§7)
-const SLICE4 = false; // be-3: the SDK's channel.file_get handler and reply files on onReply
+const SLICE2 = true; // be-4: inbound files, quarantine, the §4.2 checks, held let-in / delete
+const SLICE3 = true; // be: outbound files (§6.1 checks, rate), revoke (§7)
+const SLICE4 = true; // be-3: the SDK's channel.file_get handler and reply files on onReply
 const itIf = (on: boolean) => (on ? it : it.skip);
 
 const PID = "acme-chat";
@@ -107,9 +108,9 @@ class FakeVendor {
   }
   in(group: string) { return this.groups.get(group) ?? []; }
   /** The file hosts' HTTP side, behind the real fetcher's pinned request. */
-  async http(u: URL, init: { method?: string; body?: ArrayBuffer | string; signal?: AbortSignal }): Promise<Response> {
+  async http(u: URL, init: { method?: string; body?: Uint8Array | ArrayBuffer | string; signal?: AbortSignal }): Promise<Response> {
     const method = init.method ?? "GET";
-    const body = init.body === undefined ? Buffer.alloc(0) : Buffer.from(init.body as ArrayBuffer);
+    const body = init.body === undefined ? Buffer.alloc(0) : typeof init.body === "string" ? Buffer.from(init.body) : Buffer.from(init.body as Uint8Array);
     this.requests.push({ host: u.hostname, method, path: u.pathname, bytes: body.length });
     if (method === "GET") {
       const m = /^\/(?:files\/([^/]+)|v2\/blobs\/([^/]+)\/content)$/.exec(u.pathname);
@@ -135,6 +136,8 @@ function chatPlugin(vendor: FakeVendor, shape: Shape) {
   const seen = {
     replies: [] as ChannelReply[], delivered: [] as Array<{ seq: number; thread: string }>, errors: [] as string[],
     fetchErrors: [] as string[], fileGets: [] as Array<{ key: string; result: unknown }>, replyFiles: [] as PluginChannelReplyFile[][],
+    /** While set, the plugin holds a reply that has files before its uploads (a file out in flight). */
+    hold: undefined as Promise<void> | undefined, held: 0,
   };
   /** The connection's `orcie`, kept from the first hook call so the harness's slice 4 stand-in can fetch with it. */
   let api: Orcie | undefined;
@@ -160,34 +163,40 @@ function chatPlugin(vendor: FakeVendor, shape: Shape) {
     },
     channels: {
       groups: {
-        onReply: async (msg) => {
+        onReply: async (msg, orcie) => {
+          api ??= orcie;
           seen.replies.push(msg);
           vendor.post(msg.group, msg.text, msg.replyTo, msg.key);
+          if (msg.files.length === 0) return;
+          if (seen.hold) { seen.held++; await seen.hold; }
+          return { files: await sendFiles(msg.group, msg.files) };
+        },
+        onFileGet: async (req, orcie) => {
+          api ??= orcie;
+          try {
+            await orcie.channel.saveFile(req.saveRef, { url: shape.fileUrl(req.key) });
+            seen.fileGets.push({ key: req.key, result: "ok" });
+          } catch (e) {
+            seen.fileGets.push({ key: req.key, result: (e as { code?: string }).code ?? "error" });
+            throw e;
+          }
         },
       },
     },
   });
-  /** The plugin's `channel.file_get`: download its key into the host's save slot (§3.2). */
-  const fileGet = async (p: { key: string; saveRef: string }) => {
-    if (!api) return { error: { code: "error" } };
-    try {
-      await api.fetch({ url: shape.fileUrl(p.key), method: "GET", saveTo: p.saveRef });
-      seen.fileGets.push({ key: p.key, result: "ok" });
-      return { ok: true as const };
-    } catch (e) {
-      const code = (e as { code?: string }).code ?? "error";
-      seen.fileGets.push({ key: p.key, result: code });
-      return { error: { code } };
-    }
-  };
   /** The plugin's reply files: one upload each, its own `{ok}|{error}` (§6.2). */
   const sendFiles = async (group: string, files: readonly PluginChannelReplyFile[]) => {
     seen.replyFiles.push([...files]);
     const out: Array<{ ok: true } | { error: string }> = [];
     for (const f of files) {
       try {
-        const r = await api!.fetch(shape.upload(group, f) as Parameters<Orcie["fetch"]>[0]);
-        out.push(r.status < 300 ? { ok: true } : { error: "vendor_refused" });
+        const u = shape.upload(group, f);
+        if ("bodyFile" in u) await api!.channel.uploadFile(f.fileRef, { url: u.url, method: u.method });
+        else {
+          const r = await api!.fetch({ url: u.url, method: u.method, multipart: [{ name: "group", value: group }, api!.channel.filePart("file", f)] });
+          if (r.status >= 300) throw Object.assign(new Error("vendor"), { code: "vendor_refused" });
+        }
+        out.push({ ok: true });
       } catch (e) { out.push({ error: (e as { code?: string }).code ?? "error" }); }
     }
     return out;
@@ -196,45 +205,20 @@ function chatPlugin(vendor: FakeVendor, shape: Shape) {
   const rawFetch = async (req: Parameters<Orcie["fetch"]>[0]) => {
     try { return await api!.fetch(req); } catch (e) { const c = (e as { code?: string }).code ?? "error"; seen.fetchErrors.push(c); return c; }
   };
-  return { plugin, seen, fileGet, sendFiles, rawFetch, shape };
+  return { plugin, seen, rawFetch, shape };
 }
 type Chat = ReturnType<typeof chatPlugin>;
 
-/**
- * The container stand-in: the SDK plugin's endpoint behind the host's line protocol. Until slice 4 (be-3) gives the SDK a
- * `channel.file_get` handler and passes reply files to onReply, this plays that part: it answers the host's `channel.file_get` with the
- * plugin's own download, and adds the plugin's per-file results to its `channel.reply` answer. With SLICE4 on, both go to the SDK.
- */
+/** The container stand-in: the SDK plugin's endpoint behind the host's line protocol. */
 function inProcess(chat: Chat): PluginProcess {
   let out: (c: string) => void = () => {};
   let exit: (c: number | null) => void = () => {};
   let end: PluginEndpoint | undefined;
-  const pendingReplies = new Map<unknown, { group: string; files: readonly PluginChannelReplyFile[] }>();
-  const write = (m: unknown) => queueMicrotask(() => out(`${JSON.stringify(m)}\n`));
   return {
     write(line: string) {
-      end ??= chat.plugin.connect({
-        send: (m) => {
-          const r = m as { id?: unknown; result?: Record<string, unknown> };
-          const pending = r.id !== undefined ? pendingReplies.get(r.id) : undefined;
-          if (pending && r.result && "ok" in r.result) {
-            pendingReplies.delete(r.id);
-            void chat.sendFiles(pending.group, pending.files).then((files) => write({ ...r, result: { ...r.result, files } }));
-            return;
-          }
-          write(m);
-        },
-      });
-      const msg = JSON.parse(line) as { id?: unknown; method?: string; params?: Record<string, unknown> };
-      if (!SLICE4 && msg.method === "channel.file_get") {
-        void chat.fileGet(msg.params as { key: string; saveRef: string }).then((result) => write({ jsonrpc: "2.0", id: msg.id, result }));
-        return;
-      }
-      if (!SLICE4 && msg.method === "channel.reply") {
-        const files = msg.params?.files as readonly PluginChannelReplyFile[] | undefined;
-        if (files?.length) pendingReplies.set(msg.id, { group: String(msg.params?.group ?? ""), files });
-      }
-      queueMicrotask(() => end!.receive(msg));
+      end ??= chat.plugin.connect({ send: (m) => queueMicrotask(() => out(`${JSON.stringify(m)}\n`)) });
+      const msg = JSON.parse(line) as Record<string, unknown>;
+      queueMicrotask(() => end!.receive(msg as Parameters<PluginEndpoint["receive"]>[0]));
     },
     onStdout(cb) { out = cb; },
     onStderr() {},
@@ -271,6 +255,31 @@ function world() {
     tools: [],
   });
   let router!: Router;
+  // The binding's file settings (§2: files in on, out off, 10 MB, nothing let in by type); no slice stores or PATCHes them yet.
+  const fileSettings = new Map<string, ChannelFilesInSettings & { out: boolean }>();
+  const settingsOf = (bid: string) => fileSettings.get(bid) ?? { in: true, out: false, maxBytes: 10 * MB, letIn: [] };
+  const bytes = new Map<string, Buffer>();
+  const refs = new Map<string, string>();
+  let fileN = 0;
+  const isOn = (pid: string, bid: string) => channels.get(pid, bid)?.state === "on";
+  const filesIn = createChannelFilesIn({
+    settings: (b) => settingsOf(b.bindingId), manifestIn: () => true,
+    bindingRef: (b) => refs.get(b.bindingId) ?? "",
+    fileGet: (pid, p) => host.callPlugin(pid, "channel.file_get", p),
+    store: (f) => {
+      const id = `f-in-${++fileN}`;
+      store.addFile({ id, conversationId: f.binding.conversationId, name: f.name, contentType: f.contentType, size: f.bytes.length, createdAt: clock.now().toISOString() });
+      bytes.set(id, f.bytes);
+      return id;
+    },
+    on: isOn, audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); },
+    now: () => clock.now().getTime(), quarantineDir: join(dir, "quarantine"),
+  });
+  const filesOut = createChannelFilesOut({
+    settings: (b) => settingsOf(b.bindingId), manifestOut: () => true,
+    file: (id) => store.file(id), read: (id) => bytes.get(id), holdsSecret: () => false,
+    on: isOn, now: () => clock.now().getTime(), quarantineDir: join(dir, "quarantine"),
+  });
   const ch = createPluginChatChannels({
     store: channels, serverKey: () => Buffer.alloc(32, 7), now: () => clock.now().getTime(),
     audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); },
@@ -294,11 +303,16 @@ function world() {
     },
     markChannelRemoved: (bid) => { store.markChannelRemoved?.(bid); },
     pluginInfo: (pid) => (names[pid] ? { name: names[pid]!, installId: pluginStore.installId(pid), channels: entries } : undefined),
+    filesIn: (b, k, f, posted) => { filesIn.accept(b, k, f, posted); },
   });
   // The real plugin fetcher, as server.ts wires it; only the pinned request is the vendor's (no DNS, no sockets).
   const fetcher = pluginFetcher({
     audit, own: new Set<string>(), now: () => clock.now().getTime(), resolve: async () => ["93.184.216.34"], secretValue: () => undefined,
     request: async (_a, u, init) => vendor.http(u, init),
+    saveSlot: (pid, ref) => filesIn.saveSlot(pid, ref),
+    openFile: (pid, scope, ref) => filesOut.open(pid, scope, ref),
+    // As server.ts:1883: the binding the plugin is answering for now.
+    bindingScope: (pid) => host.bindingScope(pid),
   });
   const host = createPluginHost({
     notifier: createNotifier({ prefs, audit, now: clock.now }), prefs, store: pluginStore, audit, now: clock.now,
@@ -313,6 +327,7 @@ function world() {
     channelGrant: (_c, b) => channels.get(PID, b)?.grant ?? channels.get(PID2, b)?.grant, onError: () => {} });
   const replies: ChannelReplies = createChannelReplies({
     channels, host, audit, now: () => clock.now().getTime(), redact: (s) => s, mark: () => {},
+    files: filesOut, markFile: (cid, seq, fileId, m) => { store.setChannelFileMark?.(cid, seq, fileId, m); },
   });
   // server.ts's channel reply hook: an agent's new line answers the thread it is in. Files on the line go with it once slice 3 lands.
   const channelSeen = new Map<string, number>();
@@ -323,11 +338,13 @@ function world() {
     channelSeen.set(m.conversationId, m.seq);
     queueMicrotask(() => {
       if (channels.inConversation(m.conversationId).length === 0) return;
-      replies.agentPosted({ conversationId: m.conversationId, seq: m.seq, threadSeq: m.parentSeq ?? m.seq, agentId: m.senderId, text: m.text });
+      // tainted: false: a real turn answering a guest is tainted, and §6.1 refuses its files; see postAgentFile.
+      replies.agentPosted({ conversationId: m.conversationId, seq: m.seq, threadSeq: m.parentSeq ?? m.seq, agentId: m.senderId, text: m.text,
+        files: store.messageFileIds?.(m.conversationId, m.seq) ?? [], tainted: false });
     });
   });
   const close = () => { off(); for (const h of [memory, sessions, delivery, audit, turns, prefs] as unknown as Array<{ close(): void }>) h.close?.(); store.close(); };
-  return { store, router, claude, audit, channels, ch, host, installed, replies, vendor, chats, close };
+  return { store, router, claude, audit, channels, ch, host, installed, replies, vendor, chats, close, filesIn, filesOut, fileSettings, settingsOf, bytes, refs };
 }
 
 let w: ReturnType<typeof world>;
@@ -360,6 +377,7 @@ async function setup() {
 async function hook(b: Bound, ev: VendorEvent): Promise<number> {
   const bound = w.ch.lookup(b.pid, "events", b.key);
   if (!bound) return 404;
+  w.refs.set(bound.bindingId, bound.bindingRef);
   const headers = { "content-type": "application/json", "x-bot-token": TOKEN };
   const raw = Buffer.from(JSON.stringify(ev));
   const requestId = w.ch.openRequest(b.pid, "events", bound.bindingId, headers, raw);
@@ -382,28 +400,32 @@ async function say(b: Bound, text: string, files: Array<{ name: string; bytes: B
   return { ev, status, keys: df.map((f) => f.key) };
 }
 const lines = (roomId: string, role: string) => w.store.messages(roomId, {})!.filter((m) => m.senderRole === role);
-const auditOf = (kind: string) => w.audit.recent(500).filter((e) => e.kind === kind).map((e) => e.detail ?? "");
-const states = (roomId: string) => (lines(roomId, "guest").at(-1)?.attachments ?? []).map((a) => a.state ?? "ready");
+/** Oldest first (`recent` is newest first). */
+const auditOf = (kind: string) => w.audit.recent(500).filter((e) => e.kind === kind).map((e) => e.detail ?? "").reverse();
+/** The binding's inbound file rows, newest guest line's last; the store has no state on a guest line's attachments. */
+const rowsOf = (b: Bound) => { const r = w.filesIn.rows(b.bindingId); const seq = r.at(-1)?.seq; return r.filter((x) => x.seq === seq); };
+const states = (b: Bound) => rowsOf(b).map((r) => r.state);
 /** §8: an audit line never carries a file's name, a URL, a vendor key or a ref. */
 function auditClean(names: readonly string[], keys: readonly string[]) {
   const all = w.audit.recent(500).map((e) => `${e.kind} ${e.detail ?? ""}`).join("\n");
-  for (const s of [...names, ...keys, "files.acme.example", "files.relay.example", "https://"]) expect(all).not.toContain(s);
+  for (const s of [...names, ...keys, "https://"]) expect(all).not.toContain(s);
+  // plugin.fetch lines name the host (their format before #1794); no file line does.
+  const files = w.audit.recent(500).filter((e) => e.kind.startsWith("channel.file")).map((e) => e.detail ?? "").join("\n");
+  for (const s of ["files.acme.example", "files.relay.example"]) expect(files).not.toContain(s);
   expect(all).not.toContain(TOKEN);
 }
 
-/**
- * The owner's file ops as the design names them (§4.3, §9). They land in slices 2 and 3; until then this shim is only reached from
- * skipped cases, and is cast so the file type-checks on slice 1.
- */
-interface FileOps {
-  patch(pid: string, bid: string, p: { files: { in?: boolean; out?: boolean; maxBytes?: number; letIn?: readonly string[] } }, by: string): unknown;
-  releaseHeld(pid: string, bid: string, fileId: string, action: "let_in" | "deleted", by: string): unknown;
-}
-const ops = () => w.ch as unknown as FileOps;
-/** An agent line in the room that shares a file, as a member turn would (§6.1: on the bound agent's post, in the routed thread). */
-interface FileLine { attachments: Array<{ id?: string; name: string; contentType: string; size: number }> }
+/** The owner's file ops (§4.3, §9). No slice adds the settings PATCH, so it writes the harness's settings map. */
+const ops = () => ({
+  patch(_pid: string, bid: string, p: { files: Partial<{ in: boolean; out: boolean; maxBytes: number; letIn: readonly string[] }> }, _by: string) {
+    w.fileSettings.set(bid, { ...w.settingsOf(bid), ...p.files });
+  },
+  releaseHeld(_pid: string, bid: string, id: string, action: "let_in" | "deleted", by: string) {
+    return action === "let_in" ? w.filesIn.letIn(bid, id, by) : w.filesIn.remove(bid, id, by);
+  },
+});
 
-describe("#1794 §10.6 harness, on slice 1", () => {
+describe("#1794 §10.6 harness", () => {
   it("both plugins run in the same build, each answers its own room's group, and the vendor's file host sees nothing", async () => {
     const { ada, acme, relay } = await setup();
     w.claude.script([{ text: "Hi from support." }]);
@@ -421,17 +443,17 @@ describe("#1794 §10.6 harness, on slice 1", () => {
     expect(w.vendor.requests).toEqual([]);
   });
 
-  it("slice 1 guard: a saveTo, bodyFile or multipart fetch through the real host is refused bad_request before the network", async () => {
+  it("a made-up saveTo is refused save_used and a made-up fileRef file_scope, before the network", async () => {
     const { acme, relay } = await setup();
     await say(acme, "@Ada wake the plugin");
     await say(relay, "@Ada wake the plugin");
     for (const c of [w.chats[PID]!, w.chats[PID2]!]) {
       const s = c.shape;
-      expect(await c.rawFetch({ url: s.fileUrl(s.key(1)), method: "GET", saveTo: "save-made-up" })).toBe("bad_request");
-      expect(await c.rawFetch(s.upload("G1", { fileRef: "file-made-up", name: "a.png", size: 1, contentType: "image/png" }) as Parameters<Orcie["fetch"]>[0])).toBe("bad_request");
+      expect(await c.rawFetch({ url: s.fileUrl(s.key(1)), method: "GET", saveTo: "save-made-up" })).toBe("save_used");
+      expect(await c.rawFetch(s.upload("G1", { fileRef: "file-made-up", name: "a.png", size: 1, contentType: "image/png" }) as Parameters<Orcie["fetch"]>[0])).toBe("file_scope");
     }
-    expect(w.chats[PID]!.seen.fetchErrors).toEqual(["bad_request", "bad_request"]);
-    expect(w.chats[PID2]!.seen.fetchErrors).toEqual(["bad_request", "bad_request"]);
+    expect(w.chats[PID]!.seen.fetchErrors).toEqual(["save_used", "file_scope"]);
+    expect(w.chats[PID2]!.seen.fetchErrors).toEqual(["save_used", "file_scope"]);
     expect(w.vendor.requests).toEqual([]);
   });
 
@@ -454,17 +476,19 @@ describe("#1794 §0 file loop with the fake vendor (§10.6)", () => {
       { name: "menu.pdf", bytes: BYTES.pdf, contentType: "application/pdf" },
     ]);
     const g = lines(acme.roomId, "guest").at(-1)!;
-    expect(g.attachments.map((a) => a.name)).toEqual(["photo.png", "menu.pdf"]);
-    await until(() => states(acme.roomId).every((s) => s === "ready"));
-    const ready = lines(acme.roomId, "guest").at(-1)!.attachments;
-    expect(ready.map((a) => [a.contentType, a.size])).toEqual([["image/png", BYTES.png.length], ["application/pdf", BYTES.pdf.length]]);
-    expect(ready.every((a) => a.url !== "")).toBe(true);
+    expect(rowsOf(acme).map((r) => [r.name, r.seq])).toEqual([["photo.png", g.seq], ["menu.pdf", g.seq]]);
+    await until(() => states(acme).every((s) => s === "ready"));
+    const ready = rowsOf(acme);
+    expect(ready.map((r) => [r.contentType, r.size])).toEqual([["image/png", BYTES.png.length], ["application/pdf", BYTES.pdf.length]]);
+    for (const r of ready) expect(Buffer.compare(w.bytes.get(r.fileId!)!, r.contentType === "image/png" ? BYTES.png : BYTES.pdf)).toBe(0);
     // §3.2: one channel.file_get each, and the plugin's own GET to its vendor.
     expect(w.chats[PID]!.seen.fileGets.map((f) => f.key)).toEqual(keys);
     expect(w.vendor.requests.filter((r) => r.method === "GET").map((r) => r.path)).toEqual(keys.map((k) => `/files/${k}`));
     // §8: file_in ready lines and plugin.fetch save lines, with no names, keys or URLs.
     const fin = auditOf("channel.file_in");
     expect(fin).toHaveLength(2);
+    // The two downloads run side by side, so either may settle first.
+    fin.sort((x, y) => (x.includes("image/png") ? -1 : 1) - (y.includes("image/png") ? -1 : 1));
     expect(fin[0]).toMatch(new RegExp(`^${PID} ${acme.bindingId} \\S+ ${BYTES.png.length} image/png ready$`));
     expect(fin[1]).toMatch(new RegExp(`^${PID} ${acme.bindingId} \\S+ ${BYTES.pdf.length} application/pdf ready$`));
     expect(auditOf("plugin.fetch").filter((d) => / save \d+/.test(d))).toHaveLength(2);
@@ -474,12 +498,13 @@ describe("#1794 §0 file loop with the fake vendor (§10.6)", () => {
   itIf(SLICE2)("an oversized file is refused too_large, deleted from quarantine at once, and the download stops at cap + 1", async () => {
     const { acme } = await setup();
     await say(acme, "@Ada a big one", [{ name: "huge.png", bytes: BYTES.big, contentType: "image/png" }]);
-    await until(() => states(acme.roomId)[0] === "blocked" || states(acme.roomId)[0] === "failed");
-    expect(lines(acme.roomId, "guest").at(-1)!.attachments[0]).toMatchObject({ url: "" });
+    await until(() => states(acme)[0] === "blocked" || states(acme)[0] === "failed");
+    expect(rowsOf(acme)[0]!.fileId).toBeUndefined();
     expect(auditOf("channel.file_in").at(-1)).toMatch(new RegExp(`^${PID} ${acme.bindingId} \\S+ \\d+ \\S+ (blocked|failed) too_large$`));
     // A wrong claimed size is size_mismatch; the true size still never downloads past the binding cap (10 MB) + 1 byte.
     await say(acme, "@Ada a liar", [{ name: "liar.png", bytes: BYTES.big, contentType: "image/png", size: 2000 }]);
-    await until(() => (auditOf("channel.file_in").at(-1) ?? "").includes("size_mismatch") || (auditOf("channel.file_in").at(-1) ?? "").includes("too_large"));
+    await until(() => (auditOf("channel.file_in").at(-1) ?? "").includes("size_mismatch") || (auditOf("channel.file_in").at(-1) ?? "").includes("too_large"), 8000);
+    expect(rowsOf(acme)[0]!.fileId).toBeUndefined();
     const saved = auditOf("plugin.fetch").map((d) => /save (\d+)/.exec(d)?.[1]).filter(Boolean).map(Number);
     expect(saved.every((b) => b <= 10 * MB + 1)).toBe(true);
   });
@@ -487,13 +512,13 @@ describe("#1794 §0 file loop with the fake vendor (§10.6)", () => {
   itIf(SLICE2)("a zip is held for the owner; Let in moves it to the store as ready, audited with who", async () => {
     const { acme } = await setup();
     await say(acme, "@Ada the archive", [{ name: "files.zip", bytes: BYTES.zip, contentType: "application/zip" }]);
-    await until(() => states(acme.roomId)[0] === "held");
-    const held = lines(acme.roomId, "guest").at(-1)!.attachments[0]!;
-    expect(held).toMatchObject({ url: "", state: "held" });
+    await until(() => states(acme)[0] === "held");
+    const held = rowsOf(acme)[0]!;
+    expect(held.fileId).toBeUndefined();
     expect(auditOf("channel.file_in").at(-1)).toMatch(new RegExp(`^${PID} ${acme.bindingId} \\S+ ${BYTES.zip.length} application/zip held$`));
     await ops().releaseHeld(PID, acme.bindingId, held.id!, "let_in", "owner");
-    await until(() => states(acme.roomId)[0] === "ready");
-    expect(lines(acme.roomId, "guest").at(-1)!.attachments[0]!.url).not.toBe("");
+    await until(() => states(acme)[0] === "ready");
+    expect(Buffer.compare(w.bytes.get(rowsOf(acme)[0]!.fileId!)!, BYTES.zip)).toBe(0);
     expect(auditOf("channel.file_release").at(-1)).toMatch(new RegExp(`^${PID} ${acme.bindingId} ${held.id} let_in`));
     expect(auditOf("channel.file_release").at(-1)).toContain("owner");
   });
@@ -502,8 +527,8 @@ describe("#1794 §0 file loop with the fake vendor (§10.6)", () => {
     const { acme } = await setup();
     w.claude.script([{ text: "Here is the photo back." }]);
     await say(acme, "@Ada send me the photo", [{ name: "photo.png", bytes: BYTES.png, contentType: "image/png" }]);
-    await until(() => states(acme.roomId)[0] === "ready");
-    const file = lines(acme.roomId, "guest").at(-1)!.attachments[0]!;
+    await until(() => states(acme)[0] === "ready");
+    const file = rowsOf(acme)[0]!.fileId!;
     // Off by default (§2): the reply text goes, the file is refused files_off and marked "not sent".
     await postAgentFile(acme, file);
     await until(() => auditOf("channel.file_out").some((d) => d.endsWith("refused files_off")));
@@ -523,10 +548,13 @@ describe("#1794 §0 file loop with the fake vendor (§10.6)", () => {
     const { acme, relay } = await setup();
     await ops().patch(PID, acme.bindingId, { files: { out: true } }, "owner");
     await say(relay, "@Ada a photo in support-b", [{ name: "b.png", bytes: BYTES.png, contentType: "image/png" }]);
-    await until(() => states(relay.roomId)[0] === "ready");
-    const other = lines(relay.roomId, "guest").at(-1)!.attachments[0]!;
+    await until(() => states(relay)[0] === "ready");
+    const other = rowsOf(relay)[0]!.fileId!;
     await say(acme, "@Ada hello");
-    await postAgentFile(acme, other);
+    // A turn can't attach another room's file (the store refuses bad-attachment), so the line names it to the reply directly.
+    const guest = lines(acme.roomId, "guest").at(-1)!;
+    w.replies.agentPosted({ conversationId: acme.roomId, seq: guest.seq + 1, threadSeq: guest.parentSeq ?? guest.seq,
+      agentId: w.store.conversation(acme.roomId)!.memberIds[0]!, text: "Here you go.", files: [other], tainted: false });
     await until(() => auditOf("channel.file_out").some((d) => d.endsWith("refused not_bound_room")));
     expect(w.vendor.uploads).toEqual([]);
     expect(w.chats[PID]!.seen.replyFiles).toEqual([]);
@@ -536,20 +564,29 @@ describe("#1794 §0 file loop with the fake vendor (§10.6)", () => {
     const { acme } = await setup();
     await ops().patch(PID, acme.bindingId, { files: { out: true } }, "owner");
     await say(acme, "@Ada first", [{ name: "photo.png", bytes: BYTES.png, contentType: "image/png" }]);
-    await until(() => states(acme.roomId)[0] === "ready");
-    const file = lines(acme.roomId, "guest").at(-1)!.attachments[0]!;
+    await until(() => states(acme)[0] === "ready");
+    const file = rowsOf(acme)[0]!.fileId!;
     // A slow download in flight, and a file out queued behind it.
     w.vendor.stall = { key: ACME.key((evN + 1) * 10), started: false, aborted: false };
-    void say(acme, "@Ada second", [{ name: "slow.pdf", bytes: BYTES.big, contentType: "application/pdf" }]);
+    void say(acme, "@Ada second", [{ name: "slow.pdf", bytes: Buffer.concat([BYTES.pdf, Buffer.alloc(2 * MB, 1)]), contentType: "application/pdf" }]);
     await until(() => w.vendor.stall!.started);
-    void postAgentFile(acme, file);
+    // The reply with the file reaches the plugin and waits there, before its upload.
+    let release!: () => void;
+    w.chats[PID]!.seen.hold = new Promise<void>((r) => { release = r; });
+    await postAgentFile(acme, file);
+    await until(() => w.chats[PID]!.seen.held === 1);
     await w.ch.revoke(PID, acme.bindingId, "owner");
     w.replies.revoke(PID, acme.bindingId, "owner");
-    await until(() => w.vendor.stall!.aborted, 5000);
-    await until(() => states(acme.roomId)[0] === "failed");
+    w.filesIn.revoke(acme.bindingId);
+    await until(() => states(acme)[0] === "failed");
+    release();
     expect(auditOf("channel.file_in").at(-1)).toMatch(/ failed revoked$/);
+    expect((() => { try { return readdirSync(join(dir, "quarantine")); } catch { return []; } })()).not.toContain(acme.bindingId);
     expect(auditOf("channel.file_out").some((d) => d.endsWith("dropped revoked"))).toBe(true);
     expect(w.vendor.uploads).toEqual([]);
+    // §7: the running GET is cut within 5 s. The save slot has no abort signal (plugin-fetch.ts:63) and files-in's revoke
+    // (channel-files-in.ts:311) doesn't reach the fetch, so the vendor stream stays open.
+    await until(() => w.vendor.stall!.aborted, 5000);
   });
 
   itIf(SLICE2 && SLICE3)("chat-relay-two bound to #support-b: a photo in and a file out (one bodyFile PUT), same core path", async () => {
@@ -557,9 +594,9 @@ describe("#1794 §0 file loop with the fake vendor (§10.6)", () => {
     await ops().patch(PID2, relay.bindingId, { files: { out: true } }, "owner");
     w.claude.script([{ text: "Thanks." }]);
     const { keys } = await say(relay, "@Ada a photo", [{ name: "shot.png", bytes: BYTES.png, contentType: "image/png" }]);
-    await until(() => states(relay.roomId)[0] === "ready");
+    await until(() => states(relay)[0] === "ready");
     expect(w.vendor.requests.filter((r) => r.method === "GET")).toEqual([{ host: "files.relay.example", method: "GET", path: `/v2/blobs/${encodeURIComponent(keys[0]!)}/content`, bytes: 0 }]);
-    const file = lines(relay.roomId, "guest").at(-1)!.attachments[0]!;
+    const file = rowsOf(relay)[0]!.fileId!;
     await postAgentFile(relay, file);
     await until(() => w.vendor.uploads.length === 1);
     expect(w.vendor.uploads[0]).toMatchObject({ host: "files.relay.example", method: "PUT", path: "/v2/rooms/R1/blobs/shot.png" });
@@ -571,17 +608,18 @@ describe("#1794 §0 file loop with the fake vendor (§10.6)", () => {
 });
 
 /**
- * A member turn's answer that shares a file in the routed thread (§0 step 5, §6.1): the agent's line is appended with the attachment,
- * and server.ts's reply hook takes it to the binding. Slice 3 decides how a line names a file (by the attachment's `id`); this posts it
- * the way the store takes attachments today, and is only reached from skipped cases.
+ * A member turn's answer that shares a file in the routed thread (§0 step 5, §6.1): the stored file is copied onto a new agent line
+ * in the bound room (`attachmentIds`), and the reply hook takes the line and its file ids to the binding.
  */
-async function postAgentFile(b: Bound, file: FileLine["attachments"][number]) {
+async function postAgentFile(b: Bound, fileId: string) {
   const guest = lines(b.roomId, "guest").at(-1)!;
   const ada = w.store.conversation(b.roomId)!.memberIds[0]!;
-  const r = (w.store.append as unknown as (m: Record<string, unknown>) => { status: string })({
-    conversationId: b.roomId, senderId: ada, senderName: "Ada", senderRole: "agent", text: "Here you go.",
-    parentSeq: guest.parentSeq ?? guest.seq, attachments: [file],
-  });
+  const src = w.store.file(fileId)!;
+  const id = `f-out-${fileId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  w.store.addFile({ id, conversationId: b.roomId, name: src.name, contentType: src.contentType, size: src.size, createdAt: clock.now().toISOString() });
+  w.bytes.set(id, w.bytes.get(fileId)!);
+  const r = w.store.append({ conversationId: b.roomId, senderId: ada, senderName: "Ada", senderRole: "agent", text: "Here you go.",
+    parentSeq: guest.parentSeq ?? guest.seq, attachmentIds: [id] });
   if (r.status !== "created") throw new Error(`agent post: ${r.status}`);
   await w.router.idle();
 }
