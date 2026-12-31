@@ -28,7 +28,7 @@ describe("chat-channel limits (§2, §3, §4, §5, §7)", () => {
   it("names the deliver, pair and verify codes and the verify schemes", () => {
     expect(PLUGIN_CHANNEL_DELIVER_ERRORS).toEqual([
       "not_granted", "wrong_tenant", "unbound_group", "revoked", "no_agent", "no_room", "sender_blocked", "sender_not_allowed",
-      "unverified", "wrong_binding", "events_full", "too_long", "holds_secret", "empty", "rate_limited",
+      "unverified", "wrong_binding", "events_full", "too_long", "holds_secret", "empty", "rate_limited", "too_many_files", "bad_file",
     ]);
     expect(PLUGIN_CHANNEL_PAIR_ERRORS).toEqual(["bad_code", "group_bound", "pair_locked"]);
     expect(PLUGIN_HOOK_VERIFY_CODES).toEqual(["bad_signature", "stale", "no_header", "no_secret", "no_request", "secret_scope", "no_keys"]);

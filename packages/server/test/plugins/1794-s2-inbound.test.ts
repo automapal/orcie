@@ -437,7 +437,7 @@ describe("d1794 §5 turn wait", () => {
     expect(late).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
     expect(late?.map((r) => r.state)).toEqual(["scanning", "ready"]);
-    expect(late!.map(turnNote)).toEqual(["slow.png: still being checked", undefined]);
+    expect(late!.map(turnNote)).toEqual(["still being checked", undefined]);
   });
 });
 

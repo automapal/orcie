@@ -89,7 +89,7 @@ import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js
 import { createHirePlans } from "../../domain/hire-plan.js";
 import { isFileId, cleanFileName, contentDisposition, detectType, isInlineImage, ORPHAN_BYTES_MIN_AGE_MS, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
-import { createChannelFilesIn, heldFiles, releaseHeld } from "../../domain/channel-files-in.js";
+import { createChannelFilesIn, guestTurnFiles, heldFiles, releaseHeld } from "../../domain/channel-files-in.js";
 import { devicesPage, devicesQuery } from "../../domain/external-devices.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
 import { DiskTooSmall } from "../agent-disks.js";
@@ -3159,6 +3159,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     for await (const c of f.stream) parts.push(c as Buffer);
     return Buffer.concat(parts).toString("base64");
   };
+  // #1794 §5 [automapal-orcie-be-4]: a stored file's first `max` bytes (a guest text file's quote).
+  const fileHead = async (fileId: string, max: number): Promise<Uint8Array | undefined> => {
+    const f = fileDisk.open(fileId);
+    if (!f) return undefined;
+    const parts: Buffer[] = [];
+    let n = 0;
+    for await (const c of f.stream) { parts.push(c as Buffer); n += (c as Buffer).length; if (n >= max) { f.stream.destroy(); break; } }
+    return Buffer.concat(parts).subarray(0, max);
+  };
   // D66: the code-host credential for git in an agent's container. Only providers whose turns run in an agent container count
   // (external and any host-session agent never do); the test provider only on a test server.
   // #1017, D73 amendment: a GitLab token (glpat-) goes to an agent with sudo only while its last check with that GitLab passed
@@ -3232,7 +3241,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => picksOf(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, allowed: mcpAllowed, approve: mcpApprove, local: connectorsLocal, plugin: pluginToolCall, isPlugin: (sv) => !mcpStore.get(sv) && pluginStore.get(sv) !== undefined }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => picksOf(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, allowed: mcpAllowed, approve: mcpApprove, local: connectorsLocal, plugin: pluginToolCall, isPlugin: (sv) => !mcpStore.get(sv) && pluginStore.get(sv) !== undefined }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, guestFiles: (bid, seq) => guestTurnFiles(channelFilesIn.rows(bid), seq, fileHead), egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
