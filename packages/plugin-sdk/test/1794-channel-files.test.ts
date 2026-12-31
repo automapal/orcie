@@ -103,9 +103,11 @@ describe("§3.1 channel.deliver with files", () => {
     const cases: [unknown, unknown][] = [
       ["x", "nope"], ["x", [{ key: "k" }]], ["x", Array.from({ length: PLUGIN_CHANNEL_FILE_LIMITS.filesPerMessage + 1 }, () => ({ key: "k", name: "a" }))],
       ["", []], ["x".repeat(PLUGIN_CHAT_CHANNEL_LIMITS.deliverTextChars + 1), undefined], [7, undefined],
+      // [automapal-orcie-be-3] Core counts files before checking each one's shape: one too many with a malformed entry is too_many_files.
+      ["x", [{ key: "k" }, ...Array.from({ length: PLUGIN_CHANNEL_FILE_LIMITS.filesPerMessage }, () => ({ key: "k", name: "a" }))]],
     ];
     const codes = cases.map(([t, f]) => deliverShapeError(t, f));
-    expect(codes).toEqual(["bad_file", "bad_file", "too_many_files", "empty", "too_long", "too_long"]);
+    expect(codes).toEqual(["bad_file", "bad_file", "too_many_files", "empty", "too_long", "too_long", "too_many_files"]);
     for (const c of codes) expect(PLUGIN_CHANNEL_DELIVER_ERRORS).toContain(c);
     expect(deliverShapeError("", [{ key: "k", name: "a", size: 0, contentType: "text/plain" }])).toBeUndefined();
   });
