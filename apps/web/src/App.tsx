@@ -2005,6 +2005,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 const ag = allAgents.find((x) => x.id === a.agentId); if (ag?.dmId) openDm(ag.dmId); else setFlash(ag ? t("app.noDm", { name: ag.name }) : t("app.agentGone"));
               } : undefined}
               agentName={(id) => allAgents.find((x) => x.id === id)?.name}
+              dmAgent={selected.kind === "member-dm" ? selected.title : undefined}
               agentAccount={(id) => agentAccounts[id]}
               connectedSender={(id) => connectorOf(allAgents.find((a) => a.id === id)) !== undefined}
               onBlockGuest={isOwner ? async (bindingId, guestId, label) => { await api.blockChannelSender(bindingId, guestId, label); } : undefined}
