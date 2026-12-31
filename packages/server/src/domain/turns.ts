@@ -8,7 +8,7 @@ export interface Delivered { readonly seq: number; readonly senderId: string; re
   /** #1794 §5 [automapal-orcie-be-4]: a chat guest's files that aren't attached (yet): still being checked, or held for the owner. */
   readonly filesWaiting?: ReadonlyArray<{ readonly name: string; readonly note: "still being checked" | "waiting for the owner" }>;
   /** #1794 §5: a guest's text/plain files, quoted after the messages as untrusted input (cut at 32 KB). */
-  readonly quotes?: ReadonlyArray<{ readonly fileId: string; readonly text: string; readonly cut: boolean }>; /** C4: set on a line from another Orcie (its org label); never on our own people. */ readonly senderOrg?: string }
+  readonly quotes?: ReadonlyArray<{ readonly fileId: string; readonly name: string; readonly text: string; readonly cut: boolean }>; /** C4: set on a line from another Orcie (its org label); never on our own people. */ readonly senderOrg?: string }
 
 const RESERVED = ["user", "owner", "system", "platform", "you", "me", "everyone", "here"];
 const nameKey = (n: string) => n.toLowerCase().replace(/[\s_-]+/g, " ").trim();
@@ -191,10 +191,28 @@ export function diskNote(space: { readonly diskGb?: number | undefined; readonly
   return `[Your disk (/data) is ${full ? "full" : "almost full"}: ${used} of ${gb} GB used. Writes there fail with "No space left on device" once it is full. Delete what you no longer need (caches, build output, old downloads), or ask the owner for a larger disk (Profile, Resources).]`;
 }
 
+/**
+ * #1794 §5 [automapal-orcie-be-4] (lead #8269): the turn's guest text quotes share one budget of textQuoteBytes, in line order. A file
+ * that no longer fits is named with its id instead, to open with fetch_file, so a turn never carries more than one file's worth.
+ */
+export function guestQuotes(messages: readonly Delivered[]): string[] {
+  const limit = PLUGIN_CHANNEL_FILE_LIMITS.textQuoteBytes;
+  let left = limit;
+  const out: string[] = [];
+  for (const m of messages) for (const q of m.quotes ?? []) {
+    const bytes = new TextEncoder().encode(q.text).length;
+    if (bytes <= left) { left -= bytes; out.push(guestQuote(m.seq, q, limit)); continue; }
+    const id = FILE_ID_PATTERN.test(q.fileId) ? q.fileId : "?";
+    const name = neutralize(flatten(normalizeText(q.name))).slice(0, 120) || "file";
+    left = 0; // later, smaller files are named too, so the quotes keep their line order
+    out.push(`[platform note] Not quoted: file ${id} (${name}) from #${m.seq}, a text file a chat guest sent; this turn already quotes ${limit} bytes of guest text. Open it with fetch_file.`);
+  }
+  return out;
+}
 export function buildTurnPrompt(parts: { note: string; disk?: string; memoryBlock: string; messages: readonly Delivered[]; roster?: string; rooms?: string; roomNote?: string; history?: string; language?: string; omitted?: { count: number; conversationId: string } }): string {
   const files = parts.messages.some((m) => (m.files?.length ?? 0) > 0) ? FILES_NOTE : "";
   // #1794 §5: quoted guest text files go after the messages, outside the wake cap's line sizes.
-  const quotes = parts.messages.flatMap((m) => (m.quotes ?? []).map((q) => guestQuote(m.seq, q, PLUGIN_CHANNEL_FILE_LIMITS.textQuoteBytes)));
+  const quotes = guestQuotes(parts.messages);
   // Wake cap: the wake starts by naming what it left out and how to read it (the conversation id is ours, the number a count).
   const o = parts.omitted, first = parts.messages[0]?.seq;
   const older = o && o.count > 0 && first !== undefined ? `${o.count} older message${o.count === 1 ? "" : "s"} not shown; use read_room "${o.conversationId}" with before ${first} to read them.` : "";

@@ -125,16 +125,16 @@ export function guestTextQuote(buf: Uint8Array): { text: string; cut: boolean } 
  * held) by name, and the text of its ready `text/plain` files. `read` gives a stored file's first bytes (up to `max`).
  */
 export async function guestTurnFiles(rows: readonly ChannelFileInRow[], seq: number, read: (fileId: string, max: number) => Promise<Uint8Array | undefined>):
-  Promise<{ waiting: Array<{ name: string; note: "still being checked" | "waiting for the owner" }>; quotes: Array<{ fileId: string; text: string; cut: boolean }> }> {
+  Promise<{ waiting: Array<{ name: string; note: "still being checked" | "waiting for the owner" }>; quotes: Array<{ fileId: string; name: string; text: string; cut: boolean }> }> {
   const waiting: Array<{ name: string; note: "still being checked" | "waiting for the owner" }> = [];
-  const quotes: Array<{ fileId: string; text: string; cut: boolean }> = [];
+  const quotes: Array<{ fileId: string; name: string; text: string; cut: boolean }> = [];
   for (const r of rows) {
     if (r.seq !== seq) continue;
     const note = turnNote(r);
     if (note) { waiting.push({ name: r.name, note }); continue; }
     if (r.state !== "ready" || !r.fileId || channelFileMediaType(r.contentType) !== "text/plain") continue;
     const buf = await read(r.fileId, FL.textQuoteBytes + 1).catch(() => undefined);
-    if (buf) quotes.push({ fileId: r.fileId, ...guestTextQuote(buf) });
+    if (buf) quotes.push({ fileId: r.fileId, name: r.name, ...guestTextQuote(buf) });
   }
   return { waiting, quotes };
 }

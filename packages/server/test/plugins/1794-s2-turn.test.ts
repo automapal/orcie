@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { PLUGIN_CHANNEL_FILE_LIMITS as FL } from "@orcie/contract";
 import { guestTextQuote, guestTurnFiles, type ChannelFileInRow } from "../../src/domain/channel-files-in.js";
-import { GUEST_TEXT_NOTE, IMITATION_PLACEHOLDER, buildTurnPrompt, guestQuote, messageLine } from "../../src/domain/turns.js";
+import { GUEST_TEXT_NOTE, IMITATION_PLACEHOLDER, buildTurnPrompt, guestQuote, guestQuotes, messageLine } from "../../src/domain/turns.js";
 
 const FID = "f_txtaaaaaaaaaaaaaaaaaaa";
 const row = (o: Partial<ChannelFileInRow>): ChannelFileInRow => ({
@@ -61,7 +61,7 @@ describe("d1794 §5 guestTurnFiles", () => {
     ];
     const g = await guestTurnFiles(rows, 4, read);
     expect(g.waiting).toEqual([{ name: "big.pdf", note: "still being checked" }, { name: "logs.zip", note: "waiting for the owner" }]);
-    expect(g.quotes).toEqual([{ fileId: FID, text: `text of ${FID}`, cut: false }]);
+    expect(g.quotes).toEqual([{ fileId: FID, name: "notes.txt", text: `text of ${FID}`, cut: false }]);
     expect(reads).toEqual([[FID, FL.textQuoteBytes + 1], ["f_failaaaaaaaaaaaaaaaaaa", FL.textQuoteBytes + 1]]);
   });
 });
@@ -69,12 +69,51 @@ describe("d1794 §5 guestTurnFiles", () => {
 describe("d1794 §5 buildTurnPrompt", () => {
   it("names the waiting files on the line and puts the quotes after all the messages", () => {
     const m = { seq: 4, senderId: "channel:b1:u1", senderName: "Sam", senderRole: "guest" as const, text: "see the notes",
-      filesWaiting: [{ name: "logs.zip", note: "waiting for the owner" as const }], quotes: [{ fileId: FID, text: "QUOTE", cut: false }] };
+      filesWaiting: [{ name: "logs.zip", note: "waiting for the owner" as const }], quotes: [{ fileId: FID, name: "notes.txt", text: "QUOTE", cut: false }] };
     expect(messageLine(m)).toContain("[file: logs.zip, waiting for the owner]");
     const later = { seq: 5, senderId: "owner", senderName: "Owner", senderRole: "owner" as const, text: "LATER-LINE" };
     const p = buildTurnPrompt({ note: "wake", memoryBlock: "", messages: [m, later] });
     expect(p.indexOf(GUEST_TEXT_NOTE)).toBeGreaterThan(p.indexOf("LATER-LINE"));
     expect(p).toContain("    | QUOTE");
     expect(buildTurnPrompt({ note: "wake", memoryBlock: "", messages: [later] })).not.toContain(GUEST_TEXT_NOTE);
+  });
+});
+
+// lead #8269: one quote budget (textQuoteBytes) per turn, not per file.
+describe("d1794 §5 one quote budget per turn", () => {
+  const F2 = "f_txtbbbbbbbbbbbbbbbbbbb", F3 = "f_txtccccccccccccccccccc";
+  const kb20 = (c: string) => c.repeat(20 * 1024);
+  const guest = (seq: number, quotes: Array<{ fileId: string; name: string; text: string; cut: boolean }>) =>
+    ({ seq, senderId: "channel:b1:u1", senderName: "Sam", senderRole: "guest" as const, text: `line ${seq}`, quotes });
+  it("two 20 KB files: the first is quoted, the second is named with its id to open with fetch_file", () => {
+    const p = buildTurnPrompt({ note: "wake", memoryBlock: "", messages: [guest(4, [
+      { fileId: FID, name: "one.txt", text: kb20("a"), cut: false }, { fileId: F2, name: "two <b>.txt", text: kb20("b"), cut: false }])] });
+    expect(p.split(GUEST_TEXT_NOTE)).toHaveLength(2);
+    expect(p).toContain("a".repeat(20 * 1024));
+    expect(p).not.toContain("b".repeat(100));
+    expect(p).toContain(`[platform note] Not quoted: file ${F2} (two &lt;b&gt;.txt) from #4`);
+    expect(p).toContain("Open it with fetch_file.");
+    expect(p.length).toBeLessThan(FL.textQuoteBytes + 4000);
+  });
+  it("the budget spans lines, keeps line order, and fits files that add up to it", () => {
+    const half = "c".repeat(FL.textQuoteBytes / 2);
+    const q = guestQuotes([guest(4, [{ fileId: FID, name: "one.txt", text: half, cut: false }]),
+      guest(5, [{ fileId: F2, name: "two.txt", text: half, cut: false }, { fileId: F3, name: "three.txt", text: "x", cut: false }])]);
+    expect(q).toHaveLength(3);
+    expect(q[0]).toContain(`From #4, file ${FID}:`);
+    expect(q[1]).toContain(`From #5, file ${F2}:`);
+    expect(q[2]).toContain(`Not quoted: file ${F3} (three.txt) from #5`);
+  });
+  it("once a file is not quoted, a later smaller one is named too, so the quotes keep line order", () => {
+    const q = guestQuotes([guest(4, [{ fileId: FID, name: "one.txt", text: kb20("a"), cut: false },
+      { fileId: F2, name: "two.txt", text: kb20("b"), cut: false }, { fileId: F3, name: "three.txt", text: "x", cut: false }])]);
+    expect(q).toHaveLength(3);
+    expect(q[1]).toContain(`Not quoted: file ${F2}`);
+    expect(q[2]).toContain(`Not quoted: file ${F3} (three.txt)`);
+  });
+  it("a file cut at the limit fills the budget, so any further file is named", () => {
+    const q = guestQuotes([guest(4, [{ fileId: FID, name: "big.txt", text: "d".repeat(FL.textQuoteBytes), cut: true }, { fileId: F2, name: "small.txt", text: "e", cut: false }])]);
+    expect(q[0]).toContain("The file is longer");
+    expect(q[1]).toContain(`Not quoted: file ${F2} (small.txt)`);
   });
 });
