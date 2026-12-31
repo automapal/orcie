@@ -233,6 +233,35 @@ describe("#1672 criterion 5 on the server", { timeout: 60_000 }, () => {
     expect((await limits(w, ann, aid)).status).toBe(200);
   });
 
+  // Lead: a request the owner takes over goes with its stored groups. Fails without dropPersonGroups in bindOwnerTo. (The cloud
+  // paths, Connect and the cloud sign-in's stray request, are in d94.test.ts.) A taken-over request is pending, so no group row
+  // ever matched it; what this pins is that the id's groups are gone and its session signs nobody in on the next request.
+  it("the owner's Google link taking over their own pending request clears its stored groups, not anyone else's", async () => {
+    const w = await boot();
+    const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+    const authorize = async (state: string, sub: string, email: string) =>
+      ((await (await fetch(`${w.s.url}/api/test/google/authorize?${new URLSearchParams({ state, sub, email })}`, { headers: { authorization: `Bearer ${token}` } })).json()) as { callback: string }).callback;
+    // the owner's earlier visit as a stranger: a pending request, with a session of its own
+    const st = await w.get("/api/auth/google/start");
+    const pre = (st.headers.getSetCookie().find((x) => x.startsWith("orcie_pre=")) ?? "").split(";")[0]!;
+    const cb = await w.get(await authorize(new URL(st.headers.get("location")!, w.s.url).searchParams.get("state")!, "g-boss", "me@example.com"), pre);
+    const visitor = (cb.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    const req = ((await (await w.get("/api/session", visitor)).json()) as any).personId as string;
+    expect(req).toBeDefined();
+    expect((await w.person(req))?.role).not.toBe("owner");
+    await w.pluginSignIn(req, ["eng"]);
+    const bob = await w.stranger("sub-bob", "bob@acme.example");
+    await w.pluginSignIn(bob, ["eng"]);
+    expect([stored(req), stored(bob)]).toEqual([["acme--main:eng"], ["acme--main:eng"]]);
+    const l = await w.get("/api/auth/google/link", w.owner.cookie);
+    await w.get(await authorize(new URL(l.headers.get("location")!, w.s.url).searchParams.get("state")!, "g-boss", "me@example.com"));
+    expect((await w.api(w.owner, "POST", "/api/auth/google/link/complete")).status).toBe(204);
+    expect((await w.audit()).map((e) => e.kind)).toContain("owner.took_over_request");
+    expect(stored(req)).toEqual([]);
+    expect(stored(bob)).toEqual(["acme--main:eng"]);
+    expect((await w.get("/api/session", visitor)).status).toBe(401);
+  });
+
   it("a sign-in keeps its groups; a new sign-in replaces them; no groups field leaves them; an empty list clears them", async () => {
     const w = await boot();
     const ann = await w.stranger("sub-ann", "ann@acme.example");
