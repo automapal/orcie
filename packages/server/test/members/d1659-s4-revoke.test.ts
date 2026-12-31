@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
+import { EXTERNAL_LIMITS } from "@orcie/contract";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let dir = "", keyDir = "", srv: RunningServer | undefined;
@@ -101,6 +102,33 @@ describe("#1659 slice 4: revoking a share", () => {
     // The batch is done with: nothing to claim again.
     expect(await inbox(dm.id, 0)).toBeUndefined();
     expect(await j(await x("POST", "/claim", { conversationId: dm.id }))).toMatchObject({ claimId: null, messages: [] });
+  });
+
+  // Lead follow-up #607 on PR 1781: a revoked claim that lapses without a renewal is not offered again; claim finishes it.
+  // Cal's post in the same batch is not withdrawn, so without the revoked check the lapsed claim would come back with it.
+  it("an open claim revoked and then left to lapse is not offered again: the next claim finishes it and starts a new one", async () => {
+    const w = await boot();
+    const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+    const advance = (ms: number) => fetch(`${srv!.url}/api/test/clock`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ advanceMs: ms }) });
+    const ops = await j(await w.call(w.owner, "POST", "/api/rooms", { title: "Ops", agentIds: [w.ada.id] }));
+    expect((await w.put({ people: [], rooms: [{ id: ops.id, ...g(true, true, false) }], workspace: null })).status).toBe(204);
+    const ben = await w.person("ben@example.com", [ops.id]);
+    const cal = await w.person("cal@example.com", [ops.id]);
+    expect((await w.post(ben, ops.id, "@Ada from ben", "b1")).status).toBe(201);
+    expect((await w.post(cal, ops.id, "@Ada from cal", "c1")).status).toBe(201);
+    const cl = await j(await w.x("POST", "/claim", { conversationId: ops.id }));
+    expect(cl.messages.map((m: Msg) => m.text)).toEqual(["@Ada from ben", "@Ada from cal"]);
+
+    // Ben loses the room with no renewal after it, then the claim lapses.
+    expect((await w.call(w.owner, "PUT", `/api/people/${ben.id}/access`, { role: "member", canSend: true, rooms: [] })).status).toBe(200);
+    expect((await advance(EXTERNAL_LIMITS.claimTtlMs + 1000)).ok).toBe(true);
+    const next = await j(await w.x("POST", "/claim", { conversationId: ops.id }));
+    expect(next.claimId).toEqual(expect.any(String));
+    expect(next.claimId).not.toBe(cl.claimId);
+    expect(next.messages.map((m: Msg) => m.text)).toEqual(["@Ada from cal"]);
+    // The old claim is finished, not left open: a reply on it is refused.
+    const reply = await w.x("POST", "/reply", { conversationId: ops.id, text: "late", claimId: cl.claimId });
+    expect(reply.status).toBeGreaterThanOrEqual(400);
   });
 
   it("losing only execute re-marks unclaimed items discuss and withdraws nothing", async () => {
@@ -217,5 +245,20 @@ describe("#1659 slice 4: revoking a share", () => {
     expect((await w.messages(w.owner, dm.id)).filter((m) => m.noticeReason === "sharing.revoked")).toEqual([
       expect.objectContaining({ senderRole: "system", text: "Ada is no longer shared with you." })]);
     expect(await w.inbox(dm.id, 0)).toBeUndefined();
+  });
+
+  // Lead follow-up (#604): an agent reached only through the lost room, with no member DM with the person.
+  it("an access PUT dropping the only room an agent is reached through withdraws its queued items there", async () => {
+    const w = await boot();
+    const ops = await j(await w.call(w.owner, "POST", "/api/rooms", { title: "Ops", agentIds: [w.ada.id] }));
+    // Shared with the room before Ben joins, and Ben never lists conversations, so no member DM is made for him.
+    expect((await w.put({ people: [], rooms: [{ id: ops.id, ...g(true, true, false) }], workspace: null })).status).toBe(204);
+    const ben = await w.person("ben@example.com", [ops.id]);
+    const claimId = await claimed(w, ben, ops.id);
+    const all = (await j(await w.call(w.owner, "GET", "/api/conversations"))).conversations as Array<{ kind: string }>;
+    expect(all.filter((c) => c.kind === "member-dm")).toEqual([]);
+    expect((await w.call(w.owner, "PUT", `/api/people/${ben.id}/access`, { role: "member", canSend: true, rooms: [] })).status).toBe(200);
+    await revoked(w, ben, ops.id, claimId, 2);
+    expect(await w.inbox(ops.id, 0)).toBeUndefined();
   });
 });
