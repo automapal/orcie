@@ -283,19 +283,25 @@ function AddForm({ busy, disabled, rooms, agents, resourceLabel, onAdd }: {
       void onAdd(perm, res, effect).then((ok) => { if (ok) { setResource("*"); setEffect("allow"); } });
     }}>
       <h3 id={`${ids}-title`}>{tr("roles.add")}</h3>
-      <label htmlFor={`${ids}-perm`}>{tr("roles.add.perm")}</label>
-      <select id={`${ids}-perm`} data-testid="roles-policies-add-perm" value={perm} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined} onChange={(e) => setPerm(e.target.value as Permission)}>
-        {POLICY_VERBS.map((v) => <option key={v} value={v}>{OWNER_ONLY_VERBS.includes(v) ? tr("roles.add.ownerOnlyOption", { perm: permLabel(v) }) : permLabel(v)}</option>)}
-      </select>
-      <label htmlFor={`${ids}-res`}>{tr("roles.add.resource")}</label>
-      <select id={`${ids}-res`} data-testid="roles-policies-add-resource" value={res} onChange={(e) => setResource(e.target.value)}>
-        {choices.map((r) => <option key={r} value={r}>{resourceLabel(r)}</option>)}
-      </select>
-      <label htmlFor={`${ids}-effect`}>{tr("roles.add.effect")}</label>
-      <select id={`${ids}-effect`} data-testid="roles-policies-add-effect" value={effect} onChange={(e) => setEffect(e.target.value as PolicyEffect)}>
-        <option value="allow">{tr("roles.allow")}</option>
-        <option value="deny">{tr("roles.deny")}</option>
-      </select>
+      <div className="roles-add-field">
+        <label htmlFor={`${ids}-perm`}>{tr("roles.add.perm")}</label>
+        <select id={`${ids}-perm`} data-testid="roles-policies-add-perm" value={perm} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined} onChange={(e) => setPerm(e.target.value as Permission)}>
+          {POLICY_VERBS.map((v) => <option key={v} value={v}>{OWNER_ONLY_VERBS.includes(v) ? tr("roles.add.ownerOnlyOption", { perm: permLabel(v) }) : permLabel(v)}</option>)}
+        </select>
+      </div>
+      <div className="roles-add-field">
+        <label htmlFor={`${ids}-res`}>{tr("roles.add.resource")}</label>
+        <select id={`${ids}-res`} data-testid="roles-policies-add-resource" value={res} onChange={(e) => setResource(e.target.value)}>
+          {choices.map((r) => <option key={r} value={r}>{resourceLabel(r)}</option>)}
+        </select>
+      </div>
+      <div className="roles-add-field">
+        <label htmlFor={`${ids}-effect`}>{tr("roles.add.effect")}</label>
+        <select id={`${ids}-effect`} data-testid="roles-policies-add-effect" value={effect} onChange={(e) => setEffect(e.target.value as PolicyEffect)}>
+          <option value="allow">{tr("roles.allow")}</option>
+          <option value="deny">{tr("roles.deny")}</option>
+        </select>
+      </div>
       <button type="submit" data-testid="roles-policies-add-submit" aria-disabled={blocked || undefined} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined}>{busy ? tr("roles.adding") : tr("roles.add")}</button>
       {ownerOnly ? <p className="admin-sub" id={`${ids}-ceiling`} data-testid="roles-policies-ceiling">{tr("roles.ceiling")}</p> : null}
     </form>

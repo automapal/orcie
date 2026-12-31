@@ -236,6 +236,10 @@ export interface Store {
   markChannelRemoved?(bindingId: string): number;
   /** #1662 §7 [automapal-orcie-be]: marks an agent line's channel reply failed or limited (MessageView.channelReply). */
   setChannelReply?(conversationId: string, seq: number, m: { state: "failed" | "limited"; groupLabel?: string }): MessageView | undefined;
+  /** #1794 §6.2 [automapal-orcie-be]: marks one file of an agent line "not sent to group" (kept with the line's channel_reply; shown by slice 5). */
+  setChannelFileMark?(conversationId: string, seq: number, fileId: string, m: { code: string; groupLabel?: string }): void;
+  /** #1794 [automapal-orcie-be]: the ids of the files attached to a message, in order. */
+  messageFileIds?(conversationId: string, seq: number): string[];
   deleteFailedPost?(conversationId: string, seq: number): boolean;
   pendingPosts?(): Array<{ conversationId: string; seq: number; text: string; clientMessageId: string; createdAt: string }>;
   pendingCount?(conversationId: string): number;

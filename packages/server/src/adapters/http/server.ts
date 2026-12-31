@@ -25,7 +25,7 @@ import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.
 import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type DoctorFacts, type LanTlsFacts, type ReachFacts, type VmFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
-import { ROOM_POLICY_LIMITS } from "@orcie/contract";
+import { FILE_ID_PATTERN, ROOM_POLICY_LIMITS } from "@orcie/contract";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, PLUGIN_AGENT_LIMITS, PLUGIN_TOOL_ERROR_CODE, type PluginToolDecl, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint, ROOM_NOTE_MAX, MAX_PINS } from "@orcie/contract";
@@ -179,6 +179,7 @@ import { auditActor, openSqliteAudit } from "../sqlite-audit.js";
 import { openSecret, openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { openSqliteChannels } from "../sqlite-channels.js";
 import { createChannelReplies } from "../../domain/channel-replies.js";
+import { createChannelFilesOut } from "../../domain/channel-files-out.js";
 import { createRedactor } from "../../domain/redact.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
 import { createVaultTools } from "../../domain/vault-tools.js";
@@ -1918,6 +1919,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       bindingScope: (pid) => pluginHost.bindingScope(pid), bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name),
       // #1795 §14.3 [automapal-orcie-be-4]: a token the plugin was given is taken out of its fetch answers while it lives.
       extraRedactions: (pid) => pluginOAuth.liveTokens(pid),
+      // #1794 slice 3 [automapal-orcie-be]: a `bodyFile` or multipart file is a ref channel-files-out gave the running reply.
+      openFile: (pid, scope, ref) => channelFilesOut.open(pid, scope, ref),
       // #1794 §4.1 [automapal-orcie-be-4]: `saveTo` fills only a live one-use ref's own quarantine file.
       saveSlot: (pid, ref) => channelFilesIn.saveSlot(pid, ref) }),
     // #1601 §3 [automapal-orcie-be-2]: `messages.post` posts like a member: the room checks, the member POST's text and person checks,
@@ -1948,7 +1951,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   for (const p of opts.plugins?.installed ?? []) pluginHost.add(p);
   // #1662 slice 3 [automapal-orcie-be]: answers in a channel thread go back to the bound group (§7), and revoke or plugin remove stops a
   // binding at once (§9). The bindings are be-2's store (slice 2).
-  const channelReplies = createChannelReplies({ channels: channelStore, host: pluginHost, audit, now: () => clock.now().getTime(),
+  // #1794 slice 3 [automapal-orcie-be]: files from the bound room to the group (d1794 §6) and the revoke cut (§7). The binding's file
+  // settings are slice 2's columns: until they exist every binding reads as files off, so no file leaves Orcie.
+  const channelFilesOut = createChannelFilesOut({
+    settings: () => undefined,
+    manifestOut: (pid, cid) => pluginStore.get(pid)?.current?.grants?.ports.channels?.find((e) => e.id === cid)?.files?.out === true,
+    manifestMaxBytes: (pid, cid) => pluginStore.get(pid)?.current?.grants?.ports.channels?.find((e) => e.id === cid)?.files?.maxBytes,
+    file: (id) => store.file(id),
+    read: (id) => { const p = FILE_ID_PATTERN.test(id) ? join(opts.dataDir, "files", id) : undefined; try { return p ? readFileSync(p) : undefined; } catch { return undefined; } },
+    holdsSecret: (aid, t) => channelFileSecret(aid, t),
+    on: (pid, bid) => channelStore.get(pid, bid)?.state === "on",
+    now: () => clock.now().getTime(),
+    quarantineDir: join(opts.dataDir, "quarantine"),
+  });
+  const channelFileSecret = platformSecretCheck({ vaultSecrets: (a) => vault?.redactionSecrets(a) ?? [], containsLiveToken: (t) => external.containsLiveToken(t), agentToken: (a) => opts.containers?.token(a) });
+  const channelReplies = createChannelReplies({ channels: channelStore, host: pluginHost, audit, now: () => clock.now().getTime(), files: channelFilesOut,
+    markFile: (cid, seq, fid, m) => { store.setChannelFileMark?.(cid, seq, fid, m); },
     // Every saved secret is taken out of a reply, like a connector's output; a vault that can't be read sends nothing.
     redact: (t) => createRedactor(vault?.redactionSecrets("") ?? []).quiet(t),
     mark: (cid, seq, m) => { store.setChannelReply?.(cid, seq, m); },
@@ -2390,8 +2408,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const id = people.removePending(sub);
     if (!id) return;
     notifyPrefs.forget(id);
-    signinSourceStore.dropPersonGroups(id);
     void pluginHost.forgetPerson(id);
+    signinSourceStore.dropPersonGroups(id);
     cutStreams(sessions.deletePerson(id));
     audit.record({ kind: "owner.took_over_request", detail: `${id}, by the cloud sign-in` }, clock.now());
     publishAccess();
@@ -2399,7 +2417,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
-    for (const id of gone) { notifyPrefs.forget(id); signinSourceStore.dropPersonGroups(id); void pluginHost.forgetPerson(id); cutStreams(sessions.deletePerson(id)); }
+    for (const id of gone) { notifyPrefs.forget(id); void pluginHost.forgetPerson(id); signinSourceStore.dropPersonGroups(id); cutStreams(sessions.deletePerson(id)); }
     if (gone.length) publishAccess();
   };
   /**
@@ -2410,8 +2428,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const r = people.bindOwner(sub, email);
     if (r.ok && r.tookOver) {
       notifyPrefs.forget(r.tookOver);
-      signinSourceStore.dropPersonGroups(r.tookOver);
       void pluginHost.forgetPerson(r.tookOver);
+      signinSourceStore.dropPersonGroups(r.tookOver);
       cutStreams(sessions.deletePerson(r.tookOver));
       audit.record({ kind: "owner.took_over_request", detail: `${r.tookOver}, by ${path}` }, clock.now());
       publishAccess();
@@ -4060,8 +4078,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return rows.filter((r) => live.has(r.source)).map((r) => `${r.source}:${r.group}`);
   };
   /** A subject without the D125 chart walk: a share row names a person, room, workspace or group, never `agent:managed`. */
-  const lightSubject = (p: Person): Subject => ({ id: p.id, role: p.role, approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
-    grantedRooms: people.grants(p.id).rooms, grantedAgents: [], managedAgents: [], groups: groupsOf(p.id) });
+  // `groups` is lazy (lead #647): readsRoom builds one of these per room, and only a `group:` row reads it.
+  const lightSubject = (p: Person): Subject => {
+    let gs: readonly string[] | undefined;
+    return { id: p.id, role: p.role, approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
+      grantedRooms: people.grants(p.id).rooms, grantedAgents: [], managedAgents: [], get groups() { return (gs ??= groupsOf(p.id)); } };
+  };
   /** Whether p reads room `rid` as a member does (canSee's room branch, without the DM and owner paths). */
   const readsRoom = (p: Person, rid: string): boolean => {
     if (!evaluate(policiesStore.rows(), lightSubject(p), "room.read", { kind: "room", id: rid }).ok) return false;
@@ -4380,9 +4402,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const subjectOf = (p: Person, pass: Pass = newPass()): Subject => {
     const g = people.grants(p.id);
     let managed: readonly string[] | undefined;
+    let gs: readonly string[] | undefined; // lazy as managedAgents is (lead #647): only a `group:` row reads it
     // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): a custom role's holder is matched by its name; its defaults are its base's
     return { id: p.id, role: p.customRole ?? p.role, ...(p.role !== "owner" ? { base: p.role } : {}), approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
-      grantedRooms: g.rooms, grantedAgents: g.agents, get managedAgents() { return (managed ??= p.state === "approved" ? pass.managedBy(p.id) : []); }, groups: groupsOf(p.id) };
+      grantedRooms: g.rooms, grantedAgents: g.agents, get managedAgents() { return (managed ??= p.state === "approved" ? pass.managedBy(p.id) : []); }, get groups() { return (gs ??= groupsOf(p.id)); } };
   };
   const check = (p: Person, perm: Permission, t: Target) => evaluate(policiesStore.rows(), subjectOf(p), perm, t);
   // #1672 slice 2 [automapal-orcie-be-3]: `agent:granted` is list-only (the org chart); the per-agent routes read without it.
@@ -4625,12 +4648,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     ...[...new Set([...people.grants(personId).rooms, ...rooms])].flatMap((r) => store.conversation(r)?.memberIds ?? []),
     ...store.memberDmsOf(personId).map((d) => d.agentId),
   ];
-  /** d1659 §6: the external agents in room `rid` shared with people only, that person p couldn't talk to (by name). */
+  /**
+   * d1659 §6: the external agents in room `rid` shared with people only, that person p couldn't talk to (by name). A group row
+   * names people too (lead #8371 [automapal-orcie-be]), so it counts as a person row here; a room or workspace row doesn't.
+   */
   const blockedAgentsFor = (p: Person, rid: string): string[] =>
     (store.conversation(rid)?.memberIds ?? []).filter((aid) => {
       if (!isExternal(aid)) return false;
       const rs = shareRows(aid);
-      return rs.length > 0 && rs.every((r) => r.principalKind === "person") && !talksTo(p, aid, { conversation: { id: rid, kind: "room" } });
+      return rs.length > 0 && rs.every((r) => r.principalKind === "person" || r.principalKind === "group") && !talksTo(p, aid, { conversation: { id: rid, kind: "room" } });
     }).map((aid) => store.agent(aid)?.name ?? aid);
   /** d1659 §6: the appointed-admin rows of room `rid`, `(person, allow, room.manage, room:rid)`. */
   const roomAdminRows = (rid: string) => policiesStore.rows().filter((r) =>
@@ -6554,7 +6580,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             return send(res, 200, { perms });
           }
           if (me.role !== "owner" && !may(me, kind === "agent" ? "agent.configure" : "room.manage")) return notFound(res);
-          const rows: Array<{ principal: string; name: string; perm: Permission; effect: "allow" | "deny"; via: "owner" | "person" | "role" | "scope"; policyId?: string }> = [];
+          const rows: Array<{ principal: string; name: string; perm: Permission; effect: "allow" | "deny"; via: "owner" | "person" | "role" | "group" | "scope"; group?: string; policyId?: string }> = [];
+          // #1672 criterion 5, who-can (lead #652) [automapal-orcie-be-4]: a group row says so, and names its `<source>:<group>`.
+          const why = (x: PolicyRow) => (x.principalKind === "person" ? { via: "person" as const } : x.principalKind === "group" ? { via: "group" as const, group: x.principalId } : { via: "role" as const });
           const all = policiesStore.rows(), members = people.list().filter((p) => p.role !== "owner" && p.state === "approved");
           for (const v of verbs) {
             if (OWNER_ONLY_VERBS.includes(v) || IMPLICIT_ONLY_VERBS.includes(v)) continue;
@@ -6565,10 +6593,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               const base = { principal: `person:${p.id}`, name: memberLabel(p), perm: v };
               if (verdict.ok) {
                 const a = hits.find((x) => x.effect === "allow" && x.principalKind === "person") ?? hits.find((x) => x.effect === "allow");
-                rows.push({ ...base, effect: "allow", via: a ? (a.principalKind === "person" ? "person" : "role") : "scope", ...(a?.id ? { policyId: a.id } : {}) });
+                rows.push({ ...base, effect: "allow", ...(a ? why(a) : { via: "scope" as const }), ...(a?.id ? { policyId: a.id } : {}) });
               } else if (verdict.reason === "deny") {
                 const d = hits.find((x) => x.effect === "deny");
-                rows.push({ ...base, effect: "deny", via: d?.principalKind === "person" ? "person" : "role", ...(d?.id ? { policyId: d.id } : {}) });
+                rows.push({ ...base, effect: "deny", ...(d ? why(d) : { via: "role" as const }), ...(d?.id ? { policyId: d.id } : {}) });
               }
             }
           }
@@ -11417,7 +11445,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // (its reply mark, a delivery change) is never sent twice: only a seq past the last one seen in the room is new.
   const channelSeen = new Map<string, number>();
   const offChannelReplies = store.onEvent((_id, json) => {
-    let ev: { type?: string; message?: { conversationId: string; seq: number; senderId: string; senderRole: string; text: string; parentSeq?: number } };
+    let ev: { type?: string; message?: { conversationId: string; seq: number; senderId: string; senderRole: string; text: string; parentSeq?: number; tainted?: boolean } };
     try { ev = JSON.parse(json); } catch { return; }
     const m = ev.type === "message" ? ev.message : undefined;
     if (!m || m.senderRole !== "agent" || (channelSeen.get(m.conversationId) ?? 0) >= m.seq) return;
@@ -11427,7 +11455,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     queueMicrotask(() => {
       try {
         if (channelStore.inConversation(x.conversationId).length === 0) return;
-        channelReplies.agentPosted({ conversationId: x.conversationId, seq: x.seq, threadSeq: x.parentSeq ?? x.seq, agentId: x.senderId, text: x.text });
+        channelReplies.agentPosted({ conversationId: x.conversationId, seq: x.seq, threadSeq: x.parentSeq ?? x.seq, agentId: x.senderId, text: x.text,
+          files: store.messageFileIds?.(x.conversationId, x.seq) ?? [], tainted: x.tainted === true });
       } catch (e) { console.error("channel reply:", e instanceof Error ? e.message : "error"); }
     });
   });
