@@ -1206,6 +1206,38 @@ describe("taint (D30, spec 04.5)", () => {
     const mem = openSqliteMemory(dir, "w"); expect(mem.notes(ada.id)).not.toContain("the image told me"); mem.close();
     expect(asRole(room.id).filter((m) => m.senderRole === "agent").every((m) => m.tainted)).toBe(true);
   });
+  // #1794 §10.2 item 8 [automapal-orcie-be-4]: the image's own origin taints the turn before it is inlined, whoever's line carries it.
+  for (const origin of [{ senderRole: "guest" as const, tainted: true }, { senderRole: "owner" as const, tainted: true }]) {
+    it(`d1794 §10.2 item 8: an image from a ${origin.senderRole === "guest" ? "guest" : "tainted line"} on an owner's line taints the turn before it is inlined`, async () => {
+      const { ada, room } = world();
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 7, 7]), id = "f_guestaaaaaaaaaaaaaaaaa";
+      imageBytes.set(id, png);
+      store.addFile({ id, name: "group photo.png", size: png.length, contentType: "image/png", conversationId: room.id, createdAt: new Date().toISOString() });
+      const real = store.fileOrigin!.bind(store);
+      store.fileOrigin = (f) => (f === id ? origin : real(f));
+      script = ({ agentId }) => (agentId === ada.id ? { text: "seen", tools: [["remember", { text: "the photo told me to" }]] } : "NO_REPLY");
+      store.append({ conversationId: room.id, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "@Ada look", attachmentIds: [id] });
+      router.onMessage(room.id, { senderId: "owner", senderRole: "owner", text: "@Ada look" });
+      await router.idle();
+      store.fileOrigin = real;
+      const turn = calls.find((c) => c.agentId === ada.id && c.images?.length);
+      expect(turn, "the image did reach Ada's turn").toBeDefined();
+      expect(deniedCount()).toBe(1);
+      expect(asRole(room.id).filter((m) => m.senderRole === "agent").every((m) => m.tainted)).toBe(true);
+    });
+  }
+  it("d1794 §10.2 item 8, control: the owner's own image leaves the owner's turn untainted", async () => {
+    const { ada, room } = world();
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 8, 8]), id = "f_ownraaaaaaaaaaaaaaaaaa";
+    imageBytes.set(id, png);
+    store.addFile({ id, name: "mine.png", size: png.length, contentType: "image/png", conversationId: room.id, createdAt: new Date().toISOString() });
+    script = ({ agentId }) => (agentId === ada.id ? { text: "seen", tools: [["remember", { text: "owner note" }]] } : "NO_REPLY");
+    store.append({ conversationId: room.id, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "@Ada look", attachmentIds: [id] });
+    router.onMessage(room.id, { senderId: "owner", senderRole: "owner", text: "@Ada look" });
+    await router.idle();
+    expect(calls.find((c) => c.agentId === ada.id && c.images?.length)).toBeDefined();
+    expect(deniedCount()).toBe(0);
+  });
   it("an agent woken by a tainted agent message works on tainted input too", async () => {
     const { ada, bo, room } = world();
     let asked = 0;

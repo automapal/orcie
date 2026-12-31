@@ -70,6 +70,10 @@ A plugin whose manifest adds `files` in an update needs the owner's approval aga
 - `size` and `contentType` are the vendor's claim. A claimed size over the cap is refused at once (`too_large`) with no download. The
   claimed type is shown while scanning and then replaced by the detected one.
 
+More than 10 files refuses the whole delivery `too_many_files`; an entry that isn't `{key, name, size?, contentType?}` with a
+1–512 character `key`, a string `name`, a whole non-negative `size` and a string `contentType` refuses it `bad_file`. Both are in
+`PLUGIN_CHANNEL_DELIVER_ERRORS`, so the server and the SDK use the same codes.
+
 A delivery whose text is empty but which has files is fine (`empty` now means no text and no files). Each file is checked on its own,
 so one refused file doesn't refuse the line. The line is posted with every file as an attachment; refused files are attachments in
 state `blocked` with the reason, so the room sees "Lin sent a file that wasn't let in: too large".
