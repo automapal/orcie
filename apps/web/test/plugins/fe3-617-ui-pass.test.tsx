@@ -42,6 +42,10 @@ describe("#617 held files list fits a narrow form", () => {
     expect(screen.getAllByRole("columnheader")).toHaveLength(6);
     expect(within(row).getByRole("rowheader")).toHaveTextContent("quarterly-report-final-version-2026-really-final.zip");
     expect(within(row).getAllByRole("cell")).toHaveLength(5);
+    // getByRole also finds a td's implicit role, so check the attribute itself: a display change drops implicit roles (#617 review).
+    const tds = Array.from(row.querySelectorAll("td"));
+    expect(tds).toHaveLength(5);
+    for (const td of tds) expect(td).toHaveAttribute("role", "cell");
     const labels = within(row).getAllByTestId("held-file-label");
     expect(labels.map((l) => l.textContent)).toEqual(["Size", "Type", "Sent by", "Waiting"]);
     for (const l of labels) expect(l).toHaveAttribute("aria-hidden", "true");
