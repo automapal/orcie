@@ -44,3 +44,40 @@ describe("fetch file fields without a files port", () => {
     expect(sent).toHaveLength(1);
   });
 });
+
+// [automapal-orcie-fe-2] d1794 §3.2: saveTo never comes with a file body. With both ports present, only that check refuses it.
+describe("fetch saveTo with a file body, with both ports", () => {
+  function both() {
+    const sent: string[] = [];
+    const opened: string[] = [];
+    const slots: string[] = [];
+    const request: NonNullable<PluginFetchOptions["request"]> = async (_a, u) => { sent.push(u.href); return new Response("ok", { status: 200 }); };
+    const f = createPluginFetch({
+      pluginId: "acme-chat",
+      grants: { net: ["api.acme.example"], secrets: [] },
+      secretValue: () => undefined,
+      resolve: async () => ["93.184.216.34"],
+      audit: { record: (_e: AuditEvent) => undefined, recent: () => [], page: () => [] },
+      own: new Set<string>(), request,
+      saveSlot: (ref) => {
+        slots.push(ref);
+        return { bindingId: "b1", channelId: "chat", maxBytes: 1024, signal: new AbortController().signal, write: () => undefined, done: () => undefined, fail: () => undefined };
+      },
+      files: { open: (_s, ref) => { opened.push(ref); return { bytes: Buffer.from("png"), contentType: "image/png", signal: new AbortController().signal, done: () => undefined }; } },
+    });
+    return { f, sent, opened, slots };
+  }
+  it.each([
+    ["saveTo + bodyFile", { method: "PUT", saveTo: "s_1", bodyFile: "f_1" }],
+    ["saveTo + multipart", { method: "POST", saveTo: "s_1", multipart: [{ name: "file", fileRef: "f_1", filename: "a.png" }] }],
+  ])("refuses %s as bad_request before taking the slot or opening the file", async (_n, extra) => {
+    const { f, sent, opened, slots } = both();
+    expect(await code(f({ url: "https://api.acme.example/x", ...extra } as never))).toBe("bad_request");
+    expect({ sent, opened, slots }).toEqual({ sent: [], opened: [], slots: [] });
+  });
+  it("still sends a bodyFile without saveTo", async () => {
+    const { f, sent, opened } = both();
+    expect(await code(f({ url: "https://api.acme.example/x", method: "PUT", bodyFile: "f_1" } as never))).toBe("ok");
+    expect({ sent: sent.length, opened }).toEqual({ sent: 1, opened: ["f_1"] });
+  });
+});
