@@ -2620,6 +2620,12 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .access-add-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
 .access-add-form label { display: grid; gap: 4px; font-size: 13px; }
 .access-add-form select, .access-add-form button { min-height: 36px; max-width: 100%; }
+/* #1672 criterion 5 [automapal-orcie-fe-3]: the sign-in source and group name fields stack their label like the selects beside them */
+.group-pick-field { display: grid; gap: 4px; font-size: 13px; align-content: end; min-width: 0; max-width: 100%; }
+.group-pick-field .admin-sub, .group-pick-field .error { margin: 0; max-width: 32em; }
+.group-pick-field select { min-height: 36px; max-width: 100%; }
+.group-pick-field input { min-height: 36px; max-width: 100%; padding: 6px 8px; font: inherit; font-size: 14px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.group-pick-field input[aria-invalid="true"] { border-color: var(--bad); }
 .person-access { display: grid; gap: 8px; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; flex: 1 1 100%; }
 .person-access-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .person-access-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 36px; }
@@ -2631,6 +2637,7 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
   .access-remove, .access-add-form select, .access-add-form button, .person-access-row { min-height: 44px; }
   .access-add-form { display: grid; align-items: stretch; }
   .access-add-form select, .access-add-form button { width: 100%; }
+  .group-pick-field select, .group-pick-field input { min-height: 44px; width: 100%; }
 }
 
 /* #617 [automapal-orcie-fe-3] (d1794 UI pass): a file's marks (where it came from, not sent, Let in / Delete) sit in a block under

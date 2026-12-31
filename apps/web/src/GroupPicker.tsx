@@ -44,16 +44,20 @@ export const GroupPicker = forwardRef<HTMLInputElement, {
   const source = sources.some((s) => s.id === value.source) ? value.source : sources[0]?.id ?? "";
   return (
     <>
-      <label htmlFor={`${idBase}-source`}>{tr("access.group.source")}</label>
-      <select id={`${idBase}-source`} data-testid={`${testid}-source`} value={source} onChange={(e) => onChange({ ...value, source: e.target.value })}>
-        {sources.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-      </select>
-      <label htmlFor={`${idBase}-group`}>{tr("access.group.name")}</label>
-      <input id={`${idBase}-group`} ref={ref} data-testid={`${testid}-group`} value={value.group} autoCapitalize="off" autoComplete="off" spellCheck={false} maxLength={128}
-        aria-invalid={invalid || undefined} aria-describedby={`${idBase}-group-hint${invalid ? ` ${idBase}-group-err` : ""}`}
-        onChange={(e) => onChange({ source, group: e.target.value })} />
-      <p className="admin-sub" id={`${idBase}-group-hint`}>{tr("access.group.name.hint")}</p>
-      {invalid ? <p className="error" role="alert" id={`${idBase}-group-err`} data-testid={`${testid}-group-error`}>{tr("access.group.err.name")}</p> : null}
+      <div className="group-pick-field">
+        <label htmlFor={`${idBase}-source`}>{tr("access.group.source")}</label>
+        <select id={`${idBase}-source`} data-testid={`${testid}-source`} value={source} onChange={(e) => onChange({ ...value, source: e.target.value })}>
+          {sources.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+        </select>
+      </div>
+      <div className="group-pick-field">
+        <label htmlFor={`${idBase}-group`}>{tr("access.group.name")}</label>
+        <input id={`${idBase}-group`} ref={ref} data-testid={`${testid}-group`} value={value.group} autoCapitalize="off" autoComplete="off" spellCheck={false} maxLength={128}
+          aria-invalid={invalid || undefined} aria-describedby={`${idBase}-group-hint${invalid ? ` ${idBase}-group-err` : ""}`}
+          onChange={(e) => onChange({ source, group: e.target.value })} />
+        <p className="admin-sub" id={`${idBase}-group-hint`}>{tr("access.group.name.hint")}</p>
+        {invalid ? <p className="error" role="alert" id={`${idBase}-group-err`} data-testid={`${testid}-group-error`}>{tr("access.group.err.name")}</p> : null}
+      </div>
     </>
   );
 });
