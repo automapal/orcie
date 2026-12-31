@@ -5,10 +5,11 @@
 // fake vendor's file host. Two plugins run in the same build: acme-chat (files.acme.example, `k-<n>` keys, a multipart POST out) and
 // chat-relay-two (files.relay.example, `blob:` keys, one `bodyFile` PUT out), each bound to its own room (§10.3: no core change).
 //
-// Restacked on slices 2-4 (#1832 inbound, #1835 outbound/revoke, #1833 SDK): the harness wires channel-files-in and
-// channel-files-out the way server.ts would (server.ts doesn't wire them yet: no filesIn, saveSlot or fileGet, and files out's
-// settings are `() => undefined`), with the binding's file settings in a map (§0: in on, out off). The plugin uses the SDK's
-// `onFileGet` / `saveFile` and returns its per-file results from `onReply`. A made-up `saveTo` or fileRef is refused before the network.
+// Stacked on slice 2 (#1832), with slices 3 (#1835) and 4 (#1833) merged in: channel-files-in is wired as server.ts wires it (the
+// binding's settings, ref and manifest from the chat channels, `filesRevoked` on revoke), and the owner's settings go through the
+// real `patch`. server.ts still gives files out `settings: () => undefined`, so here files out reads the same binding settings
+// (§0: in on, out off). The plugin uses the SDK's `onFileGet` / `saveFile` and returns its per-file results from `onReply`. A made-up
+// `saveTo` or fileRef is refused before the network.
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,7 +23,7 @@ import { createNotifier } from "../../src/domain/notifications.js";
 import { createPluginHost, type InstalledPlugin } from "../../src/domain/plugin-host.js";
 import { createPluginChatChannels } from "../../src/domain/plugin-chat-channels.js";
 import { createChannelReplies, type ChannelReplies } from "../../src/domain/channel-replies.js";
-import { createChannelFilesIn, type ChannelFilesInSettings } from "../../src/domain/channel-files-in.js";
+import { createChannelFilesIn } from "../../src/domain/channel-files-in.js";
 import { createChannelFilesOut } from "../../src/domain/channel-files-out.js";
 import { pluginFetcher } from "../../src/adapters/plugin-fetch.js";
 import { FakeProvider } from "../../src/adapters/fake-provider.js";
@@ -255,28 +256,30 @@ function world() {
     tools: [],
   });
   let router!: Router;
-  // The binding's file settings (§2: files in on, out off, 10 MB, nothing let in by type); no slice stores or PATCHes them yet.
-  const fileSettings = new Map<string, ChannelFilesInSettings & { out: boolean }>();
-  const settingsOf = (bid: string) => fileSettings.get(bid) ?? { in: true, out: false, maxBytes: 10 * MB, letIn: [] };
   const bytes = new Map<string, Buffer>();
-  const refs = new Map<string, string>();
   let fileN = 0;
   const isOn = (pid: string, bid: string) => channels.get(pid, bid)?.state === "on";
   const filesIn = createChannelFilesIn({
-    settings: (b) => settingsOf(b.bindingId), manifestIn: () => true,
-    bindingRef: (b) => refs.get(b.bindingId) ?? "",
+    // As server.ts wires slice 2.
+    settings: (b) => { const v = ch.filesOfBinding(b); return v && { in: v.in, maxBytes: v.maxBytes, letIn: v.letIn }; },
+    manifestIn: (pid, cid) => ch.manifestFiles(pid, cid)?.in === true,
+    manifestMaxBytes: (pid, cid) => ch.manifestFiles(pid, cid)?.maxBytes,
+    bindingRef: (b) => ch.refOf(b) ?? "",
     fileGet: (pid, p) => host.callPlugin(pid, "channel.file_get", p),
     store: (f) => {
       const id = `f-in-${++fileN}`;
-      store.addFile({ id, conversationId: f.binding.conversationId, name: f.name, contentType: f.contentType, size: f.bytes.length, createdAt: clock.now().toISOString() });
+      store.addFile({ id, conversationId: f.binding.conversationId, name: f.name, contentType: f.contentType, size: f.bytes.length, createdAt: clock.now().toISOString(), messageSeq: f.seq });
       bytes.set(id, f.bytes);
       return id;
     },
     on: isOn, audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); },
-    now: () => clock.now().getTime(), quarantineDir: join(dir, "quarantine"),
+    now: () => clock.now().getTime(), quarantineDir: join(dir, "quarantine"), storedBytes: () => store.fileBytes(),
   });
   const filesOut = createChannelFilesOut({
-    settings: (b) => settingsOf(b.bindingId), manifestOut: () => true,
+    // server.ts: `() => undefined` until files out is wired; the binding's real settings here.
+    settings: (b) => ch.filesOfBinding(b),
+    manifestOut: (pid, cid) => ch.manifestFiles(pid, cid)?.out === true,
+    manifestMaxBytes: (pid, cid) => ch.manifestFiles(pid, cid)?.maxBytes,
     file: (id) => store.file(id), read: (id) => bytes.get(id), holdsSecret: () => false,
     on: isOn, now: () => clock.now().getTime(), quarantineDir: join(dir, "quarantine"),
   });
@@ -304,6 +307,7 @@ function world() {
     markChannelRemoved: (bid) => { store.markChannelRemoved?.(bid); },
     pluginInfo: (pid) => (names[pid] ? { name: names[pid]!, installId: pluginStore.installId(pid), channels: entries } : undefined),
     filesIn: (b, k, f, posted) => { filesIn.accept(b, k, f, posted); },
+    filesRevoked: (bid) => { filesIn.revoke(bid); },
   });
   // The real plugin fetcher, as server.ts wires it; only the pinned request is the vendor's (no DNS, no sockets).
   const fetcher = pluginFetcher({
@@ -344,7 +348,7 @@ function world() {
     });
   });
   const close = () => { off(); for (const h of [memory, sessions, delivery, audit, turns, prefs] as unknown as Array<{ close(): void }>) h.close?.(); store.close(); };
-  return { store, router, claude, audit, channels, ch, host, installed, replies, vendor, chats, close, filesIn, filesOut, fileSettings, settingsOf, bytes, refs };
+  return { store, router, claude, audit, channels, ch, host, installed, replies, vendor, chats, close, filesIn, filesOut, bytes };
 }
 
 let w: ReturnType<typeof world>;
@@ -377,7 +381,6 @@ async function setup() {
 async function hook(b: Bound, ev: VendorEvent): Promise<number> {
   const bound = w.ch.lookup(b.pid, "events", b.key);
   if (!bound) return 404;
-  w.refs.set(bound.bindingId, bound.bindingRef);
   const headers = { "content-type": "application/json", "x-bot-token": TOKEN };
   const raw = Buffer.from(JSON.stringify(ev));
   const requestId = w.ch.openRequest(b.pid, "events", bound.bindingId, headers, raw);
@@ -415,10 +418,10 @@ function auditClean(names: readonly string[], keys: readonly string[]) {
   expect(all).not.toContain(TOKEN);
 }
 
-/** The owner's file ops (§4.3, §9). No slice adds the settings PATCH, so it writes the harness's settings map. */
+/** The owner's file ops (§4.3, §9): the settings PATCH is slice 2's. */
 const ops = () => ({
-  patch(_pid: string, bid: string, p: { files: Partial<{ in: boolean; out: boolean; maxBytes: number; letIn: readonly string[] }> }, _by: string) {
-    w.fileSettings.set(bid, { ...w.settingsOf(bid), ...p.files });
+  patch(pid: string, bid: string, p: { files: Partial<{ in: boolean; out: boolean; maxBytes: number; letIn: readonly string[] }> }, by: string) {
+    w.ch.patch(pid, bid, p, by);
   },
   releaseHeld(_pid: string, bid: string, id: string, action: "let_in" | "deleted", by: string) {
     return action === "let_in" ? w.filesIn.letIn(bid, id, by) : w.filesIn.remove(bid, id, by);
@@ -576,8 +579,7 @@ describe("#1794 §0 file loop with the fake vendor (§10.6)", () => {
     await postAgentFile(acme, file);
     await until(() => w.chats[PID]!.seen.held === 1);
     await w.ch.revoke(PID, acme.bindingId, "owner");
-    w.replies.revoke(PID, acme.bindingId, "owner");
-    w.filesIn.revoke(acme.bindingId);
+    w.replies.revoke(PID, acme.bindingId, "owner"); // files in is told by the chat channels' filesRevoked
     await until(() => states(acme)[0] === "failed");
     release();
     expect(auditOf("channel.file_in").at(-1)).toMatch(/ failed revoked$/);
