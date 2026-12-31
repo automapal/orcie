@@ -366,16 +366,144 @@ describe("#1794 §10.3 acceptance: bodyFile PUT and multipart", () => {
     }
     expect(x.sent).toEqual([]);
   });
+
+  // The §6.1 cases above, run for both made-up plugins through the same code path, each with its own upload shape. A refused
+  // file gets no fileRef, so the plugin has nothing to send: if a check is dropped, the file gets a ref and reaches the vendor.
+  const PLUGINS = [
+    { id: "chat-bridge", host: "api.chat.example", call: (ref: string) => ({ url: "https://api.chat.example/v1/files", method: "POST", multipart: [{ name: "file", fileRef: ref, filename: "a.png" }] }) },
+    { id: "chat-relay-two", host: "files.relay.example", call: (ref: string) => ({ url: "https://files.relay.example/upload/1", method: "PUT", bodyFile: ref }) },
+  ];
+  type Case = { code: string; o?: Parameters<typeof setup>[0]; put?: Partial<StoredFile> & { body?: string }; tainted?: boolean; before?: (s: ReturnType<typeof setup>) => Promise<void> };
+  const CASES: Case[] = [
+    { code: "not_bound_room", put: { conversationId: "c2" } },
+    { code: "files_off", o: { view: { out: false } } },
+    { code: "holds_secret", put: { contentType: "text/plain", name: "n.txt", body: "key sk-live-abc1" } },
+    { code: "tainted", tainted: true },
+    { code: "not_ready", put: { state: "fetching" } as Partial<StoredFile> },
+    { code: "too_large", o: { view: { maxBytes: 1024 } }, put: { size: 2048 } },
+    { code: "bad_type", put: { contentType: "application/zip" } },
+    { code: "limited", before: async (s) => {
+      for (let i = 1; i <= FL.outFilesPerHour; i++) {
+        s.put(`h${i}`, { messageSeq: 100 + i });
+        s.routes.set(`b1/${100 + i}`, { group: "G", lastMessage: "m" });
+        s.post({ seq: 100 + i, threadSeq: 100 + i, files: [`h${i}`] });
+        await flush();
+        end(s, s.calls.length - 1);
+        await flush();
+      }
+    } },
+  ];
+  const bind = (s: ReturnType<typeof setup>, pid: string) => s.rows.set("b1", { ...s.rows.get("b1")!, pluginId: pid });
+  const end = (s: ReturnType<typeof setup>, i: number) => s.calls[i]!.done({ ok: true, files: (s.calls[i]!.req.files ?? []).map(() => ({ ok: true as const })) });
+
+  for (const p of PLUGINS) {
+    it(`${p.id}: the bound agent's file reaches the vendor through its own upload shape`, async () => {
+      const s = setup({ hold: true });
+      bind(s, p.id);
+      s.put("f1", { body: "image-bytes" });
+      s.post({ files: ["f1"] });
+      await flush();
+      const ref = s.calls[0]!.req.files![0]!.fileRef;
+      const x = fetcher(p.id, p.host, opener(s, p.id));
+      await x.f(p.call(ref) as never);
+      expect(x.sent).toHaveLength(1);
+      expect(x.sent[0]!.body.toString("latin1")).toContain("image-bytes");
+      end(s, 0);
+      await flush();
+      expect(s.fileOut()).toEqual([`${p.id} b1 c1 12 f1 11 ok`]);
+    });
+
+    for (const c of CASES) {
+      it(`${p.id}: ${c.code} gives the plugin no ref, so nothing reaches the vendor; the text still goes`, async () => {
+        const s = setup({ hold: true, ...c.o });
+        bind(s, p.id);
+        await c.before?.(s);
+        const before = s.calls.length;
+        s.put("f1", c.put);
+        s.post({ files: ["f1"], tainted: c.tainted });
+        await flush();
+        expect(s.calls).toHaveLength(before + 1);
+        expect(s.calls[before]!.req.text).toBe("here");
+        expect(s.calls[before]!.req.files ?? []).toEqual([]);
+        // While the reply is open, the ref the file would have had opens nothing.
+        const x = fetcher(p.id, p.host, opener(s, p.id));
+        const e = await x.f(p.call(`ref${before + 1}`) as never).then(() => "ok", (err) => err instanceof PluginFetchError ? err.code : String(err));
+        expect(e).toBe("file_scope");
+        expect(x.sent).toEqual([]);
+        end(s, before);
+        await flush();
+        expect(s.fileOut().at(-1)).toMatch(new RegExp(`^${p.id} b1 c1 12 f1 \\d+ ${c.code === "limited" ? "limited" : `refused ${c.code}`}$`));
+      });
+    }
+
+    it(`${p.id}: a member's post sends nothing at all`, async () => {
+      const s = setup();
+      bind(s, p.id);
+      s.put("f1");
+      s.post({ agentId: "member-1", files: ["f1"] });
+      await flush();
+      expect(s.calls).toEqual([]);
+      expect(s.fileOut()).toEqual([]);
+    });
+
+    it(`${p.id}: revoke during a download and an upload at the vendor cuts both within 5 s and empties quarantine`, async () => {
+      const s = setup({ hold: true });
+      bind(s, p.id);
+      s.put("f1");
+      s.post({ files: ["f1"] });
+      await flush();
+      const ref = s.calls[0]!.req.files![0]!.fileRef;
+      mkdirSync(join(s.quarantine, "b1"), { recursive: true });
+      writeFileSync(join(s.quarantine, "b1", "part"), "x");
+      const down = s.filesOut.track(p.id, "b1", "download");
+      if ("error" in down) throw new Error(down.error);
+      const f = createPluginFetch({
+        pluginId: p.id, grants: { net: [p.host], secrets: [] }, secretValue: () => undefined, resolve: async () => ["93.184.216.34"],
+        audit: { record: () => undefined, recent: () => [], page: () => [] }, own: new Set<string>(),
+        request: (_a, _u, init) => new Promise<Response>((_r, no) => init.signal?.addEventListener("abort", () => no(new Error("aborted")), { once: true })),
+        files: { open: opener(s, p.id) }, bindingScope: () => ({ bindingId: "b1", channelId: "chat" }),
+      });
+      const t0 = Date.now();
+      const up = f(p.call(ref) as never).then(() => "ok", (e) => e instanceof PluginFetchError ? e.code : String(e));
+      await flush();
+      expect(s.filesOut.running("b1")).toBe(2);
+      expect(s.replies.revoke(p.id, "b1", "owner")).toBe(true);
+      expect(await up).toBe("revoked");
+      expect(down.signal.aborted).toBe(true);
+      expect(Date.now() - t0).toBeLessThan(5_000);
+      expect(s.filesOut.running("b1")).toBe(0);
+      expect(existsSync(join(s.quarantine, "b1"))).toBe(false);
+    });
+  }
 });
 
 describe("#1794 §10.3 core names no plugin or vendor", () => {
-  it("the slice's core sources hold no plugin id or vendor host", () => {
-    const src = join(__dirname, "../../src");
-    const files = ["domain/channel-files-out.ts", "domain/channel-replies.ts", "adapters/plugin-fetch.ts", "domain/plugin-host.ts"];
-    const banned = /chat-relay-two|chat-bridge|relay\.example|chat\.example|\b(slack|discord|telegram|whatsapp|mattermost|msteams|microsoft teams|google|gchat)\b/i;
+  // Vendor names match as prefixes, so googleapis.com or slack_api is caught too.
+  const banned = /chat-relay-two|chat-bridge|relay\.example|chat\.example|\b(slack|discord|telegram|whatsapp|mattermost|msteams|microsoft ?teams|google|gchat|wechat|wecom|feishu|lark|dingtalk)/i;
+  // The channel file code both ways: every server source on the channel, fetch (saveTo in, bodyFile and multipart out) or plugin
+  // host path, so slice 2's inbound files join the scan by name, plus the contract and SDK types that carry files in and out.
+  const repo = join(__dirname, "../../..");
+  const scanned = () => [
+    ...(readdirSync(join(repo, "server/src"), { recursive: true }) as string[])
+      .filter((f) => /\.ts$/.test(f) && /(channel|plugin-fetch|plugin-host|quarantine)/.test(f)).map((f) => join("server/src", f)),
+    "contract/src/plugins.ts", "plugin-sdk/src/manifest.ts", "plugin-sdk/src/runtime.ts",
+  ];
+
+  it("the channel file sources, in and out, hold no plugin id or vendor name", () => {
+    const files = scanned();
+    for (const f of ["server/src/domain/channel-files-out.ts", "server/src/domain/channel-replies.ts", "server/src/domain/plugin-channel.ts",
+      "server/src/domain/plugin-chat-channels.ts", "server/src/adapters/sqlite-channels.ts", "server/src/adapters/plugin-fetch.ts", "server/src/domain/plugin-host.ts"]) {
+      expect(files).toContain(f);
+    }
     for (const f of files) {
-      const hit = readFileSync(join(src, f), "utf8").split("\n").find((l) => banned.test(l));
+      const hit = readFileSync(join(repo, f), "utf8").split("\n").find((l) => banned.test(l));
       expect(hit, f).toBeUndefined();
     }
+  });
+
+  it("the check bites: each banned name, as it would appear in code, is caught", () => {
+    for (const l of ["const host = \"www.googleapis.com\";", "// Google Chat sends", "slack_api", "api.telegram.org", "if (pluginId === \"chat-bridge\")",
+      "files.relay.example", "discordapp", "Microsoft Teams", "open.feishu.cn"]) expect(banned.test(l), l).toBe(true);
+    for (const l of ["const fileRef = random();", "channel.reply", "groupLabel"]) expect(banned.test(l), l).toBe(false);
   });
 });
