@@ -58,7 +58,6 @@ import { groupByReply } from "./ToolCalls";
 import type { ActivityEntry } from "./contract";
 import { PROVIDERS } from "./contract";
 import type { PermissionKey } from "./contract";
-import type { RoomPolicy } from "./contract";
 import { parsePerms, samePerms, shellGates } from "./permGates";
 import { SettingsPage } from "./SettingsPage";
 import { connectorOf } from "./ConnectedAgents";
@@ -1932,7 +1931,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 ) : (
                 <>
                 <RoomControls pinned={pins.ids.includes(selected.id)}
-                  policy={<RoomPolicySection key={`policy-${selected.id}`} policy={(selected as { policy?: RoomPolicy }).policy}
+                  policy={<RoomPolicySection key={`policy-${selected.id}`} policy={selected.policy}
                     agents={((selected as { memberIds?: readonly string[] }).memberIds ?? []).flatMap((id) => { const a = allAgents.find((x) => x.id === id); return a ? [{ id, name: a.name }] : []; })}
                     targets={conversations.flatMap((c): PolicyTarget[] => c.id === selected.id || c.mirror || c.archived ? [] : c.kind === "owner-dm" ? [{ id: c.id, title: c.title, kind: "dm" as const }] : c.kind === "room" ? [{ id: c.id, title: c.title, kind: "room" as const }] : [])}
                     loadPeople={loadPolicyPeople}
