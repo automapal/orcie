@@ -7,11 +7,12 @@ import { createHmac, generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { encodeSignatureFile, signPackage } from "@orcie/plugin-sdk";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
 import type { PluginProcess, PluginProcessSpec } from "../../src/ports.js";
+import { CHANNEL_SWEEP_MS } from "../../src/domain/plugin-chat-channels.js";
 
 const enc = new TextEncoder();
 function header(name: string, size: number, type = "0"): Uint8Array {
@@ -220,6 +221,22 @@ describe("#1794 s2: files from the group through the server", () => {
     const audit = (await j(await call(o, "GET", "/api/plugins/acme-chat/channels"))).audit as Array<{ kind: string; detail: string }>;
     expect(audit.filter((a) => a.kind === "channel.file_release").map((a) => a.detail.split(" ").slice(2, 4))).toEqual([[z2, "deleted"], [z1, "let_in"]]);
     expect(JSON.stringify(audit)).not.toContain(CANARY);
+  });
+
+  it("lead #8238: stop() clears the channel and channel-files sweep intervals", async () => {
+    const made: unknown[] = [], cleared = new Set<unknown>();
+    const realSet = globalThis.setInterval, realClear = globalThis.clearInterval;
+    const set = vi.spyOn(globalThis, "setInterval").mockImplementation(((f: () => void, ms?: number, ...a: unknown[]) => {
+      const h = realSet(f, ms, ...a); if (ms === CHANNEL_SWEEP_MS) made.push(h); return h;
+    }) as typeof setInterval);
+    const clear = vi.spyOn(globalThis, "clearInterval").mockImplementation(((h?: Parameters<typeof clearInterval>[0]) => { cleared.add(h); realClear(h); }) as typeof clearInterval);
+    try {
+      const dataDir = tmp("orcie-1794srv-"), keyDir = tmp("orcie-1794srv-key-");
+      srv = await startServer({ port: 0, dataDir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "automapal-orcie", "server.key") });
+      await srv.stop(); srv = undefined;
+      expect(made.length).toBeGreaterThanOrEqual(2);
+      for (const h of made) expect(cleared.has(h)).toBe(true);
+    } finally { set.mockRestore(); clear.mockRestore(); }
   });
 
   it("lead #8249: a revoke mid-download aborts the vendor GET", async () => {

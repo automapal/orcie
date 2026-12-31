@@ -1886,7 +1886,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     quarantineDir: join(opts.dataDir, "quarantine"),
     storedBytes: () => store.fileBytes(),
   });
-  setInterval(() => { try { channelFilesIn.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS).unref();
+  // lead #8238 [automapal-orcie-be-4]: handle kept so stop() clears it with fileSweep.
+  const channelFilesSweep = setInterval(() => { try { channelFilesIn.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS);
+  channelFilesSweep.unref();
   // #1795 slice (c) [automapal-orcie-be-4]: `oauth.token` (d1662 §14.3). The key slots are the approved manifest's, as granted; an install
   // slot's value is the plugin store's, a binding's is its sealed channel secret (only while the binding is on).
   const pluginOAuth = createPluginOAuth({ audit, resolve: pluginResolve,
@@ -1900,7 +1902,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     },
     secretValue: (pid, name) => { try { return pluginStore.secret(pid, name); } catch { return undefined; } },
     bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name) });
-  setInterval(() => { try { channels.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS).unref();
+  const channelsSweep = setInterval(() => { try { channels.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS);
+  channelsSweep.unref();
   const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(), channels,
     oauth: pluginOAuth,
     processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
@@ -11420,7 +11423,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(connectorSweep); clearInterval(providerPoll); clearInterval(gitlabRecheck); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
-      clearInterval(reminderTimer); clearInterval(diskCleanupTimer); clearTimeout(diskCleanupFirst); clearInterval(fileSweep); clearInterval(appliedSweep);
+      clearInterval(reminderTimer); clearInterval(diskCleanupTimer); clearTimeout(diskCleanupFirst); clearInterval(fileSweep); clearInterval(channelFilesSweep); clearInterval(channelsSweep); clearInterval(appliedSweep);
       await peers?.stop();
       roomFiles.close(); offRoomEvents(); offChannelReplies(); channelStore.close(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
       peerStore.close();
