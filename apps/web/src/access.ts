@@ -6,7 +6,7 @@ import type { AccessRow, Permission, Policy, PolicyEffect } from "./contract";
 
 export type AccessKind = "agent" | "room";
 export type AccessVia = AccessRow["via"];
-const VIAS: readonly AccessVia[] = ["owner", "role", "person", "scope", "room", "workspace", "sharer"];
+const VIAS: readonly AccessVia[] = ["owner", "role", "person", "group", "scope", "room", "workspace", "sharer"];
 
 /** The verbs a "who can do what here" table shows for this kind: what a policy may name there (no owner-only, no implicit). */
 export function tableVerbs(kind: AccessKind): readonly Permission[] {

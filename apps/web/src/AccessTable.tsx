@@ -5,7 +5,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { accessGrid, accessResource, missingNeed, tableVerbs, type AccessKind, type AccessLine } from "./access";
-import { GRANT_NEEDS, type Permission, type PersonView, type PolicyEffect } from "./contract";
+import { GRANT_NEEDS, type Permission, type PersonView, type PolicyEffect, type Principal } from "./contract";
+import { GroupPicker, groupOf, groupPrincipal, groupSources, useGroupText, type GroupPick, type GroupSource } from "./GroupPicker";
 import { tryAgainText } from "./notEncrypted";
 import { t, useT, type TKey } from "./i18n";
 
@@ -37,7 +38,11 @@ export function AccessTable({ api, kind, id, isOwner, policyVersion = 0, onSigne
   const [status, setStatus] = useState<Status>(undefined);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const [pick, setPick] = useState<{ person: string; perm: Permission; effect: PolicyEffect }>({ person: "", perm: verbs[0]!, effect: "allow" });
+  const [pick, setPick] = useState<{ who: "person" | "group"; person: string; group: GroupPick; perm: Permission; effect: PolicyEffect }>({ who: "person", person: "", group: { source: "", group: "" }, perm: verbs[0]!, effect: "allow" });
+  const [sources, setSources] = useState<readonly GroupSource[]>([]);
+  const [groupInvalid, setGroupInvalid] = useState(false);
+  const groupRef = useRef<HTMLInputElement | null>(null);
+  const groupText = useGroupText(sources);
   const [reload, setReload] = useState(0);
 
   const fail = useCallback((e: unknown) => {
@@ -51,8 +56,10 @@ export function AccessTable({ api, kind, id, isOwner, policyVersion = 0, onSigne
   useEffect(() => {
     if (!open || !resource) return;
     let live = true;
-    Promise.resolve().then(() => Promise.all([api.access(resource), isOwner ? api.people() : Promise.resolve([] as readonly PersonView[])]))
-      .then(([rows, ppl]) => { if (!live) return; const grid = accessGrid(rows, verbs); setPeople(ppl); setLines(grid); })
+    // #1672 criterion 5: an owner may also give a permission to a sign-in group, from a source that reports groups
+    const signin = isOwner ? Promise.resolve().then(() => api.signinSettings()).catch((e: unknown) => { if (e instanceof SignedOutError) throw e; return undefined; }) : Promise.resolve(undefined);
+    Promise.resolve().then(() => Promise.all([api.access(resource), isOwner ? api.people() : Promise.resolve([] as readonly PersonView[]), signin]))
+      .then(([rows, ppl, si]) => { if (!live) return; const grid = accessGrid(rows, verbs); setPeople(ppl); setSources(groupSources(si?.sources)); setLines(grid); })
       .catch((e: unknown) => { if (live) fail(e); });
     return () => { live = false; };
     // verbs follows kind; policyVersion and reload read the table again.
@@ -61,16 +68,28 @@ export function AccessTable({ api, kind, id, isOwner, policyVersion = 0, onSigne
   const candidates = people.filter((p) => p.state === "approved" && (p.role === "member" || p.role === "viewer"));
   const personOf = (principal: string) => (principal.startsWith("person:") ? people.find((p) => p.id === principal.slice(7)) : undefined);
 
+  // Who the add form gives to: a person while there is one to pick, else a group when a source reports groups.
+  const who = sources.length === 0 ? "person" : candidates.length === 0 ? "group" : pick.who;
+
   async function add() {
     if (busyRef.current || !resource) return;
-    const person = pick.person || candidates[0]?.id;
-    if (!person) return;
+    let principal: Principal | undefined;
+    if (who === "group") {
+      principal = groupPrincipal({ source: pick.group.source || sources[0]?.id || "", group: pick.group.group });
+      setGroupInvalid(!principal);
+      if (!principal) { groupRef.current?.focus(); return; }
+    } else {
+      const person = pick.person || candidates[0]?.id;
+      principal = person ? `person:${person}` : undefined;
+    }
+    if (!principal) return;
     busyRef.current = true; setBusy(true); setStatus(undefined);
     try {
-      await api.addPolicy({ principal: `person:${person}`, effect: pick.effect, perm: pick.perm, resource });
+      await api.addPolicy({ principal, effect: pick.effect, perm: pick.perm, resource });
+      if (who === "group") setPick((p) => ({ ...p, group: { ...p.group, group: "" } }));
       // The server leaves out an allow that has no effect yet (talk without view), so say why the row does not show.
       const need = pick.effect === "allow" ? GRANT_NEEDS[pick.perm] : undefined;
-      const line = lines?.find((l) => l.principal === `person:${person}`);
+      const line = lines?.find((l) => l.principal === principal);
       setStatus({ ok: true, text: need && line?.cells[need]?.effect !== "allow" ? tr("access.who.addedNeeds", { perm: permLabel(need) }) : tr("access.who.added") });
       setReload((n) => n + 1);
     } catch (e) { fail(e); }
@@ -92,6 +111,10 @@ export function AccessTable({ api, kind, id, isOwner, policyVersion = 0, onSigne
   const sourceText = (line: AccessLine, perm: Permission): string => {
     const c = line.cells[perm];
     if (!c) return "";
+    // a group's own row: what was set for that group (never "from role")
+    if (groupOf(line.principal) && (c.via === "group" || c.via === "role")) return tr("access.who.via.group");
+    // a person who has it through a sign-in group they are in
+    if (c.via === "group") return tr("access.who.via.groupMember");
     if (c.via === "role") {
       const role = personOf(line.principal)?.role;
       return role ? tr("access.who.fromRole", { role: tr(`people.roles.role.${role}` as TKey) }) : tr("access.who.fromRoleAny");
@@ -121,9 +144,13 @@ export function AccessTable({ api, kind, id, isOwner, policyVersion = 0, onSigne
                   <tbody>
                     {lines.map((line) => {
                       const person = personOf(line.principal);
+                      const group = groupOf(line.principal);
+                      const name = group ? groupText(group) : line.name;
                       return (
-                        <tr key={line.principal} data-testid={`access-row-${line.principal}`}>
-                          <th scope="row">{line.principal === "role:owner" ? tr("access.who.via.owner") : line.name}</th>
+                        <tr key={line.principal} data-testid={`access-row-${line.principal}`} data-kind={group ? "group" : undefined}>
+                          <th scope="row">{line.principal === "role:owner" ? tr("access.who.via.owner") : group ? (
+                            <><span className="access-row-kind" data-testid="access-row-group-label">{tr("access.group.label")}</span> {name}</>
+                          ) : line.name}</th>
                           {verbs.map((v) => {
                             const c = line.cells[v];
                             const need = missingNeed(line.cells, v);
@@ -134,9 +161,9 @@ export function AccessTable({ api, kind, id, isOwner, policyVersion = 0, onSigne
                                 {c ? <span className="access-cell-via">{sourceText(line, v)}</span> : null}
                                 {readOnlyPost ? <span className="access-cell-note">{tr("access.who.canSendOff")}</span> : null}
                                 {need ? <span className="access-cell-note">{tr("access.who.needs", { perm: permLabel(need) })}</span> : null}
-                                {isOwner && c?.via === "person" && c.policyId ? (
+                                {isOwner && (c?.via === "person" || (c?.via === "group" && group)) && c.policyId ? (
                                   <button type="button" className="access-remove" data-testid="access-remove" aria-disabled={busy}
-                                    aria-label={tr("access.who.removeLabel", { perm: permLabel(v), name: line.name })}
+                                    aria-label={tr("access.who.removeLabel", { perm: permLabel(v), name })}
                                     onClick={() => { if (c.policyId) void remove(c.policyId); }}>{tr("access.who.remove")}</button>
                                 ) : null}
                               </td>
@@ -148,14 +175,28 @@ export function AccessTable({ api, kind, id, isOwner, policyVersion = 0, onSigne
                   </tbody>
                 </table>
               </div>
-              {isOwner ? (candidates.length === 0 ? <p className="admin-sub">{tr("access.who.noPeople")}</p> : (
+              {isOwner ? (candidates.length === 0 && sources.length === 0 ? <p className="admin-sub">{tr("access.who.noPeople")}</p> : (
                 // Not a <form>: on an agent this sits inside the profile form, and a nested submit would save and close the profile.
-                <div className="access-add-form" role="group" aria-label={tr("access.who.add")}>
-                  <label>{tr("access.who.addPerson")}
-                    <select data-testid="access-add-person" value={pick.person || candidates[0]!.id} onChange={(e) => { const person = e.currentTarget.value; setPick((p) => ({ ...p, person })); }}>
-                      {candidates.map((p) => <option key={p.id} value={p.id}>{p.displayName || p.email}</option>)}
-                    </select>
-                  </label>
+                <div className="access-add-form" role="group" aria-label={tr("access.who.add")}
+                  onKeyDown={(e) => { if (e.key === "Enter" && e.target instanceof HTMLInputElement) { e.preventDefault(); void add(); } }}>
+                  {sources.length > 0 && candidates.length > 0 ? (
+                    <label>{tr("access.who.addWho")}
+                      <select data-testid="access-add-who" value={who} onChange={(e) => { const w = e.currentTarget.value === "group" ? "group" : "person"; setPick((p) => ({ ...p, who: w })); setGroupInvalid(false); }}>
+                        <option value="person">{tr("access.who.addKind.person")}</option>
+                        <option value="group">{tr("access.who.addKind.group")}</option>
+                      </select>
+                    </label>
+                  ) : null}
+                  {who === "group" ? (
+                    <GroupPicker ref={groupRef} idBase={`${idBase}-add`} testid="access-add" sources={sources} value={pick.group} invalid={groupInvalid}
+                      onChange={(g) => { setPick((p) => ({ ...p, group: g })); if (groupInvalid) setGroupInvalid(false); }} />
+                  ) : (
+                    <label>{tr("access.who.addPerson")}
+                      <select data-testid="access-add-person" value={pick.person || candidates[0]!.id} onChange={(e) => { const person = e.currentTarget.value; setPick((p) => ({ ...p, person })); }}>
+                        {candidates.map((p) => <option key={p.id} value={p.id}>{p.displayName || p.email}</option>)}
+                      </select>
+                    </label>
+                  )}
                   <label>{tr("access.who.addPerm")}
                     <select data-testid="access-add-perm" value={pick.perm} onChange={(e) => { const perm = e.currentTarget.value as Permission; if (verbs.includes(perm)) setPick((p) => ({ ...p, perm })); }}>
                       {verbs.map((v) => <option key={v} value={v}>{permLabel(v)}</option>)}

@@ -310,7 +310,7 @@ export interface AccessRow {
   readonly name: string;
   readonly perm: Permission;
   readonly effect: PolicyEffect;
-  readonly via: "owner" | "role" | "person" | "scope" | "room" | "workspace" | "sharer";
+  readonly via: "owner" | "role" | "person" | "group" | "scope" | "room" | "workspace" | "sharer";
   readonly policyId?: string;
 }
 
