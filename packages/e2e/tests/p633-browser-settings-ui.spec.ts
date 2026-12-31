@@ -7,6 +7,8 @@ import { ownServer } from "./own-server";
 const srv = ownServer("fe-p633-browser-settings");
 test.beforeAll(async () => { await srv.setup(); });
 test.afterAll(async () => { await srv.teardown(); });
+// Free-space drift allowed between two reads, in MB (release e2e saw 1022 MB beside agent image pulls).
+const DRIFT = 4096;
 const noOverflow = (p: Page) => p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 for (const [w, h] of [[1280, 800], [390, 844]] as const) {
@@ -19,10 +21,10 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.goto(`${srv.base()}/settings/browser`);
     const input = page.getByTestId("browser-cap");
     await expect(input).toBeVisible();
-    // With no browser disk the bound is the free space, which moves by a few MB between reads: the page's own bound must be
-    // near the server's, and the rest of the test uses the page's.
+    // With no browser disk the bound is the free space, which moves between reads (by GBs while other containers pull images on
+    // the same disk): the page's own bound must be near the server's (DRIFT), and the rest of the test uses the page's.
     const lim = Number(await input.getAttribute("max"));
-    expect(Math.abs(lim - cap.limitMb), "max near the server's limitMb").toBeLessThanOrEqual(256);
+    expect(Math.abs(lim - cap.limitMb), "max near the server's limitMb").toBeLessThanOrEqual(DRIFT);
     await expect(page.getByTestId("browser-cap-hint")).toContainText(`${lim} MB`);
     // #94: refuse, save and reload run once, at 1280; 390 checks text and layout only. [automapal-orcie-frontend]
     if (w === 1280) {
@@ -51,7 +53,9 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await expect(page.getByTestId("browser-settings")).toContainText("浏览器下载");
     const zh = (await page.getByTestId("browser-cap-hint").textContent()) ?? "";
     const n = Number(/1 到 (\d+) MB/.exec(zh)?.[1]);
-    expect(Math.abs(n - cap.limitMb), zh).toBeLessThanOrEqual(256);
+    // Read the limit again: the zh check runs after a save and two reloads. [automapal-commander]
+    const now = await (await page.request.get(`${srv.base()}/api/browser/download-cap`)).json() as { limitMb: number };
+    expect(Math.abs(n - now.limitMb), zh).toBeLessThanOrEqual(DRIFT);
     expect(await noOverflow(page)).toBe(0);
     await page.screenshot({ path: test.info().outputPath(`p633-browser-${w}-zh.png`), fullPage: true });
   });
