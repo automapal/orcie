@@ -352,6 +352,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [live, setLive] = useState(true);
   const wasDown = useRef(false);
   const loadAgentsRef = useRef<() => Promise<void>>(async () => undefined);
+  // #1794 slice 5b: the open room and its message loader, for the stream handler (room_changed refetches that room's messages).
+  const openRoomRef = useRef<{ id: string | undefined; load: (id: string) => Promise<void> }>({ id: undefined, load: async () => undefined });
   // Ids the sidebar already knows, for the stream handler below (HR hires an agent or creates a room: its first event names an unknown id).
   const knownIds = useRef<{ agents: Set<string>; conversations: Set<string> }>({ agents: new Set(), conversations: new Set() });
   // D100: agents moving to another provider; their agent events (each stage, the landing, a failure) refetch the list.
@@ -732,6 +734,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           .catch((e) => { if (e instanceof SignedOutError) goSignedOut(); })
           .finally(() => { listsRefreshing.current = false; });
       }
+      // #1794 slice 5b: a held file was let in or deleted (or a guest file's mark changed) with no per-message event, so the open
+      // room's messages are read again and the merge puts the new attachment state on the card. Other rooms read theirs on open.
+      if (ev.type === "room_changed" && ev.conversationId === openRoomRef.current.id) void openRoomRef.current.load(ev.conversationId);
       dispatch({ type: "event", ev });
     } });
     return () => stream.close();
@@ -760,6 +765,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     try { dispatch({ type: "load", id, messages: await api.messages(id) }); dispatch({ type: "read", id }); }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
   }, [api, goSignedOut]);
+  openRoomRef.current = { id: ready && selected ? selected.id : undefined, load: loadMessages };
   useEffect(() => { if (ready && selected) void loadMessages(selected.id); }, [ready, selected?.id, loadMessages]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!state.needsResync || signedOut) return;
@@ -2003,6 +2009,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               connectedSender={(id) => connectorOf(allAgents.find((a) => a.id === id)) !== undefined}
               onBlockGuest={isOwner ? async (bindingId, guestId, label) => { await api.blockChannelSender(bindingId, guestId, label); } : undefined}
               onViewBinding={isOwner ? () => openPage("settings", "connectors") : undefined}
+              // #1794 slice 5b [automapal-orcie-fe-3]: there is no per-message event, so on success the room is read again at once
+              // (the card shows ready, or blocked "deleted", without waiting for room_changed, which reads it again too).
+              onHeldFile={isOwner ? async (bindingId, fileId, action) => { await (action === "let_in" ? api.letInHeldFile(bindingId, fileId) : api.deleteHeldFile(bindingId, fileId)); void loadMessages(selected.id); } : undefined}
               emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : headerMembers && headerMembers.length === 0)
                 ? (selected.mirror ? tr("app.empty.mirror") : !isOwner ? tr("app.empty.member", { title: selected.title }) : tr("app.empty.owner", { title: selected.title }))
                 : tr("app.empty.room", { title: selected.title })) : tr("app.empty.dm", { name: openAgent?.name ?? selected.title })} />

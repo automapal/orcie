@@ -178,6 +178,8 @@ export const PLUGIN_CHAT_CHANNEL_LIMITS = {
 export const PLUGIN_CHANNEL_DELIVER_ERRORS = [
   "not_granted", "wrong_tenant", "unbound_group", "revoked", "no_agent", "no_room", "sender_blocked", "sender_not_allowed",
   "unverified", "wrong_binding", "events_full", "too_long", "holds_secret", "empty", "rate_limited",
+  // #1794 §3.1 [automapal-orcie-be-4]: more than filesPerMessage files, or a files[] entry that isn't {key, name, size?, contentType?}.
+  "too_many_files", "bad_file",
 ] as const;
 export type PluginChannelDeliverError = (typeof PLUGIN_CHANNEL_DELIVER_ERRORS)[number];
 
@@ -219,6 +221,8 @@ export const PLUGIN_CHANNEL_FILE_LIMITS = {
 /** §8 `channel.file_in`: why an inbound file wasn't let in. */
 export const PLUGIN_CHANNEL_FILE_IN_CODES = [
   "files_off", "quota", "too_large", "size_mismatch", "bad_type", "busy", "fetch_failed", "stalled", "expired", "revoked", "scan_infected",
+  /** #1794 §4.3 [automapal-orcie-fe-3]: the owner deleted a held file. */
+  "deleted",
 ] as const;
 export type PluginChannelFileInCode = (typeof PLUGIN_CHANNEL_FILE_IN_CODES)[number];
 /** §6, §8 `channel.file_out`: why core refused to send a file, plus `limited` for the rate. */
@@ -243,8 +247,32 @@ export function channelFileTypeClass(contentType: string, ownerLetIn: readonly s
   if ((PLUGIN_CHANNEL_FILE_TYPES.held as readonly string[]).includes(t)) return ownerLetIn.some((o) => channelFileMediaType(o) === t) ? "in" : "held";
   return "blocked";
 }
+/** #1794 §4.3, §10 item 5 [automapal-orcie-fe-3]: one file held for the owner, as the held files list shows it. `id` is the
+ *  attachment id (the `fileId` of the let-in and delete routes). `name`, `contentType` and `senderLabel` are untrusted vendor text.
+ *  `expiresAt` is `heldAt` plus PLUGIN_CHANNEL_FILE_LIMITS.heldMs. */
+export interface ChannelHeldFile {
+  readonly id: string;
+  readonly bindingId: string;
+  readonly conversationId: string;
+  readonly seq: number;
+  readonly name: string;
+  readonly contentType: string;
+  readonly size: number;
+  readonly senderLabel: string;
+  readonly heldAt: string;
+  readonly expiresAt: string;
+}
+/** GET …/held-files answers this, oldest first. */
+export interface ChannelHeldFilesView { readonly files: readonly ChannelHeldFile[] }
 /** §2: what the plugin can do with files on this channel. The owner still switches each way per binding. */
 export interface PluginChatChannelFiles { readonly in: boolean; readonly out: boolean; readonly maxBytes: number }
+/**
+ * #1794 slice 2 [automapal-orcie-be-4] (lead #632): a binding's file settings, on the binding view as `files`. `letIn` lists the held
+ * types (§4.2 step 4) the owner lets in on this binding.
+ */
+export interface ChannelBindingFilesView { readonly in: boolean; readonly out: boolean; readonly maxBytes: number; readonly letIn: readonly string[] }
+/** The `files` part of `PATCH /api/plugins/:id/channels/bindings/:bid`, with the view's names. Turning `out` on needs the owner and a two-step confirm (§9). */
+export interface ChannelBindingFilesPatch { readonly in?: boolean; readonly out?: boolean; readonly maxBytes?: number; readonly letIn?: readonly string[] }
 /** §3.1: one file on `channel.deliver`. `key` is the plugin's own handle, passed back on `channel.file_get`. */
 export interface PluginChannelDeliverFile { key: string; name: string; size?: number; contentType?: string }
 /** §6: one file on `channel.reply`. `fileRef` is good only for this reply's `fetch` `bodyFile` or `multipart`. */

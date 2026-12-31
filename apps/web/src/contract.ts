@@ -104,9 +104,14 @@ export { SESSION_BUILTIN_SOURCES, SESSION_POLICY_DEFAULTS, SESSION_POLICY_LIMITS
 export type { SessionPolicy, SessionPolicyWorkspace, SessionPolicyOverride, SessionPolicySettings } from "@orcie/contract";
 // #1662 slice 5 [automapal-orcie-fe-3]: slice 1's `ports.channels` (docs/design/d1662-chat-channels.md §2, §3, §11).
 export { PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_CHANNEL_PAIR_ERRORS, PLUGIN_HOOK_KEY, type PluginChannelPairError, type PluginChatChannelEntry } from "@orcie/contract";
+// #1794 slice 5a [automapal-orcie-fe-2]: files over a chat channel (d1794 §2, §4.2).
+export { PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_CHANNEL_FILE_TYPES, channelFileTypeClass, type PluginChatChannelFiles } from "@orcie/contract";
 // #1669 [automapal-orcie-fe-2]: personal to-dos (d1669 §2).
 export type { TodoCard, TodoAction, TodoState, TodoLink, TodoListBody, TodoBody, TodoActionBody } from "@orcie/contract";
 export { TODO_STATES, TODO_ACTIONS, TODO_LIMITS } from "@orcie/contract";
 // #1659 slice 5 [automapal-orcie-fe-2]: agent sharing (d1659 §10, §11).
 export type { Grants, SharingRow, AgentSharing, AgentSharingUpdate, SharedWithMe, SharedWithMeAgent } from "@orcie/contract";
 export { SHARING_MAX_ROWS, addsExecute } from "@orcie/contract";
+// #1794 slice 5b [automapal-orcie-fe-3]: channel files, the held files list and the file reasons (d1794 §4, §6, §7, §10 item 5).
+export { FILE_ID_PATTERN, PLUGIN_CHANNEL_FILE_IN_CODES, PLUGIN_CHANNEL_FILE_OUT_CODES, channelFileMediaType } from "@orcie/contract";
+export type { ChannelHeldFile, ChannelHeldFilesView, PluginChannelFileInCode, PluginChannelFileOutCode, PluginChannelFileTypeClass } from "@orcie/contract";

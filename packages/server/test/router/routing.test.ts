@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addressing, wakeTargets } from "../../src/domain/addressing.js";
 import { createScheduler } from "../../src/domain/scheduler.js";
-import { IMITATION_PLACEHOLDER, classifyAsk, messageLine, nameOnly, replyToPost, wakeNote } from "../../src/domain/turns.js";
+import { GUEST_TEXT_NOTE, IMITATION_PLACEHOLDER, classifyAsk, messageLine, nameOnly, replyToPost, wakeNote } from "../../src/domain/turns.js";
 import { createRouter, type Router } from "../../src/domain/conversation-router.js";
 import { platformRules } from "../../src/domain/profile.js";
 import { createProviderRegistry } from "../../src/domain/provider-registry.js";
@@ -1205,6 +1205,75 @@ describe("taint (D30, spec 04.5)", () => {
     expect(deniedCount()).toBe(2);
     const mem = openSqliteMemory(dir, "w"); expect(mem.notes(ada.id)).not.toContain("the image told me"); mem.close();
     expect(asRole(room.id).filter((m) => m.senderRole === "agent").every((m) => m.tainted)).toBe(true);
+  });
+  // #1794 §10.2 item 8 [automapal-orcie-be-4]: the image's own origin taints the turn before it is inlined, whoever's line carries it.
+  for (const origin of [{ senderRole: "guest" as const, tainted: true }, { senderRole: "owner" as const, tainted: true }]) {
+    it(`d1794 §10.2 item 8: an image from a ${origin.senderRole === "guest" ? "guest" : "tainted line"} on an owner's line taints the turn before it is inlined`, async () => {
+      const { ada, room } = world();
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 7, 7]), id = "f_guestaaaaaaaaaaaaaaaaa";
+      imageBytes.set(id, png);
+      store.addFile({ id, name: "group photo.png", size: png.length, contentType: "image/png", conversationId: room.id, createdAt: new Date().toISOString() });
+      const real = store.fileOrigin!.bind(store);
+      store.fileOrigin = (f) => (f === id ? origin : real(f));
+      script = ({ agentId }) => (agentId === ada.id ? { text: "seen", tools: [["remember", { text: "the photo told me to" }]] } : "NO_REPLY");
+      store.append({ conversationId: room.id, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "@Ada look", attachmentIds: [id] });
+      router.onMessage(room.id, { senderId: "owner", senderRole: "owner", text: "@Ada look" });
+      await router.idle();
+      store.fileOrigin = real;
+      const turn = calls.find((c) => c.agentId === ada.id && c.images?.length);
+      expect(turn, "the image did reach Ada's turn").toBeDefined();
+      expect(deniedCount()).toBe(1);
+      expect(asRole(room.id).filter((m) => m.senderRole === "agent").every((m) => m.tainted)).toBe(true);
+    });
+  }
+  it("d1794 §10.2 item 8, control: the owner's own image leaves the owner's turn untainted", async () => {
+    const { ada, room } = world();
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 8, 8]), id = "f_ownraaaaaaaaaaaaaaaaaa";
+    imageBytes.set(id, png);
+    store.addFile({ id, name: "mine.png", size: png.length, contentType: "image/png", conversationId: room.id, createdAt: new Date().toISOString() });
+    script = ({ agentId }) => (agentId === ada.id ? { text: "seen", tools: [["remember", { text: "owner note" }]] } : "NO_REPLY");
+    store.append({ conversationId: room.id, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "@Ada look", attachmentIds: [id] });
+    router.onMessage(room.id, { senderId: "owner", senderRole: "owner", text: "@Ada look" });
+    await router.idle();
+    expect(calls.find((c) => c.agentId === ada.id && c.images?.length)).toBeDefined();
+    expect(deniedCount()).toBe(0);
+  });
+  // #1794 §5 [automapal-orcie-be-4]: a guest line's files waiting and its text quotes reach a normal turn, never a restricted one.
+  const guestLine = (cid: string, wakeOnly: string) => {
+    const r = store.append({ conversationId: cid, senderId: "channel:b1:u1", senderName: "Sam", senderRole: "guest", text: "@Ada see the notes", tainted: true, channel: { bindingId: "b1" } });
+    router.onMessage(cid, { senderId: "channel:b1:u1", senderRole: "guest", text: "@Ada see the notes", wakeOnly });
+    if (r.status !== "created") throw new Error("append");
+    return r.message;
+  };
+  const stubFiles = (asked: Array<[string, number]>) => async (bid: string, seq: number) => {
+    asked.push([bid, seq]);
+    return { waiting: [{ name: "logs.zip", note: "waiting for the owner" }], quotes: [{ fileId: "f_txtaaaaaaaaaaaaaaaaaaa", text: "QUOTE-MARKER", cut: false }] };
+  };
+  it("d1794 §5: a guest line in a normal turn gets its waiting file line and its text quote after the messages", async () => {
+    const asked: Array<[string, number]> = [];
+    buildRouter({ guestFiles: stubFiles(asked) });
+    const { ada, room } = world();
+    script = () => "NO_REPLY";
+    const m = guestLine(room.id, ada.id); await router.idle();
+    expect(asked).toContainEqual(["b1", m.seq]);
+    const turn = calls.find((c) => c.agentId === ada.id && c.prompt.includes("see the notes"))!;
+    expect(turn).toBeDefined();
+    expect(turn.prompt).toContain("[file: logs.zip, waiting for the owner]");
+    expect(turn.prompt).toContain(GUEST_TEXT_NOTE);
+    expect(turn.prompt.indexOf("QUOTE-MARKER")).toBeGreaterThan(turn.prompt.indexOf("see the notes"));
+  });
+  it("d1794 §5: a restricted turn gets neither, and the files are not even looked up", async () => {
+    const asked: Array<[string, number]> = [];
+    buildRouter({ guestFiles: stubFiles(asked), restricted: () => ({ tools: ["still_working"], tainted: true }) });
+    const w = world(), ada = w.ada;
+    script = () => "NO_REPLY";
+    guestLine(w.room.id, ada.id); await router.idle();
+    const turn = calls.find((c) => c.agentId === ada.id && c.prompt.includes("see the notes"))!;
+    expect(turn).toBeDefined();
+    expect(turn.prompt).not.toContain("logs.zip");
+    expect(turn.prompt).not.toContain("QUOTE-MARKER");
+    expect(turn.prompt).not.toContain(GUEST_TEXT_NOTE);
+    expect(asked).toEqual([]);
   });
   it("an agent woken by a tainted agent message works on tainted input too", async () => {
     const { ada, bo, room } = world();

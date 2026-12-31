@@ -3,10 +3,10 @@
 // Vendor ids never reach the audit; sender ids are kept only as hashes; secret values never reach the plugin.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
-  PLUGIN_CHAT_CHANNEL_LIMITS as L, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY, PLUGIN_UNSAFE_TEXT, isChannelVendorId, isPluginAudienceSlot,
-  type PluginChatChannelEntry, type PluginGrants, type PluginHookVerifyCode, type PluginHookVerifyScheme,
+  PLUGIN_CHAT_CHANNEL_LIMITS as L, PLUGIN_CHANNEL_FILE_LIMITS as FL, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY, PLUGIN_UNSAFE_TEXT, PLUGIN_CHANNEL_FILE_TYPES, channelFileMediaType, isChannelVendorId, isPluginAudienceSlot,
+  type ChannelBindingFilesView, type PluginChannelDeliverFile, type PluginChatChannelEntry, type PluginGrants, type PluginHookVerifyCode, type PluginHookVerifyScheme,
 } from "@orcie/contract";
-import type { ChannelBindingRow, ChannelGrant, ChannelKeys, ChannelSenders, ChannelStore } from "../ports.js";
+import type { ChannelBindingFiles, ChannelBindingRow, ChannelGrant, ChannelKeys, ChannelSenders, ChannelStore } from "../ports.js";
 import { PluginRpcError } from "./plugin-rpc.js";
 import { openChannelSecret, sealChannelSecret } from "../adapters/sqlite-channels.js";
 import { createJwksCache, type JwksFetch } from "./plugin-jwks.js";
@@ -55,6 +55,18 @@ export interface GuestPost {
   readonly text: string;
   readonly parentSeq?: number;
   readonly entryLabel: string;
+  /** #1794 §5 [automapal-orcie-be-4]: the line has files; post it but wake the agent only through the returned `wake`. */
+  readonly holdWake?: boolean;
+}
+
+/** #1794 §5 [automapal-orcie-be-4]: `wake` starts the held turn once `after` settles (the files' turn wait), or now without it. */
+export interface GuestPosted { seq: number; threadSeq: number; wake?(after?: Promise<unknown>): void }
+
+/** #1794 §5 [automapal-orcie-be-4]: `wake` once, when `after` settles either way (the wait never rejects; a revoke still wakes). */
+export function heldWake(wake: () => void): (after?: Promise<unknown>) => void {
+  let woke = false;
+  const once = () => { if (!woke) { woke = true; wake(); } };
+  return (after) => { if (after) after.then(once, once); else once(); };
 }
 
 export interface PluginChannelsDeps {
@@ -68,7 +80,7 @@ export interface PluginChannelsDeps {
   isAgentMember(conversationId: string, agentId: string): boolean;
   /** `too_long` / `holds_secret` when core's member text checks refuse it. */
   checkText(text: string): "too_long" | "holds_secret" | undefined;
-  postGuest(p: GuestPost): { seq: number; threadSeq: number };
+  postGuest(p: GuestPost): GuestPosted;
   /** Best effort: `channel.unbound`. */
   callPlugin(pluginId: string, method: string, params: unknown): Promise<unknown>;
   /** §9: marks the room's guest lines of a binding `removed`. */
@@ -83,7 +95,17 @@ export interface PluginChannelsDeps {
   readonly jwks?: JwksFetch;
   /** #1795 §14.3 [automapal-orcie-be-4]: forget a binding's cached `oauth.token` answers (slot set/clear, revoke). */
   oauthDrop?(pluginId: string, bindingId: string): void;
+  /** #1794 §3 [automapal-orcie-be-4]: a posted line's `files[]` (channel-files-in.ts); only a new line's, never a duplicate's. */
+  filesIn?(binding: ChannelBindingRow, messageKey: string, files: readonly PluginChannelDeliverFile[], posted: { seq: number; senderLabel?: string }): Promise<unknown> | void;
+  /** #1794 §7 [automapal-orcie-be-4]: the binding was revoked (by the owner or a plugin remove): its running and held files end. */
+  filesRevoked?(bindingId: string): void;
 }
+
+/** #1794 §3.1 [automapal-orcie-be-4]: one `files[]` entry is `{key, name, size?, contentType?}` with a 1–512 character key. */
+export const isDeliverFile = (f: unknown): f is PluginChannelDeliverFile => isObj(f)
+  && typeof f.key === "string" && f.key.length >= 1 && f.key.length <= FL.keyChars && typeof f.name === "string"
+  && (f.size === undefined || (Number.isSafeInteger(f.size) && (f.size as number) >= 0))
+  && (f.contentType === undefined || typeof f.contentType === "string");
 
 export interface ChannelBindingView {
   readonly bindingId: string; readonly channelId: string; readonly groupLabel: string; readonly conversationId: string;
@@ -91,6 +113,22 @@ export interface ChannelBindingView {
   readonly broken?: "no_agent" | "no_room"; readonly pairExpiresAt?: string; readonly hookAddress?: string; readonly lastDeliveryAt?: string;
   readonly deliveredToday: number; readonly refusedToday: number;
   readonly rules: Array<{ ruleId: string; rule: "allow" | "block"; label: string }>; readonly createdAt: string;
+  /** #1794 §9: only when the channel's manifest entry has `files`. */
+  readonly files?: ChannelBindingFilesView;
+}
+
+/**
+ * #1794 §9 [automapal-orcie-be-4]: a binding's file settings as they apply: the owner's (or the defaults: in on, out off, 10 MB, no
+ * let-in types) bounded by the manifest entry. Undefined when the entry has no `files`: the channel takes no files either way.
+ */
+export function filesOf(b: Pick<ChannelBindingRow, "files">, entry: Pick<PluginChatChannelEntry, "files"> | undefined): ChannelBindingFilesView | undefined {
+  const m = entry?.files;
+  if (!m) return undefined;
+  const f = b.files;
+  return {
+    in: m.in && (f?.in ?? true), out: m.out && (f?.out ?? false),
+    maxBytes: Math.min(f?.maxBytes ?? FL.bindingBytesDefault, m.maxBytes), letIn: f?.letIn ?? [],
+  };
 }
 
 interface OpenRequest {
@@ -276,25 +314,37 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       if (wait !== undefined) refuse(pid, bid, "rate_limited", { retryAfterMs: wait });
       // §4.8
       const text = p.text as string;
-      if (text.trim() === "") refuse(pid, bid, "empty");
+      // #1794 §3.1 [automapal-orcie-be-4]: `empty` is no text and no files; names are guest text, so they count toward holds_secret.
+      const files = p.files;
+      if (files !== undefined && !Array.isArray(files)) refuse(pid, bid, "bad_file");
+      const fs = (files ?? []) as unknown[];
+      if (fs.length > FL.filesPerMessage) refuse(pid, bid, "too_many_files");
+      if (!fs.every(isDeliverFile)) refuse(pid, bid, "bad_file");
+      if (text.trim() === "" && fs.length === 0) refuse(pid, bid, "empty");
       if ([...text].length > L.deliverTextChars) refuse(pid, bid, "too_long");
-      const bad = deps.checkText(text);
+      const bad = deps.checkText([text, ...(fs as PluginChannelDeliverFile[]).map((f) => f.name)].join("\n"));
       if (bad) refuse(pid, bid, bad);
       // §6.2: a vendor thread continues the room thread of its root while that is under 30 days old.
       const parentSeq = p.thread !== undefined
         ? store.messageThread(bid, keysOf("", p.thread as string).message, t - L.messageKeyTtlMs) : undefined;
       const info = deps.pluginInfo(pid);
       const pname = info?.name ?? ctx.name ?? pid;
+      const senderName = `${guestName(sender.name)} (guest · ${pname} · ${b.groupLabel})`;
       const posted = deps.postGuest({
-        binding: b, senderId: guestId(bid, sh), senderName: `${guestName(sender.name)} (guest · ${pname} · ${b.groupLabel})`, text,
-        ...(parentSeq !== undefined ? { parentSeq } : {}), entryLabel: entry.label,
+        binding: b, senderId: guestId(bid, sh), senderName, text,
+        ...(parentSeq !== undefined ? { parentSeq } : {}), entryLabel: entry.label, ...(fs.length > 0 ? { holdWake: true } : {}),
       });
-      store.settle(bid, keys, posted.seq, posted.threadSeq);
-      store.addRoute(bid, posted.threadSeq, group, (p.thread as string | undefined) ?? (p.message as string), p.message as string);
-      for (const k of [`b ${bid}`, `s ${bid} ${sh}`, `i ${pid}`, `d ${pid}`]) windows.get(k)?.push(t);
-      store.update(bid, { lastDeliveryAt: t });
-      bump(bid, "delivered");
-      audit("channel.delivered", `${pid} ${bid} ${cid} ${posted.seq}`);
+      // #1794 §5 [automapal-orcie-be-4]: a held turn always wakes, after the files' wait or (on a throw below) at once.
+      let filesWait: Promise<unknown> | void = undefined;
+      try {
+        store.settle(bid, keys, posted.seq, posted.threadSeq);
+        store.addRoute(bid, posted.threadSeq, group, (p.thread as string | undefined) ?? (p.message as string), p.message as string);
+        for (const k of [`b ${bid}`, `s ${bid} ${sh}`, `i ${pid}`, `d ${pid}`]) windows.get(k)?.push(t);
+        store.update(bid, { lastDeliveryAt: t });
+        bump(bid, "delivered");
+        audit("channel.delivered", `${pid} ${bid} ${cid} ${posted.seq}`);
+        if (fs.length > 0) filesWait = deps.filesIn?.(b, keys.message, fs as PluginChannelDeliverFile[], { seq: posted.seq, senderLabel: senderName });
+      } finally { posted.wake?.(filesWait ?? undefined); }
       return { seq: posted.seq, thread: `${posted.threadSeq}.${ctx.threadRef(cid, posted.threadSeq)}` };
     } catch (e) {
       store.unreserve(bid, keys);
@@ -412,6 +462,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
 
   const viewOf = (b: ChannelBindingRow, hookAddress?: string): ChannelBindingView => {
     const c = counts(b.bindingId);
+    const files = filesOf(b, infoEntry(b.pluginId, b.channelId));
     return {
       bindingId: b.bindingId, channelId: b.channelId, groupLabel: b.groupLabel, conversationId: b.conversationId, agentId: b.agentId,
       grant: b.grant, senders: b.senders, state: b.state, ...(b.state === "broken" && b.brokenReason ? { broken: b.brokenReason } : {}),
@@ -420,6 +471,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       deliveredToday: c.delivered, refusedToday: c.refused,
       rules: b.state === "revoked" ? [] : store.rules(b.bindingId).map((r) => ({ ruleId: r.ruleId, rule: r.rule, label: r.label })),
       createdAt: iso(b.createdAt) as string,
+      ...(files ? { files } : {}),
     };
   };
   const installed = (pid: string) => { const i = deps.pluginInfo(pid); if (!i) throw new ChannelOpError("not_found", 404); return i; };
@@ -507,6 +559,38 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     const b = store.get(pid, row.bindingId) as ChannelBindingRow;
     return { binding: viewOf(b, address), ...(pc ?? {}) };
   };
+  /**
+   * #1794 §9 [automapal-orcie-be-4]: the `files` part of a PATCH, checked whole before anything is stored. A way the manifest lacks
+   * can't be turned on; the cap is 1 KB to the manifest's; `letIn` names only held types (§4.2 step 4). The route is owner-only behind
+   * the two-step, which is what turning `out` on needs. Audit (§8): `files_in on|off`, `files_out on|off`, `file_cap <bytes>`, `types <list>`.
+   */
+  const filesPatch = (b: ChannelBindingRow, v: unknown, changes: string[]): ChannelBindingFiles => {
+    const entry = infoEntry(b.pluginId, b.channelId);
+    const cur = filesOf(b, entry);
+    if (!cur || !entry?.files || !isObj(v)) throw new ChannelOpError("bad_params", 400);
+    if (Object.keys(v).some((k) => !["in", "out", "maxBytes", "letIn"].includes(k))) throw new ChannelOpError("bad_params", 400);
+    for (const k of ["in", "out"] as const) {
+      if (v[k] !== undefined && typeof v[k] !== "boolean") throw new ChannelOpError("bad_params", 400);
+      if (v[k] === true && !entry.files[k]) throw new ChannelOpError("bad_params", 400);
+    }
+    const mb = v.maxBytes;
+    if (mb !== undefined && (!Number.isSafeInteger(mb) || (mb as number) < FL.maxBytesMin || (mb as number) > entry.files.maxBytes)) throw new ChannelOpError("bad_params", 400);
+    let letIn: string[] | undefined;
+    if (v.letIn !== undefined) {
+      if (!Array.isArray(v.letIn) || v.letIn.some((t) => typeof t !== "string")) throw new ChannelOpError("bad_params", 400);
+      letIn = [...new Set((v.letIn as string[]).map(channelFileMediaType))].sort();
+      if (letIn.some((t) => !(PLUGIN_CHANNEL_FILE_TYPES.held as readonly string[]).includes(t))) throw new ChannelOpError("bad_params", 400);
+    }
+    const next: ChannelBindingFiles = {
+      in: (v.in as boolean | undefined) ?? cur.in, out: (v.out as boolean | undefined) ?? cur.out,
+      maxBytes: (mb as number | undefined) ?? b.files?.maxBytes ?? FL.bindingBytesDefault, letIn: letIn ?? [...cur.letIn],
+    };
+    if (next.in !== cur.in) changes.push(`files_in ${next.in ? "on" : "off"}`);
+    if (next.out !== cur.out) changes.push(`files_out ${next.out ? "on" : "off"}`);
+    if (mb !== undefined && mb !== cur.maxBytes) changes.push(`file_cap ${mb}`);
+    if (letIn && letIn.join(",") !== cur.letIn.join(",")) changes.push(`types ${letIn.length ? letIn.join(",") : "none"}`);
+    return next;
+  };
   const patch = (pid: string, bid: string, body: unknown, who: string) => {
     installed(pid);
     const b = bindingOf(pid, bid);
@@ -519,9 +603,10 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     if (o.grant !== undefined && o.grant !== b.grant) changes.push(`grant ${o.grant}`);
     if (o.senders !== undefined && o.senders !== b.senders) changes.push(`senders ${o.senders}`);
     if (gl !== undefined && gl !== b.groupLabel) changes.push("label");
+    const files = o.files === undefined ? undefined : filesPatch(b, o.files, changes);
     store.update(bid, {
       ...(o.grant !== undefined ? { grant: o.grant as ChannelGrant } : {}), ...(o.senders !== undefined ? { senders: o.senders as ChannelSenders } : {}),
-      ...(gl !== undefined ? { groupLabel: gl } : {}),
+      ...(gl !== undefined ? { groupLabel: gl } : {}), ...(files ? { files } : {}),
     });
     if (changes.length) audit("channel.binding", `${pid} ${bid} ${changes.join(" ")} by ${who}`);
     return viewOf(store.get(pid, bid) as ChannelBindingRow);
@@ -533,6 +618,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     if (!store.revoke(b.bindingId, who, now())) return;
     audit("channel.revoked", `${b.pluginId} ${b.bindingId} by ${who}`);
     deps.oauthDrop?.(b.pluginId, b.bindingId);
+    try { deps.filesRevoked?.(b.bindingId); } catch { /* the held-file sweep catches up */ }
     if (pluginRemoved) { try { deps.markChannelRemoved(b.bindingId); } catch { /* the badge catches up on reload */ } }
     const info = deps.pluginInfo(b.pluginId);
     if (info) {
@@ -620,6 +706,14 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     setSecret, roomChannels, removePlugin, sweep, bindingSecret,
     /** For tests and the room's guest id: the guest id of a sender. */
     guestIdOf: (bid: string, tenant: string, senderId: string) => guestId(bid, senderHash(bid, tenant, senderId)),
+    /** #1794 [automapal-orcie-be-4]: the binding's handle as `channel.deliver` gives it, for `channel.file_get`; undefined once uninstalled. */
+    refOf: (b: ChannelBindingRow) => { const info = deps.pluginInfo(b.pluginId); return info ? bindingRef(b.pluginId, info.installId, b.bindingId) : undefined; },
+    /** #1794 [automapal-orcie-be-4]: the binding's file settings under its approved manifest entry (files off: undefined). */
+    filesOfBinding: (b: ChannelBindingRow) => filesOf(b, infoEntry(b.pluginId, b.channelId)),
+    /** #1794 [automapal-orcie-be-4]: the approved manifest entry's `files`, if any. */
+    manifestFiles: (pid: string, channelId: string) => infoEntry(pid, channelId)?.files,
+    /** #1794 §4.3 [automapal-orcie-be-4]: a live binding by id, of `pid` when one is named; else ChannelOpError not_found (404). */
+    binding: (pid: string | undefined, bid: string) => bindingOf(pid, bid),
   };
 }
 export type PluginChatChannels = ReturnType<typeof createPluginChatChannels>;
