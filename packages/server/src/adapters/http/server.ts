@@ -3981,10 +3981,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /**
    * #1780: may this person use an agent's browser (view, take, type, hand back, downloads)? A full owner: any agent. A scoped
    * owner (D153): an in-scope agent. An approved member (D125): an agent that reports to them. Nobody else. Read fresh each call.
+   * #1824 (lead #623) [automapal-orcie-be]: a member's agents are orgAgentIds, the set GET /api/org lists (D125 plus agent.configure
+   * by policy, bounded by managerEligible).
    */
-  const browserAllowed = (p: { id: string; role: string }, agentId: string): boolean => {
+  const browserAllowed = (p: Person, agentId: string): boolean => {
     if (p.role === "owner") { const sc = scopeOf(p); return !sc || scopeSet(sc).has(agentId); }
-    return p.role === "member" && managedBy(p.id).includes(agentId);
+    return p.role === "member" && orgAgentIds(p).includes(agentId);
   };
   /** D153: conversation routes a scoped owner reaches for a conversation they see. Peers, mirrors, relaxed mode and hire plans stay full-owner only. */
   const SCOPED_CONVERSATION_ROUTES = new Set([
@@ -6116,8 +6118,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const me = session!.person;
           const ids = orgAgentIds(me); // empty for anyone but an approved member (managerPersonOk)
           const agents = ids.map((x) => store.agent(x)).filter((a): a is AgentRow => a !== undefined);
-          // #1672 (lead #8168): an agent reached only by a policy agent.configure is marked, so the web keeps Needs, the browser
-          // and hire (which still check managedBy) on the D125 agents.
+          // #1672 (lead #8168): an agent reached only by a policy agent.configure is marked viaPolicy. #1824 (lead #623)
+          // [automapal-orcie-be]: the browser, GET /api/requests and hire reach the same set (orgAgentIds) since.
           const d125 = ids.length ? managedBy(me.id) : [];
           return send(res, 200, { agents: agents.map((a) => ({ ...managedView(a, ids), ...(d125.includes(a.id) ? {} : { viaPolicy: true }) })) });
         }
@@ -6132,11 +6134,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const b = body.value as Record<string, unknown>;
           const FIELDS = ["name", "reportsTo", "role", "description", "skills", "startingMemory", "instructions", "team"];
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !FIELDS.includes(k)) || typeof b["name"] !== "string" || typeof b["reportsTo"] !== "string") return send(res, 400, { error: `send {name, reportsTo, and any of role, description, skills, startingMemory, instructions, team}`, code: "bad_hire" });
-          const ids = managedBy(me.id);
+          const ids = orgAgentIds(me); // #1824 [automapal-orcie-be]: the agents GET /api/org lists
           // Only an approved member reaches this route (the member gate); one who manages nobody has no chain to hire into.
           const reportsTo = b["reportsTo"] as string;
           if (!ids.length || (reportsTo !== "me" && !ids.includes(reportsTo))) { return notFound(res); }
-          if (reportsTo === "me" && !managerPersonOk(me.id)) return notFound(res);
+          // #1824 [automapal-orcie-be]: hiring under "me" stays for a D125 manager; a policy agent.configure alone opens only its agents.
+          if (reportsTo === "me" && (!managerPersonOk(me.id) || !managedBy(me.id).length)) return notFound(res);
           // Lead (QA on a40637dc): a read-only member hires nobody, as they add nobody to a room.
           if (!canPost(me)) return send(res, 403, { error: "you can read but not post, so you can't hire agents", code: "cannot_send" });
           const { name, reportsTo: _r, team, ...prof } = b;
@@ -6168,7 +6171,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const pr = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(pr));
             pending.add(pr);
           }
-          return send(res, 201, managedView(placed, managedBy(me.id)));
+          return send(res, 201, managedView(placed, orgAgentIds(me)));
         }
         // D125 slice 3 (owner decision): a manager edits the profile of an agent they manage. Closed body of the six fields; 404 for any
         // other agent. What they write is member text: stored with its writer (profileBy), quoted as data and tainting every turn of the
@@ -7785,7 +7788,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const agentId = p.get("agentId") ?? undefined;
           if (agentId !== undefined && !isValidId(agentId)) return send(res, 400, { error: "agentId is not a valid id" });
           if (session!.person.role !== "owner") { // #1317: a manager sees the requests of their managed agents only, and the count is of those
-            const set = new Set(managedBy(session!.person.id));
+            const set = new Set(orgAgentIds(session!.person)); // #1824 [automapal-orcie-be]: the agents GET /api/org lists
             // A member who manages no agent still finds the route missing, like any owner route (scenario 11).
             if (set.size === 0) { audit.record({ kind: "owner.refused", detail: `GET /api/requests by member ${session!.person.id}: manages no agent` }, clock.now()); return notFound(res); }
             return send(res, 200, { requests: requests.list(state as "open", agentId).filter((r) => set.has(r.agentId)), openCount: requests.list("open").filter((r) => set.has(r.agentId)).length });
