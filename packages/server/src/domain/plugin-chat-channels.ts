@@ -55,6 +55,18 @@ export interface GuestPost {
   readonly text: string;
   readonly parentSeq?: number;
   readonly entryLabel: string;
+  /** #1794 §5 [automapal-orcie-be-4]: the line has files; post it but wake the agent only through the returned `wake`. */
+  readonly holdWake?: boolean;
+}
+
+/** #1794 §5 [automapal-orcie-be-4]: `wake` starts the held turn once `after` settles (the files' turn wait), or now without it. */
+export interface GuestPosted { seq: number; threadSeq: number; wake?(after?: Promise<unknown>): void }
+
+/** #1794 §5 [automapal-orcie-be-4]: `wake` once, when `after` settles either way (the wait never rejects; a revoke still wakes). */
+export function heldWake(wake: () => void): (after?: Promise<unknown>) => void {
+  let woke = false;
+  const once = () => { if (!woke) { woke = true; wake(); } };
+  return (after) => { if (after) after.then(once, once); else once(); };
 }
 
 export interface PluginChannelsDeps {
@@ -68,7 +80,7 @@ export interface PluginChannelsDeps {
   isAgentMember(conversationId: string, agentId: string): boolean;
   /** `too_long` / `holds_secret` when core's member text checks refuse it. */
   checkText(text: string): "too_long" | "holds_secret" | undefined;
-  postGuest(p: GuestPost): { seq: number; threadSeq: number };
+  postGuest(p: GuestPost): GuestPosted;
   /** Best effort: `channel.unbound`. */
   callPlugin(pluginId: string, method: string, params: unknown): Promise<unknown>;
   /** §9: marks the room's guest lines of a binding `removed`. */
@@ -84,7 +96,7 @@ export interface PluginChannelsDeps {
   /** #1795 §14.3 [automapal-orcie-be-4]: forget a binding's cached `oauth.token` answers (slot set/clear, revoke). */
   oauthDrop?(pluginId: string, bindingId: string): void;
   /** #1794 §3 [automapal-orcie-be-4]: a posted line's `files[]` (channel-files-in.ts); only a new line's, never a duplicate's. */
-  filesIn?(binding: ChannelBindingRow, messageKey: string, files: readonly PluginChannelDeliverFile[], posted: { seq: number; senderLabel?: string }): void;
+  filesIn?(binding: ChannelBindingRow, messageKey: string, files: readonly PluginChannelDeliverFile[], posted: { seq: number; senderLabel?: string }): Promise<unknown> | void;
   /** #1794 §7 [automapal-orcie-be-4]: the binding was revoked (by the owner or a plugin remove): its running and held files end. */
   filesRevoked?(bindingId: string): void;
 }
@@ -320,15 +332,19 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       const senderName = `${guestName(sender.name)} (guest · ${pname} · ${b.groupLabel})`;
       const posted = deps.postGuest({
         binding: b, senderId: guestId(bid, sh), senderName, text,
-        ...(parentSeq !== undefined ? { parentSeq } : {}), entryLabel: entry.label,
+        ...(parentSeq !== undefined ? { parentSeq } : {}), entryLabel: entry.label, ...(fs.length > 0 ? { holdWake: true } : {}),
       });
-      store.settle(bid, keys, posted.seq, posted.threadSeq);
-      store.addRoute(bid, posted.threadSeq, group, (p.thread as string | undefined) ?? (p.message as string), p.message as string);
-      for (const k of [`b ${bid}`, `s ${bid} ${sh}`, `i ${pid}`, `d ${pid}`]) windows.get(k)?.push(t);
-      store.update(bid, { lastDeliveryAt: t });
-      bump(bid, "delivered");
-      audit("channel.delivered", `${pid} ${bid} ${cid} ${posted.seq}`);
-      if (fs.length > 0) deps.filesIn?.(b, keys.message, fs as PluginChannelDeliverFile[], { seq: posted.seq, senderLabel: senderName });
+      // #1794 §5 [automapal-orcie-be-4]: a held turn always wakes, after the files' wait or (on a throw below) at once.
+      let filesWait: Promise<unknown> | void = undefined;
+      try {
+        store.settle(bid, keys, posted.seq, posted.threadSeq);
+        store.addRoute(bid, posted.threadSeq, group, (p.thread as string | undefined) ?? (p.message as string), p.message as string);
+        for (const k of [`b ${bid}`, `s ${bid} ${sh}`, `i ${pid}`, `d ${pid}`]) windows.get(k)?.push(t);
+        store.update(bid, { lastDeliveryAt: t });
+        bump(bid, "delivered");
+        audit("channel.delivered", `${pid} ${bid} ${cid} ${posted.seq}`);
+        if (fs.length > 0) filesWait = deps.filesIn?.(b, keys.message, fs as PluginChannelDeliverFile[], { seq: posted.seq, senderLabel: senderName });
+      } finally { posted.wake?.(filesWait ?? undefined); }
       return { seq: posted.seq, thread: `${posted.threadSeq}.${ctx.threadRef(cid, posted.threadSeq)}` };
     } catch (e) {
       store.unreserve(bid, keys);

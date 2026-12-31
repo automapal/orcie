@@ -14,7 +14,7 @@ import {
   createChannelFilesIn, heldFiles, releaseHeld, turnNote, type ChannelFilesIn, type ChannelFilesInSettings,
 } from "../../src/domain/channel-files-in.js";
 import { openSqliteChannels } from "../../src/adapters/sqlite-channels.js";
-import { createPluginChatChannels, type GuestPost, type PluginChannelsCtx } from "../../src/domain/plugin-chat-channels.js";
+import { createPluginChatChannels, heldWake, type GuestPost, type PluginChannelsCtx } from "../../src/domain/plugin-chat-channels.js";
 import type { AuditEvent, ChannelBindingRow } from "../../src/ports.js";
 
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -452,15 +452,17 @@ describe("d1794 §3.1 channel.deliver files[]", () => {
     const posts: GuestPost[] = [];
     const handed: Array<{ bid: string; key: string; files: unknown[]; seq: number; senderLabel?: string }> = [];
     const checked: string[] = [];
+    const woken: Array<Promise<unknown> | undefined> = [];
+    let filesWait: Promise<unknown> | undefined;
     let seq = 0;
     const ch = createPluginChatChannels({
       store, serverKey: () => Buffer.alloc(32, 7), audit: () => {}, now: () => Date.UTC(2026, 11, 1, 12),
       pluginSecret: () => undefined, canPost: () => true, isAgentMember: () => true,
       checkText: (text) => { checked.push(text); return text.includes("sk-live-") ? "holds_secret" : undefined; },
-      postGuest: (p) => { posts.push(p); seq += 1; return { seq, threadSeq: seq }; },
+      postGuest: (p) => { posts.push(p); seq += 1; return { seq, threadSeq: seq, ...(p.holdWake ? { wake: (a?: Promise<unknown>) => { woken.push(a); } } : {}) }; },
       callPlugin: async () => ({}), markChannelRemoved: () => {},
       pluginInfo: (pid) => (pid === "acme" ? { name: "Acme", installId: "inst-1", channels: entries } : undefined),
-      filesIn: (b, key, files, posted) => { handed.push({ bid: b.bindingId, key, files: [...files], seq: posted.seq, senderLabel: posted.senderLabel }); },
+      filesIn: (b, key, files, posted) => { handed.push({ bid: b.bindingId, key, files: [...files], seq: posted.seq, senderLabel: posted.senderLabel }); return filesWait; },
     });
     const ctx: PluginChannelsCtx = { pluginId: "acme", installId: "inst-1", grants, name: "Acme", registered: new Set(["plain"]), running: true, threadRef: () => "ref" };
     ch.setTenants("acme", ["T1"], "owner");
@@ -469,9 +471,40 @@ describe("d1794 §3.1 channel.deliver files[]", () => {
       channel: "plain", tenant: "T1", group: "G1", event: "ev1", message: "m1", sender: { id: "U1", name: "Ann" }, text: "hello", mention: false, ...o,
     });
     const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e) { return (e as { code?: string }).code; } };
-    return { deliver, code, posts, handed, checked };
+    return { deliver, code, posts, handed, checked, woken, setWait: (p: Promise<unknown> | undefined) => { filesWait = p; } };
   }
   const file = (i: number) => ({ key: `k${i}`, name: `f${i}.png`, size: 10, contentType: "image/png" });
+
+  it("§5 turn wait: a line with files is posted with its wake held, and woken after the files' wait; one without wakes at once", async () => {
+    const t = deliverSetup();
+    const wait = new Promise<void>(() => {});
+    t.setWait(wait);
+    expect(await t.code(t.deliver({ files: [file(1)] }))).toBe("ok");
+    expect(t.posts[0]!.holdWake).toBe(true);
+    expect(t.woken).toEqual([wait]);
+    expect(t.woken[0]).toBe(wait);
+    expect(await t.code(t.deliver({ event: "e2", message: "m2" }))).toBe("ok");
+    expect(t.posts[1]!.holdWake).toBeUndefined();
+    expect(t.woken).toHaveLength(1);
+  });
+
+  it("§5 heldWake: wakes once, only after the wait settles (resolved or rejected), or at once without one", async () => {
+    let n = 0;
+    let open!: () => void;
+    heldWake(() => { n++; })(new Promise<void>((r) => { open = r; }));
+    await Promise.resolve();
+    expect(n).toBe(0);
+    open(); await new Promise((r) => setTimeout(r, 0));
+    expect(n).toBe(1);
+    let m = 0;
+    heldWake(() => { m++; })(Promise.reject(new Error("x")));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(m).toBe(1);
+    let k = 0;
+    const w = heldWake(() => { k++; });
+    w(); w();
+    expect(k).toBe(1);
+  });
 
   it("refuses more than 10 files with too_many_files and a malformed list or entry with bad_file", async () => {
     const t = deliverSetup();

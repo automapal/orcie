@@ -214,7 +214,7 @@ import { BUILTIN_DEFAULTS, evaluate, denied, explicitlyAllowed, matching, type P
 import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
 import { MEMBER_AGENT_ROUTES, MEMBER_BROWSER_ROUTES, memberOpenRoute } from "../../domain/member-reach.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
-import { CHANNEL_SWEEP_MS, ChannelOpError, createPluginChatChannels } from "../../domain/plugin-chat-channels.js";
+import { CHANNEL_SWEEP_MS, ChannelOpError, createPluginChatChannels, heldWake } from "../../domain/plugin-chat-channels.js";
 import { createPluginHost as createPluginRuntime, type InstalledPlugin, type PluginSigninCheck } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
 import { createJwksFetch } from "../plugin-jwks-fetch.js";
@@ -1838,9 +1838,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         ...(g.parentSeq !== undefined ? { parentSeq: g.parentSeq } : {}),
         channel: { bindingId: g.binding.bindingId, groupLabel: g.binding.groupLabel, entryLabel: g.entryLabel } });
       if (r.status !== "created") throw new Error(`guest post: ${r.status}`);
-      router.onMessage(cid, { senderId: g.senderId, senderRole: "guest", text: g.text,
+      const wake = () => router.onMessage(cid, { senderId: g.senderId, senderRole: "guest", text: g.text,
         ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), wakeOnly: g.binding.agentId });
-      return { seq: r.message.seq, threadSeq: r.thread?.parentSeq ?? r.message.seq };
+      const posted = { seq: r.message.seq, threadSeq: r.thread?.parentSeq ?? r.message.seq };
+      if (!g.holdWake) { wake(); return posted; }
+      // #1794 §5 [automapal-orcie-be-4]: the turn waits for the line's files to leave `scanning` (waitFor: up to 60 s), then starts.
+      return { ...posted, wake: heldWake(wake) };
     },
     // #1662 §9 step 4 [automapal-orcie-be]: revoke's `channel.unbound` goes through the host's queue, not a best-effort call.
     callPlugin: (pid, method, params) => {
@@ -1859,7 +1862,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     recentAudit: (pid) => audit.page({ limit: 500, kind: "channel." }).filter((e) => e.detail.startsWith(`${pid} `))
       .map((e) => ({ at: e.at, kind: e.kind, detail: e.detail })),
     oauthDrop: (pid, bid) => { pluginOAuth.drop(pid, bid); },
-    filesIn: (b, key, fs, posted) => { channelFilesIn.accept(b, key, fs, posted); },
+    filesIn: (b, key, fs, posted) => channelFilesIn.waitFor(channelFilesIn.accept(b, key, fs, posted).map((f) => f.id)),
     filesRevoked: (bid) => { channelFilesIn.revoke(bid); },
   });
   // #1794 slice 2 [automapal-orcie-be-4]: files from the group (domain/channel-files-in.ts, d1794 §3-§5). A let-in file is written
