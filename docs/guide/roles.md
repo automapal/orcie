@@ -58,6 +58,8 @@ one based on member: for them, write the policy for the custom role.
 | `agent.share` | Share the agent. Held by the person who shares it; no policy grants it. See [Share an agent](sharing.md). | Agent |
 | `people.view`, `people.manage`, `people.signout`, `vault.use`, `settings.signin`, `settings.plugins`, `settings.billing`, `audit.view` | Owner-only areas | Workspace |
 
+`agent.configure` on an agent also lets a person answer, snooze and dismiss that agent's requests, which they are told of and see in Needs you, without an `agent.run` allow. An explicit `agent.run` deny on the agent still refuses it.
+
 ## Resources
 
 | Resource | What it names |

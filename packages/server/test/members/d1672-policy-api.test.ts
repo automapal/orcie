@@ -214,7 +214,7 @@ describe("#1672 slice 3 Policy API (§8)", () => {
 
   // #1672 (lead #8168) [automapal-orcie-be-2]: managerEligible bounds the policy path as it bounds D125. An allow on `*` lists the
   // worker agents only: never HR, a host agent, a connected agent or one kept out of shared rooms. Each policy-only agent is marked
-  // viaPolicy, so the web keeps Needs, the browser and hire (which still check managedBy) on the D125 agents.
+  // viaPolicy. #1824 [automapal-orcie-be]: the browser, GET /api/requests and hire reach this same set (d1824-configure-routes).
   it("§11: an allow agent.configure on `*` lists workers only, each marked viaPolicy; a D125 agent is not marked", async () => {
     const w = await world();
     const mk = async (name: string) => (await json(await call(w.owner, "POST", "/api/agents", { name, providerId: "fake" }))).id as string;
@@ -240,7 +240,7 @@ describe("#1672 slice 3 Policy API (§8)", () => {
     expect(ids).toEqual(all.filter((a) => a.role === "worker" && ![R, H, K, N].includes(a.id)).map((a) => a.id).sort((a, b) => (a === D ? -1 : b === D ? 1 : 0)));
     expect(org.find((a) => a.id === D)).not.toHaveProperty("viaPolicy");
     for (const a of org.filter((x) => x.id !== D)) expect(a.viaPolicy).toBe(true);
-    // GET /api/requests still answers on the D125 agent alone (not 404): the policy agents don't widen it.
+    // GET /api/requests answers for Mia (not 404); #1824 [automapal-orcie-be]: it lists this same set (d1824-configure-routes).
     expect((await call(mia, "GET", "/api/requests?state=open")).status).toBe(200);
   });
 

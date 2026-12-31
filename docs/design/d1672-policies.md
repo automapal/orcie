@@ -57,6 +57,8 @@ verbs:
 | `agents.manage` | `agent.run` | agent | stop, pause, resume, browser take/type/release/decline/restart/downloads clear, request answer/snooze/dismiss, task cancel |
 | `people.view`, `people.manage`, `vault.use`, `settings.signin`, `settings.plugins`, `settings.billing`, `audit.view` | unchanged | `*` only | owner areas, see §5 |
 
+#1824 [automapal-orcie-be]: `agent.configure` on an agent also covers answering, snoozing and dismissing that agent's requests (a member is told of them and GET /api/requests lists them), with no `agent.run` allow needed; an explicit `agent.run` deny still refuses it with 403 `forbidden_perm`.
+
 - `permissions.ts` gains `PERMISSIONS: Record<Permission, {label, area, resourceKinds}>` and `LEGACY_KEY:
   Record<PermissionKey, Permission[]>` (`agents.manage` → `agent.configure` + `agent.run` + `room.manage`, the others
   1:1). `room.manage` is in the list because `POST /api/rooms/:id/agents` is under `agents.manage` today: a workspace
