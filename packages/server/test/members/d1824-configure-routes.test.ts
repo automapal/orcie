@@ -8,11 +8,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import type { AgentContainers } from "../../src/domain/agent-containers.js";
-import type { BrowserLiveStream } from "../../src/ports.js";
+import type { BrowserLiveStream, NotificationChannel } from "../../src/ports.js";
 import { keyPath, ownerSession } from "../../test-support/browser-auth.js";
 
 let dir = "", srv: RunningServer | undefined;
-afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
+/** The notices sent on the test channel (#1444): to whom and the title. */
+let sent: Array<{ personId: string; title: string }> = [];
+const testChat: NotificationChannel = { id: "test-chat", label: "Test chat", send: async (to, n) => { sent.push({ personId: to.personId, title: n.title }); } };
+afterEach(async () => { sent = []; await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
 
 type Who = { cookie: string; csrf: string };
 const call = (who: Who, method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, {
@@ -47,7 +50,7 @@ const upgrade = (path: string, cookie: string) => openView(path, cookie).then((v
 /** Bea (a worker), Ned (kept out of shared rooms) and Zed (a worker) each raise a decision. Lee is a member who manages nobody. */
 async function world() {
   dir = mkdtempSync(join(tmpdir(), "orcie-1824-"));
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", containers: containers(), browserAvailable: true, serverKeyPath: keyPath() });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", containers: containers(), browserAvailable: true, serverKeyPath: keyPath(), notificationChannels: [testChat] });
   const owner = await ownerSession(srv.url, dir, true); // the policy writes need two-step
   const agent = async (name: string) => {
     const r = await call(owner, "POST", "/api/agents", { name, providerId: "fake", web: true, browser: true });
@@ -87,7 +90,13 @@ async function world() {
     return { org, requests, browser, live, hire };
   };
   const refused = { org: false, requests: 404, browser: 404, live: 404, hire: 404 };
-  return { owner, bea, ned, zed, hr, lee, allow, reach, refused };
+  /** `id` raises one more decision in its owner DM. */
+  const ask = async (id: string) => {
+    await ctl("POST", "/api/test/script", { replies: [{ text: "asking", tools: [{ name: "ask_owner", args: { kind: "decision", title: `${id} asks again ${n}`, options: ["Yes", "No"] } }] }] });
+    expect((await call(owner, "POST", `/api/conversations/${all.find((a) => a.id === id)!.dmId}/messages`, { text: "again", clientMessageId: `q${++n}` })).status).toBe(201);
+    await srv!.idle();
+  };
+  return { owner, bea, ned, zed, hr, lee, leeId, allow, reach, refused, ask };
 }
 
 describe("#1824 the agents a member configures by policy reach the browser, requests and hire", () => {
@@ -115,5 +124,29 @@ describe("#1824 the agents a member configures by policy reach the browser, requ
     await w.allow(w.hr);
     expect(await w.reach(w.ned)).toEqual(w.refused);
     expect(await w.reach(w.hr)).toEqual(w.refused);
+  });
+
+  it("lee, by policy only, is told of bea's new request and can answer one of bea's listed requests (lead #8399)", async () => {
+    const w = await world();
+    expect((await call(w.lee, "PUT", "/api/me/notifications/test-chat", { on: true })).status).toBe(200);
+    const toLee = () => sent.filter((x) => x.personId === w.leeId).map((x) => x.title);
+    // Before the policy Lee is not told, after it Lee is told of Bea's and never of Zed's.
+    await w.ask(w.bea);
+    expect(toLee()).toEqual([]);
+    await w.allow(w.bea);
+    await w.ask(w.bea);
+    await w.ask(w.zed);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(toLee()).toEqual(["Bea needs your decision"]);
+    // Every request GET /api/requests lists for Lee, Lee can answer.
+    const listed = (await j(await call(w.lee, "GET", "/api/requests?state=open"))).requests as Array<{ id: number; agentId: string }>;
+    expect(listed.map((r) => r.agentId)).toEqual([w.bea, w.bea, w.bea]);
+    const r = await call(w.lee, "POST", `/api/requests/${listed[0]!.id}/answer`, { option: 0 });
+    expect(r.status).toBe(200);
+    const zedReq = ((await j(await call(w.owner, "GET", "/api/requests?state=open"))).requests as Array<{ id: number; agentId: string }>).find((x) => x.agentId === w.zed)!;
+    expect((await call(w.lee, "POST", `/api/requests/${zedReq.id}/answer`, { option: 0 })).status).toBe(404);
+    // An explicit deny of agent.run on Bea still refuses the answer, as it does a D125 manager's.
+    expect((await call(w.owner, "POST", "/api/policies", { principal: `person:${w.leeId}`, effect: "deny", perm: "agent.run", resource: `agent:${w.bea}` })).status).toBe(201);
+    expect((await call(w.lee, "POST", `/api/requests/${listed[1]!.id}/answer`, { option: 0 })).status).toBe(403);
   });
 });

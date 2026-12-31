@@ -2755,6 +2755,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * owner, a scoped owner for an in-scope agent (D153), a member for an agent they manage (#1317). A server notice ("platform")
    * goes to full owners only, as the list shows it. A member is told only of what the answer route lets them answer: a decision,
    * an ask or a fyi, and only if they can post (approval and password asks are the owner's: 403 owner_only_request / cannot_send).
+   * #1824 [automapal-orcie-be]: "manage" is orgAgentIds, as GET /api/requests lists it: D125 plus agent.configure by policy.
    */
   const PLATFORM_AGENT = "platform"; // sqlite-requests.ts: the server's own notices
   const requestAudience = (r: RequestView): string[] => {
@@ -2763,7 +2764,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (p.state !== "approved") return false;
       if (p.role === "owner") { const sc = scopeOf(p); return sc === undefined || (r.agentId !== PLATFORM_AGENT && scopeSet(sc, agents).has(r.agentId)); }
       if (r.kind === "approval" || r.kind === "password" || !canPost(p)) return false;
-      return r.agentId !== PLATFORM_AGENT && managedBy(p.id).includes(r.agentId);
+      return r.agentId !== PLATFORM_AGENT && orgAgentIds(p).includes(r.agentId);
     }).map((p) => p.id);
   };
   /**
@@ -7818,9 +7819,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             // #1672 slice 2 [automapal-orcie-be-3]: agent.run on the request's agent; out of reach stays 404, a deny or a miss
             // within reach is 403 forbidden_perm, canSend off stays cannot_send.
             if (!r) return refuse(404, "not_found", "no such request");
-            const v = checkAgent(me, "agent.run", r.agentId);
-            if (!v.reach) return refuse(404, "not_found", "not their managed agent");
-            if (!v.ok && v.reason !== "cannot_send") {
+            // #1824 [automapal-orcie-be] (lead #8399): what GET /api/requests lists and requestAudience tells them of (orgAgentIds,
+            // so agent.configure by policy too) is in reach and needs no allow; an explicit deny of agent.run still refuses it.
+            const v = checkAgent(me, "agent.run", r.agentId), org = orgAgentIds(me).includes(r.agentId);
+            if (!v.reach && !org) return refuse(404, "not_found", "not their managed agent");
+            if (!v.ok && v.reason !== "cannot_send" && !(org && v.reason === "no_allow")) {
               audit.record({ kind: "owner.refused", agentId: r.agentId, detail: `${key} #${rid} by member ${me.id}: no perm agent.run agent:${r.agentId}` }, clock.now());
               return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "agent.run", resource: `agent:${r.agentId}` });
             }
