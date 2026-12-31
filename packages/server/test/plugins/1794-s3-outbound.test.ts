@@ -555,7 +555,7 @@ describe("#1794 §10.3 core names no plugin or vendor", () => {
 
   it("the channel file sources, in and out, hold no plugin id or vendor name", () => {
     const files = scanned();
-    for (const f of ["server/src/domain/channel-files-out.ts", "server/src/domain/channel-replies.ts", "server/src/domain/plugin-channel.ts",
+    for (const f of ["server/src/domain/channel-files-in.ts", "server/src/domain/channel-files-out.ts", "server/src/domain/channel-replies.ts", "server/src/domain/plugin-channel.ts",
       "server/src/domain/plugin-chat-channels.ts", "server/src/adapters/sqlite-channels.ts", "server/src/adapters/plugin-fetch.ts", "server/src/domain/plugin-host.ts"]) {
       expect(files).toContain(f);
     }

@@ -333,10 +333,12 @@ test("9. the claim is renewed every 25 s, not a share of its ttl", async () => {
 test("10. while the session is held the renewals say waiting:\"session\"; the turn after it frees renews without", async () => {
   const t = setup(), srv = await fakeServer();
   writeFileSync(join(t.dir, "held.txt"), "");
-  // A 2 s turn and an 800 ms grace: a refusal (a node start) is well inside the grace, the real turn well past it, even on a slow CI.
-  writeFileSync(join(t.dir, "turn-ms.txt"), "2000");
+  // A 5 s turn and a 3 s grace: a refusal (a node start) is well inside the grace, the real turn well past it, even on a slow CI.
+  // [automapal-orcie-be-4] An 800 ms grace failed under load (release 19ecafc): one refusal's node start took longer, so two plain
+  // renewals fell between the `waiting` ones.
+  writeFileSync(join(t.dir, "turn-ms.txt"), "5000");
   srv.post("dm1", "hi");
-  const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", "S10"], { ORCIE_EXTERNAL_RENEW_MS: "40", ORCIE_EXTERNAL_BUSY_RETRY_MS: "400", ORCIE_EXTERNAL_BUSY_GRACE_MS: "800" });
+  const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", "S10"], { ORCIE_EXTERNAL_RENEW_MS: "40", ORCIE_EXTERNAL_BUSY_RETRY_MS: "400", ORCIE_EXTERNAL_BUSY_GRACE_MS: "3000" });
   try {
     await until(() => t.runs().filter((r) => r.held).length >= 3);
     const cl = srv.claims.get(srv.created[0]);
@@ -348,7 +350,7 @@ test("10. while the session is held the renewals say waiting:\"session\"; the tu
     rmSync(join(t.dir, "held.txt"));
     const mark = srv.working.length;
     await until(() => srv.replies.length === 1);
-    // The turn that ran (2 s) renewed without `waiting`, which cleared the state.
+    // The turn that ran (5 s) renewed without `waiting`, which cleared the state.
     const during = srv.working.slice(mark).filter((w) => w.on && w.claimId);
     assert.ok(during.some((w) => w.waiting === undefined), JSON.stringify(during));
     assert.equal(during.at(-1).waiting, undefined, "the last renewal before the reply is plain");

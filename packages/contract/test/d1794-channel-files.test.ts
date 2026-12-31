@@ -7,7 +7,7 @@ import {
   channelFileMediaType, channelFileTypeClass,
   type AttachmentState, type PluginChannelDeliverFile, type PluginChannelReplyFile, type PluginChatChannelEntry,
   type PluginChatChannelFiles, type PluginFetchPart, type PluginFetchRequest, type PluginFetchResult, type PluginHostCalls,
-  type PluginPluginCalls,
+  type PluginPluginCalls, type MessageAttachment, type ChannelHeldFilesView, M1_ROUTES,
 } from "../src/index.js";
 
 const MB = 1024 * 1024;
@@ -36,7 +36,7 @@ describe("channel file limits (§11.7)", () => {
 describe("channel file codes (§3, §6, §8)", () => {
   it("names the inbound codes of channel.file_in", () => {
     expect(PLUGIN_CHANNEL_FILE_IN_CODES).toEqual([
-      "files_off", "quota", "too_large", "size_mismatch", "bad_type", "busy", "fetch_failed", "stalled", "expired", "revoked", "scan_infected",
+      "files_off", "quota", "too_large", "size_mismatch", "bad_type", "busy", "fetch_failed", "stalled", "expired", "revoked", "scan_infected", "deleted",
     ]);
   });
   it("names the outbound refusals of channel.file_out, plus limited", () => {
@@ -45,10 +45,10 @@ describe("channel file codes (§3, §6, §8)", () => {
   it("names what a saveTo, bodyFile or multipart fetch refuses with", () => {
     expect(PLUGIN_FETCH_FILE_ERRORS).toEqual(["save_used", "file_scope", "too_large", "revoked"]);
   });
-  it("leaves channel.deliver's codes as d1662 has them: each file is refused on its own, a malformed files[] is bad_params", () => {
+  it("adds too_many_files and bad_file to channel.deliver's d1662 codes: too many files[] entries, or one that isn't {key, name, size?, contentType?}", () => {
     expect(PLUGIN_CHANNEL_DELIVER_ERRORS).toEqual([
       "not_granted", "wrong_tenant", "unbound_group", "revoked", "no_agent", "no_room", "sender_blocked", "sender_not_allowed",
-      "unverified", "wrong_binding", "events_full", "too_long", "holds_secret", "empty", "rate_limited",
+      "unverified", "wrong_binding", "events_full", "too_long", "holds_secret", "empty", "rate_limited", "too_many_files", "bad_file",
     ]);
   });
 });
@@ -136,5 +136,37 @@ describe("protocol fields (§2, §3, §6)", () => {
       | { status: number; headers: Record<string, string>; body: string; size?: undefined }
       | { status: number; headers: Record<string, string>; size: number; body?: undefined }
     >();
+  });
+});
+
+describe("held files and attachment marks (§4.3, §4.4, §6, §10 item 5) [automapal-orcie-fe-3]", () => {
+  it("lists the held files routes under the binding, from the plugin page and from the room, owner only", () => {
+    const want = [
+      "GET /api/plugins/:id/channels/bindings/:bid/held-files",
+      "POST /api/plugins/:id/channels/bindings/:bid/held-files/:fileId/let-in",
+      "DELETE /api/plugins/:id/channels/bindings/:bid/held-files/:fileId",
+      "GET /api/channels/bindings/:bid/held-files",
+      "POST /api/channels/bindings/:bid/held-files/:fileId/let-in",
+      "DELETE /api/channels/bindings/:bid/held-files/:fileId",
+    ];
+    for (const k of want) {
+      const r = M1_ROUTES.find((x) => `${x.method} ${x.pattern}` === k);
+      expect(r, k).toBeDefined();
+      expect(r?.access, k).toBe("owner");
+    }
+  });
+  it("carries the blocked code, the guest origin, the taint and the outbound mark on an attachment", () => {
+    const guest: MessageAttachment = {
+      url: "", contentType: "application/zip", name: "a.zip", size: 3, id: "f1", state: "blocked", code: "expired",
+      origin: { senderRole: "guest", bindingId: "b1" }, tainted: true,
+    };
+    const out: MessageAttachment = { url: "/api/files/x", contentType: "image/png", name: "p.png", size: 1, notSent: { bindingId: "b1", code: "too_large", groupLabel: "Team" } };
+    // @ts-expect-error only a guest is an origin
+    const bad: MessageAttachment = { url: "", contentType: "t", name: "n", size: 1, origin: { senderRole: "member", bindingId: "b" } };
+    // @ts-expect-error code is an inbound code
+    const badCode: MessageAttachment = { url: "", contentType: "t", name: "n", size: 1, state: "blocked", code: "nope" };
+    const deleted: MessageAttachment = { url: "", contentType: "application/zip", name: "a.zip", size: 3, state: "blocked", code: "deleted" };
+    expect([guest, out, bad, badCode, deleted]).toHaveLength(5);
+    expectTypeOf<ChannelHeldFilesView["files"][number]>().toHaveProperty("expiresAt").toEqualTypeOf<string>();
   });
 });
