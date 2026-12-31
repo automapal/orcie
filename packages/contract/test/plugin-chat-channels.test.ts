@@ -4,7 +4,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   PLUGIN_AGENT_LIMITS, PLUGIN_CHANNEL_DELIVER_ERRORS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_CHANNEL_PAIR_ERRORS, PLUGIN_CHANNEL_VENDOR_ID,
   PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_KEY, PLUGIN_HOOK_VERIFY_CODES, PLUGIN_HOOK_VERIFY_SCHEMES, isChannelVendorId,
-  type PluginAudienceSlot, type PluginChatChannelEntry, type PluginHostSecretSlot, type PluginKeySecretSlot, type PluginHookVerifyScheme, type PluginHostCalls, type PluginPluginCalls, type PluginPorts,
+  type PluginChatChannelEntry, type PluginHookVerifyScheme, type PluginHostCalls, type PluginPluginCalls, type PluginPorts,
 } from "../src/index.js";
 
 describe("chat-channel limits (§2, §3, §4, §5, §7)", () => {
@@ -60,8 +60,13 @@ describe("the chat-channel protocol types (§2, §3.3, §3.4)", () => {
     const e: PluginChatChannelEntry = { id: "groups", label: "Chat groups", hook: "events", secrets: [{ name: "BOT_SECRET", label: "Bot secret", hosts: ["api.chat.example"] }] };
     const ports: PluginPorts = { hooks: [{ path: "events" }], channels: [e] };
     expect(ports.channels?.[0]?.hook).toBe("events");
-    // #1795: key slots (§14.1, be-4) and audience slots (§14.1) [automapal-orcie-be]
-    expectTypeOf<PluginChatChannelEntry["secrets"]>().toEqualTypeOf<readonly (PluginHostSecretSlot | PluginKeySecretSlot | PluginAudienceSlot)[] | undefined>();
+    // #1795 §14.1 [automapal-orcie-be-4]: a channel's slots are host slots or rs256 key slots, never URL slots;
+    // with `jwt`, audience slots too [automapal-orcie-be].
+    expectTypeOf<PluginChatChannelEntry["secrets"]>().toEqualTypeOf<readonly (
+      | { readonly name: string; readonly label: string; readonly hosts: readonly string[]; readonly url?: undefined; readonly key?: undefined }
+      | { readonly name: string; readonly label: string; readonly key: "rs256"; readonly hosts?: undefined; readonly url?: undefined }
+      | { readonly name: string; readonly label: string; readonly audience: true; readonly hosts?: undefined; readonly url?: undefined; readonly key?: undefined }
+    )[] | undefined>();
   });
   it("has the plugin → core calls", () => {
     expectTypeOf<PluginPluginCalls["channel.pair"]>().toEqualTypeOf<[{ channel: string; code: string; tenant: string; group: string; groupLabel?: string }, { bindingRef: string }]>();
