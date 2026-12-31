@@ -20,6 +20,17 @@ export interface SigninSourceStore {
   setJoin(id: string, join: JoinSetting, enabledIfNew: boolean, now: Date): void;
   /** Counts one auto-join for the source unless `max` already happened within `windowMs` (d1632 §7.5); false past the cap. */
   takeAutoJoin(id: string, at: Date, max: number, windowMs: number): boolean;
+  /**
+   * #1672 criterion 5 [automapal-orcie-be-4]: the groups a person's last sign-in through each source named, sorted by source then group.
+   * Policy rows match them as `group:<source>:<group>` (d1672 §2).
+   */
+  signinGroups(personId: string): Array<{ source: string; group: string }>;
+  /** Replaces the person's groups from this source with `groups` (an empty list clears them). */
+  setSigninGroups(sourceId: string, personId: string, groups: readonly string[], now: Date): void;
+  /** Drops every source's groups for the person: the person is removed. */
+  dropPersonGroups(personId: string): void;
+  /** Drops every person's groups from the plugin's sources (`<pluginId>--*`): the plugin is removed. */
+  dropPluginGroups(pluginId: string): void;
 }
 
 /**

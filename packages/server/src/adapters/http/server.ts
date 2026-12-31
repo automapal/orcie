@@ -2000,6 +2000,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // its channel rows go with the install.
       remove: async (p) => {
         try { channelReplies.pluginRemoved(p.id); channelStore.drop(p.id); } catch (e) { console.error("plugin remove: channels", e instanceof Error ? e.message : "error"); }
+        // #1672 criterion 5 [automapal-orcie-be-4]: its sign-in sources go, and with them the groups people signed in with there.
+        try { signinSourceStore.dropPluginGroups(p.id); } catch (e) { console.error("plugin remove: sign-in groups", e instanceof Error ? e.message : "error"); }
         await pluginHooks?.remove?.(p);
       },
       targetOk: (cid, ps) => pluginTargetOk(cid) && (ps === undefined || pluginIsThread(cid, ps)),
@@ -2407,6 +2409,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!id) return;
     notifyPrefs.forget(id);
     void pluginHost.forgetPerson(id);
+    signinSourceStore.dropPersonGroups(id);
     cutStreams(sessions.deletePerson(id));
     audit.record({ kind: "owner.took_over_request", detail: `${id}, by the cloud sign-in` }, clock.now());
     publishAccess();
@@ -2414,7 +2417,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
-    for (const id of gone) { notifyPrefs.forget(id); void pluginHost.forgetPerson(id); cutStreams(sessions.deletePerson(id)); }
+    for (const id of gone) { notifyPrefs.forget(id); void pluginHost.forgetPerson(id); signinSourceStore.dropPersonGroups(id); cutStreams(sessions.deletePerson(id)); }
     if (gone.length) publishAccess();
   };
   /**
@@ -2426,6 +2429,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (r.ok && r.tookOver) {
       notifyPrefs.forget(r.tookOver);
       void pluginHost.forgetPerson(r.tookOver);
+      signinSourceStore.dropPersonGroups(r.tookOver);
       cutStreams(sessions.deletePerson(r.tookOver));
       audit.record({ kind: "owner.took_over_request", detail: `${r.tookOver}, by ${path}` }, clock.now());
       publishAccess();
@@ -3721,10 +3725,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     now: () => clock.now().getTime(),
     sources: () => signinSources.list().flatMap((r) => (r.kind === "plugin" ? [{ pluginId: r.pluginId!, signinId: r.signinId!, enabled: r.enabled, state: r.state }] : [])),
     // #1632 slice 4 (d1632 §3) [automapal-orcie-be-4]: the source's group map sets an approved person's role (never an owner's, never
-    // one set by hand), and only suggests one for a pending person. The groups themselves are not kept or audited.
+    // one set by hand), and only suggests one for a pending person. The groups are not audited.
+    // #1672 criterion 5 [automapal-orcie-be-4]: they are kept, replacing this source's last list, for group policy rows to match.
+    // Kept for anyone, owner included; a store failure never fails the sign-in.
     groupRoles: ({ sourceId, personId, groups }) => {
       const person = people.get(personId);
       if (!person) return;
+      try { signinSourceStore.setSigninGroups(sourceId, personId, groups, clock.now()); } catch (e) { console.error("sign-in groups", e instanceof Error ? e.message : "error"); }
       // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): the map may name a custom role; it ranks as its base and sets both
       const d = groupRoleDecision(person, groups, signinSourceStore.groupRoles(sourceId), roleBaseOf);
       const to = d.kind === "set" ? resolveRole(d.to) : undefined;
@@ -4057,9 +4064,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const shareRows = (agentId: string): readonly PolicyRow[] => shareIndex().get(agentId) ?? [];
   const memberDmIdOf = (agentId: string, personId: string) => `dm-${agentId}-m-${createHash("sha256").update(personId).digest("hex").slice(0, 12)}`;
-  /** A subject without the D125 chart walk: a share row names a person, room or workspace, never `agent:managed`. */
-  const lightSubject = (p: Person): Subject => ({ id: p.id, role: p.role, approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
-    grantedRooms: people.grants(p.id).rooms, grantedAgents: [], managedAgents: [] });
+  /**
+   * #1672 criterion 5 [automapal-orcie-be-4]: the person's groups from their last sign-in through each source, as `<sourceId>:<group>`
+   * (a `group:` policy row's id). Read fresh per subject, so a re-sign-in without a group takes its access at once. Only sources a
+   * plugin still declares count: a disabled plugin, or an update that drops the port, gives nothing until it is back.
+   */
+  const groupsOf = (personId: string): readonly string[] => {
+    const rows = signinSourceStore.signinGroups(personId);
+    if (rows.length === 0) return [];
+    const live = new Set(pluginHost.signinSources().map((x) => `${x.pluginId}--${x.signinId}`));
+    return rows.filter((r) => live.has(r.source)).map((r) => `${r.source}:${r.group}`);
+  };
+  /** A subject without the D125 chart walk: a share row names a person, room, workspace or group, never `agent:managed`. */
+  // `groups` is lazy (lead #647): readsRoom builds one of these per room, and only a `group:` row reads it.
+  const lightSubject = (p: Person): Subject => {
+    let gs: readonly string[] | undefined;
+    return { id: p.id, role: p.role, approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
+      grantedRooms: people.grants(p.id).rooms, grantedAgents: [], managedAgents: [], get groups() { return (gs ??= groupsOf(p.id)); } };
+  };
   /** Whether p reads room `rid` as a member does (canSee's room branch, without the DM and owner paths). */
   const readsRoom = (p: Person, rid: string): boolean => {
     if (!evaluate(policiesStore.rows(), lightSubject(p), "room.read", { kind: "room", id: rid }).ok) return false;
@@ -4378,9 +4400,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const subjectOf = (p: Person, pass: Pass = newPass()): Subject => {
     const g = people.grants(p.id);
     let managed: readonly string[] | undefined;
+    let gs: readonly string[] | undefined; // lazy as managedAgents is (lead #647): only a `group:` row reads it
     // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): a custom role's holder is matched by its name; its defaults are its base's
     return { id: p.id, role: p.customRole ?? p.role, ...(p.role !== "owner" ? { base: p.role } : {}), approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
-      grantedRooms: g.rooms, grantedAgents: g.agents, get managedAgents() { return (managed ??= p.state === "approved" ? pass.managedBy(p.id) : []); } };
+      grantedRooms: g.rooms, grantedAgents: g.agents, get managedAgents() { return (managed ??= p.state === "approved" ? pass.managedBy(p.id) : []); }, get groups() { return (gs ??= groupsOf(p.id)); } };
   };
   const check = (p: Person, perm: Permission, t: Target) => evaluate(policiesStore.rows(), subjectOf(p), perm, t);
   // #1672 slice 2 [automapal-orcie-be-3]: `agent:granted` is list-only (the org chart); the per-agent routes read without it.

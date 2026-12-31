@@ -8,6 +8,7 @@ import { openSqlitePeople, OWNER_ID } from "../../src/adapters/sqlite-people.js"
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { createFakeIdp, createGoogleIdp, type IdentityProvider } from "../../src/adapters/google-idp.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { openSqliteSigninSources } from "../../src/adapters/sqlite-signin-sources.js";
 import { safeReturn } from "../../src/domain/return-path.js";
 import { noticeName } from "../../src/domain/sensitive.js";
 
@@ -300,6 +301,26 @@ describe("D94: Connect is one Google sign-in; the nonce belongs to the local own
     }
   });
 
+  // #1672 criterion 5 [automapal-orcie-be-4]: the request Connect takes over goes with its stored sign-in groups, so no group row
+  // can match that id again. Fails without dropPersonGroups in bindOwnerTo.
+  it("#1672: Connect's takeover of the owner's own request clears that request's stored sign-in groups", async () => {
+    const w = await world({ visitor: "pending" });
+    const visitorId = openSqlitePeople(dir, "default", new Date()).bySub("111")!.id;
+    const st = openSqliteSigninSources(dir, "default");
+    st.setSigninGroups("acme--main", visitorId, ["eng"], new Date());
+    st.setSigninGroups("acme--main", OWNER_ID, ["admins"], new Date());
+    const groups = (id: string) => st.signinGroups(id).map((g) => `${g.source}:${g.group}`);
+    try {
+      expect(groups(visitorId)).toEqual(["acme--main:eng"]);
+      await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
+      w.names.approveConnect({ sub: "111", email: "owner@example.com" });
+      expect(await w.settled(w.owner)).toMatchObject({ registered: true });
+      expect((await w.audits()).some((e) => e.kind === "owner.took_over_request")).toBe(true);
+      expect(groups(visitorId)).toEqual([]);
+      expect(groups(OWNER_ID)).toEqual(["acme--main:admins"]); // only the request's
+    } finally { st.close(); }
+  });
+
   it("D110: Connect with a member's or a blocked person's Google account is refused with its own code; nothing is bound or removed", async () => {
     for (const [visitor, code] of [["approved", "google_account_is_member"], ["disabled", "google_account_disabled"]] as const) {
       const w = await world({ visitor });
@@ -478,6 +499,27 @@ describe("D149: an owner bound by an Automapal email account is recognised on th
     nowMs += 2000;
     expect(await signIn({ sub: "pairwise-o", email: "owner@example.com", idp_uid: "uid-own" })).toMatchObject({ role: "owner", personId: OWNER_ID });
     expect(pending()).toEqual(["cloud:pairwise-eve"]);
+  });
+
+  // #1672 criterion 5 [automapal-orcie-be-4]: the stray request the cloud sign-in removes goes with its stored sign-in groups,
+  // and nobody else's. Fails without dropPersonGroups in dropOwnRequest.
+  it("#1672: the removed stray request's stored sign-in groups are cleared, another request's kept", async () => {
+    await world();
+    await signIn({ sub: "pairwise-o", email: "owner@example.com" });
+    await signIn({ sub: "pairwise-eve", email: "eve@example.com" });
+    const p = openSqlitePeople(dir, "default", new Date());
+    const [stray, eve] = [p.bySub("cloud:pairwise-o")!.id, p.bySub("cloud:pairwise-eve")!.id];
+    p.close();
+    const st = openSqliteSigninSources(dir, "default");
+    const groups = (id: string) => st.signinGroups(id).map((g) => `${g.source}:${g.group}`);
+    try {
+      st.setSigninGroups("acme--main", stray, ["eng"], new Date());
+      st.setSigninGroups("acme--main", eve, ["sales"], new Date());
+      nowMs += 2000;
+      expect(await signIn({ sub: "pairwise-o", email: "owner@example.com", idp_uid: "uid-own" })).toMatchObject({ role: "owner", personId: OWNER_ID });
+      expect(groups(stray)).toEqual([]);
+      expect(groups(eve)).toEqual(["acme--main:sales"]);
+    } finally { st.close(); }
   });
 
   it("removePending never touches an approved person, a co-owner or the owner", () => {
