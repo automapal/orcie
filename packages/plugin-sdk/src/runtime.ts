@@ -8,12 +8,17 @@
 // `bindingKey`, so `channel.reply` can name the channel, tenant and group without the plugin keeping them itself.
 //
 // Sign-in and account linking (`signin.*`, `link.*`) aren't covered yet: a plugin that needs them still speaks the protocol itself.
+// #1794 slice 4 [automapal-orcie-be-3]: channel files (d1794-channel-files.md §3, §6): `onFileGet` answers `channel.file_get` and
+// `orcie.channel.saveFile` fills the host's slot; `ChannelReply.files` and `onReplyFile` send reply files, with `uploadFile` and
+// `filePart` for the two upload shapes. The bytes never pass through the plugin: only the host's refs do.
+//
 // The one exception is #1660's `signin.check` [automapal-orcie-be-4]: `initialize` answers api 1.1, and `signin.check` runs
 // `signinCheck` when the plugin has one, else answers `{valid: true}`.
 import { createInterface } from "node:readline";
 import {
   PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_PATH, PLUGIN_SIGNIN_CHECK_REASONS, PLUGIN_PORT_ID,
-  PLUGIN_TOOL_ERROR_CODE, PLUGIN_TOOL_LABELS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_TOOL_NAME,
+  PLUGIN_TOOL_ERROR_CODE, PLUGIN_TOOL_LABELS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_TOOL_NAME, PLUGIN_CHANNEL_FILE_LIMITS,
+  type PluginChannelReplyFile, type PluginFetchPart,
   type PluginFetchBodyResult, type PluginFetchRequest, type PluginFetchResult, type PluginFetchSaveRequest, type PluginFetchSaveResult,
   type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginSigninCheckReason, type PluginToolLabel,
 } from "@orcie/contract";
@@ -59,6 +64,16 @@ export interface Orcie {
     pair(p: PluginPluginCalls["channel.pair"][0]): Promise<PluginPluginCalls["channel.pair"][1]>;
     /** §3.2: a message in a bound group. Empty or too long text is refused here, before the round trip. */
     deliver(p: PluginPluginCalls["channel.deliver"][0]): Promise<PluginPluginCalls["channel.deliver"][1]>;
+    /**
+     * #1794 §3.2: in `onFileGet`, download the vendor's file into the host's slot (`saveTo: saveRef`). The bytes go to Orcie, not
+     * to the plugin. A status outside 2xx throws PluginError("fetch_failed"); the host's refusals (`save_used`, `file_scope`,
+     * `too_large`, ...) throw with their code.
+     */
+    saveFile(saveRef: string, req: { url: string; method?: string; headers?: Record<string, string> }): Promise<PluginFetchSaveResult>;
+    /** #1794 §6: in `onReplyFile`, send a reply file as the whole request body (default PUT). Outside 2xx throws "fetch_failed". */
+    uploadFile(fileRef: string, req: { url: string; method?: string; headers?: Record<string, string> }): Promise<PluginFetchBodyResult>;
+    /** #1794 §6: a `multipart` part holding a reply file, for `orcie.fetch({multipart: [...]})`. */
+    filePart(name: string, file: PluginChannelReplyFile): PluginFetchPart;
   };
   readonly hook: {
     /** §3.4: check the current hook request against a secret slot; the secret never reaches the plugin. */
@@ -124,11 +139,32 @@ export interface ChannelReply {
   readonly text: string;
   /** The same across Orcie's retries of one reply: pass it to the vendor's idempotency key if it has one. */
   readonly key: string;
+  /** #1794 §6: the files core let go with this reply (empty when none). Each `fileRef` is good only until the reply returns. */
+  readonly files: readonly PluginChannelReplyFile[];
+}
+/** #1794 §6: how one reply file went; `{error}` holds a short code such as `upload_failed`. */
+export type ChannelReplyFileResult = { ok: true } | { error: string };
+/** #1794 §3.2: core asks for one file a delivery named, into the one-use `saveRef`. */
+export interface ChannelFileGet {
+  readonly bindingRef: string;
+  readonly channel: string;
+  readonly tenant?: string;
+  readonly groupLabel?: string;
+  /** The plugin's own `key` from `channel.deliver`'s `files[]`. */
+  readonly key: string;
+  readonly saveRef: string;
 }
 export interface ChannelDefinition {
   onPair?(binding: ChannelBinding, orcie: Orcie): Maybe<void>;
-  /** Send the agent's reply into the group. Throw a PluginError to refuse with its code. */
-  onReply(msg: ChannelReply, orcie: Orcie): Maybe<void>;
+  /**
+   * Send the agent's reply into the group. Throw a PluginError to refuse with its code. #1794: it may send `msg.files` itself and
+   * answer how each went (`{files}`, in `msg.files`' order); otherwise each file goes through `onReplyFile`.
+   */
+  onReply(msg: ChannelReply, orcie: Orcie): Maybe<void | { files?: readonly ChannelReplyFileResult[] }>;
+  /** #1794 §6: send one reply file, after `onReply` sent the text. A throw marks only this file; the text has already gone. */
+  onReplyFile?(file: PluginChannelReplyFile, msg: ChannelReply, orcie: Orcie): Maybe<void>;
+  /** #1794 §3.2: fetch one inbound file into the host's slot, usually with `orcie.channel.saveFile(req.saveRef, ...)`. */
+  onFileGet?(req: ChannelFileGet, orcie: Orcie): Maybe<void>;
   onUnbound?(binding: { bindingRef: string; channel?: string }, orcie: Orcie): Maybe<void>;
 }
 
@@ -208,10 +244,15 @@ function checkDefinition(def: PluginDefinition): void {
     if (typeof c?.onReply !== "function") refuse(`channel ${id}: onReply must be a function`);
     if (c.onPair !== undefined && typeof c.onPair !== "function") refuse(`channel ${id}: onPair must be a function`);
     if (c.onUnbound !== undefined && typeof c.onUnbound !== "function") refuse(`channel ${id}: onUnbound must be a function`);
+    if (c.onReplyFile !== undefined && typeof c.onReplyFile !== "function") refuse(`channel ${id}: onReplyFile must be a function`);
+    if (c.onFileGet !== undefined && typeof c.onFileGet !== "function") refuse(`channel ${id}: onFileGet must be a function`);
   }
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+/** An `onReply` file result kept only when it has the right shape; anything else counts as not sent. */
+const fileResult = (r: unknown): ChannelReplyFileResult =>
+  isRecord(r) && r.ok === true ? { ok: true } : isRecord(r) && typeof r.error === "string" && PLUGIN_TOOL_ERROR_CODE.test(r.error) ? { error: r.error } : { error: "upload_failed" };
 const asText = (r: unknown): string | undefined => (typeof r === "string" ? r : isRecord(r) && typeof r.text === "string" ? r.text : undefined);
 
 export function definePlugin(def: PluginDefinition): Plugin {
@@ -262,9 +303,24 @@ export function definePlugin(def: PluginDefinition): Plugin {
         async deliver(p) {
           // The host refuses these too (§3.2), in the same words.
           if (typeof p.text !== "string" || p.text.length > PLUGIN_CHAT_CHANNEL_LIMITS.deliverTextChars) throw new PluginError("too_long");
-          if (p.text.trim() === "") throw new PluginError("empty");
+          // #1794 §3.1: a message with files but no text is fine; one with neither is `empty`.
+          const files = p.files ?? [];
+          if (!Array.isArray(files) || files.length > PLUGIN_CHANNEL_FILE_LIMITS.filesPerMessage) throw new PluginError("too_many_files");
+          if (files.some((f) => typeof f?.key !== "string" || f.key === "" || f.key.length > PLUGIN_CHANNEL_FILE_LIMITS.keyChars)) throw new PluginError("bad_file");
+          if (p.text.trim() === "" && files.length === 0) throw new PluginError("empty");
           return call("channel.deliver", p);
         },
+        async saveFile(saveRef, { url, method = "GET", headers }) {
+          const r = await call("fetch", { url, method, ...(headers !== undefined ? { headers } : {}), saveTo: saveRef });
+          if (r.status < 200 || r.status > 299) throw new PluginError("fetch_failed", { status: r.status });
+          return r as PluginFetchSaveResult;
+        },
+        async uploadFile(fileRef, { url, method = "PUT", headers }) {
+          const r = await call("fetch", { url, method, ...(headers !== undefined ? { headers } : {}), bodyFile: fileRef });
+          if (r.status < 200 || r.status > 299) throw new PluginError("fetch_failed", { status: r.status });
+          return r as PluginFetchBodyResult;
+        },
+        filePart: (name, file) => ({ name, fileRef: file.fileRef, filename: file.name }),
       },
       hook: {
         verify: (p) => call("hook.verify", p),
@@ -308,15 +364,52 @@ export function definePlugin(def: PluginDefinition): Plugin {
         bindingRef: p.bindingRef, channel: b.channel, ...(b.tenant !== undefined ? { tenant: b.tenant } : {}), group: p.group,
         ...(b.groupLabel !== undefined ? { groupLabel: b.groupLabel } : {}), replyTo: p.replyTo, threadRef: p.threadRef,
         text: String(p.text).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.replyTextChars), key: p.key,
+        files: Array.isArray(p.files) ? p.files : [],
+      };
+      let given: unknown;
+      try {
+        given = await entry.onReply(msg, orcie);
+      } catch (e) {
+        return { error: { code: await codeOf(e, `channel ${b.channel} reply failed`, "error") } };
+      }
+      if (msg.files.length === 0) return { ok: true };
+      // §6: the text has gone; each file now goes or fails on its own, and the answer has one result per file, in order.
+      const own = isRecord(given) && Array.isArray(given.files) ? given.files : undefined;
+      const files: ChannelReplyFileResult[] = [];
+      for (const [i, f] of msg.files.entries()) {
+        if (own !== undefined) { files.push(fileResult(own[i])); continue; }
+        if (entry.onReplyFile === undefined) { files.push({ error: "files_off" }); continue; }
+        try {
+          await entry.onReplyFile(f, msg, orcie);
+          files.push({ ok: true });
+        } catch (e) {
+          files.push({ error: await codeOf(e, `channel ${b.channel} reply file failed`, "upload_failed") });
+        }
+      }
+      return { ok: true, files };
+    }
+
+    /** A PluginError's code as is; anything else is logged (as for tools, only the code goes back) and answers `fallback`. */
+    async function codeOf(e: unknown, what: string, fallback: string): Promise<string> {
+      if (e instanceof PluginError && PLUGIN_TOOL_ERROR_CODE.test(e.code)) return e.code;
+      await orcie.log("error", `${what}: ${e instanceof Error ? e.message : String(e)}`).catch(() => {});
+      return fallback;
+    }
+
+    async function fileGet(p: PluginHostCalls["channel.file_get"][0]): Promise<PluginHostCalls["channel.file_get"][1]> {
+      const b = await bindingOf(p.bindingRef);
+      const entry = channelDef(b.channel);
+      if (entry === undefined || b.channel === undefined) return { error: { code: "unknown_binding" } };
+      if (entry.onFileGet === undefined) return { error: { code: "files_off" } };
+      const req: ChannelFileGet = {
+        bindingRef: p.bindingRef, channel: b.channel, ...(b.tenant !== undefined ? { tenant: b.tenant } : {}),
+        ...(b.groupLabel !== undefined ? { groupLabel: b.groupLabel } : {}), key: String(p.key), saveRef: String(p.saveRef),
       };
       try {
-        await entry.onReply(msg, orcie);
+        await entry.onFileGet(req, orcie);
         return { ok: true };
       } catch (e) {
-        if (e instanceof PluginError && PLUGIN_TOOL_ERROR_CODE.test(e.code)) return { error: { code: e.code } };
-        // As for tools: only the code goes back, the message goes to the plugin's log.
-        await orcie.log("error", `channel ${b.channel} reply failed: ${e instanceof Error ? e.message : String(e)}`).catch(() => {});
-        return { error: { code: "error" } };
+        return { error: { code: await codeOf(e, `channel ${b.channel} file_get failed`, "fetch_failed") } };
       }
     }
 
@@ -403,6 +496,7 @@ export function definePlugin(def: PluginDefinition): Plugin {
       },
       "tool.call": toolCall,
       "channel.reply": channelReply,
+      "channel.file_get": fileGet,
       async "channel.unbound"({ bindingRef }) {
         const b = await bindingOf(bindingRef);
         await channelDef(b.channel)?.onUnbound?.({ bindingRef, ...(b.channel !== undefined ? { channel: b.channel } : {}) }, orcie);
