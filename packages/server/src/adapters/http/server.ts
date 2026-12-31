@@ -10405,7 +10405,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/plugins/:id/enable": {
           req.resume();
           if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
-          return pluginSend(res, await plugins.enable(id!, pluginBy(session!)));
+          // #1856 [automapal-orcie-be-2]: turning it back on gives its sign-in groups back; their holders' open pages re-read too.
+          const regrouped = watchGroups(pluginGroupHolders(id!));
+          const out = await plugins.enable(id!, pluginBy(session!));
+          regrouped();
+          return pluginSend(res, out);
         }
         // The kill switch: never behind two-step (§8).
         case "POST /api/plugins/:id/disable": {
