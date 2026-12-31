@@ -281,6 +281,14 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         }
         return json(res, 200, { name: fqdn, addresses: r.addresses });
       }
+      // #3242: the instance's signed member set (the pairwise subs of its cloud-linked people), for the cloud home's member list.
+      if (nm && path === "/api/v1/instances/members") {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const raw = await readBody(req, 128 * 1024);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        const r = nm.membersReport(raw, req.headers["orcie-instance-signature"]);
+        return json(res, r.status, r.body, r.status === 429 ? { "retry-after": "600" } : undefined);
+      }
       if (nm && path === "/api/v1/names") {
         if (m !== "POST") return json(res, 405, { error: "method" });
         const raw = await readBody(req, 4096);
