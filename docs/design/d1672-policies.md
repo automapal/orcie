@@ -56,6 +56,8 @@ verbs:
 | `agents.view` | `agent.view` | agent | GET /api/org, /api/agents/:id/{limits,runbooks,proposals,profile/history,browser*}, list routes |
 | `agents.manage` | `agent.configure` | agent | PUT limits and autonomy, PATCH /api/org/agents/:id, POST /api/org/agents, proposal reject |
 | `agents.manage` | `agent.run` | agent | stop, pause, resume, browser take/type/release/decline/restart/downloads clear, request answer/snooze/dismiss, task cancel |
+
+#1824 [automapal-orcie-be]: `agent.configure` on an agent also covers answering, snoozing and dismissing that agent's requests (a member is told of them and GET /api/requests lists them), with no `agent.run` allow needed; an explicit `agent.run` deny still refuses it with 403 `forbidden_perm`.
 | `people.view`, `people.manage`, `vault.use`, `settings.signin`, `settings.plugins`, `settings.billing`, `audit.view` | unchanged | `*` only | owner areas, see §5 |
 
 - `permissions.ts` gains `PERMISSIONS: Record<Permission, {label, area, resourceKinds}>` and `LEGACY_KEY:
