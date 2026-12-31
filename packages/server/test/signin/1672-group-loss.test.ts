@@ -250,6 +250,27 @@ describe("#1672 criterion 9: losing a sign-in group", { timeout: 60_000 }, () =>
     } finally { s.stop(); }
   });
 
+  it("removing a group: policy row tells each person whose stored groups hold it (policy.changed by personId, not as a role); others hear nothing", async () => {
+    const w = await boot();
+    const ann = await member(w.s.url, w.owner, "ann@acme.example");
+    const zed = await member(w.s.url, w.owner, "zed@acme.example");
+    const x = await roomX(w.s.url, w.owner, "acme--main:eng");
+    await w.pluginSignIn(ann.id, ["eng"]);
+    await w.pluginSignIn(zed.id, ["ops"]);
+    const row = groupRow("acme--main:eng", "room.read", "*");
+    const a = await stream(w.s.url, ann), z = await stream(w.s.url, zed), o = await stream(w.s.url, w.owner);
+    try {
+      const r = await fetch(`${w.s.url}/api/policies/${row}`, { method: "DELETE", headers: { cookie: w.owner.cookie, "x-csrf-token": w.owner.csrf } });
+      expect(r.status).toBe(204);
+      expect(await within(5000, () => a.of("policy.changed").length > 0)).toBeLessThan(5000);
+      expect(a.of("policy.changed").at(-1)).toMatchObject({ personId: ann.id });
+      await within(300, () => false);
+      expect(z.of("policy.changed")).toEqual([]);
+      expect(o.of("policy.changed").some((e) => e.role === "acme--main:eng")).toBe(false);
+    } finally { a.stop(); z.stop(); o.stop(); }
+    expect(x.X).toBeTruthy();
+  });
+
   it("removing the plugin: the member's open stream gets policy.changed within 5 s, and their queued post is dropped", async () => {
     root = mkdtempSync(join(tmpdir(), "orcie-1672gl-"));
     dir = join(root, "data");

@@ -6477,7 +6477,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             // #1672 criterion 10 [automapal-orcie-be-3]: who, like the share and room-admin lines.
             audit.record({ kind: "policy.set", detail: `${sign}${r.effect} ${r.perm} ${r.resource} ${principalOf(r)} (by ${session!.person.id})` }, clock.now());
             // §8: open sessions of the person or role it names re-read their access (stream-filter: owners and those holders)
-            store.publishEvent({ type: "policy.changed", version: policiesStore.version(), ...(r.principalKind === "person" ? { personId: r.principalId } : { role: r.principalId }) });
+            const version = policiesStore.version();
+            // #1672 criterion 9: a group: row is neither a person nor a role, so tell each person whose stored sign-in groups hold it.
+            if (r.principalKind === "group") {
+              for (const p of people.list()) if (signinSourceStore.signinGroups(p.id).some((g) => `${g.source}:${g.group}` === r.principalId)) store.publishEvent({ type: "policy.changed", version, personId: p.id });
+            } else store.publishEvent({ type: "policy.changed", version, ...(r.principalKind === "person" ? { personId: r.principalId } : { role: r.principalId }) });
             recheckTodos();
           };
           if (method === "GET") {
