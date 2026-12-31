@@ -1982,6 +1982,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // its channel rows go with the install.
       remove: async (p) => {
         try { channelReplies.pluginRemoved(p.id); channelStore.drop(p.id); } catch (e) { console.error("plugin remove: channels", e instanceof Error ? e.message : "error"); }
+        // #1672 criterion 5 [automapal-orcie-be-4]: its sign-in sources go, and with them the groups people signed in with there.
+        try { signinSourceStore.dropPluginGroups(p.id); } catch (e) { console.error("plugin remove: sign-in groups", e instanceof Error ? e.message : "error"); }
         await pluginHooks?.remove?.(p);
       },
       targetOk: (cid, ps) => pluginTargetOk(cid) && (ps === undefined || pluginIsThread(cid, ps)),
@@ -2388,6 +2390,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const id = people.removePending(sub);
     if (!id) return;
     notifyPrefs.forget(id);
+    signinSourceStore.dropPersonGroups(id);
     void pluginHost.forgetPerson(id);
     cutStreams(sessions.deletePerson(id));
     audit.record({ kind: "owner.took_over_request", detail: `${id}, by the cloud sign-in` }, clock.now());
@@ -2396,7 +2399,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
-    for (const id of gone) { notifyPrefs.forget(id); void pluginHost.forgetPerson(id); cutStreams(sessions.deletePerson(id)); }
+    for (const id of gone) { notifyPrefs.forget(id); signinSourceStore.dropPersonGroups(id); void pluginHost.forgetPerson(id); cutStreams(sessions.deletePerson(id)); }
     if (gone.length) publishAccess();
   };
   /**
@@ -2407,6 +2410,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const r = people.bindOwner(sub, email);
     if (r.ok && r.tookOver) {
       notifyPrefs.forget(r.tookOver);
+      signinSourceStore.dropPersonGroups(r.tookOver);
       void pluginHost.forgetPerson(r.tookOver);
       cutStreams(sessions.deletePerson(r.tookOver));
       audit.record({ kind: "owner.took_over_request", detail: `${r.tookOver}, by ${path}` }, clock.now());
@@ -3703,10 +3707,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     now: () => clock.now().getTime(),
     sources: () => signinSources.list().flatMap((r) => (r.kind === "plugin" ? [{ pluginId: r.pluginId!, signinId: r.signinId!, enabled: r.enabled, state: r.state }] : [])),
     // #1632 slice 4 (d1632 §3) [automapal-orcie-be-4]: the source's group map sets an approved person's role (never an owner's, never
-    // one set by hand), and only suggests one for a pending person. The groups themselves are not kept or audited.
+    // one set by hand), and only suggests one for a pending person. The groups are not audited.
+    // #1672 criterion 5 [automapal-orcie-be-4]: they are kept, replacing this source's last list, for group policy rows to match.
+    // Kept for anyone, owner included; a store failure never fails the sign-in.
     groupRoles: ({ sourceId, personId, groups }) => {
       const person = people.get(personId);
       if (!person) return;
+      try { signinSourceStore.setSigninGroups(sourceId, personId, groups, clock.now()); } catch (e) { console.error("sign-in groups", e instanceof Error ? e.message : "error"); }
       // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): the map may name a custom role; it ranks as its base and sets both
       const d = groupRoleDecision(person, groups, signinSourceStore.groupRoles(sourceId), roleBaseOf);
       const to = d.kind === "set" ? resolveRole(d.to) : undefined;
