@@ -59,6 +59,8 @@ export function HeldFilesList({ api, bindingId, now }: { api: HeldFilesApi; bind
   };
 
   const at = now ?? Date.now();
+  const label = (col: "size" | "type" | "sender" | "age") =>
+    <span className="held-file-label" aria-hidden="true" data-testid="held-file-label">{tr(`files.held.col.${col}`)}</span>;
   return (
     <section className="held-files" data-testid="held-files" role="region" aria-labelledby={`held-files-title-${bindingId}`}>
       <h3 id={`held-files-title-${bindingId}`} ref={title} tabIndex={-1} data-testid="held-files-title">{tr("files.held.title")}</h3>
@@ -70,25 +72,29 @@ export function HeldFilesList({ api, bindingId, now }: { api: HeldFilesApi; bind
       ) : files.length === 0 ? (
         <p data-testid="held-files-none">{tr("files.held.none")}</p>
       ) : (
-        <table className="held-files-table">
-          <thead><tr>
-            <th scope="col">{tr("files.held.col.name")}</th><th scope="col">{tr("files.held.col.size")}</th>
-            <th scope="col">{tr("files.held.col.type")}</th><th scope="col">{tr("files.held.col.sender")}</th>
-            <th scope="col">{tr("files.held.col.age")}</th><th scope="col"><span className="sr-only">{tr("files.held.col.actions")}</span></th>
+        // #617 [automapal-orcie-fe-3]: in a narrow form (a phone, or the 560 px binding form) the rows stack as cards, so Let in and
+        // Delete are never pushed off the edge. CSS display changes can drop table semantics, so the roles are set in markup; the
+        // visible label in each stacked cell is aria-hidden, since the column header already names the cell to a screen reader.
+        <table className="held-files-table" role="table">
+          <thead role="rowgroup"><tr role="row">
+            <th scope="col" role="columnheader">{tr("files.held.col.name")}</th><th scope="col" role="columnheader">{tr("files.held.col.size")}</th>
+            <th scope="col" role="columnheader">{tr("files.held.col.type")}</th><th scope="col" role="columnheader">{tr("files.held.col.sender")}</th>
+            <th scope="col" role="columnheader">{tr("files.held.col.age")}</th>
+            <th scope="col" role="columnheader"><span className="sr-only">{tr("files.held.col.actions")}</span></th>
           </tr></thead>
-          <tbody>
+          <tbody role="rowgroup">
             {files.map((f) => {
               const name = cutText(f.name, 120);
               const rowBusy = busy !== undefined;
               const err = rowError?.id === f.id ? rowError.text : undefined;
               return (
-                <tr key={f.id} data-testid="held-file" data-id={f.id}>
-                  <th scope="row" data-testid="held-file-name">{name}</th>
-                  <td>{sizeText(f.size)}</td>
-                  <td><FileTypeChip type={f.contentType} /></td>
-                  <td data-testid="held-file-sender">{cutText(f.senderLabel, 64)}</td>
-                  <td data-testid="held-file-age"><time dateTime={f.heldAt}>{heldAgeText(f.heldAt, at)}</time></td>
-                  <td className="held-file-actions">
+                <tr key={f.id} role="row" data-testid="held-file" data-id={f.id}>
+                  <th scope="row" role="rowheader" className="held-file-name" data-testid="held-file-name">{name}</th>
+                  <td role="cell">{label("size")}{sizeText(f.size)}</td>
+                  <td role="cell">{label("type")}<FileTypeChip type={f.contentType} /></td>
+                  <td role="cell" data-testid="held-file-sender">{label("sender")}{cutText(f.senderLabel, 64)}</td>
+                  <td role="cell" data-testid="held-file-age">{label("age")}<time dateTime={f.heldAt}>{heldAgeText(f.heldAt, at)}</time></td>
+                  <td role="cell" className="held-file-actions">
                     <button type="button" data-testid="held-file-let-in" aria-disabled={rowBusy} aria-label={tr("files.held.letInName", { name })}
                       onClick={() => act(f, "let_in")}>{busy?.id === f.id && busy.action === "let_in" ? tr("files.held.lettingIn") : tr("files.held.letIn")}</button>{" "}
                     <button type="button" data-testid="held-file-delete" aria-disabled={rowBusy} aria-label={tr("files.held.deleteName", { name })}

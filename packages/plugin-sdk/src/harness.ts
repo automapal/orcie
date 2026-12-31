@@ -10,8 +10,8 @@
 // only, and a `fetch` with `bodyFile` or `multipart` sends their bytes (`uploads`). The refusals are the host's: `file_scope`,
 // `save_used`, `too_large`.
 import { createHmac, createPublicKey, generateKeyPairSync, randomBytes, sign as rsaSign, timingSafeEqual, verify as rsaVerify, verify as verifySignature, type KeyObject } from "node:crypto";
-import { isPluginAudienceSlot, PLUGIN_AGENT_LIMITS, PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginHookVerifyScheme, PLUGIN_LIMITS, type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginPorts } from "@orcie/contract";
-import { PluginError, type Plugin, type PluginEndpoint } from "./runtime.js";
+import { isPluginAudienceSlot, PLUGIN_AGENT_LIMITS, PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginFetchFileError, type PluginChannelDeliverError, type PluginChannelPairError, type PluginHookVerifyScheme, PLUGIN_LIMITS, type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginPorts } from "@orcie/contract";
+import { deliverShapeError, PluginError, type Plugin, type PluginEndpoint } from "./runtime.js";
 
 type PostParams = PluginPluginCalls["messages.post"][0];
 type PostResult = PluginPluginCalls["messages.post"][1];
@@ -41,7 +41,11 @@ export interface HarnessBinding {
   readonly block: readonly string[];
   readonly allow?: readonly string[];
 }
-export interface HarnessDelivery extends Omit<DeliverParams, "requestId" | "thread"> { readonly bindingRef: string; readonly thread: string; readonly seq: number }
+export interface HarnessDelivery extends Omit<DeliverParams, "requestId" | "thread"> {
+  readonly bindingRef: string; readonly thread: string; readonly seq: number;
+  /** #1794 §4.2: the entry has no `files`, so core posts every file of this message as blocked with this code. */
+  readonly filesBlocked?: "files_off";
+}
 
 /** #1794: a reply file a test hands `reply`; the harness keeps the bytes and gives the plugin only a `fileRef`. */
 export interface HarnessReplyFile { readonly name: string; readonly contentType: string; readonly body: string }
@@ -212,7 +216,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
     bindings.push(row);
     return row;
   };
-  const refuse = (code: string): never => { throw new PluginError(code); };
+  const refuse = (code: PluginChannelDeliverError | PluginChannelPairError | PluginFetchFileError): never => { throw new PluginError(code); };
   const lower = (h: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
   const same = (a: string, b: string): boolean => {
     const x = Buffer.from(a);
@@ -256,15 +260,12 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
     const mk = `${row.bindingRef}\n${p.message}`;
     const first = seenEvents.get(ek) ?? seenMessages.get(mk);
     if (first !== undefined) return { ...first, duplicate: true };
-    if (typeof p.text !== "string" || p.text.length > L.deliverTextChars) refuse("too_long");
-    const values = [...Object.values(opts.secrets ?? {}), ...Object.values(row.secrets)].filter((v) => v.length > 0);
-    if (values.some((v) => p.text.includes(v))) refuse("holds_secret");
+    // #1794 §3.1, §4.8: core's shape checks and codes, then the secret check over the text and the file names.
+    const bad = deliverShapeError(p.text, p.files);
+    if (bad !== undefined) refuse(bad);
     const files = p.files ?? [];
-    if (files.length > 0 && entry.files === undefined) refuse("files_off");
-    if (files.length > PLUGIN_CHANNEL_FILE_LIMITS.filesPerMessage) refuse("too_many_files");
-    if (files.some((f) => typeof f.key !== "string" || f.key === "" || f.key.length > PLUGIN_CHANNEL_FILE_LIMITS.keyChars)) refuse("bad_file");
-    if (files.some((f) => values.some((v) => String(f.name).includes(v)))) refuse("holds_secret");
-    if (p.text.trim() === "" && files.length === 0) refuse("empty");
+    const values = [...Object.values(opts.secrets ?? {}), ...Object.values(row.secrets)].filter((v) => v.length > 0);
+    if ([p.text, ...files.map((f) => f.name)].some((t) => values.some((v) => t.includes(v)))) refuse("holds_secret");
     const thread = (p.thread !== undefined ? messageThread.get(`${row.bindingRef}\n${p.thread}`) : undefined) ?? `ct_${nextThread++}`;
     const res = { seq: ++seq, thread };
     seenEvents.set(ek, res);
@@ -274,6 +275,8 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
     deliveries.push({
       bindingRef: row.bindingRef, channel: p.channel, tenant: p.tenant, group: p.group, event: p.event, message: p.message, thread,
       sender: p.sender, text: p.text, mention: p.mention, seq: res.seq, ...(files.length > 0 ? { files } : {}),
+      // Core takes the message and posts each file `blocked` with files_off when the entry has no `files` (§4.2).
+      ...(files.length > 0 && entry.files === undefined ? { filesBlocked: "files_off" as const } : {}),
     });
     return res;
   }
@@ -574,6 +577,15 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       const thread = r.thread ?? deliveries.filter((d) => d.bindingRef === bindingRef).at(-1)?.thread;
       if (thread === undefined) throw new Error("harness: nothing to reply to");
       const replyTo = threadLast.get(`${bindingRef}\n${thread}`) ?? "";
+      // #1794 §6.1 step 1: without `files.out` on the entry, core sends the text only and marks each file files_off; the plugin
+      // never sees the files.
+      const out = channelEntry(row.channel)?.files?.out === true;
+      if (!out && (r.files ?? []).length > 0) {
+        const res = await (call("channel.reply", {
+          bindingRef, group: row.group ?? "", replyTo, threadRef: thread, text: r.text, key: String(++seq),
+        }) as Promise<PluginHostCalls["channel.reply"][1]>);
+        return "ok" in res ? { ok: true as const, files: (r.files ?? []).map(() => ({ error: "files_off" })) } : res;
+      }
       // #1794 §6: each file gets a ref good only while this reply is out.
       const refs = (r.files ?? []).map((file) => {
         const fileRef = newRef("fr");
@@ -592,6 +604,8 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       const row = bindings.find((b) => b.bindingRef === bindingRef);
       if (row === undefined) throw new Error(`harness: no binding ${bindingRef}`);
       const saveRef = newRef("sv");
+      // #1794 §4 step 1: without `files.in` on the entry there is no download, and the plugin isn't woken.
+      if (channelEntry(row.channel)?.files?.in !== true) return { error: { code: "files_off" }, saveRef };
       slots.set(saveRef, { bindingRef, key, at: now(), used: false });
       const r = await (call("channel.file_get", { bindingRef, key, saveRef }) as Promise<PluginHostCalls["channel.file_get"][1]>);
       return { ...r, saveRef };
