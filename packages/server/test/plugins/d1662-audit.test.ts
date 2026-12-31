@@ -232,7 +232,7 @@ afterEach(() => { w.close(); rmSync(dir, { recursive: true, force: true }); });
 
 interface Bound { bindingId: string; key: string; token: string; roomId: string; agentId: string }
 /** The plugin running, tenant T1, and one binding per entry bound by hand to its group. Each binding's agent and room are made by
- *  name if new, and each binding has its own bot token and creator. */
+ *  name if new, and each binding has its own bot token and creator. No `grant` sends none, so the server default (discuss) applies. */
 async function setup(bindings: Array<{ name: string; group: string; agent?: string; room?: string; grant?: ChannelGrant; token?: string; by?: string }>) {
   const agents = new Map<string, string>(), rooms = new Map<string, string>();
   for (const x of bindings) {
@@ -251,7 +251,7 @@ async function setup(bindings: Array<{ name: string; group: string; agent?: stri
   for (const x of bindings) {
     const roomId = rooms.get(x.room ?? "Support")!, agentId = agents.get(x.agent ?? "Ada")!, token = x.token ?? TOKEN;
     const made = w.ch.create(PID, {
-      channelId: "groups", grant: x.grant ?? "discuss", senders: "all", groupLabel: `Group ${x.group}`, conversationId: roomId, agentId,
+      channelId: "groups", ...(x.grant ? { grant: x.grant } : {}), senders: "all", groupLabel: `Group ${x.group}`, conversationId: roomId, agentId,
       tenant: "T1", group: x.group, secrets: { BOT_SECRET: token },
     }, x.by ?? "owner");
     b[x.name] = { bindingId: made.binding.bindingId, key: made.binding.hookAddress?.split("/").at(-1) ?? "", token, roomId, agentId };
@@ -387,15 +387,18 @@ describe("#1662 acceptance audit", () => {
   });
 
   it("6. a guest cannot trigger an execute-level tool unless the binding grants it, and the default is off", async () => {
-    // No grant at all is refused (400), so a binding is never execute unless the owner chose it (design §8 calls discuss the default;
-    // the web form preselects it).
+    // #1662 §8 [automapal-orcie-be-2]: a create with no grant is discuss, so a binding is never execute unless the owner names it.
+    // Mutation note: defaulting a missing grant to "execute" fails this box; refusing it again (400) fails boxes 1-4 and 6.
     const ada = w.store.createAgent({ name: "Zed", providerId: "claude", model: "m" });
     const r = w.store.createRoom({ title: "Other", agentIds: [ada.id] });
     if (r === "no-agent") throw new Error("no room");
     const b = await setup([{ name: "one", group: "G1" }]);
-    expect(() => w.ch.create(PID, { channelId: "groups", senders: "all", groupLabel: "No grant", conversationId: r.id, agentId: ada.id, tenant: "T1", group: "G5" }, "owner"))
+    const none = w.ch.create(PID, { channelId: "groups", senders: "all", groupLabel: "No grant", conversationId: r.id, agentId: ada.id, tenant: "T1", group: "G5" }, "owner");
+    expect(none.binding.grant).toBe("discuss");
+    expect(w.channels.get(PID, none.binding.bindingId)?.grant).toBe("discuss");
+    expect(() => w.ch.create(PID, { channelId: "groups", grant: "all", senders: "all", groupLabel: "Bad grant", conversationId: r.id, agentId: ada.id, tenant: "T1", group: "G6" }, "owner"))
       .toThrow(expect.objectContaining({ code: "bad_params" }));
-    const bd = b.one!;
+    const bd = b.one!; // made with no grant (setup omits it), so the refusal below is the default's
     expect(w.channels.get(PID, bd.bindingId)?.grant).toBe("discuss");
     w.who.save_note = "owners_and_members";
     w.claude.script([{ text: "Not here.", tools: [{ name: TOOL, args: { text: "x" } }] }]);
