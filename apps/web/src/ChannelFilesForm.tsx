@@ -91,7 +91,8 @@ export function ChannelFilesForm({ api, row, b, files, first, close, run, put, o
               </fieldset>
             </>
           ) : null}
-          <div data-testid="plugins-channel-files-held-slot"><HeldFilesList api={api} bindingId={b.bindingId} /></div>
+          {/* #617 [automapal-orcie-fe-3]: min-width 0, so a wide held list can never stretch the form past its edge. */}
+          <div className="plugins-channel-files-held" data-testid="plugins-channel-files-held-slot"><HeldFilesList api={api} bindingId={b.bindingId} /></div>
         </fieldset>
       ) : null}
       {files.out ? (
