@@ -2390,8 +2390,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const id = people.removePending(sub);
     if (!id) return;
     notifyPrefs.forget(id);
-    signinSourceStore.dropPersonGroups(id);
     void pluginHost.forgetPerson(id);
+    signinSourceStore.dropPersonGroups(id);
     cutStreams(sessions.deletePerson(id));
     audit.record({ kind: "owner.took_over_request", detail: `${id}, by the cloud sign-in` }, clock.now());
     publishAccess();
@@ -2399,7 +2399,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
-    for (const id of gone) { notifyPrefs.forget(id); signinSourceStore.dropPersonGroups(id); void pluginHost.forgetPerson(id); cutStreams(sessions.deletePerson(id)); }
+    for (const id of gone) { notifyPrefs.forget(id); void pluginHost.forgetPerson(id); signinSourceStore.dropPersonGroups(id); cutStreams(sessions.deletePerson(id)); }
     if (gone.length) publishAccess();
   };
   /**
@@ -2410,8 +2410,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const r = people.bindOwner(sub, email);
     if (r.ok && r.tookOver) {
       notifyPrefs.forget(r.tookOver);
-      signinSourceStore.dropPersonGroups(r.tookOver);
       void pluginHost.forgetPerson(r.tookOver);
+      signinSourceStore.dropPersonGroups(r.tookOver);
       cutStreams(sessions.deletePerson(r.tookOver));
       audit.record({ kind: "owner.took_over_request", detail: `${r.tookOver}, by ${path}` }, clock.now());
       publishAccess();
