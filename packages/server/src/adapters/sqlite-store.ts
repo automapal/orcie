@@ -803,6 +803,14 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       publish({ type: "message", message });
       return message;
     },
+    /** #1794 §6.2 [automapal-orcie-be]: a file of an agent line that did not reach the group, under `files` of its channel_reply. */
+    setChannelFileMark(cid: string, seq: number, fileId: string, m: { code: string; groupLabel?: string }): void {
+      q("UPDATE messages SET channel_reply=json_set(CASE WHEN json_valid(channel_reply) THEN channel_reply ELSE '{}' END, '$.files.' || json_quote(?), json(?)) WHERE workspace_id=? AND conversation_id=? AND seq=? AND sender_role='agent'")
+        .run(fileId, JSON.stringify({ code: m.code, ...(m.groupLabel !== undefined ? { groupLabel: m.groupLabel } : {}) }), workspaceId, cid, seq);
+    },
+    messageFileIds(cid: string, seq: number): string[] {
+      return (q("SELECT id FROM files WHERE workspace_id=? AND conversation_id=? AND message_seq=? ORDER BY rowid").all(workspaceId, cid, seq) as Array<{ id: string }>).map((r) => r.id);
+    },
     /** D128: moves a mirror post along its delivery states. Becoming `delivered` is published as a message event, so members get the line then. */
     setDelivery(cid: string, seq: number, st: DeliveryState): MessageView | undefined {
       db.exec("BEGIN IMMEDIATE");

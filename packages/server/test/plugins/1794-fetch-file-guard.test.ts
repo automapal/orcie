@@ -1,5 +1,7 @@
 // #1794 slice 1 [automapal-orcie-be-2]: the contract now names fetch saveTo, bodyFile and multipart (d1794-channel-files.md §3.2, §6),
 // but the host does not carry files until slice 2. Until then each is refused bad_request, before anything goes on the wire.
+// Slice 3 [automapal-orcie-be]: bodyFile and multipart now work when the fetch has a files port (1794-s3-outbound.test.ts); without
+// one, as here, they stay bad_request.
 import { describe, expect, it } from "vitest";
 import { createPluginFetch, PluginFetchError, type PluginFetchOptions } from "../../src/adapters/plugin-fetch.js";
 import type { AuditEvent } from "../../src/ports.js";
@@ -19,7 +21,7 @@ function make() {
 }
 const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e) { return e instanceof PluginFetchError ? e.code : `other: ${String(e)}`; } };
 
-describe("fetch file fields before slice 2", () => {
+describe("fetch file fields without a files port", () => {
   it.each([
     ["saveTo", { method: "GET", saveTo: "s_1" }],
     ["bodyFile", { method: "PUT", bodyFile: "f_1" }],
