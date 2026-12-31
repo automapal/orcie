@@ -149,4 +149,17 @@ describe("#1824 the agents a member configures by policy reach the browser, requ
     expect((await call(w.owner, "POST", "/api/policies", { principal: `person:${w.leeId}`, effect: "deny", perm: "agent.run", resource: `agent:${w.bea}` })).status).toBe(201);
     expect((await call(w.lee, "POST", `/api/requests/${listed[1]!.id}/answer`, { option: 0 })).status).toBe(403);
   });
+
+  // Lead #625 [automapal-orcie-be]: the 201 body of a hire under a policy-managed agent shows that agent as the manager, as the
+  // agent reached by policy is one of Lee's (orgAgentIds); a managedBy set would blank it.
+  it("a hire under an agent Lee configures by policy answers 201 with that agent as its manager", async () => {
+    const w = await world();
+    await w.allow(w.bea);
+    const r = await call(w.lee, "POST", "/api/org/agents", { name: "Pia", reportsTo: w.bea, role: "Analyst", team: "Ops" });
+    expect(r.status).toBe(201);
+    const body = await j(r);
+    expect(body).toEqual({ id: expect.any(String), name: "Pia", role: "Analyst", team: "Ops", manager: w.bea });
+    const pia = ((await j(await call(w.owner, "GET", "/api/agents"))).agents as Array<{ id: string; name: string }>).find((a) => a.name === "Pia");
+    expect(pia?.id).toBe(body.id);
+  });
 });
