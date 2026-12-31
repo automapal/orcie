@@ -3,8 +3,8 @@
 // Vendor ids never reach the audit; sender ids are kept only as hashes; secret values never reach the plugin.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
-  PLUGIN_CHAT_CHANNEL_LIMITS as L, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY, PLUGIN_UNSAFE_TEXT, isChannelVendorId, isPluginAudienceSlot,
-  type PluginChatChannelEntry, type PluginGrants, type PluginHookVerifyCode, type PluginHookVerifyScheme,
+  PLUGIN_CHAT_CHANNEL_LIMITS as L, PLUGIN_CHANNEL_FILE_LIMITS as FL, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY, PLUGIN_UNSAFE_TEXT, isChannelVendorId, isPluginAudienceSlot,
+  type PluginChannelDeliverFile, type PluginChatChannelEntry, type PluginGrants, type PluginHookVerifyCode, type PluginHookVerifyScheme,
 } from "@orcie/contract";
 import type { ChannelBindingRow, ChannelGrant, ChannelKeys, ChannelSenders, ChannelStore } from "../ports.js";
 import { PluginRpcError } from "./plugin-rpc.js";
@@ -83,7 +83,15 @@ export interface PluginChannelsDeps {
   readonly jwks?: JwksFetch;
   /** #1795 §14.3 [automapal-orcie-be-4]: forget a binding's cached `oauth.token` answers (slot set/clear, revoke). */
   oauthDrop?(pluginId: string, bindingId: string): void;
+  /** #1794 §3 [automapal-orcie-be-4]: a posted line's `files[]` (channel-files-in.ts); only a new line's, never a duplicate's. */
+  filesIn?(binding: ChannelBindingRow, messageKey: string, files: readonly PluginChannelDeliverFile[], posted: { seq: number }): void;
 }
+
+/** #1794 §3.1 [automapal-orcie-be-4]: one `files[]` entry is `{key, name, size?, contentType?}` with a 1–512 character key. */
+export const isDeliverFile = (f: unknown): f is PluginChannelDeliverFile => isObj(f)
+  && typeof f.key === "string" && f.key.length >= 1 && f.key.length <= FL.keyChars && typeof f.name === "string"
+  && (f.size === undefined || (Number.isSafeInteger(f.size) && (f.size as number) >= 0))
+  && (f.contentType === undefined || typeof f.contentType === "string");
 
 export interface ChannelBindingView {
   readonly bindingId: string; readonly channelId: string; readonly groupLabel: string; readonly conversationId: string;
@@ -276,9 +284,15 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       if (wait !== undefined) refuse(pid, bid, "rate_limited", { retryAfterMs: wait });
       // §4.8
       const text = p.text as string;
-      if (text.trim() === "") refuse(pid, bid, "empty");
+      // #1794 §3.1 [automapal-orcie-be-4]: `empty` is no text and no files; names are guest text, so they count toward holds_secret.
+      const files = p.files;
+      if (files !== undefined && !Array.isArray(files)) refuse(pid, bid, "bad_file");
+      const fs = (files ?? []) as unknown[];
+      if (fs.length > FL.filesPerMessage) refuse(pid, bid, "too_many_files");
+      if (!fs.every(isDeliverFile)) refuse(pid, bid, "bad_file");
+      if (text.trim() === "" && fs.length === 0) refuse(pid, bid, "empty");
       if ([...text].length > L.deliverTextChars) refuse(pid, bid, "too_long");
-      const bad = deps.checkText(text);
+      const bad = deps.checkText([text, ...(fs as PluginChannelDeliverFile[]).map((f) => f.name)].join("\n"));
       if (bad) refuse(pid, bid, bad);
       // §6.2: a vendor thread continues the room thread of its root while that is under 30 days old.
       const parentSeq = p.thread !== undefined
@@ -295,6 +309,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       store.update(bid, { lastDeliveryAt: t });
       bump(bid, "delivered");
       audit("channel.delivered", `${pid} ${bid} ${cid} ${posted.seq}`);
+      if (fs.length > 0) deps.filesIn?.(b, keys.message, fs as PluginChannelDeliverFile[], posted);
       return { seq: posted.seq, thread: `${posted.threadSeq}.${ctx.threadRef(cid, posted.threadSeq)}` };
     } catch (e) {
       store.unreserve(bid, keys);
