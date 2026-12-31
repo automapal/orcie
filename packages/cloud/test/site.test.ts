@@ -59,19 +59,20 @@ describe("site/index.html downloads", () => {
     const s = html.slice(html.indexOf("<!-- downloads:start"), html.indexOf("<!-- downloads:end -->"));
     expect(s).toContain("<code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh\nsudo orcie setup</code>");
     expect(s).toContain("<code>npm install -g @automapal/orcie\norcie setup</code>"); // owner 12-24
-    for (const l of ["Linux, x86_64", "Linux, arm64"]) expect(s).toContain(l);
-    expect(s).not.toMatch(/\| sh\b|macOS|darwin/);
+    for (const l of ["macOS, Apple silicon", "macOS, Intel", "Linux, x86_64", "Linux, arm64"]) expect(s).toContain(l);
+    // owner #3241: the Mac binary through install.sh, with no sudo (its Darwin branch). [automapal-orcie-frontend]
+    expect(s).toContain("<code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sh\norcie setup</code>");
     const links = [...s.matchAll(/<a class="btn dl-btn" href="([^"]+)"[^>]*>.*?<\/a><span class="dl-sum">.*?<code>([0-9a-f]{64})<\/code>/g)];
     expect(links.length).toBeGreaterThan(0);
-    for (const [, href] of links) expect(href).toMatch(/^https:\/\/github\.com\/automapal\/orcie-releases\/releases\/download\/v\d+\.\d+\.\d+\/orcie-\d+\.\d+\.\d+(\.tar\.gz|-linux-(arm64|x64))$/);
+    for (const [, href] of links) expect(href).toMatch(/^https:\/\/github\.com\/automapal\/orcie-releases\/releases\/download\/v\d+\.\d+\.\d+\/orcie-\d+\.\d+\.\d+(\.tar\.gz|-(linux|darwin)-(arm64|x64))$/);
     expect(links.length).toBe((s.match(/class="btn dl-btn"/g) ?? []).length); // every button has its sha256
     expect(html).not.toMatch(/<script|\son[a-z]+=|javascript:/i);
     expect(html).not.toContain("Coming soon");
   });
-  it("says it runs on your own Linux server, with no Mac or Windows wording (owner #1172)", () => {
+  it("says it runs on your own server, with no Windows wording (owner #1172; Macs allowed since #3241)", () => {
     const html = page();
     expect(html).toContain("<h1>A team of AI agents, running on your own server.</h1>");
     expect(html).toContain("Early access · Linux server");
-    expect(html.replace(/BlinkMacSystemFont/g, "")).not.toMatch(/\bMac\b|macOS|Windows/);
+    expect(html).not.toMatch(/Windows|win32|\.exe\b/); // no Windows binary
   });
 });
