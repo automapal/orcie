@@ -271,6 +271,24 @@ describe("#1672 criterion 9: losing a sign-in group", { timeout: 60_000 }, () =>
     expect(x.X).toBeTruthy();
   });
 
+  it("removing a group: policy row that nobody holds still tells the owners (policy.changed with no person or role); a member hears nothing", async () => {
+    const w = await boot();
+    const zed = await member(w.s.url, w.owner, "zed@acme.example");
+    await w.pluginSignIn(zed.id, ["ops"]);
+    const row = groupRow("acme--main:eng", "room.read", "*");
+    const o = await stream(w.s.url, w.owner), z = await stream(w.s.url, zed);
+    try {
+      const r = await fetch(`${w.s.url}/api/policies/${row}`, { method: "DELETE", headers: { cookie: w.owner.cookie, "x-csrf-token": w.owner.csrf } });
+      expect(r.status).toBe(204);
+      expect(await within(5000, () => o.of("policy.changed").length > 0)).toBeLessThan(5000);
+      const e = o.of("policy.changed").at(-1)!;
+      expect(e.personId).toBeUndefined();
+      expect(e.role).toBeUndefined();
+      await within(300, () => false);
+      expect(z.of("policy.changed")).toEqual([]);
+    } finally { o.stop(); z.stop(); }
+  });
+
   it.each([["removing", "DELETE", "/api/plugins/acme"], ["turning off", "POST", "/api/plugins/acme/disable"]] as const)("%s the plugin: the member's open stream gets policy.changed within 5 s, and their queued post is dropped", async (_what, method, path) => {
     root = mkdtempSync(join(tmpdir(), "orcie-1672gl-"));
     dir = join(root, "data");

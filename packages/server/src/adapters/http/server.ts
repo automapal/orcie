@@ -6482,7 +6482,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const version = policiesStore.version();
             // #1672 criterion 9: a group: row is neither a person nor a role, so tell each person whose stored sign-in groups hold it.
             if (r.principalKind === "group") {
-              for (const p of people.list()) if (signinSourceStore.signinGroups(p.id).some((g) => `${g.source}:${g.group}` === r.principalId)) store.publishEvent({ type: "policy.changed", version, personId: p.id });
+              const holders = people.list().filter((p) => signinSourceStore.signinGroups(p.id).some((g) => `${g.source}:${g.group}` === r.principalId));
+              for (const p of holders) store.publishEvent({ type: "policy.changed", version, personId: p.id });
+              // Nobody holds it: owners still see the change (stream-filter sends one that names nobody to owners only).
+              if (holders.length === 0) store.publishEvent({ type: "policy.changed", version });
             } else store.publishEvent({ type: "policy.changed", version, ...(r.principalKind === "person" ? { personId: r.principalId } : { role: r.principalId }) });
             recheckTodos();
           };
