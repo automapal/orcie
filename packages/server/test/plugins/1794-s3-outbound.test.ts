@@ -372,7 +372,7 @@ describe("#1794 §10.3 core names no plugin or vendor", () => {
   it("the slice's core sources hold no plugin id or vendor host", () => {
     const src = join(__dirname, "../../src");
     const files = ["domain/channel-files-out.ts", "domain/channel-replies.ts", "adapters/plugin-fetch.ts", "domain/plugin-host.ts"];
-    const banned = /chat-relay-two|chat-bridge|relay\.example|chat\.example|\b(slack|discord|telegram|whatsapp|mattermost|msteams|microsoft teams)\b/i;
+    const banned = /chat-relay-two|chat-bridge|relay\.example|chat\.example|\b(slack|discord|telegram|whatsapp|mattermost|msteams|microsoft teams|google|gchat)\b/i;
     for (const f of files) {
       const hit = readFileSync(join(src, f), "utf8").split("\n").find((l) => banned.test(l));
       expect(hit, f).toBeUndefined();
