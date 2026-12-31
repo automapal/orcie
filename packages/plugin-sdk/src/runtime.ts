@@ -14,6 +14,7 @@ import { createInterface } from "node:readline";
 import {
   PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_PATH, PLUGIN_SIGNIN_CHECK_REASONS, PLUGIN_PORT_ID,
   PLUGIN_TOOL_ERROR_CODE, PLUGIN_TOOL_LABELS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_TOOL_NAME,
+  type PluginFetchBodyResult, type PluginFetchRequest, type PluginFetchResult, type PluginFetchSaveRequest, type PluginFetchSaveResult,
   type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginSigninCheckReason, type PluginToolLabel,
 } from "@orcie/contract";
 import { checkInput } from "./schema.js";
@@ -35,7 +36,10 @@ export class PluginError extends Error {
 export interface Orcie {
   readonly pluginId: string;
   readonly grants: PluginGrants;
-  fetch(req: PluginPluginCalls["fetch"][0]): Promise<PluginPluginCalls["fetch"][1]>;
+  /** #1794 [automapal-orcie-be-2]: a saveTo fetch answers the saved size and no body; any other fetch answers the body. */
+  fetch(req: PluginFetchSaveRequest): Promise<PluginFetchSaveResult>;
+  fetch(req: Exclude<PluginFetchRequest, PluginFetchSaveRequest>): Promise<PluginFetchBodyResult>;
+  fetch(req: PluginFetchRequest): Promise<PluginFetchResult>;
   readonly kv: {
     get(key: string): Promise<string | null>;
     put(key: string, value: string): Promise<void>;
@@ -227,7 +231,7 @@ export function definePlugin(def: PluginDefinition): Plugin {
     const orcie: Orcie = {
       get pluginId() { return session?.pluginId ?? ""; },
       get grants() { return session?.grants ?? { ports: {}, net: [], secrets: [], people: [] }; },
-      fetch: (req) => call("fetch", req),
+      fetch: ((req: PluginFetchRequest) => call("fetch", req)) as Orcie["fetch"],
       kv: {
         get: async (key) => (await call("kv.get", { key })).value,
         put: async (key, value) => { await call("kv.put", { key, value }); },

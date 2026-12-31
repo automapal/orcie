@@ -1,6 +1,7 @@
 // #1440 slice 1 (docs/design/plugin-host.md §2, §4, §7, §8): the plugin manifest, the host↔plugin protocol and the package
 // signatures, as one copy that the host (packages/server) and the SDK (packages/plugin-sdk) both import, so they can't drift.
 // The checks themselves live in packages/plugin-sdk (validateManifest, checkPackage). [automapal-orcie-be]
+import { FILE_LIMITS } from "./files.js";
 
 /** The manifest's name inside the package tar, at its root (§2). */
 export const PLUGIN_MANIFEST_FILE = "orcie-plugin.json";
@@ -167,6 +168,92 @@ export const PLUGIN_CHANNEL_DELIVER_ERRORS = [
   "unverified", "wrong_binding", "events_full", "too_long", "holds_secret", "empty", "rate_limited",
 ] as const;
 export type PluginChannelDeliverError = (typeof PLUGIN_CHANNEL_DELIVER_ERRORS)[number];
+
+/** #1794 [automapal-orcie-be-2]: files over a chat channel (docs/design/d1794-channel-files.md §2, §3, §4, §5, §6, §7, §11.7). */
+const MB = 1024 * 1024;
+export const PLUGIN_CHANNEL_FILE_LIMITS = {
+  /** §2 `files.maxBytes`: 1 KB to the file store's cap. */
+  maxBytesMin: 1024,
+  maxBytes: FILE_LIMITS.maxBytes,
+  /** §4.2 step 3: the binding's own cap until the owner changes it. */
+  bindingBytesDefault: 10 * MB,
+  /** §3.1 `files[]` per delivery or reply, and a `key`'s length. */
+  filesPerMessage: FILE_LIMITS.attachmentsPerMessage,
+  keyChars: 512,
+  /** §4.2 step 2: inbound budget per binding. */
+  inFilesPerDay: 50,
+  inBytesPerDay: 200 * MB,
+  storedBytes: 1024 * MB,
+  /** §3.2: a saveRef lives 2 min; one transfer gets 60 s; nothing saved in 2 min is `stalled`, retried once after 30 s. */
+  saveRefTtlMs: 2 * 60 * 1000,
+  transferTimeoutMs: 60_000,
+  stalledMs: 2 * 60 * 1000,
+  retryAfterMs: 30_000,
+  /** §3.2: downloads at once per install and pending per binding; over that, `busy`. */
+  downloadsPerInstall: 4,
+  pendingPerBinding: 20,
+  /** §4.3: a held file is kept 7 days, then `expired`; a scanner that doesn't answer in 60 s leaves it held. */
+  heldMs: 7 * 24 * 60 * 60 * 1000,
+  scanWaitMs: 60_000,
+  /** §5: a `text/plain` file up to 32 KB is quoted in the turn; the turn waits up to 60 s for `scanning` files. */
+  textQuoteBytes: 32 * 1024,
+  turnWaitMs: 60_000,
+  /** §6 step 6: outbound rate per binding; over it, `limited`. */
+  outFilesPerHour: 20,
+  outBytesPerDay: 200 * MB,
+  /** §7: a revoke cuts a running transfer within 5 s. */
+  revokeCutMs: 5000,
+} as const;
+/** §8 `channel.file_in`: why an inbound file wasn't let in. */
+export const PLUGIN_CHANNEL_FILE_IN_CODES = [
+  "files_off", "quota", "too_large", "size_mismatch", "bad_type", "busy", "fetch_failed", "stalled", "expired", "revoked", "scan_infected",
+] as const;
+export type PluginChannelFileInCode = (typeof PLUGIN_CHANNEL_FILE_IN_CODES)[number];
+/** §6, §8 `channel.file_out`: why core refused to send a file, plus `limited` for the rate. */
+export const PLUGIN_CHANNEL_FILE_OUT_CODES = ["files_off", "not_bound_room", "not_ready", "too_large", "bad_type", "holds_secret", "limited"] as const;
+export type PluginChannelFileOutCode = (typeof PLUGIN_CHANNEL_FILE_OUT_CODES)[number];
+/** §3.2, §6: what a `fetch` with `saveTo`, `bodyFile` or `multipart` refuses with, on top of the plain `fetch` codes. */
+export const PLUGIN_FETCH_FILE_ERRORS = ["save_used", "file_scope", "too_large", "revoked"] as const;
+export type PluginFetchFileError = (typeof PLUGIN_FETCH_FILE_ERRORS)[number];
+/** §4.2 step 4: the media types let in, held for the owner, and always blocked. Anything not listed is blocked too. */
+export const PLUGIN_CHANNEL_FILE_TYPES = {
+  in: ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "text/plain"],
+  held: ["application/zip", "application/gzip"],
+  blocked: ["application/octet-stream"],
+} as const;
+export type PluginChannelFileTypeClass = "in" | "held" | "blocked";
+/** §4.2 step 4: the media type alone, parameters dropped, trimmed and lower-cased. */
+export const channelFileMediaType = (contentType: string): string => (contentType.split(";")[0] ?? "").trim().toLowerCase();
+/** §4.2 step 4: let in, held or blocked. `ownerLetIn` moves held types to let in; a blocked or unknown type stays blocked. */
+export function channelFileTypeClass(contentType: string, ownerLetIn: readonly string[] = []): PluginChannelFileTypeClass {
+  const t = channelFileMediaType(contentType);
+  if ((PLUGIN_CHANNEL_FILE_TYPES.in as readonly string[]).includes(t)) return "in";
+  if ((PLUGIN_CHANNEL_FILE_TYPES.held as readonly string[]).includes(t)) return ownerLetIn.some((o) => channelFileMediaType(o) === t) ? "in" : "held";
+  return "blocked";
+}
+/** §2: what the plugin can do with files on this channel. The owner still switches each way per binding. */
+export interface PluginChatChannelFiles { readonly in: boolean; readonly out: boolean; readonly maxBytes: number }
+/** §3.1: one file on `channel.deliver`. `key` is the plugin's own handle, passed back on `channel.file_get`. */
+export interface PluginChannelDeliverFile { key: string; name: string; size?: number; contentType?: string }
+/** §6: one file on `channel.reply`. `fileRef` is good only for this reply's `fetch` `bodyFile` or `multipart`. */
+export interface PluginChannelReplyFile { fileRef: string; name: string; size: number; contentType: string }
+/** §6: a `multipart` part is a text value or a file, never both. */
+export type PluginFetchPart =
+  | { name: string; value: string; fileRef?: undefined; filename?: undefined }
+  | { name: string; fileRef: string; filename: string; value?: undefined };
+interface PluginFetchBase { url: string; method: string; headers?: Record<string, string> }
+/** A plain `fetch`: an optional text body, answered with the text body. */
+export type PluginFetchBodyRequest = PluginFetchBase & { body?: string; saveTo?: undefined; bodyFile?: undefined; multipart?: undefined };
+/** §3.2: save the response into the slot `channel.file_get` named, answered with the saved size and no body. */
+export type PluginFetchSaveRequest = PluginFetchBase & { saveTo: string; body?: undefined; bodyFile?: undefined; multipart?: undefined };
+/** §6: send a reply file as the whole body. */
+export type PluginFetchBodyFileRequest = PluginFetchBase & { bodyFile: string; body?: undefined; saveTo?: undefined; multipart?: undefined };
+/** §6: send a multipart/form-data body; core builds the boundary. */
+export type PluginFetchMultipartRequest = PluginFetchBase & { multipart: readonly PluginFetchPart[]; body?: undefined; saveTo?: undefined; bodyFile?: undefined };
+export type PluginFetchRequest = PluginFetchBodyRequest | PluginFetchSaveRequest | PluginFetchBodyFileRequest | PluginFetchMultipartRequest;
+export type PluginFetchBodyResult = { status: number; headers: Record<string, string>; body: string; size?: undefined };
+export type PluginFetchSaveResult = { status: number; headers: Record<string, string>; size: number; body?: undefined };
+export type PluginFetchResult = PluginFetchBodyResult | PluginFetchSaveResult;
 /** §3.1: the codes `channel.pair` refuses with. */
 export const PLUGIN_CHANNEL_PAIR_ERRORS = ["bad_code", "group_bound", "pair_locked"] as const;
 export type PluginChannelPairError = (typeof PLUGIN_CHANNEL_PAIR_ERRORS)[number];
@@ -259,6 +346,8 @@ export interface PluginChatChannelEntry {
   readonly label: string;
   readonly hook?: string;
   readonly secrets?: readonly (PluginHostSecretSlot | PluginKeySecretSlot)[];
+  /** #1794 §2: without it, the entry carries text only. */
+  readonly files?: PluginChatChannelFiles;
 }
 /** #1662 §3.4: how `hook.verify` checks a request. A token scheme names a header or a body field, not both. */
 export type PluginHookVerifyScheme =
@@ -346,7 +435,13 @@ export interface PluginHostCalls {
    */
   "tool.call": [{ name: string; input: Record<string, unknown>; call: { agent: string; person?: string; thread?: string } }, { text: string } | { error: { code: string; message?: string } }];
   /** #1662 §4: send the agent's reply into the bound group. `key` is idempotent across the plugin's retries. */
-  "channel.reply": [{ bindingRef: string; group: string; replyTo: string; threadRef: string; text: string; key: string }, { ok: true } | { error: { code: string } }];
+  /** #1794 §6: `files[]` go out with the text under the same `key`; the plugin answers each file `{ok}` or `{error}`, in order. */
+  "channel.reply": [
+    { bindingRef: string; group: string; replyTo: string; threadRef: string; text: string; key: string; files?: readonly PluginChannelReplyFile[] },
+    { ok: true; files?: readonly ({ ok: true } | { error: string })[] } | { error: { code: string } },
+  ];
+  /** #1794 §3.2: fetch one delivered file into the quarantine slot `saveRef`, with `fetch` `saveTo`. */
+  "channel.file_get": [{ bindingRef: string; key: string; saveRef: string }, { ok: true } | { error: { code: string } }];
   /** #1662 §3.1: the owner removed a binding; the plugin drops what it keeps for it. */
   "channel.unbound": [{ bindingRef: string }, { ok: true }];
 }
@@ -359,13 +454,16 @@ export interface PluginPluginCalls {
   "channel.deliver": [{
     channel: string; tenant: string; group: string; event: string; message: string; thread?: string;
     sender: { id: string; name: string }; text: string; mention: boolean; requestId?: string;
+    /** #1794 §3.1: at most 10; each is checked on its own, and a refused one is posted as a `blocked` attachment. */
+    files?: readonly PluginChannelDeliverFile[];
   }, { seq: number; thread: string; duplicate?: true }];
   /** #1662 §3.4: check the current `hook.request` against a binding secret slot, without the secret reaching the plugin. */
   "hook.verify": [{ requestId: string; scheme: PluginHookVerifyScheme; slot: string }, { ok: true } | { ok: false; code: PluginHookVerifyCode }];
   /** #1601 §3.2: post into the room the owner chose for `entry`. `as` is "self" (the default) or a personRef; `thread` a threadRef. */
   "messages.post": [{ entry: string; text: string; as?: string; thread?: string; key?: string }, { thread: string; seq: number }];
   "ready": [Record<string, never>, { ok: true }];
-  "fetch": [{ url: string; method: string; headers?: Record<string, string>; body?: string }, { status: number; headers: Record<string, string>; body: string }];
+  /** #1794 §3.2, §6: at most one of `body`, `saveTo`, `bodyFile` or `multipart`; a `saveTo` is answered with `size` and no body. */
+  "fetch": [PluginFetchRequest, PluginFetchResult];
   "kv.get": [{ key: string }, { value: string | null }];
   "kv.put": [{ key: string; value: string }, { ok: true }];
   "kv.delete": [{ key: string }, { ok: true }];

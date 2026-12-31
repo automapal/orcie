@@ -178,6 +178,33 @@ describe("validateManifest", () => {
       expect(codes(s([{ name: "W", label: "w", url: true }]))).toContain("ports.channels[0].secrets[0].url:url_not_allowed");
       expect(codes(s([slot("A", { value: "x" })]))).toContain("ports.channels[0].secrets[0].value:unknown_field");
     });
+    // #1794 §2 [automapal-orcie-be-2]: what the channel can do with files; the owner still switches each way per binding.
+    describe("files", () => {
+      const f = (files: unknown) => ch([{ ...design, files }]);
+      it("accepts the design's files and returns it from manifestPorts", () => {
+        const files = { in: true, out: true, maxBytes: 20 * 1024 * 1024 };
+        const r = validateManifest(f(files));
+        expect(codes(f(files))).toEqual([]);
+        if (r.ok) expect(manifestPorts(r.manifest).channels[0]?.files).toEqual(files);
+        expect(codes(f({ in: true, out: false, maxBytes: 1024 }))).toEqual([]);
+        expect(codes(f({ in: false, out: true, maxBytes: 25 * 1024 * 1024 }))).toEqual([]);
+      });
+      it("keeps maxBytes an integer from 1 KB to 25 MB", () => {
+        for (const n of [1023, 25 * 1024 * 1024 + 1, 0, -1, 2048.5, "2048", null, Number.NaN, Infinity]) {
+          expect(codes(f({ in: true, out: true, maxBytes: n })), String(n)).toContain("ports.channels[0].files.maxBytes:max_bytes_invalid");
+        }
+        expect(codes(f({ in: true, out: true }))).toContain("ports.channels[0].files.maxBytes:required");
+      });
+      it("needs in and out as booleans", () => {
+        expect(codes(f({ in: "yes", out: true, maxBytes: 2048 }))).toContain("ports.channels[0].files.in:not_boolean");
+        expect(codes(f({ in: true, maxBytes: 2048 }))).toContain("ports.channels[0].files.out:required");
+        expect(codes(f({ in: true, out: 1, maxBytes: 2048 }))).toContain("ports.channels[0].files.out:not_boolean");
+      });
+      it("refuses a non-object and unknown fields", () => {
+        for (const v of [true, "x", [], null]) expect(codes(f(v)), JSON.stringify(v)).toContain("ports.channels[0].files:not_object");
+        expect(codes(f({ in: true, out: true, maxBytes: 2048, types: ["text/html"] }))).toContain("ports.channels[0].files.types:unknown_field");
+      });
+    });
   });
 
   describe("tools", () => {

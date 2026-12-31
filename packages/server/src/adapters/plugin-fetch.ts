@@ -127,6 +127,9 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
     try {
       if (typeof req !== "object" || req === null || typeof req.url !== "string") refuse("bad_request");
       if (req.body !== undefined && typeof req.body !== "string") refuse("bad_request");
+      // #1794 slice 1 [automapal-orcie-be-2]: the contract names saveTo, bodyFile and multipart (d1794 §3.2, §6); the host carries
+      // no files until slice 2, so each is refused here rather than sent as a plain fetch.
+      if (["saveTo", "bodyFile", "multipart"].some((k) => k in req)) refuse("bad_request");
       const method = (req.method ?? "GET").toUpperCase();
       if (!METHODS.has(method)) refuse("bad_method");
 
