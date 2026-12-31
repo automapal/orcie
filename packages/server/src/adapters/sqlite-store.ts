@@ -851,8 +851,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       return (q("SELECT COUNT(*) AS n FROM messages WHERE workspace_id=? AND conversation_id=? AND delivery='pending'").get(workspaceId, cid) as { n: number }).n;
     },
     addFile(f) {
-      q("INSERT INTO files (workspace_id, id, conversation_id, name, content_type, size, created_at, state, remote_id) VALUES (?,?,?,?,?,?,?,?,?)")
-        .run(workspaceId, f.id, f.conversationId, f.name, f.contentType, f.size, f.createdAt, f.state ?? null, f.remoteId ?? null);
+      q("INSERT INTO files (workspace_id, id, conversation_id, name, content_type, size, created_at, state, remote_id, message_seq) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .run(workspaceId, f.id, f.conversationId, f.name, f.contentType, f.size, f.createdAt, f.state ?? null, f.remoteId ?? null, f.messageSeq ?? null);
     },
     setFileState(id, state, size, contentType) {
       if (state === "ready") q("UPDATE files SET state=NULL, size=COALESCE(?,size), content_type=COALESCE(?,content_type) WHERE workspace_id=? AND id=?").run(size ?? null, contentType ?? null, workspaceId, id);

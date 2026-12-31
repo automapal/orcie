@@ -1,7 +1,7 @@
 // The bytes of uploaded files (G5, D15): <dataDir>/files/<id>, folder 700, files 600. Names never reach the disk: the path is
 // the server's random id. An upload is written to a temporary file while it streams in and counted as it arrives, so an
 // oversized one is refused part way and nothing partial is kept.
-import { createReadStream, createWriteStream, mkdirSync, readdirSync, rmSync, statSync, type ReadStream } from "node:fs";
+import { createReadStream, createWriteStream, mkdirSync, readdirSync, rmSync, statSync, writeFileSync, type ReadStream } from "node:fs";
 import { renameWithRetry } from "./platform.js";
 import { randomBytes } from "node:crypto";
 import type { Readable } from "node:stream";
@@ -26,6 +26,8 @@ export interface FileDisk {
   /** Moves a received upload to its id. */
   commit(tmp: string, id: string): void;
   discard(tmp: string): void;
+  /** #1794 [automapal-orcie-be-4]: stores bytes already in memory (a guest file the owner let in) under its id, through a temporary file. */
+  write(id: string, bytes: Uint8Array): void;
   /** The stored bytes, or undefined when the id is not a file id or nothing is stored under it. */
   open(id: string): { stream: ReadStream; size: number } | undefined;
   remove(id: string): void;
@@ -76,6 +78,12 @@ export function openFileDisk(dataDir: string): FileDisk {
       const p = pathOf(id);
       if (!p) throw new Error("not a file id");
       renameWithRetry(tmp, p);
+    },
+    write(id, bytes) {
+      const p = pathOf(id);
+      if (!p) throw new Error("not a file id");
+      const tmp = join(dir, `.up-${randomBytes(8).toString("hex")}`);
+      try { writeFileSync(tmp, bytes, { flag: "wx", mode: 0o600 }); renameWithRetry(tmp, p); } catch (e) { rmSync(tmp, { force: true }); throw e; }
     },
     discard(tmp) { if (TEMP.test(tmp.slice(dir.length + 1))) rmSync(tmp, { force: true }); },
     open(id) {

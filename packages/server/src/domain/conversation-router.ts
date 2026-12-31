@@ -21,7 +21,7 @@ import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, normalFrame, neutralise, profileFrame, restrictedFrame, memberWrittenFields, ownerProfileOf, memberProfileBlock } from "./profile.js";
 import { activitySummary, builtinSummary, CONNECTOR_PROVIDERS, connectorName, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
-import { buildTurnPrompt, capWake, diskNote, classifyAsk, nameOnly, type WakeReason, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, roomNoteBlock, ROOM_NOTE_CLEARED, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
+import { buildTurnPrompt, capWake, diskNote, classifyAsk, nameOnly, type WakeReason, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, roomNoteBlock, ROOM_NOTE_CLEARED, TURN_IMAGE_BYTES, turnImages, wakeNote, type Delivered, type RosterEntry } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
 /** D129: how long a read of the sidecar's browser call counter may take before the turn is tainted instead (docker exec). */
@@ -197,6 +197,8 @@ export interface RouterDeps {
    * tools are off; in execute (every guest line's binding set so by an owner) the guests count as members and the turn stays tainted.
    */
   channelGrant?: ((conversationId: string, bindingId: string) => "discuss" | "execute" | undefined) | undefined;
+  /** #1794 §5 [automapal-orcie-be-4]: a guest line's files beyond its attached ones: those not in the turn, and quoted text files. */
+  guestFiles?: ((bindingId: string, seq: number) => Promise<{ waiting: NonNullable<Delivered["filesWaiting"]>; quotes: NonNullable<Delivered["quotes"]> }>) | undefined;
   /** P0: true while the agent's AI provider isn't signed in (the server keeps this current); shown as `provider_signed_out`. */
   providerSignedOut?: ((agentId: string) => boolean) | undefined;
   /** V 1b (07.3): the workspace's grantable secrets for this agent's turn; read once as each turn starts. None: nothing to redact. */
@@ -738,7 +740,16 @@ export function createRouter(d: RouterDeps): Router {
       const run = kind === "room" || kind === "agent-pair" ? agentRun(conversationId) : { count: 0 };
       const senseRun = run.count >= AGENT_RUN_SENSE ? { count: run.count, ...(run.lastPersonAt ? { since: run.lastPersonAt.slice(0, 16).replace("T", " ") + " UTC" } : {}) } : undefined;
       // d229: a connected agent gets message text only; attachments (their file lines and the files note) are never sent in v1.
-      const shownMsgs = agent.providerId === "connected" ? unseen.map(({ files: _files, ...m }) => m) : unseen;
+      // #1794 §5 [automapal-orcie-be-4]: a guest line's files not in the turn are named with why, and its text files are quoted.
+      // Never in a restricted turn nor for a connected agent: those get no files.
+      const withGuestFiles = rt === undefined && agent.providerId !== "connected" && d.guestFiles
+        ? await Promise.all(unseen.map(async (m) => {
+          if (m.senderRole !== "guest" || !m.channel) return m;
+          const g = await d.guestFiles!(m.channel.bindingId, m.seq).catch(() => undefined);
+          return g && (g.waiting.length > 0 || g.quotes.length > 0) ? { ...m, ...(g.waiting.length > 0 ? { filesWaiting: g.waiting } : {}), ...(g.quotes.length > 0 ? { quotes: g.quotes } : {}) } : m;
+        }))
+        : unseen;
+      const shownMsgs = agent.providerId === "connected" ? unseen.map(({ files: _files, ...m }) => m) : withGuestFiles;
       let prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: shownMsgs, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: shownMsgs, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, disk: diskNote(d.diskSpace?.(agentId)), note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, reason: wakeReason, ...(senseRun ? { agentRun: senseRun } : {}), ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: shownMsgs, omitted: { count: omitted, conversationId }, ...(sendRoster ? { roster: rosterText } : {}), ...(sendRooms ? { rooms: roomsText } : {}), ...(sendNote ? { roomNote: noteText || ROOM_NOTE_CLEARED } : {}) });
       if (discuss) prompt = `${prompt}\n\n${GUEST_TOOLS_OFF_NOTE}`;
       let usedTools = false;
@@ -970,6 +981,10 @@ export function createRouter(d: RouterDeps): Router {
         const images: Array<{ id: string; contentType: string; data: string }> = [];
         for (const im of d.imageData && rt === undefined ? turnImages(unseen) : []) {
           const data = await d.imageData!(im.id, TURN_IMAGE_BYTES).catch(() => undefined);
+          // #1794 §5 [automapal-orcie-be-4]: an image a guest sent, or one from a tainted line, taints the turn before it is inlined,
+          // whoever attached it to this turn's line.
+          const origin = data ? d.store.fileOrigin?.(im.id) : undefined;
+          if (origin && (origin.tainted || origin.senderRole === "guest")) taintNow();
           if (data) images.push({ ...im, data });
         }
         const turn = found.provider.runTurn({
