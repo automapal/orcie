@@ -2692,3 +2692,21 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
   .held-files-table tbody td.held-file-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; white-space: normal; }
 }
 @media (max-width: 640px) { .held-file-actions button { min-height: 44px; } }
+/* Roles & policies: the built-in and stored policy rows, and the add form (lead #641) */
+.roles-rows { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--line); border-radius: 6px; }
+.roles-rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 10px; border-top: 1px solid var(--line); }
+.roles-rows > li:first-child { border-top: 0; }
+.roles-rows > li > button { margin-left: auto; }
+.roles-row-perm { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.roles-row-res { min-width: 0; overflow-wrap: anywhere; }
+.roles-row-effect { font-size: 13px; }
+.roles-rows > li[data-off="true"] .roles-row-perm, .roles-rows > li[data-off="true"] .roles-row-res { color: var(--muted); text-decoration: line-through; }
+.roles-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin: 0 0 12px; max-width: 100%; }
+.roles-add > h3, .roles-add > p { flex-basis: 100%; margin: 0; }
+.roles-add-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; }
+.roles-add select { max-width: min(100%, 20em); min-width: 0; text-overflow: ellipsis; }
+@media (max-width: 640px) {
+  .roles-add { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .roles-add select, .roles-add button { width: 100%; min-height: 44px; }
+  .roles-rows > li > button { min-height: 44px; }
+}
