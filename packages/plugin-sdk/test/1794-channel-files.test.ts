@@ -3,6 +3,7 @@
 // harness path run against two fake plugins shaped unlike each other (a multipart one here and the shipped `chat-relay-two`).
 // Both vendors are made up; no vendor code lives in main.
 import { describe, expect, it } from "vitest";
+import type { PluginFetchResult } from "@orcie/contract";
 import {
   PLUGIN_CHANNEL_FILE_LIMITS, PluginError, RELAY_TWO, chatRelayTwo, chatRelayTwoGrants, definePlugin, pluginHarness, relayTwoVendor,
   type ChannelDefinition, type ChannelFileGet, type ChannelReply, type HarnessOptions, type HarnessReplyFile, type RelayTwoEvent,
@@ -239,5 +240,123 @@ describe("§10.3 chat-relay-two: a second plugin through the same harness path",
       ["PUT", `https://${RELAY_TWO.host}/v2/rooms/r-1/files/chart.png`, "chart.png"],
       ["PUT", `https://${RELAY_TWO.host}/v2/rooms/r-1/files/rows.csv`, "rows.csv"],
     ]);
+  });
+});
+
+// be-2's d1794 coverage table (#8224) [automapal-orcie-be-3]: the generic cases run once per plugin, so a protocol case that only
+// works for one upload shape (multipart or bodyFile) or one key format fails here.
+interface Rig {
+  h: ReturnType<typeof pluginHarness>;
+  row: { bindingRef: string };
+  /** Put a file on the plugin's vendor and get the key a delivery would carry for it. */
+  serve(file: HarnessReplyFile): string;
+  /** Deliver one text message, so a reply has a thread. */
+  deliver(): Promise<unknown>;
+  /** Make the next upload answer 503. */
+  failNext(): void;
+  /** How many times the vendor got the reply text. */
+  texts(): number;
+}
+type Files = { in: boolean; out: boolean; maxBytes: number };
+
+async function bridgeRig(files: Files): Promise<Rig> {
+  const served = new Map<string, HarnessReplyFile>();
+  let fail = 0;
+  const b = multipartBridge({ onReply: async (msg, orcie) => { await orcie.fetch({ url: `${CHAT}/send`, method: "POST", body: msg.text }); } });
+  const s = await started(b, {
+    grants: grants(files),
+    fetch: (req): PluginFetchResult => {
+      const f = served.get(decodeURIComponent(req.url.slice(`${CHAT}/files/`.length)));
+      if (req.method === "GET") return f === undefined ? { status: 404, headers: {}, body: "" } : { status: 200, headers: { "content-type": f.contentType }, body: f.body };
+      if (req.url === `${CHAT}/upload` && fail > 0) { fail--; return { status: 503, headers: {}, body: "" }; }
+      return { status: 200, headers: {}, body: "{}" };
+    },
+  });
+  return {
+    h: s.h, row: s.row,
+    serve: (f) => { const k = `k-${served.size + 1}`; served.set(k, f); return k; },
+    deliver: () => s.h.asPlugin("channel.deliver", deliverOf()),
+    failNext: () => { fail = 1; },
+    texts: () => s.h.fetches.filter((f) => f.url === `${CHAT}/send`).length,
+  };
+}
+
+async function relayRig(files: Files): Promise<Rig> {
+  const vendor = relayTwoVendor();
+  const g = chatRelayTwoGrants(files.maxBytes);
+  const h = pluginHarness(chatRelayTwo(), {
+    pluginId: RELAY_TWO.pluginId, tenants: ["t-1"], fetch: vendor.fetch, now: () => T0,
+    grants: { ...g, ports: { ...g.ports, channels: (g.ports?.channels ?? []).map((c) => ({ ...c, files })) } },
+  });
+  await h.start();
+  const token = "canary-relay-rig-token";
+  const row = h.bind({ channel: RELAY_TWO.channel, tenant: "t-1", group: "r-1", secrets: { [RELAY_TWO.slot]: token } });
+  return {
+    h, row,
+    serve: (f) => `rl2:${vendor.serve(f)}`,
+    deliver: () => h.channelHook(row.hookKey, {
+      headers: { [RELAY_TWO.header]: token }, body: JSON.stringify({ team: "t-1", room: "r-1", id: "m-1", from: { id: "u-1", name: "Bo" }, text: "hi" }),
+    }),
+    failNext: () => vendor.failUploads(1),
+    texts: () => vendor.messages.length,
+  };
+}
+
+describe.each([
+  { plugin: "chat-bridge (multipart)", rig: bridgeRig },
+  { plugin: "chat-relay-two (bodyFile)", rig: relayRig },
+])("§3.2 / §6.1 generic file cases: $plugin", ({ rig }) => {
+  const on: Files = { in: true, out: true, maxBytes: 1024 };
+
+  it("fills a slot once by the plugin's own key, and answers save_used on a second fill", async () => {
+    const r = await rig(on);
+    const got = await r.h.fileGet(r.row.bindingRef, r.serve(csv));
+    expect(got).toMatchObject({ ok: true });
+    expect(r.h.saved.at(-1)).toMatchObject({ body: csv.body, size: 8 });
+    await expect(r.h.asPlugin("fetch", { url: r.h.saved.at(-1)!.url, method: "GET", saveTo: got.saveRef })).rejects.toMatchObject({ code: "save_used" });
+  });
+
+  it("answers too_large over the entry's maxBytes and keeps nothing", async () => {
+    const r = await rig({ ...on, maxBytes: 4 });
+    expect(await r.h.fileGet(r.row.bindingRef, r.serve(csv))).toMatchObject({ error: { code: "too_large" } });
+    expect(r.h.saved).toHaveLength(0);
+  });
+
+  it("answers files_off without files.in, and doesn't wake the plugin or fetch", async () => {
+    const r = await rig({ ...on, in: false });
+    expect(await r.h.fileGet(r.row.bindingRef, r.serve(csv))).toMatchObject({ error: { code: "files_off" } });
+    expect(r.h.fetches).toHaveLength(0);
+  });
+
+  it("sends the text only without files.out and marks each file files_off", async () => {
+    const r = await rig({ ...on, out: false });
+    await r.deliver();
+    expect(await r.h.reply(r.row.bindingRef, { text: "x", files: [png, csv] })).toEqual({ ok: true, files: [{ error: "files_off" }, { error: "files_off" }] });
+    expect(r.texts()).toBe(1);
+    expect(r.h.uploads).toHaveLength(0);
+  });
+
+  it("answers a failed upload on its own, sends the text once, and the refs die with the reply", async () => {
+    const r = await rig(on);
+    await r.deliver();
+    r.failNext();
+    const res = await r.h.reply(r.row.bindingRef, { text: "two", files: [png, csv] });
+    expect(res).toMatchObject({ ok: true, files: [{ error: expect.any(String) }, { ok: true }] });
+    expect(r.texts()).toBe(1);
+    expect(r.h.uploads.map((u) => u.file?.name ?? u.parts?.find((p) => "file" in p)?.filename)).toEqual(["chart.png", "rows.csv"]);
+    const sent = r.h.fetches.find((f) => "bodyFile" in f || "multipart" in f) as { bodyFile?: string; multipart?: { fileRef?: string }[] } | undefined;
+    const stale = sent?.bodyFile ?? sent?.multipart?.find((p) => p.fileRef !== undefined)?.fileRef;
+    expect(stale).toMatch(/^fr_/);
+    await expect(r.h.asPlugin("fetch", { url: r.h.uploads[0]!.url, method: "PUT", bodyFile: stale })).rejects.toMatchObject({ code: "file_scope" });
+  });
+
+  it("drops the reply and refuses a fill after revoke", async () => {
+    const r = await rig(on);
+    await r.deliver();
+    const key = r.serve(csv);
+    await r.h.revoke(r.row.bindingRef);
+    expect(await r.h.reply(r.row.bindingRef, { text: "x", files: [png] })).toEqual({ dropped: "revoked" });
+    expect(await r.h.fileGet(r.row.bindingRef, key)).toMatchObject({ error: { code: "revoked" } });
+    expect(r.h.saved).toHaveLength(0);
   });
 });

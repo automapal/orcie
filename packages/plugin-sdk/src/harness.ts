@@ -574,6 +574,15 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       const thread = r.thread ?? deliveries.filter((d) => d.bindingRef === bindingRef).at(-1)?.thread;
       if (thread === undefined) throw new Error("harness: nothing to reply to");
       const replyTo = threadLast.get(`${bindingRef}\n${thread}`) ?? "";
+      // #1794 §6.1 step 1: without `files.out` on the entry, core sends the text only and marks each file files_off; the plugin
+      // never sees the files.
+      const out = channelEntry(row.channel)?.files?.out === true;
+      if (!out && (r.files ?? []).length > 0) {
+        const res = await (call("channel.reply", {
+          bindingRef, group: row.group ?? "", replyTo, threadRef: thread, text: r.text, key: String(++seq),
+        }) as Promise<PluginHostCalls["channel.reply"][1]>);
+        return "ok" in res ? { ok: true as const, files: (r.files ?? []).map(() => ({ error: "files_off" })) } : res;
+      }
       // #1794 §6: each file gets a ref good only while this reply is out.
       const refs = (r.files ?? []).map((file) => {
         const fileRef = newRef("fr");
@@ -592,6 +601,8 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       const row = bindings.find((b) => b.bindingRef === bindingRef);
       if (row === undefined) throw new Error(`harness: no binding ${bindingRef}`);
       const saveRef = newRef("sv");
+      // #1794 §4 step 1: without `files.in` on the entry there is no download, and the plugin isn't woken.
+      if (channelEntry(row.channel)?.files?.in !== true) return { error: { code: "files_off" }, saveRef };
       slots.set(saveRef, { bindingRef, key, at: now(), used: false });
       const r = await (call("channel.file_get", { bindingRef, key, saveRef }) as Promise<PluginHostCalls["channel.file_get"][1]>);
       return { ...r, saveRef };
