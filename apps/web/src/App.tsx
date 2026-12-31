@@ -1913,7 +1913,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 // #1659 slice 5 [automapal-orcie-fe-3]: a member sees the room's admins; a room admin may add their managed agents.
                 <RoomAdminsPanel key={selected.id} api={api} roomId={selected.id} title={selected.title} isOwner={false}
                   agents={managed.map((a) => ({ id: a.id, name: a.name, status: "" }))}
-                  memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []} onChanged={() => { void refreshConversations(); }} />
+                  memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []} policyVersion={policyVersion}
+                  onChanged={() => { void refreshConversations(); }} />
               ) : selected.kind === "room" && isOwner ? (
                 selected.mirror ? (
                   <MirrorControls mirror={selected.mirror as MirrorView} hostAgents={mirrorHost} myAgents={mirrorMine} hiddenNote={mirrorHidden}
@@ -1949,7 +1950,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                     onRemoveAgent={async (peerId, agentId) => { await api.removeRemoteAgent(selected.id, peerId, agentId); await refreshConversations(); }} />} />
                 <RoomAdminsPanel key={`admins-${selected.id}`} api={api} roomId={selected.id} title={selected.title} isOwner
                   agents={sharedPick(selected).agents} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
-                  onChanged={() => { void refreshConversations(); }} />
+                  policyVersion={policyVersion} onChanged={() => { void refreshConversations(); }} />
                 </>
                 )
               ) : undefined}

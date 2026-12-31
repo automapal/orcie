@@ -216,3 +216,51 @@ describe("#1659 slice 5: the panel in a member's room (App)", () => {
     expect(screen.queryByTestId("room-admins")).toBeNull();
   });
 });
+
+// #1672 [automapal-orcie-fe-2]: an open panel re-reads canManage when policyVersion moves (policy.changed), so a revoked
+// room.manage drops the manage controls with no reopen.
+describe("#1672: the open panel follows policy.changed", () => {
+  it("re-reads canManage when policyVersion moves, and shows the read-only note once it is revoked", async () => {
+    let canManage = true;
+    let reads = 0;
+    const api = new Api({ fetch: (async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u === "/api/session") return json({ personId: "ann", displayName: "Ann", role: "member", secondFactorPassed: true, csrfToken: "tok" });
+      if (u === `/api/rooms/${ROOM}/admins`) { reads++; return json({ admins: [{ personId: "ann", name: "Ann", creator: false }], canManage }); }
+      return json({ error: "missing" }, 404);
+    }) as unknown as typeof fetch });
+    await api.session();
+    const el = (policyVersion: number) => <RoomAdminsPanel api={api} roomId={ROOM} title="Launch" isOwner={false}
+      agents={[{ id: "a1", name: "Scout", status: "idle" }]} memberIds={[]} policyVersion={policyVersion} />;
+    const { rerender } = render(el(0));
+    fireEvent.click(screen.getByTestId("room-admins"));
+    const panel = await screen.findByTestId("room-admins-panel");
+    await within(panel).findByTestId("room-admins-list");
+    expect(within(panel).queryByTestId("room-admins-readonly")).toBeNull();
+    expect(reads).toBe(1);
+
+    canManage = false;
+    rerender(el(1));
+    await within(panel).findByTestId("room-admins-readonly");
+    expect(reads).toBe(2);
+    // The list stays up while it re-reads (no flash back to loading).
+    expect(within(panel).getByTestId("room-admins-list")).toBeInTheDocument();
+  });
+
+  it("does not read while closed, whatever policyVersion does", async () => {
+    let reads = 0;
+    const api = new Api({ fetch: (async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u === "/api/session") return json({ personId: "ann", displayName: "Ann", role: "member", secondFactorPassed: true, csrfToken: "tok" });
+      if (u === `/api/rooms/${ROOM}/admins`) { reads++; return json({ admins: [], canManage: true }); }
+      return json({ error: "missing" }, 404);
+    }) as unknown as typeof fetch });
+    await api.session();
+    const el = (policyVersion: number) => <RoomAdminsPanel api={api} roomId={ROOM} title="Launch" isOwner={false}
+      agents={[]} memberIds={[]} policyVersion={policyVersion} />;
+    const { rerender } = render(el(0));
+    rerender(el(1)); rerender(el(2));
+    await act(async () => { await Promise.resolve(); });
+    expect(reads).toBe(0);
+  });
+});
