@@ -207,6 +207,8 @@ export const PLUGIN_CHANNEL_FILE_LIMITS = {
 /** §8 `channel.file_in`: why an inbound file wasn't let in. */
 export const PLUGIN_CHANNEL_FILE_IN_CODES = [
   "files_off", "quota", "too_large", "size_mismatch", "bad_type", "busy", "fetch_failed", "stalled", "expired", "revoked", "scan_infected",
+  /** #1794 §4.3 [automapal-orcie-fe-3]: the owner deleted a held file. */
+  "deleted",
 ] as const;
 export type PluginChannelFileInCode = (typeof PLUGIN_CHANNEL_FILE_IN_CODES)[number];
 /** §6, §8 `channel.file_out`: why core refused to send a file, plus `limited` for the rate. */

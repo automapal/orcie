@@ -440,7 +440,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** Body {value}; the value is sealed and never shown again. */
   { method: "PUT", pattern: "/api/plugins/:id/channels/bindings/:bid/secrets/:slot", access: "owner" },
   /** #1794 §4.3 [automapal-orcie-fe-3]: {files: ChannelHeldFile[]}, oldest first. Let in: 200 {attachment} (now `ready`), audited
-   *  with who; delete: 204, the attachment becomes `blocked`. `fileId` is the attachment id. Two-step for both. */
+   *  with who; delete: 204, the attachment becomes `blocked` with code `deleted`. `fileId` is the attachment id. Two-step for both.
+   *  A file that isn't `held`: 409 {error: "not_held"}. An unknown fileId, or one of another binding: 404. */
   { method: "GET", pattern: "/api/plugins/:id/channels/bindings/:bid/held-files", access: "owner" },
   { method: "POST", pattern: "/api/plugins/:id/channels/bindings/:bid/held-files/:fileId/let-in", access: "owner" },
   { method: "DELETE", pattern: "/api/plugins/:id/channels/bindings/:bid/held-files/:fileId", access: "owner" },

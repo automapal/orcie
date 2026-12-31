@@ -36,7 +36,7 @@ describe("channel file limits (§11.7)", () => {
 describe("channel file codes (§3, §6, §8)", () => {
   it("names the inbound codes of channel.file_in", () => {
     expect(PLUGIN_CHANNEL_FILE_IN_CODES).toEqual([
-      "files_off", "quota", "too_large", "size_mismatch", "bad_type", "busy", "fetch_failed", "stalled", "expired", "revoked", "scan_infected",
+      "files_off", "quota", "too_large", "size_mismatch", "bad_type", "busy", "fetch_failed", "stalled", "expired", "revoked", "scan_infected", "deleted",
     ]);
   });
   it("names the outbound refusals of channel.file_out, plus limited", () => {
@@ -163,7 +163,10 @@ describe("held files and attachment marks (§4.3, §4.4, §6, §10 item 5) [auto
     const out: MessageAttachment = { url: "/api/files/x", contentType: "image/png", name: "p.png", size: 1, notSent: { bindingId: "b1", code: "too_large", groupLabel: "Team" } };
     // @ts-expect-error only a guest is an origin
     const bad: MessageAttachment = { url: "", contentType: "t", name: "n", size: 1, origin: { senderRole: "member", bindingId: "b" } };
-    expect([guest, out, bad]).toHaveLength(3);
+    // @ts-expect-error code is an inbound code
+    const badCode: MessageAttachment = { url: "", contentType: "t", name: "n", size: 1, state: "blocked", code: "nope" };
+    const deleted: MessageAttachment = { url: "", contentType: "application/zip", name: "a.zip", size: 3, state: "blocked", code: "deleted" };
+    expect([guest, out, bad, badCode, deleted]).toHaveLength(5);
     expectTypeOf<ChannelHeldFilesView["files"][number]>().toHaveProperty("expiresAt").toEqualTypeOf<string>();
   });
 });
