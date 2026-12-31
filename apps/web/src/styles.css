@@ -2704,7 +2704,7 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .roles-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin: 0 0 12px; max-width: 100%; }
 .roles-add > h3, .roles-add > p { flex-basis: 100%; margin: 0; }
 .roles-add-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; }
-.roles-add select { max-width: min(100%, 20em); min-width: 0; text-overflow: ellipsis; }
+.roles-add select { width: 16em; max-width: 100%; min-width: 0; text-overflow: ellipsis; }
 @media (max-width: 640px) {
   .roles-add { display: grid; grid-template-columns: minmax(0, 1fr); }
   .roles-add select, .roles-add button { width: 100%; min-height: 44px; }

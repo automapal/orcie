@@ -50,7 +50,7 @@ describe("lead #641 Roles & policies layout", () => {
     expect(css).toMatch(/\.roles-rows \{ list-style: none;/);
     expect(css).toMatch(/\.roles-rows > li \{ display: flex; flex-wrap: wrap;/);
     expect(css).toMatch(/\.roles-add-field \{ display: flex; flex-direction: column;[^}]*min-width: 0; max-width: 100%;/);
-    expect(css).toMatch(/\.roles-add select \{ max-width: min\(100%, 20em\); min-width: 0; text-overflow: ellipsis; \}/);
+    expect(css).toMatch(/\.roles-add select \{ width: 16em; max-width: 100%; min-width: 0; text-overflow: ellipsis; \}/);
     expect(css).toContain("@media (max-width: 640px) {\n  .roles-add { display: grid; grid-template-columns: minmax(0, 1fr); }");
     expect(css).toMatch(/\.roles-add select, \.roles-add button \{ width: 100%; min-height: 44px; \}/);
   });
