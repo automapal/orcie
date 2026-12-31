@@ -66,6 +66,23 @@ describe.each(["en", "zh-CN"] as const)("#1672 slice 5: the App wiring (%s)", (l
     expect(screen.queryByTestId("managed-profile")).toBeNull();
   });
 
+  // #1672 GAP_ORG [automapal-orcie-be-2]: GET /api/org lists policy-held agents too, so policy.changed reads it again: a granted
+  // agent becomes one the member manages, and a revoked one drops out (with its controls) without a reload.
+  it("d1672-app-policy-org: a policy.changed event reads GET /api/org again, and a revoked agent's controls go", async () => {
+    act(() => setLocale(locale));
+    const api = memberApi(DM, () => ["agent.run", "agent.configure"]);
+    const managedOrg = api.managedOrg as unknown as ReturnType<typeof vi.fn>;
+    mount(api, DM);
+    expect(await screen.findByTestId("managed-profile")).toBeInTheDocument();
+    await waitFor(() => expect(FakeES.last).toBeDefined());
+    const reads = managedOrg.mock.calls.length;
+    managedOrg.mockImplementation(async () => []);
+    act(() => FakeES.last!.emit({ id: 7, type: "policy.changed" }));
+    await waitFor(() => expect(managedOrg.mock.calls.length).toBeGreaterThan(reads));
+    await waitFor(() => expect(screen.queryByTestId("managed-profile")).toBeNull());
+    expect(screen.queryByTestId("managed-controls")).toBeNull();
+  });
+
   it("d1672-app-managed-profile: the managed-profile button needs agent.configure", async () => {
     act(() => setLocale(locale));
     const without = memberApi(DM, () => ["agent.run"]);

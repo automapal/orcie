@@ -186,6 +186,31 @@ describe("#1672 slice 3 Policy API (§8)", () => {
     expect((await limits(w.mia, w.B)).status).toBe(404); // back to today's answer: not told B exists
   });
 
+  // #1672 GAP_ORG [automapal-orcie-be-2]: agent.configure by policy alone (no D125 link) makes the agent one the member edits in the web.
+  it("§11: an allow on B lists B (not C) in GET /api/org and lets the member edit B's profile; revoking drops it on the next request", async () => {
+    const w = await world();
+    const org = async () => ((await json(await call(w.mia, "GET", "/api/org"))).agents as Array<{ id: string }>).map((a) => a.id);
+    const edit = (aid: string) => call(w.mia, "PATCH", `/api/org/agents/${aid}`, { role: "Helper" });
+    expect(await org()).toEqual([]);
+    expect((await edit(w.B)).status).toBe(404);
+    const allow = await w.set(`person:${w.mia.id}`, "allow", "agent.configure", `agent:${w.B}`);
+    expect(await org()).toEqual([w.B]);
+    const ok = await edit(w.B);
+    expect(ok.status).toBe(200);
+    expect(await json(ok)).toMatchObject({ id: w.B, role: "Helper" });
+    expect((await edit(w.C)).status).toBe(404);
+    const deny = await w.set("role:member", "deny", "agent.configure", "*");
+    expect(await org()).toEqual([]);
+    expect((await edit(w.B)).status).toBe(404);
+    expect((await call(w.owner, "DELETE", `/api/policies/${deny}`)).status).toBe(204);
+    expect(await org()).toEqual([w.B]);
+    expect((await call(w.owner, "DELETE", `/api/policies/${allow}`)).status).toBe(204);
+    expect(await org()).toEqual([]);
+    expect((await edit(w.B)).status).toBe(404);
+    // The owner reaches every agent by other routes; /api/org stays the member's list.
+    expect((await json(await call(w.owner, "GET", "/api/org"))).agents).toEqual([]);
+  });
+
   it("§11: room.read on `*` reads a room not granted but never a DM", async () => {
     const w = await world();
     expect((await call(w.mia, "GET", `/api/conversations/${w.back}/messages`)).status).toBe(404);

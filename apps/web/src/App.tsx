@@ -285,13 +285,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [managed, setManaged] = useState<readonly ManagedOrgAgent[]>([]);
   // #1317 [automapal-orcie-fe-3]: whether that list has been read, so a manager opening /needs isn't told it is the owner's page first.
   const [managedRead, setManagedRead] = useState(false);
+  // #1672 slice 5 [automapal-orcie-fe-2]: bumped by policy.changed, so each "who can do what" table and /api/access/me read again.
+  // #1672 GAP_ORG [automapal-orcie-be-2]: and GET /api/org below, which lists the agents a member holds agent.configure on by policy.
+  const [policyVersion, setPolicyVersion] = useState(0);
   const memberOrgOpen = !isOwner && location.kind === "org";
   useEffect(() => {
     if (isOwner) return;
     let live = true;
     Promise.resolve().then(() => api.managedOrg()).then((l) => { if (live && Array.isArray(l)) setManaged(l); }, () => undefined).finally(() => { if (live) setManagedRead(true); });
     return () => { live = false; };
-  }, [api, isOwner, memberOrgOpen]);
+  }, [api, isOwner, memberOrgOpen, policyVersion]);
   // #467 [automapal-orcie-fe-4]: a 403 cannot_send on a manager's Stop, Pause or Resume shows every managed agent as read-only,
   // until the session says the member may send again.
   const [managedRefused, setManagedRefused] = useState(false);
@@ -585,8 +588,6 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // #1633 [automapal-orcie-fe-3]: the session's permission keys (undefined from an older server: today's view).
   const [perms, setPerms] = useState<readonly PermissionKey[] | undefined>(undefined);
   const gates = shellGates(perms);
-  // #1672 slice 5 [automapal-orcie-fe-2]: bumped by policy.changed, so each "who can do what" table and /api/access/me read again.
-  const [policyVersion, setPolicyVersion] = useState(0);
   const followAccount = useCallback((s: unknown) => {
     const a = parseAccount(s); setAccount((cur) => (JSON.stringify(cur) === JSON.stringify(a) ? cur : a));
     const p = parsePerms((s as { perms?: unknown } | null)?.perms); setPerms((cur) => (samePerms(cur, p) ? cur : p));

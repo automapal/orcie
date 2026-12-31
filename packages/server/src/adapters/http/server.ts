@@ -4321,6 +4321,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const agentSubjectOf = (p: Person): Subject => ({ ...subjectOf(p), grantedAgents: [] });
   const checkAgent = (p: Person, perm: Permission, aid: string) => evaluate(policiesStore.rows(), agentSubjectOf(p), perm, { kind: "agent", id: aid });
   /**
+   * #1672 GAP_ORG [automapal-orcie-be-2] (d1672 §2: agent.configure covers PATCH /api/org/agents/:id): the agents an approved member
+   * edits from the web. The D125-managed ones as before, then every agent they hold agent.configure on by policy, if D125 would let a
+   * person manage it at all (a worker, not HR, a host or a connected agent). Read on every request, so a revoke drops it on the next.
+   */
+  const orgAgentIds = (p: Person): string[] => {
+    if (!managerPersonOk(p.id)) return [];
+    const ids = managedBy(p.id), rows = policiesStore.rows(), sub = agentSubjectOf(p);
+    for (const a of store.agents()) {
+      if (!ids.includes(a.id) && managerEligible(a) && evaluate(rows, sub, "agent.configure", { kind: "agent", id: a.id }).ok) ids.push(a.id);
+    }
+    return ids;
+  };
+  /**
    * Whether `p` may read `cid`. #1672 slice 2 [automapal-orcie-be-3] (lead #7792): `seer(p)` answers for many conversations with
    * one subject, one read of the agents and at most one chart walk (a scoped owner's scope set is built once too); `canSee` is a
    * pass of one, read fresh on every call.
@@ -6019,7 +6032,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // included, gets an empty list, never a 404, so a manager and a non-manager look alike from outside.
         case "GET /api/org": {
           const me = session!.person;
-          const ids = managedBy(me.id); // empty for anyone but an approved member (managerPersonOk)
+          const ids = orgAgentIds(me); // empty for anyone but an approved member (managerPersonOk)
           const agents = ids.map((x) => store.agent(x)).filter((a): a is AgentRow => a !== undefined);
           return send(res, 200, { agents: agents.map((a) => managedView(a, ids)) });
         }
@@ -6077,7 +6090,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // agent until an owner saves the field (conversation-router). Audited with the field names only.
         case "PATCH /api/org/agents/:id": {
           const me = session!.person;
-          const ids = managedBy(me.id);
+          const ids = orgAgentIds(me);
           if (!ids.includes(id!)) { req.resume(); return notFound(res); }
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });

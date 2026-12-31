@@ -45,7 +45,6 @@ const agents: Record<"B" | "C", { id: string; name: string; dmId: string }> = {}
 const rooms: Record<"X" | "Y", string> = {} as never;
 const policy: { agent?: string; room?: string } = {};
 // Known gaps on main (#1672), kept as expected failures so CI stays green and flips red once fixed: then drop the test.fail line.
-const GAP_ORG = "#1672 gap: GET /api/org lists only D125-managed agents, not agents a member holds agent.configure on by policy";
 const GAP_ADMINS = "#1672 gap: RoomAdminsPanel reads canManage only when it opens, not on policy.changed";
 
 test.beforeAll(async () => {
@@ -77,7 +76,6 @@ test.beforeAll(async () => {
 });
 
 test("(19) agent.configure on B only: the member can edit B, and C shows no edit UI", async ({ browser }) => {
-  test.fail(true, GAP_ORG);
   const page = await open(browser, ann.cookies);
   await memberDm(page, agents.C.name).click();
   await expect(page.getByTestId("member-dm-note")).toBeVisible();
@@ -86,7 +84,6 @@ test("(19) agent.configure on B only: the member can edit B, and C shows no edit
   await expect(page.getByTestId("edit-profile")).toHaveCount(0);
 
   await memberDm(page, agents.B.name).click();
-  // Gap on main: /api/org lists only D125-managed agents, so a policy-only agent.configure never makes B "managed" in the web.
   await expect(page.getByTestId("managed-profile")).toBeVisible();
   await page.getByTestId("managed-profile").click();
   const panel = page.getByTestId("managed-agent-profile");
@@ -177,10 +174,8 @@ test("(25) revoking room.manage while X is open removes the edit UI within 5 s, 
 });
 
 test("(25) revoking agent.configure while B is open removes the edit UI within 5 s, with no reload", async ({ browser }) => {
-  test.fail(true, GAP_ORG);
   const page = await open(browser, ann.cookies);
   await memberDm(page, agents.B.name).click();
-  // Needs (19): without the managed-profile button there is no edit UI to revoke.
   await expect(page.getByTestId("managed-profile")).toBeVisible();
   await page.getByTestId("managed-profile").click();
   await expect(page.getByTestId("managed-agent-profile").getByTestId("access-who")).toBeVisible();
