@@ -310,7 +310,9 @@ export interface AccessRow {
   readonly name: string;
   readonly perm: Permission;
   readonly effect: PolicyEffect;
-  readonly via: "owner" | "role" | "person" | "group" | "scope" | "room" | "workspace" | "sharer";
+  readonly via: "owner" | "role" | "person" | "scope" | "room" | "workspace" | "sharer" | "group";
+  /** #1672 criterion 5 [automapal-orcie-be-4]: with via "group", the `<source>:<group>` the grant comes from. */
+  readonly group?: string;
   readonly policyId?: string;
 }
 

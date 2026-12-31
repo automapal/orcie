@@ -2000,6 +2000,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // its channel rows go with the install.
       remove: async (p) => {
         try { channelReplies.pluginRemoved(p.id); channelStore.drop(p.id); } catch (e) { console.error("plugin remove: channels", e instanceof Error ? e.message : "error"); }
+        // #1672 criterion 5 [automapal-orcie-be-4]: its sign-in sources go, and with them the groups people signed in with there.
+        try { signinSourceStore.dropPluginGroups(p.id); } catch (e) { console.error("plugin remove: sign-in groups", e instanceof Error ? e.message : "error"); }
         await pluginHooks?.remove?.(p);
       },
       targetOk: (cid, ps) => pluginTargetOk(cid) && (ps === undefined || pluginIsThread(cid, ps)),
@@ -2407,6 +2409,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!id) return;
     notifyPrefs.forget(id);
     void pluginHost.forgetPerson(id);
+    signinSourceStore.dropPersonGroups(id);
     cutStreams(sessions.deletePerson(id));
     audit.record({ kind: "owner.took_over_request", detail: `${id}, by the cloud sign-in` }, clock.now());
     publishAccess();
@@ -2414,7 +2417,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
-    for (const id of gone) { notifyPrefs.forget(id); void pluginHost.forgetPerson(id); cutStreams(sessions.deletePerson(id)); }
+    for (const id of gone) { notifyPrefs.forget(id); void pluginHost.forgetPerson(id); signinSourceStore.dropPersonGroups(id); cutStreams(sessions.deletePerson(id)); }
     if (gone.length) publishAccess();
   };
   /**
@@ -2426,6 +2429,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (r.ok && r.tookOver) {
       notifyPrefs.forget(r.tookOver);
       void pluginHost.forgetPerson(r.tookOver);
+      signinSourceStore.dropPersonGroups(r.tookOver);
       cutStreams(sessions.deletePerson(r.tookOver));
       audit.record({ kind: "owner.took_over_request", detail: `${r.tookOver}, by ${path}` }, clock.now());
       publishAccess();
@@ -2755,6 +2759,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * owner, a scoped owner for an in-scope agent (D153), a member for an agent they manage (#1317). A server notice ("platform")
    * goes to full owners only, as the list shows it. A member is told only of what the answer route lets them answer: a decision,
    * an ask or a fyi, and only if they can post (approval and password asks are the owner's: 403 owner_only_request / cannot_send).
+   * #1824 [automapal-orcie-be]: "manage" is orgAgentIds, as GET /api/requests lists it: D125 plus agent.configure by policy.
    */
   const PLATFORM_AGENT = "platform"; // sqlite-requests.ts: the server's own notices
   const requestAudience = (r: RequestView): string[] => {
@@ -2763,7 +2768,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (p.state !== "approved") return false;
       if (p.role === "owner") { const sc = scopeOf(p); return sc === undefined || (r.agentId !== PLATFORM_AGENT && scopeSet(sc, agents).has(r.agentId)); }
       if (r.kind === "approval" || r.kind === "password" || !canPost(p)) return false;
-      return r.agentId !== PLATFORM_AGENT && managedBy(p.id).includes(r.agentId);
+      return r.agentId !== PLATFORM_AGENT && orgAgentIds(p).includes(r.agentId);
     }).map((p) => p.id);
   };
   /**
@@ -3721,10 +3726,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     now: () => clock.now().getTime(),
     sources: () => signinSources.list().flatMap((r) => (r.kind === "plugin" ? [{ pluginId: r.pluginId!, signinId: r.signinId!, enabled: r.enabled, state: r.state }] : [])),
     // #1632 slice 4 (d1632 §3) [automapal-orcie-be-4]: the source's group map sets an approved person's role (never an owner's, never
-    // one set by hand), and only suggests one for a pending person. The groups themselves are not kept or audited.
+    // one set by hand), and only suggests one for a pending person. The groups are not audited.
+    // #1672 criterion 5 [automapal-orcie-be-4]: they are kept, replacing this source's last list, for group policy rows to match.
+    // Kept for anyone, owner included; a store failure never fails the sign-in.
     groupRoles: ({ sourceId, personId, groups }) => {
       const person = people.get(personId);
       if (!person) return;
+      const regrouped = watchGroups([personId]); // #1672 criterion 9 [automapal-orcie-be-2]: a lost group takes effect on open pages too
+      try { signinSourceStore.setSigninGroups(sourceId, personId, groups, clock.now()); } catch (e) { console.error("sign-in groups", e instanceof Error ? e.message : "error"); }
+      regrouped();
       // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): the map may name a custom role; it ranks as its base and sets both
       const d = groupRoleDecision(person, groups, signinSourceStore.groupRoles(sourceId), roleBaseOf);
       const to = d.kind === "set" ? resolveRole(d.to) : undefined;
@@ -3981,10 +3991,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /**
    * #1780: may this person use an agent's browser (view, take, type, hand back, downloads)? A full owner: any agent. A scoped
    * owner (D153): an in-scope agent. An approved member (D125): an agent that reports to them. Nobody else. Read fresh each call.
+   * #1824 (lead #623) [automapal-orcie-be]: a member's agents are orgAgentIds, the set GET /api/org lists (D125 plus agent.configure
+   * by policy, bounded by managerEligible).
    */
-  const browserAllowed = (p: { id: string; role: string }, agentId: string): boolean => {
+  const browserAllowed = (p: Person, agentId: string): boolean => {
     if (p.role === "owner") { const sc = scopeOf(p); return !sc || scopeSet(sc).has(agentId); }
-    return p.role === "member" && managedBy(p.id).includes(agentId);
+    return p.role === "member" && orgAgentIds(p).includes(agentId);
   };
   /** D153: conversation routes a scoped owner reaches for a conversation they see. Peers, mirrors, relaxed mode and hire plans stay full-owner only. */
   const SCOPED_CONVERSATION_ROUTES = new Set([
@@ -4057,9 +4069,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const shareRows = (agentId: string): readonly PolicyRow[] => shareIndex().get(agentId) ?? [];
   const memberDmIdOf = (agentId: string, personId: string) => `dm-${agentId}-m-${createHash("sha256").update(personId).digest("hex").slice(0, 12)}`;
-  /** A subject without the D125 chart walk: a share row names a person, room or workspace, never `agent:managed`. */
-  const lightSubject = (p: Person): Subject => ({ id: p.id, role: p.role, approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
-    grantedRooms: people.grants(p.id).rooms, grantedAgents: [], managedAgents: [] });
+  /**
+   * #1672 criterion 5 [automapal-orcie-be-4]: the person's groups from their last sign-in through each source, as `<sourceId>:<group>`
+   * (a `group:` policy row's id). Read fresh per subject, so a re-sign-in without a group takes its access at once. Only sources a
+   * plugin still declares count: a disabled plugin, or an update that drops the port, gives nothing until it is back.
+   */
+  const groupsOf = (personId: string): readonly string[] => {
+    const rows = signinSourceStore.signinGroups(personId);
+    if (rows.length === 0) return [];
+    const live = new Set(pluginHost.signinSources().map((x) => `${x.pluginId}--${x.signinId}`));
+    return rows.filter((r) => live.has(r.source)).map((r) => `${r.source}:${r.group}`);
+  };
+  /** A subject without the D125 chart walk: a share row names a person, room, workspace or group, never `agent:managed`. */
+  // `groups` is lazy (lead #647): readsRoom builds one of these per room, and only a `group:` row reads it.
+  const lightSubject = (p: Person): Subject => {
+    let gs: readonly string[] | undefined;
+    return { id: p.id, role: p.role, approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
+      grantedRooms: people.grants(p.id).rooms, grantedAgents: [], managedAgents: [], get groups() { return (gs ??= groupsOf(p.id)); } };
+  };
   /** Whether p reads room `rid` as a member does (canSee's room branch, without the DM and owner paths). */
   const readsRoom = (p: Person, rid: string): boolean => {
     if (!evaluate(policiesStore.rows(), lightSubject(p), "room.read", { kind: "room", id: rid }).ok) return false;
@@ -4378,9 +4405,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const subjectOf = (p: Person, pass: Pass = newPass()): Subject => {
     const g = people.grants(p.id);
     let managed: readonly string[] | undefined;
+    let gs: readonly string[] | undefined; // lazy as managedAgents is (lead #647): only a `group:` row reads it
     // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): a custom role's holder is matched by its name; its defaults are its base's
     return { id: p.id, role: p.customRole ?? p.role, ...(p.role !== "owner" ? { base: p.role } : {}), approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
-      grantedRooms: g.rooms, grantedAgents: g.agents, get managedAgents() { return (managed ??= p.state === "approved" ? pass.managedBy(p.id) : []); } };
+      grantedRooms: g.rooms, grantedAgents: g.agents, get managedAgents() { return (managed ??= p.state === "approved" ? pass.managedBy(p.id) : []); }, get groups() { return (gs ??= groupsOf(p.id)); } };
   };
   const check = (p: Person, perm: Permission, t: Target) => evaluate(policiesStore.rows(), subjectOf(p), perm, t);
   // #1672 slice 2 [automapal-orcie-be-3]: `agent:granted` is list-only (the org chart); the per-agent routes read without it.
@@ -4692,6 +4720,35 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     try { if (removed) todoService?.requesterRemoved(removed); todoService?.recheckAll(); } catch (e) { console.error("to-do recheck failed:", e instanceof Error ? e.message : "unknown error"); }
   };
   try { todoService.sweep(); } catch (e) { console.error("to-do sweep failed:", e instanceof Error ? e.message : "unknown error"); }
+  /** d1659 §9: the agents a row on `resource` can take talk from: that agent, that room's, or (all, `*`) every agent. */
+  const policyAgents = (resource: string): string[] => {
+    const t = parseResource(resource);
+    if (t && t.kind === "agent" && "id" in t) return [t.id];
+    if (t && t.kind === "room" && "id" in t) return [...(store.conversation(t.id)?.memberIds ?? [])];
+    return store.agents().map((a) => a.id);
+  };
+  /**
+   * #1672 criterion 9 [automapal-orcie-be-2]: call before a change to these people's sign-in groups; call what it answers after. Each
+   * person whose group set changed gets policy.changed (their open pages re-read), and the queued work that only a lost group's rows
+   * allowed is dropped, as a policy revoke does (d1659 §9). Only the agents a `group:` row they held names are snapshotted.
+   */
+  // People with a stored sign-in group from one of this plugin's sources (source ids are "<plugin>--<slot>").
+  const pluginGroupHolders = (pluginId: string): string[] => people.list().filter((p) => signinSourceStore.signinGroups(p.id).some((g) => g.source.startsWith(`${pluginId}--`))).map((p) => p.id);
+  const watchGroups = (personIds: Iterable<string>): (() => void) => {
+    const ids = [...new Set(personIds)];
+    const key = (id: string) => [...groupsOf(id)].sort().join("\n");
+    const before = new Map(ids.map((id) => [id, key(id)]));
+    const held = new Set(ids.flatMap((id) => groupsOf(id)));
+    const rows = held.size ? policiesStore.rows().filter((r) => r.principalKind === "group" && held.has(r.principalId)) : [];
+    const lost = rows.length ? revokeSnapshotOf(rows.flatMap((r) => policyAgents(r.resource))) : () => {};
+    return () => {
+      const moved = ids.filter((id) => key(id) !== before.get(id));
+      if (moved.length === 0) return;
+      for (const personId of moved) store.publishEvent({ type: "policy.changed", version: policiesStore.version(), personId });
+      try { lost(); } catch (e) { console.error("group loss: queued work", e instanceof Error ? e.message : "error"); }
+      recheckTodos();
+    };
+  };
   /**
    * D88a: the agents a member may address in a conversation: every agent in that room when they can post there, otherwise none.
    * Only this room's agents (a room the member can't see, or a DM, gives none), so a post in one room never wakes another room's agent.
@@ -6120,8 +6177,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const me = session!.person;
           const ids = orgAgentIds(me); // empty for anyone but an approved member (managerPersonOk)
           const agents = ids.map((x) => store.agent(x)).filter((a): a is AgentRow => a !== undefined);
-          // #1672 (lead #8168): an agent reached only by a policy agent.configure is marked, so the web keeps Needs, the browser
-          // and hire (which still check managedBy) on the D125 agents.
+          // #1672 (lead #8168): an agent reached only by a policy agent.configure is marked viaPolicy. #1824 (lead #623)
+          // [automapal-orcie-be]: the browser, GET /api/requests and hire reach the same set (orgAgentIds) since.
           const d125 = ids.length ? managedBy(me.id) : [];
           return send(res, 200, { agents: agents.map((a) => ({ ...managedView(a, ids), ...(d125.includes(a.id) ? {} : { viaPolicy: true }) })) });
         }
@@ -6136,11 +6193,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const b = body.value as Record<string, unknown>;
           const FIELDS = ["name", "reportsTo", "role", "description", "skills", "startingMemory", "instructions", "team"];
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !FIELDS.includes(k)) || typeof b["name"] !== "string" || typeof b["reportsTo"] !== "string") return send(res, 400, { error: `send {name, reportsTo, and any of role, description, skills, startingMemory, instructions, team}`, code: "bad_hire" });
-          const ids = managedBy(me.id);
+          const ids = orgAgentIds(me); // #1824 [automapal-orcie-be]: the agents GET /api/org lists
           // Only an approved member reaches this route (the member gate); one who manages nobody has no chain to hire into.
           const reportsTo = b["reportsTo"] as string;
           if (!ids.length || (reportsTo !== "me" && !ids.includes(reportsTo))) { return notFound(res); }
-          if (reportsTo === "me" && !managerPersonOk(me.id)) return notFound(res);
+          // #1824 [automapal-orcie-be]: hiring under "me" stays for a D125 manager; a policy agent.configure alone opens only its agents.
+          if (reportsTo === "me" && (!managerPersonOk(me.id) || !managedBy(me.id).length)) return notFound(res);
           // Lead (QA on a40637dc): a read-only member hires nobody, as they add nobody to a room.
           if (!canPost(me)) return send(res, 403, { error: "you can read but not post, so you can't hire agents", code: "cannot_send" });
           const { name, reportsTo: _r, team, ...prof } = b;
@@ -6172,7 +6230,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const pr = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(pr));
             pending.add(pr);
           }
-          return send(res, 201, managedView(placed, managedBy(me.id)));
+          return send(res, 201, managedView(placed, orgAgentIds(me)));
         }
         // D125 slice 3 (owner decision): a manager edits the profile of an agent they manage. Closed body of the six fields; 404 for any
         // other agent. What they write is member text: stored with its writer (profileBy), quoted as data and tainting every turn of the
@@ -6445,19 +6503,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
           }
           /** d1659 §9: the agents a row on `resource` can take talk from: that agent, that room's, or (all, `*`) every agent. */
-          const policyAgents = (resource: string): string[] => {
-            const t = parseResource(resource);
-            if (t && t.kind === "agent" && "id" in t) return [t.id];
-            if (t && t.kind === "room" && "id" in t) return [...(store.conversation(t.id)?.memberIds ?? [])];
-            return store.agents().map((a) => a.id);
-          };
           const principalOf = (r: PolicyRow) => `${r.principalKind}:${r.principalId}`;
           const shown = (r: PolicyRow) => ({ id: r.id, principal: principalOf(r), effect: r.effect, perm: r.perm, resource: r.resource });
           const changed = (r: PolicyRow, sign: "+" | "-") => {
             // #1672 criterion 10 [automapal-orcie-be-3]: who, like the share and room-admin lines.
             audit.record({ kind: "policy.set", detail: `${sign}${r.effect} ${r.perm} ${r.resource} ${principalOf(r)} (by ${session!.person.id})` }, clock.now());
             // §8: open sessions of the person or role it names re-read their access (stream-filter: owners and those holders)
-            store.publishEvent({ type: "policy.changed", version: policiesStore.version(), ...(r.principalKind === "person" ? { personId: r.principalId } : { role: r.principalId }) });
+            const version = policiesStore.version();
+            // #1672 criterion 9: a group: row is neither a person nor a role, so tell each person whose stored sign-in groups hold it.
+            if (r.principalKind === "group") {
+              const holders = people.list().filter((p) => signinSourceStore.signinGroups(p.id).some((g) => `${g.source}:${g.group}` === r.principalId));
+              for (const p of holders) store.publishEvent({ type: "policy.changed", version, personId: p.id });
+              // Nobody holds it: owners still see the change (stream-filter sends one that names nobody to owners only).
+              if (holders.length === 0) store.publishEvent({ type: "policy.changed", version });
+            } else store.publishEvent({ type: "policy.changed", version, ...(r.principalKind === "person" ? { personId: r.principalId } : { role: r.principalId }) });
             recheckTodos();
           };
           if (method === "GET") {
@@ -6482,9 +6541,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const perm = b["perm"], resource = b["resource"], effect = b["effect"] as "allow" | "deny";
           if (!isPermission(perm)) return bad("bad_request", "unknown perm");
           const pr = parsePrincipal(b["principal"]);
-          // v1 writes name a person or a role; groups (#1632), room and workspace principals (d1659) are later.
+          // v1 writes name a person, a role or a sign-in group; room and workspace principals (d1659) are later.
           // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): a role is member, viewer or a custom role that exists
-          if (!pr || (pr.kind !== "person" && pr.kind !== "role")) return bad("bad_request", "principal is person:<id> or role:<name>");
+          // #1672 criterion 5 [automapal-orcie-be-3] (d1672 §2): a group is `group:<sourceId>:<group>` (parsePrincipal checks the
+          // shape).
+          if (!pr || (pr.kind !== "person" && pr.kind !== "role" && pr.kind !== "group")) return bad("bad_request", "principal is person:<id>, role:<name> or group:<sourceId>:<group>");
+          // The source must be one this workspace knows (GET /api/settings/signin); the plugin reports who is in the group, so a group
+          // nobody is in yet is still a valid row.
+          if (pr.kind === "group" && !signinSources.get(pr.id.slice(0, pr.id.indexOf(":")))) return bad("bad_request", "unknown sign-in source");
           if (typeof resource !== "string" || !resourceFits(perm, resource)) return bad("bad_request", "resource does not fit the perm");
           if (OWNER_ONLY_VERBS.includes(perm) || IMPLICIT_ONLY_VERBS.includes(perm)) return bad("outside_ceiling", `${perm} is not a policy's in v1`);
           const res0 = parseResource(resource);
@@ -6525,7 +6589,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             return send(res, 200, { perms });
           }
           if (me.role !== "owner" && !may(me, kind === "agent" ? "agent.configure" : "room.manage")) return notFound(res);
-          const rows: Array<{ principal: string; name: string; perm: Permission; effect: "allow" | "deny"; via: "owner" | "person" | "role" | "scope"; policyId?: string }> = [];
+          const rows: Array<{ principal: string; name: string; perm: Permission; effect: "allow" | "deny"; via: "owner" | "person" | "role" | "group" | "scope"; group?: string; policyId?: string }> = [];
+          // #1672 criterion 5, who-can (lead #652) [automapal-orcie-be-4]: a group row says so, and names its `<source>:<group>`.
+          const why = (x: PolicyRow) => (x.principalKind === "person" ? { via: "person" as const } : x.principalKind === "group" ? { via: "group" as const, group: x.principalId } : { via: "role" as const });
           const all = policiesStore.rows(), members = people.list().filter((p) => p.role !== "owner" && p.state === "approved");
           for (const v of verbs) {
             if (OWNER_ONLY_VERBS.includes(v) || IMPLICIT_ONLY_VERBS.includes(v)) continue;
@@ -6536,10 +6602,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               const base = { principal: `person:${p.id}`, name: memberLabel(p), perm: v };
               if (verdict.ok) {
                 const a = hits.find((x) => x.effect === "allow" && x.principalKind === "person") ?? hits.find((x) => x.effect === "allow");
-                rows.push({ ...base, effect: "allow", via: a ? (a.principalKind === "person" ? "person" : "role") : "scope", ...(a?.id ? { policyId: a.id } : {}) });
+                rows.push({ ...base, effect: "allow", ...(a ? why(a) : { via: "scope" as const }), ...(a?.id ? { policyId: a.id } : {}) });
               } else if (verdict.reason === "deny") {
                 const d = hits.find((x) => x.effect === "deny");
-                rows.push({ ...base, effect: "deny", via: d?.principalKind === "person" ? "person" : "role", ...(d?.id ? { policyId: d.id } : {}) });
+                rows.push({ ...base, effect: "deny", ...(d ? why(d) : { via: "role" as const }), ...(d?.id ? { policyId: d.id } : {}) });
               }
             }
           }
@@ -7789,7 +7855,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const agentId = p.get("agentId") ?? undefined;
           if (agentId !== undefined && !isValidId(agentId)) return send(res, 400, { error: "agentId is not a valid id" });
           if (session!.person.role !== "owner") { // #1317: a manager sees the requests of their managed agents only, and the count is of those
-            const set = new Set(managedBy(session!.person.id));
+            const set = new Set(orgAgentIds(session!.person)); // #1824 [automapal-orcie-be]: the agents GET /api/org lists
             // A member who manages no agent still finds the route missing, like any owner route (scenario 11).
             if (set.size === 0) { audit.record({ kind: "owner.refused", detail: `GET /api/requests by member ${session!.person.id}: manages no agent` }, clock.now()); return notFound(res); }
             return send(res, 200, { requests: requests.list(state as "open", agentId).filter((r) => set.has(r.agentId)), openCount: requests.list("open").filter((r) => set.has(r.agentId)).length });
@@ -7819,9 +7885,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             // #1672 slice 2 [automapal-orcie-be-3]: agent.run on the request's agent; out of reach stays 404, a deny or a miss
             // within reach is 403 forbidden_perm, canSend off stays cannot_send.
             if (!r) return refuse(404, "not_found", "no such request");
-            const v = checkAgent(me, "agent.run", r.agentId);
-            if (!v.reach) return refuse(404, "not_found", "not their managed agent");
-            if (!v.ok && v.reason !== "cannot_send") {
+            // #1824 [automapal-orcie-be] (lead #8399): what GET /api/requests lists and requestAudience tells them of (orgAgentIds,
+            // so agent.configure by policy too) is in reach and needs no allow; an explicit deny of agent.run still refuses it.
+            const v = checkAgent(me, "agent.run", r.agentId), org = orgAgentIds(me).includes(r.agentId);
+            if (!v.reach && !org) return refuse(404, "not_found", "not their managed agent");
+            if (!v.ok && v.reason !== "cannot_send" && !(org && v.reason === "no_allow")) {
               audit.record({ kind: "owner.refused", agentId: r.agentId, detail: `${key} #${rid} by member ${me.id}: no perm agent.run agent:${r.agentId}` }, clock.now());
               return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "agent.run", resource: `agent:${r.agentId}` });
             }
@@ -10342,12 +10410,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // The kill switch: never behind two-step (§8).
         case "POST /api/plugins/:id/disable": {
           req.resume();
-          return pluginSend(res, await plugins.disable(id!, pluginBy(session!)));
+          // #1672 criterion 9 [automapal-orcie-be-2]: turning a plugin off hides its sign-in groups the same way removing it does.
+          const ungrouped = watchGroups(pluginGroupHolders(id!));
+          const out = await plugins.disable(id!, pluginBy(session!));
+          ungrouped();
+          return pluginSend(res, out);
         }
         case "DELETE /api/plugins/:id": {
           req.resume();
           if (!secondStepPassed(session!)) return pluginNeeds2fa(res, id);
-          return pluginSend(res, await plugins.remove(id!));
+          // #1672 criterion 9 [automapal-orcie-be-2]: taken here, not in the remove hook: the stop before it already hides the groups.
+          const ungrouped = watchGroups(pluginGroupHolders(id!));
+          const out = await plugins.remove(id!);
+          ungrouped();
+          return pluginSend(res, out);
         }
         case "PUT /api/plugins/:id/secrets/:name": {
           if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }

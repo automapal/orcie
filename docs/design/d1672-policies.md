@@ -33,7 +33,7 @@ Out: conditions (time, IP, device), delegation (a non-owner writing policies), a
 |---|---|---|
 | `person` | person id | an approved member or viewer. Never an owner or co-owner (400 `fixed_role`). |
 | `role` | `member`, `viewer`, or a custom role name | `owner` is fixed and holds everything; a policy naming it is 400 `fixed_role`. |
-| `group` | `<sourceId>:<group>` | a sign-in plugin's group (#1632). The plugin only reports membership; the owner writes the policies. A group row applies to a person whose sign-in groups (`Subject.groups`) list it; it unions with their role and person rows, and deny still wins. [automapal-orcie-be-3] |
+| `group` | `<sourceId>:<group>` | a sign-in plugin's group (#1632). The plugin only reports membership; the owner writes the policies. A group row applies to a person whose sign-in groups (`Subject.groups`) list it; it unions with their role and person rows, and deny still wins. `POST /api/policies` takes it when `<sourceId>` is a known sign-in source (§8). [automapal-orcie-be-3] |
 
 - **One role per person** (v1, §13 choice 5). Their effective policies are the role's plus their own person policies.
 - **Custom roles** are a name, a label and a **base** (`member` or `viewer`). The base decides the route `access` levels
@@ -56,6 +56,8 @@ verbs:
 | `agents.manage` | `agent.configure` | agent | PUT limits and autonomy, PATCH /api/org/agents/:id, POST /api/org/agents, proposal reject |
 | `agents.manage` | `agent.run` | agent | stop, pause, resume, browser take/type/release/decline/restart/downloads clear, request answer/snooze/dismiss, task cancel |
 | `people.view`, `people.manage`, `vault.use`, `settings.signin`, `settings.plugins`, `settings.billing`, `audit.view` | unchanged | `*` only | owner areas, see §5 |
+
+#1824 [automapal-orcie-be]: `agent.configure` on an agent also covers answering, snoozing and dismissing that agent's requests (a member is told of them and GET /api/requests lists them), with no `agent.run` allow needed; an explicit `agent.run` deny still refuses it with 403 `forbidden_perm`.
 
 - `permissions.ts` gains `PERMISSIONS: Record<Permission, {label, area, resourceKinds}>` and `LEGACY_KEY:
   Record<PermissionKey, Permission[]>` (`agents.manage` → `agent.configure` + `agent.run` + `room.manage`, the others
@@ -201,7 +203,7 @@ All are owner-only, need two-step (403 `2fa_setup_required`), and are rate-limit
 | route | body / answer |
 |---|---|
 | `GET /api/policies?principal=role:member\|person:<id>&resource=agent:<id>` | `{policies: Policy[], version}`. Built-in defaults come with `builtin: true` and have no id. |
-| `POST /api/policies` | `{principal, effect, perm, resource}` → 201 `Policy`. 400 `bad_request` / `outside_ceiling` / `fixed_role`; 409 `exists`. |
+| `POST /api/policies` | `{principal, effect, perm, resource}` → 201 `Policy`. The principal is `person:<id>`, `role:<name>` or `group:<sourceId>:<group>` (400 `bad_request` when the source is not a known sign-in source). 400 `bad_request` / `outside_ceiling` / `fixed_role`; 409 `exists`. [automapal-orcie-be-3] |
 | `DELETE /api/policies/:id` | 204; 404 unknown. |
 | `POST /api/roles` | `{name, label, base}` → 201. The name must match `/^[a-z][a-z0-9-]{1,30}$/`, and a built-in name is 409. |
 | `DELETE /api/roles/:name` | 204; 409 `role_in_use {people}` while anyone holds it; it deletes the role's policies. |

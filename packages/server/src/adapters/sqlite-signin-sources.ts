@@ -22,6 +22,9 @@ export function openSqliteSigninSources(dataDir: string, workspaceId: string): S
       role TEXT NOT NULL CHECK (role <> 'owner'), updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, source_id, grp));
     CREATE TABLE IF NOT EXISTS signin_auto_joins (workspace_id TEXT NOT NULL, source_id TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS signin_auto_joins_at ON signin_auto_joins (workspace_id, source_id, at);
+    CREATE TABLE IF NOT EXISTS signin_person_groups (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, source_id TEXT NOT NULL, grp TEXT NOT NULL,
+      at TEXT NOT NULL, PRIMARY KEY (workspace_id, person_id, source_id, grp));
+    CREATE INDEX IF NOT EXISTS signin_person_groups_by_source ON signin_person_groups (workspace_id, source_id);
   `);
   // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12 item 4): the map may name a custom role, so a table made with the old
   // CHECK (role IN ('member','viewer')) is rebuilt with one that only keeps owner out. The server checks the role exists.
@@ -86,6 +89,23 @@ export function openSqliteSigninSources(dataDir: string, workspaceId: string): S
         return ok;
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
+    // #1672 criterion 5 [automapal-orcie-be-4]: each person's groups from their last sign-in per source, replaced whole.
+    signinGroups(personId) {
+      return (q("SELECT source_id, grp FROM signin_person_groups WHERE workspace_id=? AND person_id=? ORDER BY source_id, grp").all(workspaceId, personId) as { source_id: string; grp: string }[])
+        .map((r) => ({ source: r.source_id, group: r.grp }));
+    },
+    setSigninGroups(sourceId, personId, groups, now) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        q("DELETE FROM signin_person_groups WHERE workspace_id=? AND person_id=? AND source_id=?").run(workspaceId, personId, sourceId);
+        const ins = q("INSERT OR IGNORE INTO signin_person_groups (workspace_id, person_id, source_id, grp, at) VALUES (?,?,?,?,?)");
+        for (const g of groups) ins.run(workspaceId, personId, sourceId, g, now.toISOString());
+        db.exec("COMMIT");
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
+    dropPersonGroups(personId) { q("DELETE FROM signin_person_groups WHERE workspace_id=? AND person_id=?").run(workspaceId, personId); },
+    // A plugin id has no "--" (contract PLUGIN_ID), so the prefix names only this plugin's sources.
+    dropPluginGroups(pluginId) { q("DELETE FROM signin_person_groups WHERE workspace_id=? AND substr(source_id, 1, ?)=?").run(workspaceId, pluginId.length + 2, `${pluginId}--`); },
     close() { db.close(); },
   };
 }

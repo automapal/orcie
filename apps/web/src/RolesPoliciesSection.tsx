@@ -381,19 +381,19 @@ function AddForm({ busy, disabled, rooms, agents, resourceLabel, groupSources: s
       <div className="roles-add-fields">
         {sources ? <GroupPicker ref={groupRef} idBase={ids} testid="roles-policies-add" sources={sources} value={group} invalid={groupInvalid}
           onChange={(v) => { setGroup(v); if (groupInvalid) setGroupInvalid(false); }} /> : null}
-        <div className="group-pick-field">
+        <div className="roles-add-field">
           <label htmlFor={`${ids}-perm`}>{tr("roles.add.perm")}</label>
           <select id={`${ids}-perm`} data-testid="roles-policies-add-perm" value={perm} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined} onChange={(e) => setPerm(e.target.value as Permission)}>
             {POLICY_VERBS.map((v) => <option key={v} value={v}>{OWNER_ONLY_VERBS.includes(v) ? tr("roles.add.ownerOnlyOption", { perm: permLabel(v) }) : permLabel(v)}</option>)}
           </select>
         </div>
-        <div className="group-pick-field">
+        <div className="roles-add-field">
           <label htmlFor={`${ids}-res`}>{tr("roles.add.resource")}</label>
           <select id={`${ids}-res`} data-testid="roles-policies-add-resource" value={res} onChange={(e) => setResource(e.target.value)}>
             {choices.map((r) => <option key={r} value={r}>{resourceLabel(r)}</option>)}
           </select>
         </div>
-        <div className="group-pick-field">
+        <div className="roles-add-field">
           <label htmlFor={`${ids}-effect`}>{tr("roles.add.effect")}</label>
           <select id={`${ids}-effect`} data-testid="roles-policies-add-effect" value={effect} onChange={(e) => setEffect(e.target.value as PolicyEffect)}>
             <option value="allow">{tr("roles.allow")}</option>
