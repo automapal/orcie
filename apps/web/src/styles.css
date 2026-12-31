@@ -2628,7 +2628,9 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .field-row-button { margin-top: 22px; white-space: nowrap; }
 .group-pick-field .admin-sub, .group-pick-field .error { margin: 0; width: 0; min-width: 100%; line-height: 1.35; }
 .group-pick-field input { width: 14em; min-height: 36px; max-width: 100%; padding: 6px 8px; font: inherit; font-size: 14px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
-.group-pick-field input[aria-invalid="true"] { border-color: var(--bad); }
+.group-pick-field input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* refused: the border and the focus ring read red like the error under it (lead #647) */
+.group-pick-field input[aria-invalid="true"], .group-pick-field input[aria-invalid="true"]:focus-visible { border-color: var(--bad); outline-color: var(--bad); }
 .roles-add { margin: 12px 0; }
 /* the group list fits its panel: a long group or source name wraps in its cell, and Remove stays on one line in the last column */
 .roles-groups-table { width: 100%; }
