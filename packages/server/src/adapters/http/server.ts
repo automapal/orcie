@@ -216,6 +216,7 @@ import { openSqlitePlugins } from "../sqlite-plugins.js";
 import { CHANNEL_SWEEP_MS, ChannelOpError, createPluginChatChannels } from "../../domain/plugin-chat-channels.js";
 import { createPluginHost as createPluginRuntime, type InstalledPlugin, type PluginSigninCheck } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
+import { createJwksFetch } from "../plugin-jwks-fetch.js";
 import { pluginFetcher } from "../plugin-fetch.js";
 import { createPluginOAuth } from "../plugin-oauth.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
@@ -307,6 +308,8 @@ export interface ServerOptions {
     readonly signedIn?: SignedIn;
     /** #1440 slice 3 [automapal-orcie-be-4]: the DNS lookup a plugin's `fetch` uses (adapters/plugin-fetch.ts); tests set a fake. */
     readonly resolve?: (host: string) => Promise<string[]>;
+    /** #1795 §14.2 [automapal-orcie-be]: replaces the guarded `jwksUrl` GET (adapters/plugin-jwks-fetch.ts); tests set a fake. */
+    readonly jwks?: import("../../domain/plugin-jwks.js").JwksFetch;
   };
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
@@ -1848,6 +1851,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!r?.current) return undefined;
       return { name: r.current.manifest.name, installId: r.installId, channels: r.current.grants?.ports.channels ?? [] };
     },
+    // #1795 §14.2 [automapal-orcie-be]: `jwt-rs256` key sets, fetched under the plugin-host.md §5 guard (not the plugin's fetch rate).
+    jwks: opts.plugins?.jwks ?? createJwksFetch({ resolve: pluginResolve }),
     recentAudit: (pid) => audit.page({ limit: 500, kind: "channel." }).filter((e) => e.detail.startsWith(`${pid} `))
       .map((e) => ({ at: e.at, kind: e.kind, detail: e.detail })),
     oauthDrop: (pid, bid) => { pluginOAuth.drop(pid, bid); },
@@ -4316,6 +4321,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const agentSubjectOf = (p: Person): Subject => ({ ...subjectOf(p), grantedAgents: [] });
   const checkAgent = (p: Person, perm: Permission, aid: string) => evaluate(policiesStore.rows(), agentSubjectOf(p), perm, { kind: "agent", id: aid });
   /**
+   * #1672 GAP_ORG [automapal-orcie-be-2] (d1672 §2: agent.configure covers PATCH /api/org/agents/:id): the agents an approved member
+   * edits from the web. The D125-managed ones as before, then every agent they hold agent.configure on by policy, if D125 would let a
+   * person manage it at all (a worker, not HR, a host or a connected agent). Read on every request, so a revoke drops it on the next.
+   */
+  const orgAgentIds = (p: Person): string[] => {
+    if (!managerPersonOk(p.id)) return [];
+    const ids = managedBy(p.id), rows = policiesStore.rows(), sub = agentSubjectOf(p);
+    for (const a of store.agents()) {
+      if (!ids.includes(a.id) && managerEligible(a) && evaluate(rows, sub, "agent.configure", { kind: "agent", id: a.id }).ok) ids.push(a.id);
+    }
+    return ids;
+  };
+  /**
    * Whether `p` may read `cid`. #1672 slice 2 [automapal-orcie-be-3] (lead #7792): `seer(p)` answers for many conversations with
    * one subject, one read of the agents and at most one chart walk (a scoped owner's scope set is built once too); `canSee` is a
    * pass of one, read fresh on every call.
@@ -4484,19 +4502,27 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!p || p.role !== "member" || p.state !== "approved") return false;
       return (dm || readsRoom(p, cid)) && talksTo(p, agentId, { conversation: { id: cid, kind: dm ? "dm" : "room" } });
     };
+    /** #1672 [automapal-orcie-be-3] (criterion 9): whether pid may still post in room `cid` (D88a can-send, room.read, room.post). */
+    const posts = (pid: string, cid: string): boolean => {
+      const p = people.get(pid);
+      return p !== undefined && canPost(p) && readsRoom(p, cid) && check(p, "room.post", { kind: "room", id: cid }).ok;
+    };
     const before = convs.map((c) => {
       const md = store.memberDmOf(c.id), dm = md !== undefined && md.agentId === agentId;
       const unseen = routerDelivery.unseen(agentId, c.id, 10_000).filter((m) => m.senderRole === "member");
       const pids = new Set(dm ? [md!.personId] : unseen.map((m) => m.senderId));
       const passed = ext && c.kind === "room" && notSharedReaders(c.id, agentId).length === 0;
-      return { cid: c.id, dm, unseen, talked: [...pids].filter((pid) => can(pid, c.id, dm)), readers: new Set(passed ? roomReaders(c.id).map((x) => x.p.id) : []), passed };
+      return { cid: c.id, dm, unseen, talked: [...pids].filter((pid) => can(pid, c.id, dm)), posted: dm ? [] : [...pids].filter((pid) => posts(pid, c.id)),
+        readers: new Set(passed ? roomReaders(c.id).map((x) => x.p.id) : []), passed };
     });
     return () => {
       const now = clock.now(), name = store.agent(agentId)?.name ?? agentId;
       for (const b of before) {
         const gone = b.talked.filter((pid) => !can(pid, b.cid, b.dm));
-        if (!gone.length) continue;
-        for (const pid of gone) {
+        // #1672 [automapal-orcie-be-3]: one who can no longer post in the room loses their queued work there too (no line: A is still shared).
+        const dropped = [...new Set([...gone, ...b.posted.filter((pid) => !posts(pid, b.cid))])];
+        if (!dropped.length) continue;
+        for (const pid of dropped) {
           const seqs = b.unseen.filter((m) => m.senderId === pid).map((m) => m.seq);
           if (ext && seqs.length) {
             const n = external.withdraw(agentId, b.cid, seqs, "revoked", now);
@@ -4505,8 +4531,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (cl && seqs.some((q) => q <= cl.upto)) external.revokeClaim(cl.claimId);
           }
         }
-        if (!ext && b.dm) router.stopIn(agentId, b.cid);
-        roomLine(b.cid, `${name} is no longer shared with you.`, ["sharing.revoked", { agent: name }]);
+        if (!ext && b.dm && gone.length) router.stopIn(agentId, b.cid);
+        // #1672 [automapal-orcie-be-3] (d1659 §9 step 2): a built-in agent reads by position, so in a room its queued work from
+        // those who lost it is dropped by moving past the unread run at the front that is all theirs. A post from anyone else
+        // after it keeps its place, and the lost posts before that post stay as its turn's context.
+        if (!ext && !b.dm) {
+          const lost = new Set(dropped);
+          let upto = 0;
+          for (const m of routerDelivery.unseen(agentId, b.cid, 10_000)) { if (m.senderRole !== "member" || !lost.has(m.senderId)) break; upto = m.seq; }
+          if (upto > 0) routerDelivery.advance(agentId, b.cid, upto);
+        }
+        if (gone.length) roomLine(b.cid, `${name} is no longer shared with you.`, ["sharing.revoked", { agent: name }]);
       }
       // Only a reader who was there and talked before counts: a reader who just gained the room (an access change) is §6's add check, not a revoke.
       for (const b of before) if (b.passed && roomReaders(b.cid).some((x) => b.readers.has(x.p.id) && !readerTalks(x.p, agentId, b.cid))) removeFromRoom(b.cid, agentId, true);
@@ -6014,9 +6049,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // included, gets an empty list, never a 404, so a manager and a non-manager look alike from outside.
         case "GET /api/org": {
           const me = session!.person;
-          const ids = managedBy(me.id); // empty for anyone but an approved member (managerPersonOk)
+          const ids = orgAgentIds(me); // empty for anyone but an approved member (managerPersonOk)
           const agents = ids.map((x) => store.agent(x)).filter((a): a is AgentRow => a !== undefined);
-          return send(res, 200, { agents: agents.map((a) => managedView(a, ids)) });
+          // #1672 (lead #8168): an agent reached only by a policy agent.configure is marked, so the web keeps Needs, the browser
+          // and hire (which still check managedBy) on the D125 agents.
+          const d125 = ids.length ? managedBy(me.id) : [];
+          return send(res, 200, { agents: agents.map((a) => ({ ...managedView(a, ids), ...(d125.includes(a.id) ? {} : { viaPolicy: true }) })) });
         }
         // D125 slice 4 (owner decision): a manager hires into their own chain. `reportsTo` is "me" (managerPerson = the caller) or an
         // agent they manage (manager = it); any other id is 404. The hire gets the owner's defaults (HR's provider and model, the
@@ -6072,7 +6110,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // agent until an owner saves the field (conversation-router). Audited with the field names only.
         case "PATCH /api/org/agents/:id": {
           const me = session!.person;
-          const ids = managedBy(me.id);
+          const ids = orgAgentIds(me);
           if (!ids.includes(id!)) { req.resume(); return notFound(res); }
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
@@ -6347,7 +6385,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const principalOf = (r: PolicyRow) => `${r.principalKind}:${r.principalId}`;
           const shown = (r: PolicyRow) => ({ id: r.id, principal: principalOf(r), effect: r.effect, perm: r.perm, resource: r.resource });
           const changed = (r: PolicyRow, sign: "+" | "-") => {
-            audit.record({ kind: "policy.set", detail: `${sign}${r.effect} ${r.perm} ${r.resource} ${principalOf(r)}` }, clock.now());
+            // #1672 criterion 10 [automapal-orcie-be-3]: who, like the share and room-admin lines.
+            audit.record({ kind: "policy.set", detail: `${sign}${r.effect} ${r.perm} ${r.resource} ${principalOf(r)} (by ${session!.person.id})` }, clock.now());
             // §8: open sessions of the person or role it names re-read their access (stream-filter: owners and those holders)
             store.publishEvent({ type: "policy.changed", version: policiesStore.version(), ...(r.principalKind === "person" ? { personId: r.principalId } : { role: r.principalId }) });
             recheckTodos();

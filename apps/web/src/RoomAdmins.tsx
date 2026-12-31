@@ -23,7 +23,7 @@ export function roomAdminsErrorText(e: unknown): string {
   return roomErrorText(e);
 }
 
-export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds, onChanged }: {
+export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds, onChanged, policyVersion = 0 }: {
   api: Api; roomId: string; title: string;
   /** The owner also gets the people pickers (person ids come from the owner-only /api/people). */
   isOwner: boolean;
@@ -33,6 +33,8 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
   memberIds: readonly string[];
   /** After a change lands, so the room's lists refresh. */
   onChanged?: (() => void) | undefined;
+  /** Bumped on policy.changed: an open panel re-reads canManage, so a revoked room.manage drops the controls (#1672). */
+  policyVersion?: number | undefined;
 }) {
   const tr = useT();
   const pop = usePopover();
@@ -65,6 +67,14 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on open or a new room only
   }, [pop.open, roomId]);
+  // #1672 [automapal-orcie-fe-2]: a policy change re-reads the open panel in place (no flash back to loading).
+  const seenPolicy = useRef(policyVersion);
+  useEffect(() => {
+    if (seenPolicy.current === policyVersion) return;
+    seenPolicy.current = policyVersion;
+    if (pop.open) void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-read on a policy change only
+  }, [policyVersion]);
 
   async function run(key: string, f: () => Promise<void>, done: () => string, onRefused?: (e: unknown) => boolean) {
     if (busyRef.current) return;
