@@ -9,6 +9,7 @@ import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract";
 import { SIGNIN_UNAVAILABLE_HEADER, sessionEndedCode, type SessionEndedCode } from "./contract";
 import type { AgentSharing, AgentSharingUpdate, SharedWithMe } from "./contract";
+import type { RoomPolicy } from "./contract";
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
@@ -22,6 +23,8 @@ import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKIL
 import type { AgentMcpPick, AgentPluginToolsView, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
 import { OWNER_ONLY_PERMISSIONS, type EditableRole, type PermissionKey, type RolePerms } from "./contract";
+import { isCustomRoleName, isPermission, parsePrincipal, resourceFits, type AccessRow, type CustomRole, type Permission, type Policy, type PolicyInput } from "./contract";
+import { parseAccessMe, parseAccessRows } from "./access";
 import { SESSION_POLICY_DEFAULTS, validateSessionPolicy, type SessionPolicy, type SessionPolicySettings } from "./contract";
 import { parsePerms } from "./permGates";
 
@@ -377,7 +380,8 @@ function skillRefusalsOf(v: unknown): SkillRefusal[] {
 export const DOWNLOAD_CAP_FALLBACK_MB = 10240;
 
 /** #279 [automapal-orcie-frontend]: one agent a member manages, as GET /api/org gives it. */
-export interface ManagedOrgAgent { readonly id: string; readonly name: string; readonly role: string; readonly team: string; readonly manager: string }
+/** #1672: `viaPolicy` marks an agent the member reaches only by a policy agent.configure (not D125): no Needs, browser or hire for it. */
+export interface ManagedOrgAgent { readonly id: string; readonly name: string; readonly role: string; readonly team: string; readonly manager: string; readonly viaPolicy?: true }
 
 /** #1444: one notification channel as GET /api/me/notifications lists it. */
 export interface NotificationChannel {
@@ -568,7 +572,9 @@ export class ApiError extends Error {
       /** #1440 slice 3b: with 400 `url_refused`, the owner-set URL slot whose URL failed and why (plugin-url-slot.ts reasons). */
       readonly urlSlot?: { readonly name: string; readonly reason: UrlSlotReason };
       /** #1660 slice 2: with 400 `policy_invalid`, the first refused session-policy field, e.g. `overrides[0].maxMs`. */
-      readonly policyField?: string }) { super(`request failed (${status})`); }
+      readonly policyField?: string;
+      /** #1672 slice 4 [automapal-orcie-fe-3]: with 409 `role_in_use`, how many people and sign-in groups still have the role. */
+      readonly inUse?: { readonly people: number; readonly groups: number } }) { super(`request failed (${status})`); }
 }
 /** A refused upload (§3 step 2). `manifestField` and `range` are the server's short words, shown inside the sentence, never its free text. */
 export class PluginRefusedError extends ApiError {
@@ -770,7 +776,33 @@ export const OPENAPI_SPEC_MAX_BYTES = 2 * 1024 * 1024;
 export const TOKEN_SCOPE_REASONS = [...GITLAB_SUDO_CHECKS.filter((c) => c !== "ok"), "not_allowed"] as const;
 export type TokenScopeReason = Exclude<GitlabSudoCheck, "ok"> | "not_allowed";
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; agents?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason; urlSlot?: { name: string; reason: UrlSlotReason }; policyField?: string } }> {
+/** #1672 slice 5 [automapal-orcie-fe-3]: GET /api/policies, checked. */
+export interface PoliciesView { readonly policies: readonly Policy[]; readonly version: number }
+/** #1672 slice 4: the custom roles (`undefined` on a server without them) and the role new members get. */
+export interface CustomRolesView { readonly custom: readonly CustomRole[] | undefined; readonly defaultRole?: string }
+/** d1672 §8: a custom role's label is 1 to 60 characters. */
+export const CUSTOM_ROLE_LABEL_MAX = 60;
+function policyOf(v: unknown): Policy[] {
+  const r = v as Partial<Record<keyof Policy, unknown>> | null;
+  if (!r || typeof r !== "object" || !isPermission(r.perm) || typeof r.resource !== "string" || !resourceFits(r.perm, r.resource)) return [];
+  if (r.effect !== "allow" && r.effect !== "deny") return [];
+  if (typeof r.principal !== "string" || !parsePrincipal(r.principal)) return [];
+  const builtin = r.builtin === true;
+  if (!builtin && (typeof r.id !== "string" || !isValidId(r.id))) return [];
+  return [{ principal: r.principal as Policy["principal"], effect: r.effect, perm: r.perm, resource: r.resource, ...(builtin ? { builtin: true as const } : { id: r.id as string }) }];
+}
+function customRoleOf(v: unknown): CustomRole[] {
+  const r = v as Partial<Record<keyof CustomRole, unknown>> | null;
+  if (!r || typeof r !== "object" || !isCustomRoleName(r.name) || (r.base !== "member" && r.base !== "viewer")) return [];
+  const label = typeof r.label === "string" && r.label.trim().length > 0 ? r.label.trim().slice(0, CUSTOM_ROLE_LABEL_MAX) : r.name;
+  return [{ name: r.name, label, base: r.base }];
+}
+/** #1672 slice 4: with 409 `role_in_use`, how many people and sign-in groups still have the role. */
+function inUseOf(body: Record<string, unknown>): { inUse: { people: number; groups: number } } {
+  const n = (v: unknown) => (Array.isArray(v) ? Math.min(v.length, 100_000) : 0);
+  return { inUse: { people: n(body["people"]), groups: n(body["groups"]) } };
+}
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; agents?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason; urlSlot?: { name: string; reason: UrlSlotReason }; policyField?: string; inUse?: { people: number; groups: number } } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -799,6 +831,7 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
       : code === "token_scope" ? reasonOf("tokenScope", TOKEN_SCOPE_REASONS, (body as { reason?: unknown }).reason)
       : code === "url_refused" ? urlRefusalOf(body as Record<string, unknown>)
       : code === "policy_invalid" && typeof body?.field === "string" && SESSION_POLICY_FIELD.test(body.field) ? { policyField: body.field }
+      : code === "role_in_use" ? inUseOf(body as Record<string, unknown>)
       : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
   } catch { return {}; }
@@ -1881,6 +1914,68 @@ export class Api {
     const saved = parsePerms((body as { perms?: unknown } | null)?.perms);
     return saved ? saved.filter((k) => ceiling.includes(k)) : perms;
   }
+  /**
+   * #1672 slice 5 (d1672 §8, §9) [automapal-orcie-fe-3]: every policy row (GET /api/policies, owner with the second step).
+   * Built-in rows come with `builtin: true` and no id; a row that isn't a well-formed policy is dropped, never shown.
+   */
+  async policies(): Promise<PoliciesView> {
+    const body = await this.call<unknown>("GET", "/api/policies");
+    const list = (body as { policies?: unknown } | null)?.policies;
+    const version = (body as { version?: unknown } | null)?.version;
+    return { policies: Array.isArray(list) ? list.flatMap((r) => policyOf(r)) : [], version: typeof version === "number" && Number.isFinite(version) ? version : 0 };
+  }
+  /** #1672 slice 5: adds one row (POST /api/policies, exactly `{principal, effect, perm, resource}`); answers the stored row. */
+  async addPolicy(p: PolicyInput): Promise<Policy> {
+    if (!isPermission(p.perm) || !resourceFits(p.perm, p.resource) || !parsePrincipal(p.principal) || (p.effect !== "allow" && p.effect !== "deny")) throw new ApiError(400, "bad_request");
+    const body = await this.call<unknown>("POST", "/api/policies", { principal: p.principal, effect: p.effect, perm: p.perm, resource: p.resource });
+    return policyOf(body)[0] ?? p;
+  }
+  /** #1672 slice 5: removes one stored row (DELETE /api/policies/:id). */
+  async deletePolicy(id: string): Promise<void> {
+    await this.call<void>("DELETE", `/api/policies/${encodeURIComponent(id)}`);
+  }
+  /**
+   * #1672 slice 4 (d1672 §2): the custom roles and the default role, from GET /api/roles. `custom` is `undefined` on a server
+   * without custom roles yet (no `custom` list), so the page offers no New role there.
+   */
+  async customRoles(): Promise<CustomRolesView> {
+    const body = await this.call<unknown>("GET", "/api/roles");
+    const list = (body as { custom?: unknown } | null)?.custom;
+    const def = (body as { defaultRole?: unknown } | null)?.defaultRole;
+    return {
+      custom: Array.isArray(list) ? list.flatMap((r) => customRoleOf(r)) : undefined,
+      ...(typeof def === "string" && def.length <= 40 ? { defaultRole: def } : {}),
+    };
+  }
+  /** #1672 slice 4: makes a custom role (POST /api/roles `{name, label, base}`); answers the stored role. */
+  async createRole(r: CustomRole): Promise<CustomRole> {
+    const label = r.label.trim();
+    if (!isCustomRoleName(r.name) || label.length < 1 || label.length > CUSTOM_ROLE_LABEL_MAX || (r.base !== "member" && r.base !== "viewer")) throw new ApiError(400, "bad_request");
+    const body = await this.call<unknown>("POST", "/api/roles", { name: r.name, label, base: r.base });
+    return customRoleOf(body)[0] ?? { name: r.name, label, base: r.base };
+  }
+  /** #1672 slice 4: deletes a custom role (DELETE /api/roles/:role). 409 `role_in_use` carries how many still have it. */
+  async deleteRole(name: string): Promise<void> {
+    if (!isCustomRoleName(name)) throw new ApiError(400, "bad_request");
+    await this.call<void>("DELETE", `/api/roles/${encodeURIComponent(name)}`);
+  }
+  /** #1672 slice 5: "who can do what here" for `agent:<id>` or `room:<id>` (owner, or a holder of configure / manage). */
+  async access(resource: string): Promise<readonly AccessRow[]> {
+    if (!/^(agent|room):[A-Za-z0-9_-]{1,64}$/.test(resource)) throw new Error("invalid resource");
+    return parseAccessRows(await this.call<unknown>("GET", `/api/access?resource=${encodeURIComponent(resource)}`));
+  }
+  /** #1672 slice 5: the verbs the signed-in person holds on `agent:<id>` or `room:<id>`. A 404 (nothing held there) is an
+   * empty list; any other refusal (a 501, a network error)
+   * is undefined so the page keeps its role-based gates. */
+  async accessMe(resource: string): Promise<readonly Permission[] | undefined> {
+    if (!/^(agent|room):[A-Za-z0-9_-]{1,64}$/.test(resource)) throw new Error("invalid resource");
+    try { return parseAccessMe(await this.call<unknown>("GET", `/api/access/me?resource=${encodeURIComponent(resource)}`)); }
+    catch (e) {
+      if (e instanceof SignedOutError) throw e;
+      if (e instanceof ApiError && e.status === 404) return [];
+      return undefined;
+    }
+  }
   async twoFactorStatus(): Promise<TwoFactorStatus> {
     return this.call<TwoFactorStatus>("GET", "/api/2fa");
   }
@@ -2484,9 +2579,10 @@ export class Api {
     const b = await this.call<{ agents?: unknown }>("GET", "/api/org");
     const s80 = (v: unknown) => (typeof v === "string" ? v.slice(0, 80) : "");
     return (Array.isArray(b.agents) ? b.agents : []).slice(0, 500).flatMap((a: unknown) => {
-      const r = a as { id?: unknown; name?: unknown; role?: unknown; team?: unknown; manager?: unknown };
+      const r = a as { id?: unknown; name?: unknown; role?: unknown; team?: unknown; manager?: unknown; viaPolicy?: unknown };
       return isValidId(r?.id) && typeof r.name === "string"
-        ? [{ id: r.id, name: r.name.slice(0, 80), role: s80(r.role), team: s80(r.team), manager: isValidId(r.manager) && r.manager !== r.id ? r.manager : "" }]
+        ? [{ id: r.id, name: r.name.slice(0, 80), role: s80(r.role), team: s80(r.team), manager: isValidId(r.manager) && r.manager !== r.id ? r.manager : "",
+          ...(r.viaPolicy === true ? { viaPolicy: true as const } : {}) }]
         : [];
     });
   }
@@ -2824,7 +2920,7 @@ export class Api {
   async clearAgentReport(agentId: string): Promise<void> {
     await this.call<unknown>("DELETE", `/api/agents/${Api.id(agentId)}/report`);
   }
-  async updateRoom(roomId: string, change: { title?: string; purpose?: string; note?: string; replyMode?: "parallel" | "sequential"; archived?: boolean }): Promise<ConversationView> {
+  async updateRoom(roomId: string, change: { title?: string; purpose?: string; note?: string; replyMode?: "parallel" | "sequential"; archived?: boolean; policy?: RoomPolicy }): Promise<ConversationView> {
     const body: Record<string, unknown> = {};
     if (change.title !== undefined) { const t = change.title.trim(); if (t.length < 1 || t.length > ROOM_TITLE_MAX) throw new Error("invalid room title"); body["title"] = t; }
     if (change.purpose !== undefined) { const p = change.purpose.trim(); if (purposeProblem(p) !== undefined) throw new Error("invalid room purpose"); body["purpose"] = p; }
@@ -2832,6 +2928,8 @@ export class Api {
     if (change.note !== undefined) { const n = cleanNote(change.note); if (noteProblem(n) !== undefined) throw new Error("invalid room note"); body["note"] = n; }
     if (change.replyMode !== undefined) { if (change.replyMode !== "parallel" && change.replyMode !== "sequential") throw new Error("invalid reply mode"); body["replyMode"] = change.replyMode; }
     if (change.archived !== undefined) body["archived"] = change.archived === true;
+    // byo-agents §9.5 [automapal-orcie-fe-3]: the room policy, replaced whole; {} clears it. The server checks every field.
+    if (change.policy !== undefined) body["policy"] = change.policy;
     if (Object.keys(body).length === 0) throw new Error("nothing to change");
     return normalizeConversation(await this.call<ConversationView>("PATCH", `/api/rooms/${Api.id(roomId)}`, body));
   }

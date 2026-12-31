@@ -115,7 +115,10 @@ export interface MessageView {
  * `fetching`: asked of the host, not here yet. `unavailable`: the host would not serve it (gone, no longer in the room, over the
  * limit). `failed`: the pairing or the transfer failed; it is final: nothing retries it, and the host must post the file again. Only a mirror's post has a state other than ready.
  */
-export type AttachmentState = "ready" | "fetching" | "unavailable" | "failed";
+export const ATTACHMENT_STATES = ["ready", "fetching", "unavailable", "failed", "scanning", "held", "blocked"] as const;
+/** #1794 §4.1 [automapal-orcie-be-2]: a guest file from a chat channel is `scanning` while core checks it, `held` for the owner,
+ *  or `blocked` (refused; never released). Only a mirror's post or a channel delivery has a state other than ready. */
+export type AttachmentState = (typeof ATTACHMENT_STATES)[number];
 /**
  * One file on a message. A message of this Orcie's own rooms has `url`, `contentType`, `name` and `size` only (no `id`, no
  * `state`; read as ready). A mirrored post's file also has `id` (the guest-side file id once stored, otherwise the host's handle)
@@ -217,7 +220,10 @@ export type StreamEvent =
       /** byo-agents §9.7 [automapal-orcie-be-4]: the status card's claim and times, set by the server from the stored claim (the
        *  browser does not compute them), while `on` under an open claim. `claimAt` is when the claim was made, `stepAt` when `step`
        *  first appeared under it; every renewal repeats them, so a card rebuilt after a reload shows the same times. */
-      readonly claimId?: string; readonly claimAt?: string; readonly stepAt?: string })
+      readonly claimId?: string; readonly claimAt?: string; readonly stepAt?: string
+      /** byo-agents §9.5 stall guard [automapal-orcie-be-4]: the claim's last progress (claim, step, or a renewal that changed
+       *  waiting), and `stalled` once it has gone stallMinutes without any; a step or the reply clears it. */
+      readonly progressAt?: string; readonly stalled?: true })
   /**
    * Live activity, owner stream only (web-ui design §8.3): `item` when a tool call starts, `update` with the same id when it ends.
    * The summary is built by the server from the tool name and an allowed argument, at most 120 characters, and never holds tool

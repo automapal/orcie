@@ -158,8 +158,8 @@ describe("orcie-external device registry (#1661 §9.2)", () => {
     expect(() => deviceName(["--device-name", "x".repeat(EXTERNAL_DEVICE_LIMITS.nameMax + 1)])).toThrow(/at most 64/);
     expect(() => deviceName(["--device-name"])).toThrow(/at most 64/);
     const id = randomUUID();
-    expect(helloBody(id, "studio", { output: "claude-json" }, "claude")).toEqual({ deviceId: id, deviceName: "studio", clientVersion: CLIENT_VERSION,
-      adapters: [{ name: "claude", output: "claude-json" }], capabilities: ["claim", "progress", "ask", "session"] });
+    expect(helloBody(id, "studio", { output: "json-result" }, "claude")).toEqual({ deviceId: id, deviceName: "studio", clientVersion: CLIENT_VERSION,
+      adapters: [{ name: "claude", output: "json-result" }], capabilities: ["claim", "progress", "ask", "session"] });
     expect(helloBody(id, undefined, { output: "text" }, undefined)).not.toHaveProperty("deviceName");
   });
 

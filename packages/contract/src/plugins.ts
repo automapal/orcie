@@ -1,6 +1,7 @@
 // #1440 slice 1 (docs/design/plugin-host.md §2, §4, §7, §8): the plugin manifest, the host↔plugin protocol and the package
 // signatures, as one copy that the host (packages/server) and the SDK (packages/plugin-sdk) both import, so they can't drift.
 // The checks themselves live in packages/plugin-sdk (validateManifest, checkPackage). [automapal-orcie-be]
+import { FILE_LIMITS } from "./files.js";
 
 /** The manifest's name inside the package tar, at its root (§2). */
 export const PLUGIN_MANIFEST_FILE = "orcie-plugin.json";
@@ -160,6 +161,18 @@ export const PLUGIN_CHAT_CHANNEL_LIMITS = {
   verifiesPerRequest: 4,
   requestIdTtlMs: 60_000,
   timestampWindowMs: 5 * 60 * 1000,
+  /** #1795 §14.1/§14.2 [automapal-orcie-be]: `jwt-rs256`: the token, the key set, skew, the key-set cache and its fetch. */
+  issuerChars: 255,
+  audienceChars: 255,
+  jwtTokenBytes: 8192,
+  jwksBytes: 65_536,
+  jwtSkewMs: 5 * 60 * 1000,
+  jwksMinMs: 5 * 60 * 1000,
+  jwksMaxMs: 24 * 60 * 60 * 1000,
+  jwksDefaultMs: 60 * 60 * 1000,
+  jwksRefetchMs: 60 * 1000,
+  jwksStaleMs: 24 * 60 * 60 * 1000,
+  jwksTimeoutMs: 10_000,
 } as const;
 /** §3.2: the codes `channel.deliver` refuses with (`rate_limited` also carries `retryAfterMs`). */
 export const PLUGIN_CHANNEL_DELIVER_ERRORS = [
@@ -167,14 +180,112 @@ export const PLUGIN_CHANNEL_DELIVER_ERRORS = [
   "unverified", "wrong_binding", "events_full", "too_long", "holds_secret", "empty", "rate_limited",
 ] as const;
 export type PluginChannelDeliverError = (typeof PLUGIN_CHANNEL_DELIVER_ERRORS)[number];
+
+/** #1794 [automapal-orcie-be-2]: files over a chat channel (docs/design/d1794-channel-files.md §2, §3, §4, §5, §6, §7, §11.7). */
+const MB = 1024 * 1024;
+export const PLUGIN_CHANNEL_FILE_LIMITS = {
+  /** §2 `files.maxBytes`: 1 KB to the file store's cap. */
+  maxBytesMin: 1024,
+  maxBytes: FILE_LIMITS.maxBytes,
+  /** §4.2 step 3: the binding's own cap until the owner changes it. */
+  bindingBytesDefault: 10 * MB,
+  /** §3.1 `files[]` per delivery or reply, and a `key`'s length. */
+  filesPerMessage: FILE_LIMITS.attachmentsPerMessage,
+  keyChars: 512,
+  /** §4.2 step 2: inbound budget per binding. */
+  inFilesPerDay: 50,
+  inBytesPerDay: 200 * MB,
+  storedBytes: 1024 * MB,
+  /** §3.2: a saveRef lives 2 min; one transfer gets 60 s; nothing saved in 2 min is `stalled`, retried once after 30 s. */
+  saveRefTtlMs: 2 * 60 * 1000,
+  transferTimeoutMs: 60_000,
+  stalledMs: 2 * 60 * 1000,
+  retryAfterMs: 30_000,
+  /** §3.2: downloads at once per install and pending per binding; over that, `busy`. */
+  downloadsPerInstall: 4,
+  pendingPerBinding: 20,
+  /** §4.3: a held file is kept 7 days, then `expired`; a scanner that doesn't answer in 60 s leaves it held. */
+  heldMs: 7 * 24 * 60 * 60 * 1000,
+  scanWaitMs: 60_000,
+  /** §5: a `text/plain` file up to 32 KB is quoted in the turn; the turn waits up to 60 s for `scanning` files. */
+  textQuoteBytes: 32 * 1024,
+  turnWaitMs: 60_000,
+  /** §6 step 6: outbound rate per binding; over it, `limited`. */
+  outFilesPerHour: 20,
+  outBytesPerDay: 200 * MB,
+  /** §7: a revoke cuts a running transfer within 5 s. */
+  revokeCutMs: 5000,
+} as const;
+/** §8 `channel.file_in`: why an inbound file wasn't let in. */
+export const PLUGIN_CHANNEL_FILE_IN_CODES = [
+  "files_off", "quota", "too_large", "size_mismatch", "bad_type", "busy", "fetch_failed", "stalled", "expired", "revoked", "scan_infected",
+] as const;
+export type PluginChannelFileInCode = (typeof PLUGIN_CHANNEL_FILE_IN_CODES)[number];
+/** §6, §8 `channel.file_out`: why core refused to send a file, plus `limited` for the rate. */
+export const PLUGIN_CHANNEL_FILE_OUT_CODES = ["files_off", "not_bound_room", "not_ready", "too_large", "bad_type", "holds_secret", "limited"] as const;
+export type PluginChannelFileOutCode = (typeof PLUGIN_CHANNEL_FILE_OUT_CODES)[number];
+/** §3.2, §6: what a `fetch` with `saveTo`, `bodyFile` or `multipart` refuses with, on top of the plain `fetch` codes. */
+export const PLUGIN_FETCH_FILE_ERRORS = ["save_used", "file_scope", "too_large", "revoked"] as const;
+export type PluginFetchFileError = (typeof PLUGIN_FETCH_FILE_ERRORS)[number];
+/** §4.2 step 4: the media types let in, held for the owner, and always blocked. Anything not listed is blocked too. */
+export const PLUGIN_CHANNEL_FILE_TYPES = {
+  in: ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "text/plain"],
+  held: ["application/zip", "application/gzip"],
+  blocked: ["application/octet-stream"],
+} as const;
+export type PluginChannelFileTypeClass = "in" | "held" | "blocked";
+/** §4.2 step 4: the media type alone, parameters dropped, trimmed and lower-cased. */
+export const channelFileMediaType = (contentType: string): string => (contentType.split(";")[0] ?? "").trim().toLowerCase();
+/** §4.2 step 4: let in, held or blocked. `ownerLetIn` moves held types to let in; a blocked or unknown type stays blocked. */
+export function channelFileTypeClass(contentType: string, ownerLetIn: readonly string[] = []): PluginChannelFileTypeClass {
+  const t = channelFileMediaType(contentType);
+  if ((PLUGIN_CHANNEL_FILE_TYPES.in as readonly string[]).includes(t)) return "in";
+  if ((PLUGIN_CHANNEL_FILE_TYPES.held as readonly string[]).includes(t)) return ownerLetIn.some((o) => channelFileMediaType(o) === t) ? "in" : "held";
+  return "blocked";
+}
+/** §2: what the plugin can do with files on this channel. The owner still switches each way per binding. */
+export interface PluginChatChannelFiles { readonly in: boolean; readonly out: boolean; readonly maxBytes: number }
+/** §3.1: one file on `channel.deliver`. `key` is the plugin's own handle, passed back on `channel.file_get`. */
+export interface PluginChannelDeliverFile { key: string; name: string; size?: number; contentType?: string }
+/** §6: one file on `channel.reply`. `fileRef` is good only for this reply's `fetch` `bodyFile` or `multipart`. */
+export interface PluginChannelReplyFile { fileRef: string; name: string; size: number; contentType: string }
+/** §6: a `multipart` part is a text value or a file, never both. */
+export type PluginFetchPart =
+  | { name: string; value: string; fileRef?: undefined; filename?: undefined }
+  | { name: string; fileRef: string; filename: string; value?: undefined };
+interface PluginFetchBase { url: string; method: string; headers?: Record<string, string> }
+/** A plain `fetch`: an optional text body, answered with the text body. */
+export type PluginFetchBodyRequest = PluginFetchBase & { body?: string; saveTo?: undefined; bodyFile?: undefined; multipart?: undefined };
+/** §3.2: save the response into the slot `channel.file_get` named, answered with the saved size and no body. */
+export type PluginFetchSaveRequest = PluginFetchBase & { saveTo: string; body?: undefined; bodyFile?: undefined; multipart?: undefined };
+/** §6: send a reply file as the whole body. */
+export type PluginFetchBodyFileRequest = PluginFetchBase & { bodyFile: string; body?: undefined; saveTo?: undefined; multipart?: undefined };
+/** §6: send a multipart/form-data body; core builds the boundary. */
+export type PluginFetchMultipartRequest = PluginFetchBase & { multipart: readonly PluginFetchPart[]; body?: undefined; saveTo?: undefined; bodyFile?: undefined };
+export type PluginFetchRequest = PluginFetchBodyRequest | PluginFetchSaveRequest | PluginFetchBodyFileRequest | PluginFetchMultipartRequest;
+export type PluginFetchBodyResult = { status: number; headers: Record<string, string>; body: string; size?: undefined };
+export type PluginFetchSaveResult = { status: number; headers: Record<string, string>; size: number; body?: undefined };
+export type PluginFetchResult = PluginFetchBodyResult | PluginFetchSaveResult;
 /** §3.1: the codes `channel.pair` refuses with. */
 export const PLUGIN_CHANNEL_PAIR_ERRORS = ["bad_code", "group_bound", "pair_locked"] as const;
 export type PluginChannelPairError = (typeof PLUGIN_CHANNEL_PAIR_ERRORS)[number];
 /** §3.4: the codes `hook.verify` answers `{ok: false}` with. */
-export const PLUGIN_HOOK_VERIFY_CODES = ["bad_signature", "stale", "no_header", "no_secret", "no_request", "secret_scope"] as const;
+export const PLUGIN_HOOK_VERIFY_CODES = ["bad_signature", "stale", "no_header", "no_secret", "no_request", "secret_scope", "no_keys"] as const;
 export type PluginHookVerifyCode = (typeof PLUGIN_HOOK_VERIFY_CODES)[number];
 /** §3.4: the schemes `hook.verify` checks. */
-export const PLUGIN_HOOK_VERIFY_SCHEMES = ["hmac-sha256", "token"] as const;
+export const PLUGIN_HOOK_VERIFY_SCHEMES = ["hmac-sha256", "token", "jwt-rs256"] as const;
+/** #1795 §14.3 [automapal-orcie-be-4]: `oauth.token`, an access token minted with an RS256 key slot (JWT bearer grant, RFC 7523). */
+export const PLUGIN_OAUTH_LIMITS = {
+  perMinute: 30, marginMs: 60_000, responseMaxBytes: 64 * 1024, scopes: 8, scopeChars: 200, tokenChars: 4096,
+  assertionSeconds: 300, expiresInMin: 60, expiresInMax: 86_400,
+} as const;
+/** §14.3: the codes `oauth.token` answers `{error: {code}}` with. */
+export const PLUGIN_OAUTH_CODES = ["bad_scope", "secret_scope", "no_secret", "rate_limited", "token_refused", "token_unreachable", "bad_response"] as const;
+export type PluginOAuthCode = (typeof PLUGIN_OAUTH_CODES)[number];
+/** §14.1: a scope is printable ASCII with no space. */
+export const PLUGIN_OAUTH_SCOPE = /^[\x21-\x7e]{1,200}$/;
+/** §14.1: the manifest's one token endpoint and the scopes the plugin may ask it for. */
+export interface PluginOAuthDecl { readonly tokenUrl: string; readonly scopes: readonly string[] }
 /** §3.1/§3.2: a vendor's tenant, group, event, message or sender id is printable ASCII. */
 export const PLUGIN_CHANNEL_VENDOR_ID = /^[\x21-\x7e]+$/;
 export const isChannelVendorId = (v: unknown, max: number): v is string =>
@@ -233,18 +344,31 @@ export interface PluginToolDecl {
   readonly inputSchema: { readonly type: "object" } & Readonly<Record<string, unknown>>;
 }
 /** A secret sent only to fixed hosts. */
-export interface PluginHostSecretSlot { readonly name: string; readonly label: string; /** Each one also in `net`. */ readonly hosts: readonly string[]; readonly url?: undefined }
+export interface PluginHostSecretSlot { readonly name: string; readonly label: string; /** Each one also in `net`. */ readonly hosts: readonly string[]; readonly url?: undefined; readonly key?: undefined }
 /** #1440 slice 3b: an owner-set URL (§2 "Owner-set URL slots"). The owner's URL is the secret; its host is approved for this slot only,
  *  and `fetch` reaches it only with `url: "{{secret:NAME}}"`. At most `PLUGIN_LIMITS.urlSlots` per plugin. */
-export interface PluginUrlSecretSlot { readonly name: string; readonly label: string; readonly url: true; readonly hosts?: undefined }
-export type PluginSecretSlot = PluginHostSecretSlot | PluginUrlSecretSlot;
-/** #1662 §2: one chat channel. `hook` is a `ports.hooks` path; `secrets` are per-binding host slots (no URL slots). */
+export interface PluginUrlSecretSlot { readonly name: string; readonly label: string; readonly url: true; readonly hosts?: undefined; readonly key?: undefined }
+/** #1795 §14.1 [automapal-orcie-be-4]: an RS256 key the owner pastes as `{clientId, privateKey, keyId?}`. Only `oauth.token` uses it;
+ *  `fetch` and `hook.verify` refuse it with `secret_scope`. Needs the manifest's top-level `oauth`. */
+export interface PluginKeySecretSlot { readonly name: string; readonly label: string; readonly key: "rs256"; readonly hosts?: undefined; readonly url?: undefined }
+export type PluginSecretSlot = PluginHostSecretSlot | PluginUrlSecretSlot | PluginKeySecretSlot;
+/** #1795 §14.1 [automapal-orcie-be]: a binding's `jwt-rs256` audience value: not secret, no hosts, never a `fetch` placeholder. */
+export interface PluginAudienceSlot { readonly name: string; readonly label: string; readonly audience: true; readonly hosts?: undefined; readonly url?: undefined; readonly key?: undefined }
+/** #1795 §14.1: where a channel entry's `jwt-rs256` tokens come from. Both are approved on the card; the call can't change them. */
+export interface PluginChannelJwt { readonly issuer: string; readonly jwksUrl: string }
+/** #1662 §2: one chat channel. `hook` is a `ports.hooks` path; `secrets` are per-binding host slots (no URL slots), key slots and, with `jwt`,
+ *  audience slots (#1795 §14.1). */
 export interface PluginChatChannelEntry {
   readonly id: string;
   readonly label: string;
   readonly hook?: string;
-  readonly secrets?: readonly PluginHostSecretSlot[];
+  readonly jwt?: PluginChannelJwt;
+  readonly secrets?: readonly (PluginHostSecretSlot | PluginKeySecretSlot | PluginAudienceSlot)[];
+  /** #1794 §2: without it, the entry carries text only. */
+  readonly files?: PluginChatChannelFiles;
 }
+/** #1795 §14.1: true for an audience slot. */
+export const isPluginAudienceSlot = (s: object): s is PluginAudienceSlot => (s as { readonly audience?: unknown }).audience === true;
 /** #1662 §3.4: how `hook.verify` checks a request. A token scheme names a header or a body field, not both. */
 export type PluginHookVerifyScheme =
   | {
@@ -252,7 +376,9 @@ export type PluginHookVerifyScheme =
       signed: "body" | "timestamp.body" | "timestamp:body";
     }
   | { type: "token"; header: string; field?: undefined }
-  | { type: "token"; field: string; header?: undefined };
+  | { type: "token"; field: string; header?: undefined }
+  /** #1795 §14.2: a token signed by the chat service, checked against the entry's `jwt` and the binding's audience slot. */
+  | { type: "jwt-rs256"; header: string; prefix?: string };
 
 /** `orcie-plugin.json` (§2). Unknown fields are refused, so every permission is one of the typed fields. */
 export interface PluginManifest {
@@ -269,6 +395,8 @@ export interface PluginManifest {
   readonly people?: readonly PluginPeopleGrant[];
   /** #1601 §2: tools for agents. */
   readonly tools?: readonly PluginToolDecl[];
+  /** #1795 §14.1: the token endpoint `oauth.token` mints at, one per plugin. */
+  readonly oauth?: PluginOAuthDecl;
 }
 
 // ---- Signatures (§8) ----
@@ -329,7 +457,13 @@ export interface PluginHostCalls {
    */
   "tool.call": [{ name: string; input: Record<string, unknown>; call: { agent: string; person?: string; thread?: string } }, { text: string } | { error: { code: string; message?: string } }];
   /** #1662 §4: send the agent's reply into the bound group. `key` is idempotent across the plugin's retries. */
-  "channel.reply": [{ bindingRef: string; group: string; replyTo: string; threadRef: string; text: string; key: string }, { ok: true } | { error: { code: string } }];
+  /** #1794 §6: `files[]` go out with the text under the same `key`; the plugin answers each file `{ok}` or `{error}`, in order. */
+  "channel.reply": [
+    { bindingRef: string; group: string; replyTo: string; threadRef: string; text: string; key: string; files?: readonly PluginChannelReplyFile[] },
+    { ok: true; files?: readonly ({ ok: true } | { error: string })[] } | { error: { code: string } },
+  ];
+  /** #1794 §3.2: fetch one delivered file into the quarantine slot `saveRef`, with `fetch` `saveTo`. */
+  "channel.file_get": [{ bindingRef: string; key: string; saveRef: string }, { ok: true } | { error: { code: string } }];
   /** #1662 §3.1: the owner removed a binding; the plugin drops what it keeps for it. */
   "channel.unbound": [{ bindingRef: string }, { ok: true }];
 }
@@ -342,17 +476,22 @@ export interface PluginPluginCalls {
   "channel.deliver": [{
     channel: string; tenant: string; group: string; event: string; message: string; thread?: string;
     sender: { id: string; name: string }; text: string; mention: boolean; requestId?: string;
+    /** #1794 §3.1: at most 10; each is checked on its own, and a refused one is posted as a `blocked` attachment. */
+    files?: readonly PluginChannelDeliverFile[];
   }, { seq: number; thread: string; duplicate?: true }];
   /** #1662 §3.4: check the current `hook.request` against a binding secret slot, without the secret reaching the plugin. */
   "hook.verify": [{ requestId: string; scheme: PluginHookVerifyScheme; slot: string }, { ok: true } | { ok: false; code: PluginHookVerifyCode }];
   /** #1601 §3.2: post into the room the owner chose for `entry`. `as` is "self" (the default) or a personRef; `thread` a threadRef. */
   "messages.post": [{ entry: string; text: string; as?: string; thread?: string; key?: string }, { thread: string; seq: number }];
   "ready": [Record<string, never>, { ok: true }];
-  "fetch": [{ url: string; method: string; headers?: Record<string, string>; body?: string }, { status: number; headers: Record<string, string>; body: string }];
+  /** #1794 §3.2, §6: at most one of `body`, `saveTo`, `bodyFile` or `multipart`; a `saveTo` is answered with `size` and no body. */
+  "fetch": [PluginFetchRequest, PluginFetchResult];
   "kv.get": [{ key: string }, { value: string | null }];
   "kv.put": [{ key: string; value: string }, { ok: true }];
   "kv.delete": [{ key: string }, { ok: true }];
   "log": [{ level: "debug" | "info" | "warn" | "error"; text: string }, { ok: true }];
+  /** #1795 §14.3: an access token from the manifest's `oauth.tokenUrl`, minted with a key slot. The key never reaches the plugin. */
+  "oauth.token": [{ slot: string; scope: string }, { accessToken: string; expiresAt: number } | { error: { code: PluginOAuthCode } }];
 }
 export type PluginHostMethod = keyof PluginHostCalls;
 export type PluginPluginMethod = keyof PluginPluginCalls;

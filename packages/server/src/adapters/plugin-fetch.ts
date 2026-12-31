@@ -17,6 +17,7 @@ import { httpsHost } from "../domain/vault-egress.js";
 import { pinnedRequest, type LocalFetchInit } from "./local-fetch.js";
 import { ownAddresses, refusedAddress, type EgressTls, type Resolve } from "./mcp-egress.js";
 import { urlSlotSyntax } from "./plugin-url-slot.js";
+import { isPluginAudienceSlot, type PluginHostSecretSlot, type PluginKeySecretSlot } from "@orcie/contract";
 
 export const PLUGIN_FETCH_LIMITS = { perMinute: 60, timeoutMs: 10_000, requestMaxBytes: 1024 * 1024, responseMaxBytes: 5 * 1024 * 1024 } as const;
 
@@ -36,7 +37,11 @@ export interface PluginFetchRequest { readonly url: string; readonly method?: st
 export interface PluginFetchResponse { readonly status: number; readonly headers: Record<string, string>; readonly body: string }
 
 /** `urlHost` (#1440 slice 3b): a `"url": true` slot whose host the owner approved; it is used only as the whole `fetch` URL. */
-export interface PluginSecretSlot { readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string }
+export interface PluginSecretSlot {
+  readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string;
+  /** #1795 §14.1 [automapal-orcie-be-4]: an RS256 key slot, for `oauth.token` only: never filled (`secret_scope`), never opened here. */
+  readonly key?: true;
+}
 /** What the owner approved (§4 `initialize`): may be less than the manifest asked for. */
 export interface PluginFetchGrants { readonly net: readonly string[]; readonly secrets: readonly PluginSecretSlot[] }
 
@@ -62,6 +67,10 @@ export interface PluginFetchOptions {
   bindingScope?(): { readonly bindingId: string; readonly channelId: string } | undefined;
   /** That binding's own value for a slot of its channel, or undefined when unset. */
   bindingSecretValue?(bindingId: string, name: string): string | undefined;
+  /** #1795 §14.6 [automapal-orcie-be]: the channels' audience slots. They are read only by `jwt-rs256`, never sent: secret_scope. */
+  readonly audienceSlots?: readonly string[];
+  /** #1795 §14.3 [automapal-orcie-be-4]: more values to redact from the reply, read per call (the plugin's live `oauth.token` tokens). */
+  extraRedactions?(): readonly string[];
 }
 
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
@@ -75,7 +84,9 @@ const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchRequest) => Promise<PluginFetchResponse> {
   const now = o.now ?? Date.now;
   const net = new Set(o.grants.net.map((h) => h.toLowerCase()));
-  const slots = new Map(o.grants.secrets.map((s) => [s.name, new Set(s.hosts.map((h) => h.toLowerCase()))]));
+  const slots = new Map(o.grants.secrets.map((s) => [s.name, new Set((s.hosts ?? []).map((h) => h.toLowerCase()))]));
+  /** #1795 [automapal-orcie-be-4]: key slots, install and binding: `oauth.token` signs with them; `fetch` never fills or opens one. */
+  const keySlots = new Set([...o.grants.secrets, ...Object.values(o.bindingSlots ?? {}).flat()].filter((s) => s.key === true).map((s) => s.name));
   /** URL slots with an approved host. A `"url": true` slot not approved yet has no `urlHost` and is never filled. */
   const urlSlots = new Map(o.grants.secrets.filter((s) => typeof s.urlHost === "string" && s.urlHost !== "").map((s) => [s.name, s.urlHost!.toLowerCase()]));
   const send = o.request ?? pinnedRequest;
@@ -83,8 +94,9 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
   const bindingNames = new Set(Object.values(o.bindingSlots ?? {}).flatMap((l) => l.map((s) => s.name)));
   const bindingHosts = (channelId: string, name: string): Set<string> | undefined => {
     const s = (o.bindingSlots?.[channelId] ?? []).find((x) => x.name === name);
-    return s ? new Set(s.hosts.map((h) => h.toLowerCase())) : undefined;
+    return s ? new Set((s.hosts ?? []).map((h) => h.toLowerCase())) : undefined;
   };
+  const audienceNames = new Set(o.audienceSlots ?? []);
   let calls: number[] = [];
   let rateAuditedAt = -Infinity;
 
@@ -100,7 +112,7 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
 
   /** Every value of this plugin's own slots that is set, longest first so a secret that contains another is redacted whole. A URL
    *  slot's path and query are redacted too (raw and as the parser writes them), since they can be the credential on their own. */
-  const allSecrets = (): string[] => [...slots.keys()]
+  const allSecrets = (): string[] => [...slots.keys()].filter((n) => !keySlots.has(n))
     .flatMap((n) => { const v = o.secretValue(n); return typeof v !== "string" || v === "" ? [] : urlSlots.has(n) ? [v, ...urlPath(v)] : [v]; })
     .sort((a, b) => b.length - a.length);
   const redact = (s: string, secrets: readonly string[]): string => secrets.reduce((acc, v) => acc.split(v).join("[secret]"), s);
@@ -119,6 +131,9 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
     try {
       if (typeof req !== "object" || req === null || typeof req.url !== "string") refuse("bad_request");
       if (req.body !== undefined && typeof req.body !== "string") refuse("bad_request");
+      // #1794 slice 1 [automapal-orcie-be-2]: the contract names saveTo, bodyFile and multipart (d1794 §3.2, §6); the host carries
+      // no files until slice 2, so each is refused here rather than sent as a plain fetch.
+      if (["saveTo", "bodyFile", "multipart"].some((k) => k in req)) refuse("bad_request");
       const method = (req.method ?? "GET").toUpperCase();
       if (!METHODS.has(method)) refuse("bad_method");
 
@@ -158,6 +173,8 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
       // Read once, so the fill and the redaction see the same binding. Another binding's slot, or none in scope: secret_scope (audited).
       const scope = bindingNames.size > 0 ? o.bindingScope?.() : undefined;
       const fill = (s: string): string => s.replace(PLACEHOLDER, (_m, name: string) => {
+        if (!slots.has(name) && audienceNames.has(name)) return refuse("secret_scope");
+        if (keySlots.has(name)) return refuse("secret_scope"); // #1795 §14.1: a key slot is for `oauth.token` only
         if (!slots.has(name) && bindingNames.has(name)) {
           const hosts = scope ? bindingHosts(scope.channelId, name) : undefined;
           if (!scope || !hosts) return refuse("secret_scope");
@@ -192,7 +209,8 @@ export function createPluginFetch(o: PluginFetchOptions): (req: PluginFetchReque
       const own = o.own ?? ownAddresses();
       if (ips.some((ip) => refusedAddress(ip, false, own) !== undefined)) refuse("private_address");
 
-      const secrets = [...allSecrets(), ...(scope ? (o.bindingSlots?.[scope.channelId] ?? []).flatMap((x) => {
+      const secrets = [...allSecrets(), ...(o.extraRedactions?.() ?? []).filter((v) => v !== ""), ...(scope ? (o.bindingSlots?.[scope.channelId] ?? []).flatMap((x) => {
+        if (x.key === true) return [];
         const v = o.bindingSecretValue?.(scope.bindingId, x.name); return typeof v === "string" && v !== "" ? [v] : [];
       }) : [])].sort((a, b) => b.length - a.length);
       let res: Response;
@@ -241,13 +259,15 @@ function urlPath(v: string): string[] {
  * The supervisor's `fetcher` (plugin-host.ts): one createPluginFetch per installed plugin, its grants the owner's `net` and only the
  * slots both granted by name and given hosts. A refusal answers the plugin with its code; anything else is `unreachable`.
  */
-export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue" | "bindingSlots" | "bindingScope" | "bindingSecretValue"> & {
+export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" | "secretValue" | "bindingSlots" | "bindingScope" | "bindingSecretValue" | "audienceSlots" | "extraRedactions"> & {
   /** The value of a plugin's own slot (the `plugin:<id>` namespace), or undefined when unset. */
   secretValue(pluginId: string, name: string): string | undefined;
   /** #1662 §7.3 [automapal-orcie-be]: the binding a plugin is working for now (plugin-host's `bindingScope`). */
   bindingScope?(pluginId: string): { readonly bindingId: string; readonly channelId: string } | undefined;
   /** A binding's own value for one of its channel's slots; the binding must be the plugin's. */
   bindingSecretValue?(pluginId: string, bindingId: string, name: string): string | undefined;
+  /** #1795 §14.3 [automapal-orcie-be-4]: the plugin's live `oauth.token` tokens, redacted from every reply. */
+  extraRedactions?(pluginId: string): readonly string[];
 }): (p: InstalledPlugin) => PluginFetcher {
   return (p) => {
     const granted = new Set(p.grants.secrets);
@@ -257,9 +277,12 @@ export function pluginFetcher(o: Omit<PluginFetchOptions, "pluginId" | "grants" 
       grants: { net: p.grants.net, secrets: (p.secretSlots ?? []).filter((s) => granted.has(s.name)) },
       secretValue: (name) => o.secretValue(p.pluginId, name),
       // §7.3: the per-binding slots are the granted channels' own (the owner approved their hosts with the channel).
-      bindingSlots: Object.fromEntries((p.grants.ports?.channels ?? []).filter((c) => c.secrets?.length).map((c) => [c.id, c.secrets!])),
+      bindingSlots: Object.fromEntries((p.grants.ports?.channels ?? []).filter((c) => c.secrets?.length)
+        .map((c) => [c.id, c.secrets!.filter((s): s is PluginHostSecretSlot | PluginKeySecretSlot => !isPluginAudienceSlot(s)).map((x) => x.key === "rs256" ? { name: x.name, hosts: [], key: true as const } : { name: x.name, hosts: x.hosts })])),
+      audienceSlots: (p.grants.ports?.channels ?? []).flatMap((c) => (c.secrets ?? []).filter((s) => isPluginAudienceSlot(s)).map((s) => s.name)),
       bindingScope: () => o.bindingScope?.(p.pluginId),
       bindingSecretValue: (bindingId, name) => o.bindingSecretValue?.(p.pluginId, bindingId, name),
+      extraRedactions: () => o.extraRedactions?.(p.pluginId) ?? [],
     });
     return async (params) => {
       try { return await f(params as PluginFetchRequest); } catch (e) {

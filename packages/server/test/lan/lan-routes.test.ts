@@ -41,6 +41,9 @@ describe("D136 LAN route classes", () => {
     for (const k of [["POST", "/api/roles"], ["DELETE", "/api/roles/:role"], ["PUT", "/api/settings/default-role"]] as const) expect(lanClassOf(k[0], k[1]), k.join(" ")).toBe("power");
     expect(lanClassOf("GET", "/api/settings/default-role")).toBe("ok");
   });
+  it("byo §9.5 room policy: PATCH /api/rooms/:id (note, title, policy) is owner power over the LAN [automapal-orcie-be-4]", () => {
+    expect(lanClassOf("PATCH", "/api/rooms/:id")).toBe("power");
+  });
   it("byo-agents §9.7 claims are external-listener routes, not /api: no LAN class, so the LAN refuses them closed [automapal-orcie-be-4]", () => {
     // GET /x/v1/claims/:id and GET /x/v1/claims?taskId= live on the external listener (its own token, no session, no LAN policy).
     expect(M1_ROUTES.filter((r) => r.pattern.startsWith("/x/v1"))).toEqual([]);

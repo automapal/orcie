@@ -2,6 +2,7 @@
 import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, ROOM_PURPOSE_MAX, ROOM_NOTE_MAX, isValidId, type AddRoomMemberBody, type AddRoomPersonBody, type AgentResources, type CreateAgentBody, type CreateRoomBody, type ReplyMode, type UpdateRoomBody, type UpdateAgentBody, type AgentOrg, ORG_LIMITS } from "@orcie/contract";
 import type { Parsed } from "./messages.js";
 import { parseProfile } from "./profile.js";
+import { parseRoomPolicy } from "./room-policy.js";
 import { checkResources, type HostResources } from "./resources.js";
 
 /** Control characters, line and paragraph separators and bidi marks: never allowed in a title. */
@@ -125,17 +126,20 @@ export function parseCreateRoom(raw: unknown): Parsed<CreateRoomBody> {
 
 /** PATCH /api/rooms/:id: closed body with at least one field. */
 export function parseUpdateRoom(raw: unknown): Parsed<UpdateRoomBody> {
-  const o = closedObject(raw, ["title", "purpose", "replyMode", "archived", "ownerFacing", "note"]);
+  const o = closedObject(raw, ["title", "purpose", "replyMode", "archived", "ownerFacing", "note", "policy"]);
   if (typeof o === "string") return { ok: false, error: o };
   const { title, purpose, replyMode, archived, ownerFacing, note } = o;
-  if (title === undefined && purpose === undefined && replyMode === undefined && archived === undefined && ownerFacing === undefined && note === undefined) return { ok: false, error: "give at least one of title, purpose, replyMode, archived, ownerFacing, note" };
+  if (title === undefined && purpose === undefined && replyMode === undefined && archived === undefined && ownerFacing === undefined && note === undefined && o["policy"] === undefined) return { ok: false, error: "give at least one of title, purpose, replyMode, archived, ownerFacing, note, policy" };
+  // byo-agents §9.5 [automapal-orcie-be-4]: the room policy, closed (parseRoomPolicy); it replaces the stored one whole.
+  const policy = o["policy"] === undefined ? undefined : parseRoomPolicy(o["policy"]);
+  if (policy !== undefined && !policy.ok) return policy;
   if (note !== undefined && (typeof note !== "string" || NOTE_CONTROL_CHARS.test(note.replace(/\r\n?/g, "\n")) || [...cleanRoomNote(note)].length > ROOM_NOTE_MAX)) return { ok: false, error: `note must be at most ${ROOM_NOTE_MAX} characters, without control characters other than line breaks` };
   if (purpose !== undefined && (typeof purpose !== "string" || [...purpose.trim()].length > ROOM_PURPOSE_MAX || CONTROL_CHARS.test(purpose))) return { ok: false, error: `purpose must be at most ${ROOM_PURPOSE_MAX} characters, without line breaks or control characters` };
   if (ownerFacing !== undefined && ownerFacing !== null && !isValidId(ownerFacing)) return { ok: false, error: "ownerFacing must be an agent id or null" };
   if (title !== undefined && badTitle(title)) return { ok: false, error: TITLE_ERROR };
   if (replyMode !== undefined && !isReplyMode(replyMode)) return { ok: false, error: 'replyMode must be "parallel" or "sequential"' };
   if (archived !== undefined && typeof archived !== "boolean") return { ok: false, error: "archived must be true or false" };
-  return { ok: true, value: { ...(title !== undefined ? { title: title as string } : {}), ...(purpose !== undefined ? { purpose: (purpose as string).trim() } : {}), ...(replyMode !== undefined ? { replyMode } : {}), ...(archived !== undefined ? { archived } : {}), ...(ownerFacing !== undefined ? { ownerFacing: ownerFacing as string | null } : {}), ...(note !== undefined ? { note: cleanRoomNote(note as string) } : {}) } };
+  return { ok: true, value: { ...(title !== undefined ? { title: title as string } : {}), ...(purpose !== undefined ? { purpose: (purpose as string).trim() } : {}), ...(replyMode !== undefined ? { replyMode } : {}), ...(archived !== undefined ? { archived } : {}), ...(ownerFacing !== undefined ? { ownerFacing: ownerFacing as string | null } : {}), ...(note !== undefined ? { note: cleanRoomNote(note as string) } : {}), ...(policy !== undefined ? { policy: policy.value } : {}) } };
 }
 
 export function parseAddMember(raw: unknown): Parsed<AddRoomMemberBody | AddRoomPersonBody> {

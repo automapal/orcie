@@ -22,6 +22,8 @@ import { MirrorBar, MirrorControls, type MirrorView } from "./MirrorBar";
 import { mirrorHostAgents } from "./roomActivity";
 import { NO_SHARED_TEXT } from "./NoSharedRooms";
 import { PeoplePage } from "./PeoplePage";
+import { AccessTable } from "./AccessTable";
+import { holds, useAccessMe } from "./useAccessMe";
 import { OrgChart, type OrgChartAgent, type OrgPerson } from "./OrgChart";
 import { SharingPanel } from "./SharingPanel";
 import { SharedWithMe } from "./SharedWithMe";
@@ -66,6 +68,7 @@ import { RoomSharing, sharingOf, withRemoteActivity, type PendingInvite, type Re
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
 import { RoomControls, roomNote, roomPurpose } from "./RoomControls";
 import { RoomAdminsPanel } from "./RoomAdmins";
+import { RoomPolicySection, type PolicyTarget } from "./RoomPolicy";
 import { ExternalAsks } from "./ExternalAsks";
 import { agentReport } from "./reportStatus";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
@@ -83,6 +86,7 @@ import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
 import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
+import { ExternalCards } from "./ExternalCard";
 import { unsentReason } from "./unsent";
 import { applyEvent, clearLive, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
@@ -282,13 +286,19 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [managed, setManaged] = useState<readonly ManagedOrgAgent[]>([]);
   // #1317 [automapal-orcie-fe-3]: whether that list has been read, so a manager opening /needs isn't told it is the owner's page first.
   const [managedRead, setManagedRead] = useState(false);
+  // #1672 slice 5 [automapal-orcie-fe-2]: bumped by policy.changed, so each "who can do what" table and /api/access/me read again.
+  // #1672 GAP_ORG [automapal-orcie-be-2]: and GET /api/org below, which lists the agents a member holds agent.configure on by policy.
+  const [policyVersion, setPolicyVersion] = useState(0);
   const memberOrgOpen = !isOwner && location.kind === "org";
   useEffect(() => {
     if (isOwner) return;
     let live = true;
     Promise.resolve().then(() => api.managedOrg()).then((l) => { if (live && Array.isArray(l)) setManaged(l); }, () => undefined).finally(() => { if (live) setManagedRead(true); });
     return () => { live = false; };
-  }, [api, isOwner, memberOrgOpen]);
+  }, [api, isOwner, memberOrgOpen, policyVersion]);
+  // #1672 (lead #8168): the D125 agents only. Needs (GET /api/requests) and the browser still check managedBy, so an agent reached
+  // only by a policy agent.configure (viaPolicy) stays on the org chart, the profile and room adds, but not on those.
+  const managedD125 = useMemo(() => managed.filter((a) => !a.viaPolicy), [managed]);
   // #467 [automapal-orcie-fe-4]: a 403 cannot_send on a manager's Stop, Pause or Resume shows every managed agent as read-only,
   // until the session says the member may send again.
   const [managedRefused, setManagedRefused] = useState(false);
@@ -406,7 +416,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // #1317 [automapal-orcie-fe-3]: a manager answers their agents' decision, input and fyi requests on Needs you. The stream sends
   // members no `request` events, so the bell is read at load and every minute (and after a resync), and `memberNeedsTick` makes an
   // open Needs you page read its list again on the same beat.
-  const memberNeeds = !isOwner && requestsOk && managed.length > 0;
+  const memberNeeds = !isOwner && requestsOk && managedD125.length > 0;
   const [memberNeedsTick, setMemberNeedsTick] = useState(0);
   useEffect(() => {
     if (!memberNeeds) return;
@@ -682,6 +692,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       // #1633 [automapal-orcie-fe-3]: the owner saved this person's role; its keys replace the session's, with no reload. The server
       // sends it only to streams of people who hold that role now, and an event with no valid list leaves the menus as they are.
       if (ev.type === "perms.changed") { const p = parsePerms(ev.perms); if (p) setPerms((cur) => (samePerms(cur, p) ? cur : p)); return; }
+      // #1672 slice 5 [automapal-orcie-fe-2]: a policy was added or removed. The tables and per-resource verbs read again, and so
+      // does the session, whose keys may follow the change.
+      if (ev.type === "policy.changed") {
+        setPolicyVersion((n) => n + 1);
+        void api.session().then(followAccount).catch((e: unknown) => { if (e instanceof SignedOutError) goSignedOut(); });
+        return;
+      }
       // A new agent or room (HR's tool, another tab) shows up without a reload: an event for an id we don't have refetches the lists.
       const k = knownIds.current;
       const unknownAgent = ev.type === "agent" && k.agents.size > 0 && !k.agents.has(ev.agentId);
@@ -855,6 +872,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     return () => clearInterval(tick);
   }, [typingHere.length, typingTimeoutMs]);
   const typingNow = liveTyping(typingHere, typingSeen, now, typingTimeoutMs);
+  // §9.7 [automapal-orcie-fe-3]: the status cards of external agents still working here (a stale one drops with its typing line).
+  const cardsHere = useMemo(() => {
+    const all = selectedId ? state.externalCards?.[selectedId] ?? {} : {};
+    return Object.fromEntries(Object.entries(all).filter(([id]) => typingNow.includes(id)));
+  }, [selectedId, state.externalCards, typingNow.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
   // An invited person has no agent list: the agents of their rooms, by name, are the @names shown as chips.
   const mentionAll = useMemo(() => ["user", ...new Set([...allAgents.map((a) => a.name),
     ...conversations.flatMap((c) => (c as { agents?: readonly { name: string }[] }).agents ?? []).map((a) => a.name)])], [allAgents, conversations]); // names shown as @mention chips in message text
@@ -1012,11 +1034,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
   const managedAgent = isOwner ? undefined : managedAgentOf(selected, managed);
+  // #1672 slice 5 [automapal-orcie-fe-2]: what a member may do on the agent or room open now; the buttons follow it, and the
+  // session's gates when the server can't say. The owner holds everything and isn't asked.
+  const memberDmAgent = !isOwner && selected?.kind === "member-dm" ? managedInDm(managed, selected) : undefined;
+  const agentMe = useAccessMe(api, !isOwner && (memberDmAgent ?? managedAgent) ? `agent:${(memberDmAgent ?? managedAgent)!.id}` : undefined, policyVersion, goSignedOut);
+  const roomMe = useAccessMe(api, !isOwner && selected?.kind === "room" && !selected.mirror ? `room:${selected.id}` : undefined, policyVersion, goSignedOut);
   // B3: agents here whose browser is on (the DM's agent, or a room's members), and the panel that opens by itself when one of
   // them starts browsing (spec 07.1 inline view). Owner only, and only when the server says the browser exists.
   // #279 [automapal-orcie-frontend]: a member has no agent list (no browser flag), so each of their agents here is asked once
   // for its browser; one that answers gets the same button and panel as the owner's. No browser (409) or no access (404): none.
-  const memberCandidates = useMemo(() => (isOwner || !browserOk ? [] : memberBrowserCandidates(managed, sel as never)), [isOwner, browserOk, managed, sel]);
+  const memberCandidates = useMemo(() => (isOwner || !browserOk ? [] : memberBrowserCandidates(managedD125, sel as never)), [isOwner, browserOk, managedD125, sel]);
   const [memberBrowser, setMemberBrowser] = useState<Readonly<Record<string, boolean>>>({});
   const memberProbe = memberCandidates.map((a) => a.id).filter((id) => memberBrowser[id] === undefined).join(",");
   useEffect(() => {
@@ -1363,6 +1390,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const loadPaired = useCallback(async () => (await api.peers()).peers.filter((p) => p.state === "active").map((p) => ({ id: p.id, name: p.name, connected: p.connected })), [api]);
   // byo-agents §9.6 [automapal-orcie-frontend]: another Orcie's agents waiting to join this room (stable per room, so the panel loads once
   // each time it opens); a room.external_ask notice's button opens that panel.
+  // byo-agents §9.5 [automapal-orcie-fe-3]: the people a room policy can list, loaded when the owner opens the list (owner only).
+  const loadPolicyPeople = useCallback(async () => (await api.people()).filter((p) => p.state === "approved").map((p) => ({ id: p.id, name: p.displayName, owner: p.role === "owner" })), [api]);
   const loadExternalAsks = useCallback(() => (selectedId ? api.externalAgents(selectedId) : Promise.resolve([])), [api, selectedId]);
   const [membersReq, setMembersReq] = useState<{ id: string; n: number } | undefined>(undefined);
   useEffect(() => { setMembersReq(undefined); }, [selectedId]);
@@ -1750,6 +1779,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           rooms={isOwner ? unarchived(conversations).filter((c) => c.kind === "room" && (c.memberIds ?? []).includes(profileAgent.id)).map((c) => ({ id: c.id, title: c.title, purpose: c.purpose })) : undefined}
           onOpenRoom={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }}
           peerBudget={isOwner && sharedAgentsOk && profileAgent.kind !== "external" ? <PeerBudgetField api={api} agentId={profileAgent.id} onSignedOut={goSignedOut} /> : undefined}
+          access={isOwner ? <AccessTable api={api} kind="agent" id={profileAgent.id} isOwner policyVersion={policyVersion} onSignedOut={goSignedOut} /> : undefined}
           peerConversations={isOwner && sharedAgentsOk && profileAgent.kind !== "external" ? <PeerConversations api={api} agentId={profileAgent.id} name={profileAgent.name} onSignedOut={goSignedOut}
             onOpen={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }} /> : undefined}
           sharing={isOwner ? <SharingPanel key={profileAgent.id} api={api} agentId={profileAgent.id} name={profileAgent.name} external={profileAgent.kind === "external"} people={orgPeople}
@@ -1759,7 +1789,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             {connectorsLoadFor(profileAgent) ? <ConnectorsSection api={api} agentId={profileAgent.id} name={profileAgent.name} providerId={profileAgent.providerId} onSignedOut={goSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
           </> : undefined}
           onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
-        {panel === "managed" && managedAgent ? <ManagedAgentProfile key={managedAgent.id} api={api} agentId={managedAgent.id} name={managedAgent.name} canSend={canSend} onSignedOut={goSignedOut} onClose={() => setPanel("none")} /> : null}
+        {panel === "managed" && managedAgent ? <ManagedAgentProfile key={managedAgent.id} api={api} agentId={managedAgent.id} name={managedAgent.name} canSend={canSend} onSignedOut={goSignedOut} onClose={() => setPanel("none")}
+          access={holds(agentMe, "agent.configure", true) ? <AccessTable api={api} kind="agent" id={managedAgent.id} isOwner={false} policyVersion={policyVersion} onSignedOut={goSignedOut} /> : undefined} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
         {isOwner ? <DrainBanner state={drain} onSkip={skipDrain} /> : null}
@@ -1804,7 +1835,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && needsOpen && isOwner && requestsOk && ownerKnown && !(scopedOwner && !ownerPages) ? <NeedsPage api={api} onAddPassword={(r) => { openPasswords(); setPasswordAsk(r); }} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} changes={state.needs?.changes ?? 0} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount} noticesChanges={state.notices?.changes ?? 0} onNoticesCount={setNoticesCount} invitesChanges={state.invites?.changes ?? 0} roomPendingChanges={state.roomPending?.changes ?? 0} onInvitesCount={invitesOk ? setInvitesCount : undefined} onRoomRequestsCount={invitesOk ? setRoomReqCount : undefined}
           onTodosCount={setTodosCount} todosChanges={todosTick}
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} viewer={{ personName: (id) => ownerNames.get(id) }} /> : null}
-        {panel === "none" && needsOpen && memberNeeds ? <NeedsPage api={api} agents={[...managed, ...allAgents.filter((a) => !managed.some((m) => m.id === a.id))].map((a) => ({ id: a.id, name: a.name }))}
+        {panel === "none" && needsOpen && memberNeeds ? <NeedsPage api={api} agents={[...managedD125, ...allAgents.filter((a) => !managedD125.some((m) => m.id === a.id))].map((a) => ({ id: a.id, name: a.name }))}
           changes={memberNeedsTick} onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} onTodosCount={setTodosCount} todosChanges={todosTick}
           viewer={{ member: true, meId: api.personId, canOpen: (id) => conversations.some((c) => c.id === id), readOnly: canSend === false }} /> : null}
         {panel === "none" && needsOpen && ownerTodosOnly ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} requests={false}
@@ -1826,8 +1857,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" | "host" }).kind, providerId: (a as { providerId?: string }).providerId, providerAccountId: (a as { providerAccountId?: string }).providerAccountId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: (a as { browser?: boolean }).browser, noSharedRooms: (a as { sharedRooms?: boolean }).sharedRooms === false }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {/* #484 [automapal-orcie-fe-4]: wait for the owner check, so a scoped owner never sees People's red "not allowed" flash. */}
         {panel === "none" && page === "people" && isOwner && !ownerKnown ? <section className="admin people-page" data-testid="people-owner-wait" aria-busy="true" aria-label={tr("side.people")}><p className="admin-note">{tr("common.loading")}</p></section> : null}
-        {panel === "none" && page === "people" && isOwner && ownerKnown && !scopedOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))}
-          agents={grantableAgents(allAgents)} /> : null}
+        {panel === "none" && page === "people" && isOwner && ownerKnown && !scopedOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))}
+          agents={grantableAgents(allAgents)} policyVersion={policyVersion} /> : null}
         {/* #484 [automapal-orcie-fe-4]: wait for the owner check, or a scoped owner's first render loads full-owner routes and shows their 403. */}
         {panel === "none" && page === "settings" && isOwner && !ownerKnown ? <section className="admin settings-page" data-testid="settings-owner-wait" aria-busy="true" aria-label={tr("side.settings")}><p className="admin-note">{tr("common.loading")}</p></section> : null}
         {panel === "none" && page === "settings" && isOwner && ownerKnown ? <SettingsPage account={account} api={api} perms={perms} scoped={scopedOwner && !ownerPages} coOwner={!api.firstOwner} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
@@ -1881,7 +1912,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onStop={() => void stopWorking()} stopping={stopping} members={headerMemberList}
               onEditProfile={openAgent ? () => editProfile(openAgent.id) : undefined}
               onEditMemberProfile={editProfile}
-              onManagedProfile={managedAgent ? () => setPanel("managed") : undefined}
+              onManagedProfile={managedAgent && holds(agentMe, "agent.configure", true) ? () => setPanel("managed") : undefined}
               browserButton={browserButton}
               channelBadge={selected.kind === "room" && isOwner && !selected.mirror
                 ? <RoomChannelsBadge key={selected.id} load={() => api.roomChannels(selected.id)} onRevoke={(b) => api.revokeRoomChannel(b)} /> : undefined}
@@ -1889,7 +1920,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 // #1659 slice 5 [automapal-orcie-fe-3]: a member sees the room's admins; a room admin may add their managed agents.
                 <RoomAdminsPanel key={selected.id} api={api} roomId={selected.id} title={selected.title} isOwner={false}
                   agents={managed.map((a) => ({ id: a.id, name: a.name, status: "" }))}
-                  memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []} onChanged={() => { void refreshConversations(); }} />
+                  memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []} policyVersion={policyVersion}
+                  onChanged={() => { void refreshConversations(); }} />
               ) : selected.kind === "room" && isOwner ? (
                 selected.mirror ? (
                   <MirrorControls mirror={selected.mirror as MirrorView} hostAgents={mirrorHost} myAgents={mirrorMine} hiddenNote={mirrorHidden}
@@ -1903,6 +1935,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 ) : (
                 <>
                 <RoomControls pinned={pins.ids.includes(selected.id)}
+                  policy={<RoomPolicySection key={`policy-${selected.id}`} policy={selected.policy}
+                    agents={((selected as { memberIds?: readonly string[] }).memberIds ?? []).flatMap((id) => { const a = allAgents.find((x) => x.id === id); return a ? [{ id, name: a.name }] : []; })}
+                    targets={conversations.flatMap((c): PolicyTarget[] => c.id === selected.id || c.mirror || c.archived ? [] : c.kind === "owner-dm" ? [{ id: c.id, title: c.title, kind: "dm" as const }] : c.kind === "room" ? [{ id: c.id, title: c.title, kind: "room" as const }] : [])}
+                    loadPeople={loadPolicyPeople}
+                    onSave={async (p) => { await api.updateRoom(selected.id, { policy: p }); await refreshConversations(); }} />}
                   externalAsks={<ExternalAsks load={loadExternalAsks}
                     answer={async (ask, accept) => { await api.answerExternalAgent(selected.id, ask, accept); await refreshConversations(); }} />}
                   openRequest={membersReq?.id === selected.id ? membersReq.n : undefined}
@@ -1925,7 +1962,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                     onRemoveAgent={async (peerId, agentId) => { await api.removeRemoteAgent(selected.id, peerId, agentId); await refreshConversations(); }} />} />
                 <RoomAdminsPanel key={`admins-${selected.id}`} api={api} roomId={selected.id} title={selected.title} isOwner
                   agents={sharedPick(selected).agents} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
-                  onChanged={() => { void refreshConversations(); }} />
+                  policyVersion={policyVersion} onChanged={() => { void refreshConversations(); }} />
                 </>
                 )
               ) : undefined}
@@ -1937,6 +1974,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             {isOwner && openAgent?.host ? <HostAgentBar key={`host-${openAgent.id}`} host={openAgent.host} onSignedOut={goSignedOut}
               onRestart={async () => { await api.restartAgent(openAgent.id); await loadAgentsRef.current(); }}
               onUnlink={async () => { await api.unlinkHostAgent(openAgent.id); await loadAgentsRef.current(); }} /> : null}
+            {selected.kind === "room" && !selected.mirror && (isOwner || holds(roomMe, "room.manage", false))
+              ? <AccessTable key={`access-${selected.id}`} api={api} kind="room" id={selected.id} isOwner={isOwner} policyVersion={policyVersion} onSignedOut={goSignedOut} /> : null}
             {isOwner && selected.kind !== "member-dm" && relaxedChatOf(selected) ? <RelaxedChatBar key={`relaxed-${selected.id}`} relaxed={relaxedChatOf(selected)!} canChange={isOwner}
               onSet={async (mode) => { await api.setConversationRelaxed(selected.id, mode); await refreshConversations(); }} onSignedOut={goSignedOut} /> : null}
             {selected.kind === "member-dm" ? <p className="notice member-dm-note" role="note" data-testid="member-dm-note">{isOwner
@@ -1944,7 +1983,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               : memberDmOwnersLine((selected as { owners?: unknown }).owners, (selected as { coOwners?: unknown }).coOwners)}</p> : null}
             {!isOwner && selected.kind === "member-dm" ? (() => {
               const a = managedInDm(managed, selected);
-              return a && gates.manageAgents ? <ManagedControls key={a.id} agent={a} readOnly={canSend === false || managedRefused} onReadOnly={() => setManagedRefused(true)} onSignedOut={goSignedOut}
+              return a && holds(agentMe, "agent.run", gates.manageAgents) ? <ManagedControls key={a.id} agent={a} readOnly={canSend === false || managedRefused} onReadOnly={() => setManagedRefused(true)} onSignedOut={goSignedOut}
                 onStop={(id) => api.stopAgent(id)} onPause={async (id, on) => (await api.pauseAgent(id, on)).paused} /> : null;
             })() : null}
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} historyLoaded={state.messages[selected.id] !== undefined} isOwner={isOwner}
@@ -1975,6 +2014,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             <ActivityRow working={workingAgents} onStop={isOwner ? stopOne : undefined} />
             {/* #337 [automapal-orcie-fe-2]: the typing status stays mounted so it never re-reads a line it just said. */}
             <TypingIndicator agentIds={workingAgents.length > 0 ? [] : typingNow} names={agentNames} />
+            <ExternalCards cards={cardsHere} names={agentNames} />
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView}
               composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" composerId="message-box" mentionables={mirrorMentionables}
                 placeholder={composerPlaceholder(selected.kind, selected.title)} />} />

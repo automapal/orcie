@@ -5,8 +5,8 @@
 // #1662 slice 4 [automapal-orcie-frontend]: and the chat-channel side (d1662-chat-channels.md §3.1-§3.4, §4, §9): pairing codes and
 // hand-made bindings, each binding's hook URL, `hook.verify` against secrets the plugin never sees, `channel.pair` and
 // `channel.deliver` with the server's refusals in its order, `reply` and `revoke`.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginHookVerifyScheme, PLUGIN_LIMITS, type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginPorts } from "@orcie/contract";
+import { createHmac, createPublicKey, generateKeyPairSync, randomBytes, sign as rsaSign, timingSafeEqual, verify as rsaVerify, verify as verifySignature, type KeyObject } from "node:crypto";
+import { isPluginAudienceSlot, PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginHookVerifyScheme, PLUGIN_LIMITS, type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginPorts } from "@orcie/contract";
 import { PluginError, type Plugin, type PluginEndpoint } from "./runtime.js";
 
 type PostParams = PluginPluginCalls["messages.post"][0];
@@ -16,6 +16,8 @@ type FetchResult = PluginPluginCalls["fetch"][1];
 type DeliverParams = PluginPluginCalls["channel.deliver"][0];
 type DeliverResult = PluginPluginCalls["channel.deliver"][1];
 type VerifyResult = PluginPluginCalls["hook.verify"][1];
+type OAuthParams = PluginPluginCalls["oauth.token"][0];
+type OAuthResult = PluginPluginCalls["oauth.token"][1];
 
 /** A binding as the host keeps it: "pairing" until a group sends its code, "on" once bound, "revoked" after `revoke`. */
 export interface HarnessBinding {
@@ -51,6 +53,8 @@ export interface HarnessOptions {
   readonly secrets?: Readonly<Record<string, string>>;
   /** The clock, for code, requestId and timestamp windows. Default `Date.now`. */
   readonly now?: () => number;
+  /** #1795 §14.3 [automapal-orcie-be-4]: the answer to `oauth.token`. Default: a fixed test token, good for an hour. */
+  readonly oauth?: (p: OAuthParams) => OAuthResult | Promise<OAuthResult>;
 }
 
 export interface PluginHarness {
@@ -65,6 +69,8 @@ export interface PluginHarness {
   lastPost(): PostResult | undefined;
   readonly fetches: FetchParams[];
   readonly logs: PluginPluginCalls["log"][0][];
+  /** #1795: each `oauth.token` call, as sent. */
+  readonly oauthCalls: OAuthParams[];
   readonly kv: Map<string, string>;
   /** Any host call. A refusal rejects with a PluginError. */
   call(method: string, params: Record<string, unknown>): Promise<unknown>;
@@ -87,6 +93,17 @@ export interface PluginHarness {
   reply(bindingRef: string, r: { text: string; thread?: string }): Promise<PluginHostCalls["channel.reply"][1] | { dropped: "revoked" }>;
   /** §3.1/§9: the owner removes a binding; the plugin gets `channel.unbound`. */
   revoke(bindingRef: string): Promise<PluginHostCalls["channel.unbound"][1]>;
+  /** #1795 (d1662 §14.2, §14.6): the chat service's fake key set, which a `jwt-rs256` verify reads instead of the manifest's
+   *  `jwksUrl`. `sign` makes a token (default claims: the first `jwt` entry's `iss`, `iat` now, `exp` in 5 minutes; `alg` "none"
+   *  leaves the signature empty, "HS256" signs with the public key's PEM as the HMAC secret); `rotate` replaces the key, so tokens
+   *  signed before have an unknown `kid`; `fail` makes the set unreachable (`no_keys`) until `fail(false)`. */
+  readonly jwks: {
+    sign(claims?: Record<string, unknown>, o?: { kid?: string; alg?: string; header?: Record<string, unknown> }): string;
+    rotate(): void;
+    fail(on?: boolean): void;
+    /** The current key's `kid`. */
+    readonly kid: string;
+  };
   /** Make a plugin call straight to the harness's host side, as if the plugin had sent it. */
   asPlugin(method: string, params: Record<string, unknown>): Promise<unknown>;
 }
@@ -114,6 +131,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
   const results: PostResult[] = [];
   const fetches: FetchParams[] = [];
   const logs: PluginPluginCalls["log"][0][] = [];
+  const oauthCalls: OAuthParams[] = [];
   const kv = new Map<string, string>();
   const threads = new Map<string, number>();
   const keys = new Map<string, PostResult>();
@@ -127,6 +145,17 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
   const bindings: HarnessBinding[] = [];
   const deliveries: HarnessDelivery[] = [];
   const verifies: { requestId: string; slot: string; result: VerifyResult }[] = [];
+  // #1795: the fake key set, made on first use (an RSA key takes a moment to make).
+  let jwksKey: { kid: string; priv: KeyObject; pub: KeyObject } | undefined;
+  let kidSeq = 0;
+  let jwksFailed = false;
+  const keyPair = () => {
+    if (jwksKey === undefined) {
+      const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+      jwksKey = { kid: `k${++kidSeq}`, priv: privateKey, pub: publicKey };
+    }
+    return jwksKey;
+  };
   /** One counter for delivery seqs and reply keys, so each is unique in a test. */
   let seq = 0;
   let nextRef = 1;
@@ -214,9 +243,39 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
     return res;
   }
 
+  /** #1795 §14.2, in its order, against the fake key set. */
+  function verifyJwt(r: RequestRecord, scheme: { header: string; prefix?: string }, issuer: string, audience: string): VerifyResult {
+    const fail = (code: Exclude<VerifyResult, { ok: true }>["code"]): VerifyResult => ({ ok: false, code });
+    const parse = (part: string): unknown => { try { return JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as unknown; } catch { return undefined; } };
+    let tok = lower(r.headers)[scheme.header.toLowerCase()];
+    if (tok === undefined) return fail("no_header");
+    if (scheme.prefix !== undefined) { if (!tok.startsWith(scheme.prefix)) return fail("bad_signature"); tok = tok.slice(scheme.prefix.length); }
+    const m = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]*)$/.exec(tok);
+    if (Buffer.byteLength(tok) > L.jwtTokenBytes || !m) return fail("bad_signature");
+    const [, h64, c64, s64] = m as unknown as [string, string, string, string];
+    const head = parse(h64);
+    if (!isRecord(head) || head.alg !== "RS256" || typeof head.kid !== "string") return fail("bad_signature");
+    if (jwksFailed) return fail("no_keys");
+    if (head.kid !== keyPair().kid) return fail("bad_signature");
+    const sig = Buffer.from(s64, "base64url");
+    let good = false;
+    try { good = sig.length > 0 && rsaVerify("RSA-SHA256", Buffer.from(`${h64}.${c64}`), keyPair().pub, sig); } catch { good = false; }
+    const claims = parse(c64);
+    if (!good || !isRecord(claims)) return fail("bad_signature");
+    const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+    if (!num(claims.exp) || (claims.nbf !== undefined && !num(claims.nbf)) || (claims.iat !== undefined && !num(claims.iat))) return fail("stale");
+    const t = now();
+    if ((claims.exp as number) * 1000 + L.jwtSkewMs < t) return fail("stale");
+    for (const k of ["nbf", "iat"] as const) if (claims[k] !== undefined && (claims[k] as number) * 1000 - L.jwtSkewMs > t) return fail("stale");
+    if (claims.iss !== issuer) return fail("bad_signature");
+    const aud = claims.aud;
+    return aud === audience || (Array.isArray(aud) && aud.includes(audience)) ? { ok: true } : fail("bad_signature");
+  }
+
   function verifyScheme(r: RequestRecord, scheme: PluginHookVerifyScheme, secret: string): VerifyResult {
     const fail = (code: Exclude<VerifyResult, { ok: true }>["code"]): VerifyResult => ({ ok: false, code });
     const headers = lower(r.headers);
+    if (scheme.type === "jwt-rs256") return fail("secret_scope");
     if (scheme.type === "token") {
       let given: unknown;
       if (scheme.header !== undefined) given = headers[scheme.header.toLowerCase()];
@@ -249,12 +308,17 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
     else {
       r.verifies++;
       const row = r.bindingRef !== undefined ? bindings.find((b) => b.bindingRef === r.bindingRef) : undefined;
+      const entry = row !== undefined ? channelEntry(row.channel) : undefined;
+      const slot = (entry?.secrets ?? []).find((s) => s.name === p.slot);
+      const jwt = p.scheme.type === "jwt-rs256";
+      // #1795: `jwt-rs256` reads only a binding's audience slot on an entry with `jwt`; no other scheme reads an audience slot.
       const scoped = row !== undefined
-        ? (channelEntry(row.channel)?.secrets ?? []).some((s) => s.name === p.slot)
-        : !channelSlots.has(p.slot);
+        ? slot !== undefined && (jwt ? isPluginAudienceSlot(slot) && entry?.jwt !== undefined : !isPluginAudienceSlot(slot))
+        : !jwt && !channelSlots.has(p.slot);
       const secret = row !== undefined ? row.secrets[p.slot] : grants.secrets.includes(p.slot) ? opts.secrets?.[p.slot] : undefined;
       if (!scoped) result = { ok: false, code: "secret_scope" };
       else if (secret === undefined || secret === "") result = { ok: false, code: "no_secret" };
+      else if (p.scheme.type === "jwt-rs256") result = verifyJwt(r, p.scheme, entry!.jwt!.issuer, secret);
       else result = verifyScheme(r, p.scheme, secret);
       if (result.ok) r.verified = true;
     }
@@ -312,8 +376,8 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
         return res;
       }
       case "fetch":
-        fetches.push(p as FetchParams);
-        return (await opts.fetch?.(p as FetchParams)) ?? { status: 204, headers: {}, body: "" };
+        fetches.push(p as unknown as FetchParams);
+        return (await opts.fetch?.(p as unknown as FetchParams)) ?? { status: 204, headers: {}, body: "" };
       case "kv.get":
         return { value: kv.get(String(p.key)) ?? null };
       case "kv.put":
@@ -331,6 +395,9 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
         return deliver(p as DeliverParams);
       case "hook.verify":
         return verify(p as PluginPluginCalls["hook.verify"][0]);
+      case "oauth.token":
+        oauthCalls.push(p as OAuthParams);
+        return (await opts.oauth?.(p as OAuthParams)) ?? { accessToken: "harness-test-token", expiresAt: now() + 3_600_000 };
       default:
         throw new PluginError("unknown_method");
     }
@@ -388,7 +455,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       await readyNow;
     },
     get ready() { return ready; },
-    registered, posts, fetches, logs, kv,
+    registered, posts, fetches, logs, oauthCalls, kv,
     lastPost: () => results.at(-1),
     call,
     callTool: (name, input, c = { agent: "ag_test" }) => call("tool.call", { name, input, call: c }) as Promise<PluginHostCalls["tool.call"][1]>,
@@ -436,6 +503,67 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       row.state = "revoked";
       return call("channel.unbound", { bindingRef }) as Promise<PluginHostCalls["channel.unbound"][1]>;
     },
+    jwks: {
+      sign(claims = {}, o = {}) {
+        const k = keyPair();
+        const alg = o.alg ?? "RS256";
+        const iss = (grants.ports.channels ?? []).find((e) => e.jwt !== undefined)?.jwt?.issuer;
+        const secs = Math.floor(now() / 1000);
+        const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+        const input = `${b64({ alg, typ: "JWT", kid: o.kid ?? k.kid, ...o.header })}.${b64({ ...(iss !== undefined ? { iss } : {}), iat: secs, exp: secs + 300, ...claims })}`;
+        const sig = alg === "none" ? ""
+          : alg === "HS256" ? createHmac("sha256", k.pub.export({ type: "spki", format: "pem" })).update(input).digest("base64url")
+          : rsaSign("RSA-SHA256", Buffer.from(input), k.priv).toString("base64url");
+        return `${input}.${sig}`;
+      },
+      rotate() { jwksKey = undefined; keyPair(); },
+      fail(on = true) { jwksFailed = on; },
+      get kid() { return keyPair().kid; },
+    },
     asPlugin: (method, params) => host(method, json(params) as Record<string, unknown>),
+  };
+}
+
+/**
+ * #1795 §14.6(c) [automapal-orcie-be-4]: a stand-in for a vendor's token endpoint, for tests of `oauth.token` (the host's) or of a
+ * plugin's own code. It takes the jwt-bearer form the host sends and answers like a real one: 400 unless the grant type is right,
+ * the RS256 signature checks against `publicKey`, `aud` is `tokenUrl`, `iss` and `sub` are the client id, `exp` is in the future
+ * (at most 300 s after `iat`), and `scope` is one of `scopes`. A good assertion gets `{access_token, token_type:"Bearer", expires_in}`.
+ */
+export interface FakeTokenEndpoint {
+  /** Answer one POSTed form body. */
+  handle(body: string): { status: number; body: string };
+  /** Each assertion it accepted, decoded. */
+  readonly accepted: { header: Record<string, unknown>; claims: Record<string, unknown>; accessToken: string }[];
+}
+export function fakeTokenEndpoint(o: {
+  publicKey: string | KeyObject; tokenUrl: string; scopes: readonly string[]; clientId?: string; expiresIn?: number; now?: () => number;
+}): FakeTokenEndpoint {
+  const key = typeof o.publicKey === "string" ? createPublicKey(o.publicKey) : o.publicKey;
+  const now = o.now ?? Date.now;
+  const accepted: FakeTokenEndpoint["accepted"] = [];
+  const no = (error: string) => ({ status: 400, body: JSON.stringify({ error }) });
+  const part = (s: string | undefined): Record<string, unknown> | undefined => {
+    try { const v = JSON.parse(Buffer.from(s ?? "", "base64url").toString("utf8")) as unknown; return isRecord(v) ? v : undefined; } catch { return undefined; }
+  };
+  return {
+    accepted,
+    handle(body) {
+      const form = new URLSearchParams(body);
+      if (form.get("grant_type") !== "urn:ietf:params:oauth:grant-type:jwt-bearer") return no("unsupported_grant_type");
+      const parts = (form.get("assertion") ?? "").split(".");
+      if (parts.length !== 3) return no("invalid_grant");
+      const header = part(parts[0]), claims = part(parts[1]);
+      if (!header || !claims || header["alg"] !== "RS256") return no("invalid_grant");
+      if (!verifySignature("sha256", Buffer.from(`${parts[0]}.${parts[1]}`), key, Buffer.from(parts[2]!, "base64url"))) return no("invalid_grant");
+      const t = Math.floor(now() / 1000);
+      const iat = claims["iat"], exp = claims["exp"];
+      if (claims["aud"] !== o.tokenUrl || typeof iat !== "number" || typeof exp !== "number" || exp <= t || exp - iat > 300) return no("invalid_grant");
+      if (typeof claims["iss"] !== "string" || claims["iss"] !== claims["sub"] || (o.clientId !== undefined && claims["iss"] !== o.clientId)) return no("invalid_client");
+      if (typeof claims["scope"] !== "string" || !o.scopes.includes(claims["scope"])) return no("invalid_scope");
+      const accessToken = `ya.${randomBytes(18).toString("base64url")}`;
+      accepted.push({ header, claims, accessToken });
+      return { status: 200, body: JSON.stringify({ access_token: accessToken, token_type: "Bearer", expires_in: o.expiresIn ?? 3600 }) };
+    },
   };
 }

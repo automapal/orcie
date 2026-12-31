@@ -14,6 +14,7 @@ import { createInterface } from "node:readline";
 import {
   PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_PATH, PLUGIN_SIGNIN_CHECK_REASONS, PLUGIN_PORT_ID,
   PLUGIN_TOOL_ERROR_CODE, PLUGIN_TOOL_LABELS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_TOOL_NAME,
+  type PluginFetchBodyResult, type PluginFetchRequest, type PluginFetchResult, type PluginFetchSaveRequest, type PluginFetchSaveResult,
   type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginSigninCheckReason, type PluginToolLabel,
 } from "@orcie/contract";
 import { checkInput } from "./schema.js";
@@ -35,7 +36,10 @@ export class PluginError extends Error {
 export interface Orcie {
   readonly pluginId: string;
   readonly grants: PluginGrants;
-  fetch(req: PluginPluginCalls["fetch"][0]): Promise<PluginPluginCalls["fetch"][1]>;
+  /** #1794 [automapal-orcie-be-2]: a saveTo fetch answers the saved size and no body; any other fetch answers the body. */
+  fetch(req: PluginFetchSaveRequest): Promise<PluginFetchSaveResult>;
+  fetch(req: Exclude<PluginFetchRequest, PluginFetchSaveRequest>): Promise<PluginFetchBodyResult>;
+  fetch(req: PluginFetchRequest): Promise<PluginFetchResult>;
   readonly kv: {
     get(key: string): Promise<string | null>;
     put(key: string, value: string): Promise<void>;
@@ -59,6 +63,16 @@ export interface Orcie {
   readonly hook: {
     /** §3.4: check the current hook request against a secret slot; the secret never reaches the plugin. */
     verify(p: PluginPluginCalls["hook.verify"][0]): Promise<PluginPluginCalls["hook.verify"][1]>;
+    /** #1795 (d1662 §14.2): check a token the chat service signed, against the keys and issuer the manifest's `jwt` names and the
+     *  audience in the binding's `slot`. The plugin picks only the header and its prefix. */
+    verifyJwt(p: { requestId: string; header: string; prefix?: string; slot: string }): Promise<PluginPluginCalls["hook.verify"][1]>;
+  };
+  /** #1795 §14.3 [automapal-orcie-be-4]: an access token minted by the host with an RS256 key slot; the key never reaches the plugin. */
+  readonly oauth: {
+    /** The host's answer as is: `{accessToken, expiresAt}` or `{error: {code}}`. */
+    token(p: PluginPluginCalls["oauth.token"][0]): Promise<PluginPluginCalls["oauth.token"][1]>;
+    /** `"Bearer <token>"` for an Authorization header; a refusal throws PluginError with its code. */
+    bearer(p: PluginPluginCalls["oauth.token"][0]): Promise<string>;
   };
 }
 
@@ -220,7 +234,7 @@ export function definePlugin(def: PluginDefinition): Plugin {
     const orcie: Orcie = {
       get pluginId() { return session?.pluginId ?? ""; },
       get grants() { return session?.grants ?? { ports: {}, net: [], secrets: [], people: [] }; },
-      fetch: (req) => call("fetch", req),
+      fetch: ((req: PluginFetchRequest) => call("fetch", req)) as Orcie["fetch"],
       kv: {
         get: async (key) => (await call("kv.get", { key })).value,
         put: async (key, value) => { await call("kv.put", { key, value }); },
@@ -252,7 +266,18 @@ export function definePlugin(def: PluginDefinition): Plugin {
           return call("channel.deliver", p);
         },
       },
-      hook: { verify: (p) => call("hook.verify", p) },
+      hook: {
+        verify: (p) => call("hook.verify", p),
+        verifyJwt: (p) => call("hook.verify", { requestId: p.requestId, slot: p.slot, scheme: { type: "jwt-rs256", header: p.header, ...(p.prefix !== undefined ? { prefix: p.prefix } : {}) } }),
+      },
+      oauth: {
+        token: (p) => call("oauth.token", p),
+        async bearer(p) {
+          const r = await call("oauth.token", p);
+          if ("error" in r) throw new PluginError(r.error.code);
+          return `Bearer ${r.accessToken}`;
+        },
+      },
     };
 
     function channelDef(id: string | undefined): ChannelDefinition | undefined {

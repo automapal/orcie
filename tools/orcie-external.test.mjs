@@ -4,13 +4,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { validateAdapter } from "./orcie-external.mjs";
+import { renewMs, taskOf, validateAdapter } from "./orcie-external.mjs";
 
 const TOOL = fileURLToPath(new URL("./orcie-external.mjs", import.meta.url));
 const TOKEN = "fake-test-token-0123456789abcdef";
@@ -27,7 +27,7 @@ const servers = new Set(); // likewise every fake server
 after(async () => { for (const c of children) c.kill("SIGKILL"); await Promise.all([...servers].map((x) => x.close())); });
 
 /** A fake /x/v1 with the claim life cycle of §9.2: one open claim per conversation, reply by claim id, release on working off. */
-async function fakeServer(convs = ["dm1", "room1"]) {
+async function fakeServer(convs = ["dm1", "room1"], { oldWorking = false } = {}) {
   const s = { msgs: [], seq: 0, pos: {}, claims: new Map(), created: [], replies: [], working: [] };
   s.post = (c, text) => s.msgs.push({ conversationId: c, seq: ++s.seq, text, senderName: "Owner", senderRole: "owner", tainted: false });
   const unseen = (c) => s.msgs.filter((m) => m.conversationId === c && m.seq > (s.pos[c] ?? 0));
@@ -57,11 +57,19 @@ async function fakeServer(convs = ["dm1", "room1"]) {
     }
     if (route === "/working") {
       s.working.push(body);
-      if (Object.keys(body).some((k) => !["conversationId", "on", "claimId"].includes(k))) return out(400, { code: "bad_body" });
+      // The server's rule (external-api.ts, §9.7): `waiting` is "session", with on:true and a claimId. [automapal-orcie-be-4]
+      // oldWorking: a server from before §9.7, which knows no `waiting`.
+      if (Object.keys(body).some((k) => !["conversationId", "on", "claimId", ...(oldWorking ? [] : ["waiting"])].includes(k))
+        || ("waiting" in body && (body.waiting !== "session" || body.on !== true || !body.claimId))) {
+        // The old server's 400 is slow (150 ms, several 40 ms ticks): renewals queued meanwhile must not try `waiting` again.
+        if (oldWorking) await sleep(150);
+        return out(400, { code: "bad_body" });
+      }
       if (body.claimId) {
         const cl = s.claims.get(body.claimId);
         if (!cl || cl.state !== "open") return out(404, { code: "not_found" });
         if (!body.on) s.claims.delete(body.claimId);
+        else cl.waiting = body.waiting === "session";
       }
       return out(200, { ok: true });
     }
@@ -80,7 +88,7 @@ async function fakeServer(convs = ["dm1", "room1"]) {
   return s;
 }
 
-/** A fake CLI (claude-json output): records one JSON line per run, holds the turn 300 ms so overlapping turns show, and answers
+/** A fake CLI (claude-json output): records one JSON line per run, holds the turn 300 ms (or turn-ms.txt) so overlapping turns show, and answers
  * "gone" for an id listed in gone.txt or "held" while held.txt exists. */
 function fakeCli(dir) {
   const f = join(dir, "fake-cli.mjs");
@@ -96,7 +104,7 @@ const rec = (extra) => appendFileSync(join(dir, "runs.jsonl"), JSON.stringify({ 
 const gone = existsSync(join(dir, "gone.txt")) ? readFileSync(join(dir, "gone.txt"), "utf8").split("\\n") : [];
 if (session && gone.includes(session)) { rec({ gone: true }); process.stderr.write("No conversation found with session ID: " + session + "\\n"); process.exit(1); }
 if (session && existsSync(join(dir, "held.txt"))) { rec({ held: true }); process.stderr.write("Error: Session Is In Use by another process\\n"); process.exit(1); }
-await new Promise((r) => setTimeout(r, 300));
+await new Promise((r) => setTimeout(r, existsSync(join(dir, "turn-ms.txt")) ? Number(readFileSync(join(dir, "turn-ms.txt"), "utf8")) : 300));
 rec({});
 // rotate.txt: answer with a new session id even when resuming (a CLI that forks the session on resume).
 const rotate = existsSync(join(dir, "rotate.txt"));
@@ -104,7 +112,7 @@ console.log(JSON.stringify({ result: "answer", session_id: (!rotate && session) 
 `);
   chmodSync(f, 0o755);
   const adapter = join(dir, "adapter.json");
-  writeFileSync(adapter, JSON.stringify({ version: 1, cmd: f, output: "claude-json", args: [], resumeArgs: ["--resume", "{session}"], sessionBusy: ["session is in use"] }));
+  writeFileSync(adapter, JSON.stringify({ version: 1, cmd: f, output: "json-result", args: [], resumeArgs: ["--resume", "{session}"], sessionBusy: ["session is in use"] }));
   return adapter;
 }
 
@@ -246,7 +254,8 @@ test("6. a held session waits (waiting_session) under the same claim, then answe
   assert.equal(t.runs().filter((r) => !r.held).length, 1, "one turn ran");
   assert.equal(p.err.match(/waiting_session/g)?.length, 1, p.err);
   assert.ok(!srv.working.some((w) => w.claimId && w.on === false), "the claim was never released while waiting");
-  assert.ok(srv.working.every((w) => Object.keys(w).every((k) => ["conversationId", "on", "claimId"].includes(k))), "only the body today's server takes");
+  assert.ok(srv.working.some((w) => w.waiting === "session"), "the wait was sent as waiting:\"session\"");
+  assert.ok(srv.working.every((w) => Object.keys(w).every((k) => ["conversationId", "on", "claimId", "waiting"].includes(k))), "only the body the server takes");
 });
 
 test("7. a bound conversation keeps its session when the CLI answers with another id", async () => {
@@ -261,4 +270,157 @@ test("7. a bound conversation keeps its session when the CLI answers with anothe
   } finally { await p.stop(); await srv.close(); }
   assert.deepEqual(t.runs().map((r) => r.session), ["S7", "S7"], "the second turn resumes S7, not the id the CLI printed");
   assert.equal(JSON.parse(readFileSync(t.file, "utf8")).sessions.dm1, "S7");
+});
+
+// byo-agents §9.7 runner part [automapal-orcie-be-4].
+test("8. the state file has version 1; an older one without a version is read; one it cannot read stops the runner with exit 2", async () => {
+  const srv = await fakeServer();
+  try {
+    // New: written with version 1.
+    let t = setup();
+    srv.post("dm1", "hi");
+    let p = start(t, srv, ["run", "--adapter", t.adapter]);
+    try { await until(() => srv.replies.length === 1); } finally { await p.stop(); }
+    assert.equal(JSON.parse(readFileSync(t.file, "utf8")).version, 1);
+    // Older (no version): read as it is, its saved answer replayed, and written back with version 1 and its other keys kept.
+    t = setup();
+    srv.post("room1", "again");
+    const cl = { claimId: randomBytes(16).toString("hex"), conversationId: "room1", upto: srv.seq, state: "open" };
+    srv.claims.set(cl.claimId, cl);
+    mkdirSync(t.state, { recursive: true, mode: 0o700 });
+    writeFileSync(t.file, JSON.stringify({ sessions: { room1: "old" }, pending: { room1: { claimId: cl.claimId, text: "saved" } }, bound: {}, extra: 7 }), { mode: 0o600 });
+    p = start(t, srv, ["run", "--adapter", t.adapter]);
+    try { await until(() => srv.replies.length === 2); } finally { await p.stop(); }
+    assert.equal(srv.replies[1].text, "saved");
+    const st = JSON.parse(readFileSync(t.file, "utf8"));
+    assert.equal(st.version, 1); assert.equal(st.extra, 7); assert.equal(st.sessions.room1, "old");
+    // One it cannot read: exit 2, the file untouched, nothing claimed. Also a newer version is kept, not lowered.
+    for (const bad of ["{not json", "[]", "null", JSON.stringify({ version: "1", sessions: {} }), JSON.stringify({ version: 0 }), JSON.stringify({ sessions: [] })]) {
+      t = setup();
+      mkdirSync(t.state, { recursive: true, mode: 0o700 });
+      writeFileSync(t.file, bad, { mode: 0o600 });
+      const before = srv.created.length;
+      p = start(t, srv, ["run", "--adapter", t.adapter]);
+      assert.equal(await exited(p), 2, `${bad}: ${p.err}`);
+      assert.match(p.err, /state file/);
+      assert.equal(readFileSync(t.file, "utf8"), bad, "the file is left as it was");
+      assert.equal(srv.created.length, before, "nothing claimed");
+      const ls = start(t, srv, ["sessions"]);
+      assert.equal(await exited(ls), 2, `sessions, ${bad}: ${ls.err}`);
+    }
+    t = setup();
+    mkdirSync(t.state, { recursive: true, mode: 0o700 });
+    writeFileSync(t.file, JSON.stringify({ version: 2, sessions: { dm1: "S" }, later: true }), { mode: 0o600 });
+    p = start(t, srv, ["sessions"]);
+    assert.equal(await exited(p), 0, p.err);
+    const later = JSON.parse(readFileSync(t.file, "utf8"));
+    assert.equal(later.version, 2); assert.equal(later.later, true);
+  } finally { await srv.close(); }
+});
+
+test("9. the claim is renewed every 25 s, not a share of its ttl", async () => {
+  assert.equal(renewMs({}), 25_000);
+  assert.equal(renewMs({ ORCIE_EXTERNAL_RENEW_MS: "40" }), 40);
+  assert.equal(renewMs({ ORCIE_EXTERNAL_RENEW_MS: "x" }), 25_000);
+  const t = setup(), srv = await fakeServer();
+  srv.post("dm1", "hi");
+  const p = start(t, srv, ["run", "--adapter", t.adapter], { ORCIE_EXTERNAL_RENEW_MS: "40" });
+  try { await until(() => srv.replies.length === 1); } finally { await p.stop(); await srv.close(); }
+  // A 300 ms turn with 40 ms renewals: several, all on the claim (a ttl share would be 5 s or more: none).
+  assert.ok(srv.working.filter((w) => w.on && w.claimId === srv.created[0]).length >= 4, JSON.stringify(srv.working));
+});
+
+test("10. while the session is held the renewals say waiting:\"session\"; the turn after it frees renews without", async () => {
+  const t = setup(), srv = await fakeServer();
+  writeFileSync(join(t.dir, "held.txt"), "");
+  // A 2 s turn and an 800 ms grace: a refusal (a node start) is well inside the grace, the real turn well past it, even on a slow CI.
+  writeFileSync(join(t.dir, "turn-ms.txt"), "2000");
+  srv.post("dm1", "hi");
+  const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", "S10"], { ORCIE_EXTERNAL_RENEW_MS: "40", ORCIE_EXTERNAL_BUSY_RETRY_MS: "400", ORCIE_EXTERNAL_BUSY_GRACE_MS: "800" });
+  try {
+    await until(() => t.runs().filter((r) => r.held).length >= 3);
+    const cl = srv.claims.get(srv.created[0]);
+    assert.equal(cl.waiting, true, "the claim shows waiting_session");
+    // From the first refusal on, every renewal carries it, retries included (no flicker back to open).
+    const first = srv.working.findIndex((w) => w.waiting === "session");
+    assert.ok(first >= 0 && srv.working.slice(first).length >= 6, JSON.stringify(srv.working));
+    assert.ok(srv.working.slice(first).every((w) => w.waiting === "session"), JSON.stringify(srv.working.slice(first)));
+    rmSync(join(t.dir, "held.txt"));
+    const mark = srv.working.length;
+    await until(() => srv.replies.length === 1);
+    // The turn that ran (2 s) renewed without `waiting`, which cleared the state.
+    const during = srv.working.slice(mark).filter((w) => w.on && w.claimId);
+    assert.ok(during.some((w) => w.waiting === undefined), JSON.stringify(during));
+    assert.equal(during.at(-1).waiting, undefined, "the last renewal before the reply is plain");
+  } finally { await p.stop(); await srv.close(); }
+  assert.equal(srv.created.length, 1);
+});
+
+test("11. the runner log names the task: the claim id's first 8 characters", async () => {
+  assert.equal(taskOf("0123456789abcdef"), "01234567");
+  const t = setup(), srv = await fakeServer();
+  writeFileSync(join(t.dir, "held.txt"), "");
+  srv.post("dm1", "hi");
+  const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", "S11"]);
+  try {
+    await until(() => t.runs().some((r) => r.held));
+    rmSync(join(t.dir, "held.txt"));
+    await until(() => srv.replies.length === 1);
+  } finally { await p.stop(); await srv.close(); }
+  const task = srv.created[0].slice(0, 8);
+  assert.match(p.err, new RegExp(`dm1: task ${task}: claimed`));
+  assert.match(p.err, new RegExp(`dm1: task ${task}: waiting_session`));
+  assert.match(p.err, new RegExp(`dm1: task ${task}: replied`));
+});
+
+test("12. a server that refuses waiting (from before §9.7) gets plain renewals, so the held claim is still renewed", async () => {
+  const t = setup(), srv = await fakeServer(["dm1", "room1"], { oldWorking: true });
+  writeFileSync(join(t.dir, "held.txt"), "");
+  srv.post("dm1", "hi");
+  // 40 ms ticks against a 150 ms 400: ticks fall while the first `waiting` renewal awaits its answer, by construction, not by load.
+  const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", "S12"], { ORCIE_EXTERNAL_RENEW_MS: "40" });
+  try {
+    await until(() => t.runs().filter((r) => r.held).length >= 3);
+    const first = srv.working.findIndex((w) => w.waiting === "session");
+    assert.ok(first >= 0, "tried once");
+    assert.equal(srv.working.filter((w) => w.waiting === "session").length, 1, "and not again after the 400");
+    assert.ok(srv.working.slice(first + 1).filter((w) => w.on && w.claimId && w.waiting === undefined).length >= 3, JSON.stringify(srv.working));
+    rmSync(join(t.dir, "held.txt"));
+    await until(() => srv.replies.length === 1);
+  } finally { await p.stop(); await srv.close(); }
+  assert.equal(srv.created.length, 1);
+});
+
+// byo-agents §9.7 [automapal-orcie-be-4] (lead #8097): the plain renewal after a 400 on `waiting` goes out at once, not at the next tick.
+test("13. after a server refuses waiting, the plain renewal is sent at once, not on the next 25 s tick", async () => {
+  const t = setup(), srv = await fakeServer(["dm1", "room1"], { oldWorking: true });
+  writeFileSync(join(t.dir, "held.txt"), "");
+  srv.post("dm1", "hi");
+  // A 60 s interval: no tick runs during this test, so any renewal after the refusal is the immediate one.
+  const p = start(t, srv, ["run", "--adapter", t.adapter, "--session", "S13"], { ORCIE_EXTERNAL_RENEW_MS: "60000" });
+  try {
+    await until(() => srv.working.some((w) => w.waiting === "session"));
+    const first = srv.working.findIndex((w) => w.waiting === "session");
+    await until(() => srv.working.slice(first + 1).some((w) => w.on && w.claimId));
+    const after = srv.working.slice(first + 1).filter((w) => w.on && w.claimId);
+    assert.ok(after.length >= 1 && after[0].waiting === undefined && after[0].claimId === srv.working[first].claimId, JSON.stringify(srv.working));
+    rmSync(join(t.dir, "held.txt"));
+  } finally { await p.stop(); await srv.close(); }
+});
+
+// byo-agents §9.7 [automapal-orcie-be-4] (lead #8097): a read error other than ENOENT stops the runner too, not only bad contents.
+test("14. a state file that exists but cannot be read (here a directory: EISDIR) stops run and sessions with exit 2", async () => {
+  const srv = await fakeServer();
+  try {
+    const t = setup();
+    mkdirSync(t.file, { recursive: true, mode: 0o700 });
+    srv.post("dm1", "hi");
+    const p = start(t, srv, ["run", "--adapter", t.adapter]);
+    assert.equal(await exited(p), 2, p.err);
+    assert.match(p.err, /cannot read the state file .*EISDIR/);
+    assert.equal(srv.created.length, 0, "nothing claimed");
+    assert.ok(statSync(t.file).isDirectory(), "left as it was");
+    const ls = start(t, srv, ["sessions"]);
+    assert.equal(await exited(ls), 2, ls.err);
+  } finally { await srv.close(); }
 });

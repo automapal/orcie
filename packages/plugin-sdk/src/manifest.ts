@@ -1,9 +1,9 @@
 // #1440 slice 1: the manifest validator, every rule of docs/design/plugin-host.md §2. Pure: no I/O. All problems are reported
 // at once, each with the field's path and a fixed code, so the owner sees every reason a package was refused. [automapal-orcie-be]
 import {
-  PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHANNEL_ID, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginChatChannelEntry, PLUGIN_MESSAGE_AS, PLUGIN_RESERVED_IDS, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME,
+  PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHANNEL_ID, PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginChatChannelEntry, PLUGIN_MESSAGE_AS, PLUGIN_RESERVED_IDS, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME,
   PLUGIN_TOOL_NAME_MAX, pluginToolName, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_ID_MAX, PLUGIN_ID_MIN, PLUGIN_LIMITS,
-  PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_RUNTIMES, PLUGIN_SECRET_NAME, PLUGIN_UNSAFE_TEXT, pluginChannelId,
+  PLUGIN_OAUTH_LIMITS, PLUGIN_OAUTH_SCOPE, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_RUNTIMES, PLUGIN_SECRET_NAME, PLUGIN_UNSAFE_TEXT, pluginChannelId,
   type PluginHookEntry, type PluginManifest, type PluginMessagesEntry, type PluginToolDecl, type PluginNotifyEntry, type PluginPortEntry, type PluginSecretSlot,
 } from "@orcie/contract";
 import { apiSatisfies, isSemver, parseApiRange } from "./semver.js";
@@ -28,7 +28,29 @@ export function isNetHost(h: unknown): h is string {
   return labels.length >= 2 && labels.every((l) => LABEL.test(l)) && !/^[0-9]+$/.test(labels[labels.length - 1]!);
 }
 
-const TOP = ["id", "name", "version", "author", "orcieApi", "entry", "runtime", "ports", "net", "secrets", "people", "tools"];
+const PRINTABLE = /^[\x20-\x7e]+$/;
+/** #1795 §14.1: 1-255 printable ASCII, compared byte for byte; a URL issuer must be `https:`. */
+export function isJwtIssuer(v: unknown): v is string {
+  if (typeof v !== "string" || v.length > PLUGIN_CHAT_CHANNEL_LIMITS.issuerChars || !PRINTABLE.test(v)) return false;
+  return !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(v) || /^https:\/\/[^/?#\s]+/.test(v);
+}
+/** #1795 §14.1: the key-set URL: `https:`, port 443, no userinfo, no `{{secret:…}}`. */
+export function isJwksUrl(v: unknown): v is string {
+  if (typeof v !== "string" || v.length > 2048 || !PRINTABLE.test(v) || v.includes("{{")) return false;
+  let u: URL;
+  try { u = new URL(v); } catch { return false; }
+  return u.protocol === "https:" && u.port === "" && u.username === "" && u.password === "" && u.hostname !== "";
+}
+
+/** #1795 §14.1 [automapal-orcie-be-4]: `oauth.tokenUrl` is https on 443, no userinfo or placeholder, and its host a `net`-style name. */
+export function isTokenUrl(v: unknown): v is string {
+  if (typeof v !== "string" || v.length > 2048 || /\{\{secret:|%7B%7Bsecret:/i.test(v) || PLUGIN_UNSAFE_TEXT.test(v) || /\s/.test(v)) return false;
+  let u: URL;
+  try { u = new URL(v); } catch { return false; }
+  return u.protocol === "https:" && u.port === "" && u.username === "" && u.password === "" && u.hash === "" && isNetHost(u.hostname) && /^https:\/\/[^/?#@]+/i.exec(v)?.[0].slice(8) === u.hostname;
+}
+
+const TOP = ["id", "name", "version", "author", "orcieApi", "entry", "runtime", "ports", "net", "secrets", "people", "tools", "oauth"];
 
 /** Checks a parsed `orcie-plugin.json`. `api` is the host's plugin API version (`PLUGIN_API_VERSION` unless testing). */
 export function validateManifest(raw: unknown, o: { api?: string } = {}): ManifestCheck {
@@ -51,6 +73,12 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
   };
   const fields = (path: string, v: Record<string, unknown>, allowed: readonly string[]): void => {
     for (const k of Object.keys(v)) if (!allowed.includes(k)) bad(`${path}.${k}`, "unknown_field", `unknown field "${path}.${k}"`);
+  };
+  // #1795 §14.1 [automapal-orcie-be-4]: an RS256 key slot names no hosts (only `oauth.token` uses it) and needs the top-level `oauth`.
+  const keySlot = (path: string, v: Record<string, unknown>): void => {
+    if (v["key"] !== "rs256") bad(`${path}.key`, "key_invalid", `${path}.key must be "rs256"`);
+    if ("hosts" in v) bad(`${path}.hosts`, "hosts_with_key", `${path} is a key slot, so it can't list hosts`);
+    if (!isObj(raw["oauth"])) bad(`${path}.key`, "key_needs_oauth", `${path} is a key slot, which needs the top-level oauth`);
   };
 
   // id
@@ -148,7 +176,7 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
       const p = `ports.channels[${i}]`;
       portCount++;
       if (!isObj(e)) { bad(p, "not_object", `${p} must be an object`); return; }
-      fields(p, e, ["id", "label", "hook", "secrets"]);
+      fields(p, e, ["id", "label", "hook", "jwt", "secrets", "files"]);
       const pid = e["id"];
       if (typeof pid !== "string" || pid.length > PLUGIN_ID_MAX || !PLUGIN_PORT_ID.test(pid)) bad(`${p}.id`, "port_id_invalid", `${p}.id must be a-z, 0-9 and single inner "-", starting with a letter`);
       else if (chIds.has(pid)) bad(`${p}.id`, "duplicate", `${p}.id "${pid}" is listed twice`);
@@ -160,17 +188,53 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
         else if (chHooks.has(hk)) bad(`${p}.hook`, "duplicate", `${p}.hook "${hk}" is used by another channel`);
         else chHooks.add(hk);
       }
+      // #1794 §2 [automapal-orcie-be-2]: what the plugin can do with files; the owner still switches each way per binding.
+      if ("files" in e) {
+        const fp = `${p}.files`;
+        const f = e["files"];
+        if (!isObj(f)) bad(fp, "not_object", `${fp} must be an object`);
+        else {
+          fields(fp, f, ["in", "out", "maxBytes"]);
+          for (const k of ["in", "out"] as const) {
+            if (!(k in f)) bad(`${fp}.${k}`, "required", `${fp}.${k} must be true or false`);
+            else if (typeof f[k] !== "boolean") bad(`${fp}.${k}`, "not_boolean", `${fp}.${k} must be true or false`);
+          }
+          const mb = f["maxBytes"];
+          const { maxBytesMin, maxBytes } = PLUGIN_CHANNEL_FILE_LIMITS;
+          if (!("maxBytes" in f)) bad(`${fp}.maxBytes`, "required", `${fp}.maxBytes must be a whole number of bytes from ${maxBytesMin} to ${maxBytes}`);
+          else if (!(Number.isSafeInteger(mb) && (mb as number) >= maxBytesMin && (mb as number) <= maxBytes)) bad(`${fp}.maxBytes`, "max_bytes_invalid", `${fp}.maxBytes must be a whole number of bytes from ${maxBytesMin} to ${maxBytes}`);
+        }
+      }
+      // #1795 §14.1 [automapal-orcie-be]: where `jwt-rs256` tokens for this entry come from. Core fetches the key set, so its host is
+      // not in `net`; the rule is the §5 one (https, 443, no userinfo), checked again by the fetch guard.
+      if ("jwt" in e) {
+        const jw = e["jwt"];
+        if (!("hook" in e)) bad(`${p}.jwt`, "jwt_without_hook", `${p}.jwt needs a hook on the same channel`);
+        if (!isObj(jw)) bad(`${p}.jwt`, "not_object", `${p}.jwt must be an object`);
+        else {
+          fields(`${p}.jwt`, jw, ["issuer", "jwksUrl"]);
+          if (!isJwtIssuer(jw["issuer"])) bad(`${p}.jwt.issuer`, "issuer_invalid", `${p}.jwt.issuer must be 1 to ${PLUGIN_CHAT_CHANNEL_LIMITS.issuerChars} printable ASCII characters, and an https: URL when it is a URL`);
+          if (!isJwksUrl(jw["jwksUrl"])) bad(`${p}.jwt.jwksUrl`, "jwks_url_invalid", `${p}.jwt.jwksUrl must be an https: URL on port 443, with no user name, password or {{secret:…}}`);
+        }
+      }
       const slotNames = new Set<string>();
       list(`${p}.secrets`, e["secrets"], PLUGIN_CHAT_CHANNEL_LIMITS.channelSecrets, false).forEach((s, j) => {
         const sp = `${p}.secrets[${j}]`;
         if (!isObj(s)) { bad(sp, "not_object", `${sp} must be an object`); return; }
-        fields(sp, s, ["name", "label", "hosts", "url"]);
+        fields(sp, s, ["name", "label", "hosts", "url", "audience", "key"]);
         if ("url" in s) { bad(`${sp}.url`, "url_not_allowed", `${sp} is a binding secret, so it names hosts, not an owner-set URL`); return; }
         const n = s["name"];
         if (typeof n !== "string" || !PLUGIN_SECRET_NAME.test(n)) bad(`${sp}.name`, "secret_name_invalid", `${sp}.name must be upper case: A-Z, 0-9 and _, starting with a letter`);
         else if (slotNames.has(n)) bad(`${sp}.name`, "duplicate", `${sp}.name "${n}" is listed twice`);
         else slotNames.add(n);
         text(`${sp}.label`, s["label"], PLUGIN_LIMITS.labelChars);
+        // #1795 §14.1: an audience slot holds the binding's `aud` value for `jwt-rs256`; it is never sent anywhere, so no hosts.
+        if ("audience" in s) {
+          if (s["audience"] !== true) bad(`${sp}.audience`, "audience_invalid", `${sp}.audience must be true (or left out)`);
+          if ("hosts" in s) bad(`${sp}.hosts`, "hosts_with_audience", `${sp} is an audience slot, so it can't list hosts`);
+          return;
+        }
+        if ("key" in s) { keySlot(sp, s); return; }
         const hosts = list(`${sp}.hosts`, s["hosts"], PLUGIN_LIMITS.netHosts, true);
         if (Array.isArray(s["hosts"]) && hosts.length === 0) bad(`${sp}.hosts`, "required", `${sp}.hosts must name at least one host`);
         const seen = new Set<unknown>();
@@ -214,12 +278,13 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
   list("secrets", raw["secrets"], PLUGIN_LIMITS.secrets, false).forEach((s, i) => {
     const p = `secrets[${i}]`;
     if (!isObj(s)) { bad(p, "not_object", `${p} must be an object`); return; }
-    fields(p, s, ["name", "label", "hosts", "url"]);
+    fields(p, s, ["name", "label", "hosts", "url", "key"]);
     const n = s["name"];
     if (typeof n !== "string" || !PLUGIN_SECRET_NAME.test(n)) bad(`${p}.name`, "secret_name_invalid", `${p}.name must be upper case: A-Z, 0-9 and _, starting with a letter`);
     else if (names.has(n)) bad(`${p}.name`, "duplicate", `${p}.name "${n}" is listed twice`);
     else names.add(n);
     text(`${p}.label`, s["label"], PLUGIN_LIMITS.labelChars);
+    if ("key" in s) { if ("url" in s) bad(`${p}.url`, "url_with_key", `${p} is a key slot, so it can't be a URL slot`); keySlot(p, s); return; }
     // #1440 slice 3b: an owner-set URL slot. The owner's URL picks the host, so the manifest names none.
     if ("url" in s) {
       if (s["url"] !== true) bad(`${p}.url`, "url_invalid", `${p}.url must be true (or left out)`);
@@ -237,6 +302,24 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
       else if (!net.includes(h)) bad(`${p}.hosts[${j}]`, "host_not_in_net", `${p}.hosts[${j}] "${h}" must also be in net`);
     });
   });
+
+  // oauth (#1795 §14.1 [automapal-orcie-be-4]): the one token endpoint `oauth.token` mints at. Its host is not a `net` grant.
+  if ("oauth" in raw) {
+    const oa = raw["oauth"];
+    if (!isObj(oa)) bad("oauth", "not_object", "oauth must be an object");
+    else {
+      fields("oauth", oa, ["tokenUrl", "scopes"]);
+      if (!isTokenUrl(oa["tokenUrl"])) bad("oauth.tokenUrl", "token_url_invalid", "oauth.tokenUrl must be an https URL on port 443 with an exact lowercase DNS name, no user or password, and no secret");
+      const scopes = list("oauth.scopes", oa["scopes"], PLUGIN_OAUTH_LIMITS.scopes, true);
+      if (Array.isArray(oa["scopes"]) && scopes.length === 0) bad("oauth.scopes", "required", "oauth.scopes must name at least one scope");
+      const seen = new Set<unknown>();
+      scopes.forEach((sc, i) => {
+        if (typeof sc !== "string" || !PLUGIN_OAUTH_SCOPE.test(sc)) bad(`oauth.scopes[${i}]`, "scope_invalid", `oauth.scopes[${i}] must be 1 to ${PLUGIN_OAUTH_LIMITS.scopeChars} printable characters with no space`);
+        else if (seen.has(sc)) bad(`oauth.scopes[${i}]`, "duplicate", `oauth.scopes[${i}] is listed twice`);
+        seen.add(sc);
+      });
+    }
+  }
 
   // people
   const people = new Set<unknown>();

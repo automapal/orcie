@@ -1,3 +1,4 @@
+import type { RoomPolicy } from "./rooms.js";
 import type { AutonomyLevel } from "./autonomy.js";
 import type { ProfileBy } from "./org-managers.js";
 // Agents and rooms (L1.2, L1.6). Owner-only routes; spec 02 and 01 section 7b.
@@ -323,7 +324,10 @@ export interface CreateRoomBody {
  */
 export type ReplyMode = "parallel" | "sequential";
 
-/** PATCH /api/rooms/:id, owner only, CSRF. Closed body, at least one field; a field left out is unchanged. */
+/**
+ * PATCH /api/rooms/:id, owner or co-owner only, CSRF. Closed body, at least one field; a field left out is unchanged. A member
+ * gets 404, as on every owner route (no oracle for room ids).
+ */
 export interface UpdateRoomBody {
   /** 1 to 60 characters. */
   readonly title?: string;
@@ -346,6 +350,11 @@ export interface UpdateRoomBody {
    * "" clears it. It is kept on this Orcie only (never sent to another one) and shown in every turn in the room, tainted or not.
    */
   readonly note?: string;
+  /**
+   * byo-agents §9.5 [automapal-orcie-be-4]: the room policy, replaced whole (closed object, see RoomPolicy). {} clears it. Audited
+   * `room.policy` with the old and new values.
+   */
+  readonly policy?: RoomPolicy;
 }
 
 // DELETE /api/rooms/:id/members/:agentId, owner only, CSRF: removes the agent from the room. Its earlier messages stay; it is no

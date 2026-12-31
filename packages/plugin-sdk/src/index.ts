@@ -11,13 +11,15 @@ export {
   // #1662 slice 4 [automapal-orcie-frontend]: the chat-channel port (d1662-chat-channels.md §2, §3, §4).
   PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_CHANNEL_DELIVER_ERRORS, PLUGIN_CHANNEL_PAIR_ERRORS, PLUGIN_HOOK_VERIFY_CODES, PLUGIN_HOOK_VERIFY_SCHEMES,
   PLUGIN_CHANNEL_VENDOR_ID, isChannelVendorId, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY,
+  // #1795 §14 [automapal-orcie-be-4]: oauth.token with an RS256 key slot.
+  PLUGIN_OAUTH_LIMITS, PLUGIN_OAUTH_CODES, PLUGIN_OAUTH_SCOPE, type PluginOAuthCode, type PluginOAuthDecl, type PluginKeySecretSlot,
   type PluginChatChannelEntry, type PluginHookVerifyScheme, type PluginChannelDeliverError, type PluginChannelPairError, type PluginHookVerifyCode,
   type PluginMessageAs, type PluginPostError, type PluginToolLabel, type PluginMessagesEntry, type PluginToolDecl,
   type PluginRuntime, type PluginPeopleGrant, type PluginPortEntry, type PluginNotifyEntry, type PluginHookEntry, type PluginPorts,
   type PluginSecretSlot, type PluginHostSecretSlot, type PluginUrlSecretSlot, type PluginManifest, type PluginSignatureFile, type PluginBadge, type PluginGrants, type PluginNotice,
   type PluginHostCalls, type PluginPluginCalls, type PluginHostMethod, type PluginPluginMethod,
 } from "@orcie/contract";
-export { validateManifest, manifestPorts, isNetHost, type ManifestCheck, type ManifestProblem } from "./manifest.js";
+export { validateManifest, manifestPorts, isNetHost, isJwtIssuer, isJwksUrl, type ManifestCheck, type ManifestProblem } from "./manifest.js";
 export { isSemver, parseApiRange, apiSatisfies, type ApiRange } from "./semver.js";
 export { safePath } from "./paths.js";
 export { readTar, type PackageFile, type TarRead, type TarRefusal } from "./tar.js";
@@ -34,5 +36,5 @@ export {
   bindingKey, findPairingCode, type ChannelReply, type ChannelBinding, type ChannelDefinition,
 } from "./runtime.js";
 export { checkInput } from "./schema.js";
-export { pluginHarness, type PluginHarness, type HarnessOptions, type HarnessBinding, type HarnessDelivery } from "./harness.js";
+export { pluginHarness, fakeTokenEndpoint, type FakeTokenEndpoint, type PluginHarness, type HarnessOptions, type HarnessBinding, type HarnessDelivery } from "./harness.js";
 export { runPluginCli, versionRule, publishedState, AUTHOR_KEY_FILE, PLUGIN_CLI_USAGE, type PluginCliIo, type PublishedState } from "./cli.js";

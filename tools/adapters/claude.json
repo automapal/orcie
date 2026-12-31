@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "cmd": "claude",
+  "output": "json-result",
+  "system": "arg",
+  "args": ["-p", "--output-format", "json", "--append-system-prompt", "{system}", "{extra}"],
+  "resumeArgs": ["-p", "--output-format", "json", "--append-system-prompt", "{system}", "--resume", "{session}", "{extra}"],
+  "noTools": ["--tools", "", "--strict-mcp-config"]
+}

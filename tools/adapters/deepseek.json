@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "cmd": "dsh",
+  "output": "text",
+  "system": "prompt",
+  "args": ["--profile", "headless", "{extra}", "-"]
+}

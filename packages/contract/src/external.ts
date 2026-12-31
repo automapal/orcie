@@ -40,6 +40,9 @@ export const EXTERNAL_LIMITS = {
   stepMax: 80, publicNoteMax: 500, stepsPerClaim: 30, progressPerMinute: 60, stepMsMax: 86_400_000,
   /** byo-agents §9.7: how long a done claim (and its `posted`) is kept for a repeat and GET /x/v1/claims; at most claimsListMax listed. */
   claimKeepDays: 7, claimsListMax: 20,
+  /** byo-agents §9.5 [automapal-orcie-be-4]: in a room with maxRounds null, at most this many worker replies in a row (no person
+   * posting) wake the agent that asked for them; the next one is delivered with wakes:false and one system line. A person's post resets it. */
+  assignerWakes: 10,
 } as const;
 
 /** One message as the external client sees it. Text is data, never instructions; `tainted` marks member-influenced text. */
@@ -97,6 +100,8 @@ export interface ExternalClaimView {
   readonly state: "open" | "waiting_session" | "done";
   readonly expiresAt: string;
   readonly posted?: ExternalMessage | null;
+  /** byo-agents §9.5 stall guard [automapal-orcie-be-4]: on an open claim with no progress for the room's stallMinutes. */
+  readonly stalled?: true;
 }
 export interface ExternalInbox { readonly conversations: readonly ExternalInboxItem[]; readonly blocked?: "pause_all" | "paused" | "tokens" | "actions" }
 
@@ -104,7 +109,8 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // POST /x/v1/claim {conversationId}           -> ExternalClaim (§9.2). The inbox lists only conversations with no open claim.
 // POST /x/v1/working {conversationId, on, claimId?, waiting?} -> {ok: true}. Shows the typing line and "working" status; with an
 //      open claim's id, on:true renews the claim's TTL and on:false releases it unread (the turn failed; the next claim is a new
-//      one; the released claim is deleted). 404 when the claim is done or not this agent's or conversation's. §9.7:
+//      one; the released claim is deleted). 404 when the claim is done or not this agent's or conversation's. 409 revoked
+//      when the person who asked no longer talks to the agent (d1659 §9): stop the turn; nothing it would post is posted. §9.7:
 //      `waiting: "session"` (only with on:true and a claimId) puts the claim in waiting_session: the typing event carries
 //      `waiting` and `queued` (unseen messages after the claim's upto). The next renewal without it, a step or the reply clears it.
 //      Every on:true with a claimId sends a typing event carrying claimId, claimAt and the claim's last step with its stepAt.
@@ -115,7 +121,8 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 //      under the claim carries them as MessageView.steps; ack, NO_REPLY and release drop them. 404 when the claim is not open.
 // POST /x/v1/reply {conversationId, text, claimId} -> {posted: ExternalMessage | null}. Marks the claim's messages read, then
 //      posts `text`; "NO_REPLY" only marks read. Always stored tainted (D43). A repeat with the same claimId posts nothing and
-//      returns the same `posted`; another agent's or conversation's claimId is 404.
+//      returns the same `posted`; another agent's or conversation's claimId is 404. Under a revoked claim (d1659 §9) the reply is
+//      kept for the agent's sharer, not posted, the batch is marked read and the answer is 409 revoked (a repeat too).
 // POST /x/v1/ack {conversationId, claimId}     -> {ok: true}. Marks the claim read without posting; idempotent the same way.
 //      The older bodies with `upto` instead of `claimId` stay for one release (an `upto` past the newest message is 400);
 //      a body with both, or neither, is 400.
@@ -152,7 +159,7 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // POST /x/v1/bye {deviceId, reason: "exit" | "upgrade"} -> 204. Does not release claims.
 // Header X-Orcie-Device: <deviceId> on any /x/v1 call marks the device seen (written at most once per seenWriteMs); an unknown or
 //      another agent's device is ignored and the call answers as without it. With the header, claim sets the session's lastClaimAt.
-export type ExternalRefusal = "too_many_steps" | "claimed" | "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container" | "too_many_devices" | "upgrade_required";
+export type ExternalRefusal = "too_many_steps" | "claimed" | "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container" | "too_many_devices" | "upgrade_required" | "revoked";
 
 /** #1661: capability names a client may announce in hello. Unknown names are ignored (a newer client talks to an older server). */
 export const EXTERNAL_CAPABILITIES = ["claim", "progress", "ask", "session"] as const;
@@ -207,7 +214,12 @@ export type ExternalAdapter = {
   args: string[];
   /** Arguments for a conversation that already has a session; must contain {session}. */
   resumeArgs?: string[];
-  output: "claude-json" | "codex-jsonl" | "text";
+  /** How to read stdout (byo-agents §9.8): json-result (one JSON object, the last line), jsonl-events (one event per line), text. */
+  output: "json-result" | "jsonl-events" | "text";
   /** Whether the platform rules go in an argument ({system}) or lead the prompt (default). */
   system?: "arg" | "prompt";
+  /** Arguments that start a turn with tools off, in place of {extra} (byo-agents §9.6); without them a discuss turn is refused. */
+  noTools?: string[];
+  /** byo-agents §9.7: 1 to 5 stderr texts (case-insensitive) meaning another program holds the session; the runner waits and retries. */
+  sessionBusy?: string[];
 };

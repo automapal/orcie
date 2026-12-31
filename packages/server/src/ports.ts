@@ -1,5 +1,5 @@
 import type { Ask } from "./domain/requests.js";
-import type { AgentReport, NoticeCode, NoticeParams, NoticeReason, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ProviderAccount, ProviderAccountKind, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState, MessageStep, TodoResultMeta } from "@orcie/contract";
+import type { AgentReport, NoticeCode, NoticeParams, NoticeReason, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ProviderAccount, ProviderAccountKind, ReplyMode, RoomPolicy, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState, MessageStep, TodoResultMeta } from "@orcie/contract";
 
 export interface LocalEndpointRow { baseUrl: string; hasKey: boolean; models: string[]; toolsOk: Record<string, boolean>; lastCheck: string }
 export interface NewMessage {
@@ -188,7 +188,9 @@ export interface Store {
    * archived; undefined when there is no such room.
    */
   deleteRoom?(roomId: string): { fileIds: string[]; messages: number } | "not-archived" | undefined;
-  updateRoom(roomId: string, patch: { title?: string; purpose?: string; replyMode?: ReplyMode; archived?: boolean; ownerFacing?: string | null; note?: string }): ConversationView | "not-member" | undefined;
+  updateRoom(roomId: string, patch: { title?: string; purpose?: string; replyMode?: ReplyMode; archived?: boolean; ownerFacing?: string | null; note?: string; policy?: RoomPolicy }): ConversationView | "not-member" | undefined;
+  /** byo-agents §9.5 [automapal-orcie-be-4]: the room's policy as stored ({} when none set, or not a room). */
+  roomPolicy?(roomId: string): RoomPolicy;
   /** D91 point 4: the room's note ("" when none or not a room). Local to this Orcie: never put in a C4 frame. */
   roomNote?(roomId: string): string;
   /** #1659 slice 3 (d1659 §6): the person who created the room (a room admin), or undefined (none, removed, or not a room). */
@@ -788,6 +790,8 @@ export interface DeliveryStore {
    * the earliest-joined agent member; undefined for a room with no agent member (and for anything that isn't a room).
    */
   ownerFacing?(conversationId: string): string | undefined;
+  /** byo-agents §9.5 [automapal-orcie-be-4]: the room's policy ({} when none set, or not a room): who may start turns, and the agent-only run limit. */
+  roomPolicy?(conversationId: string): RoomPolicy;
   /** Last message number the agent has seen in the conversation (0 if none). */
   position(agentId: string, conversationId: string): number;
   /** Moves the position forward, never back. */
@@ -809,6 +813,8 @@ export interface DeliveryStore {
   threadSenders?(conversationId: string, rootSeq: number): { root?: { senderId: string; senderRole: "owner" | "member" | "agent" | "system" | "guest"; text: string }; repliers: string[] };
   /** System notices posted after the last message that isn't one (newest first), at most 50. */
   noticesSinceLastPost?(conversationId: string): string[];
+  /** byo §9.5: the last `limit` messages before `beforeSeq`, system notices included (oldest first): sender role and text only. */
+  recentWithNotices?(conversationId: string, beforeSeq: number, limit: number): Array<{ senderRole: string; text: string; seq?: number; senderId?: string }>;
   /** Idle wake: wake lines (sender "wake") since the last owner message and since `dayStart`, the time of the last message, and whether the last agent message was tainted. */
   /** Pending still_working wakes, kept in the database so a restart does not lose them. */
   setWake?(agentId: string, dueAtMs: number, conversationId?: string): void;

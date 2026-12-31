@@ -38,7 +38,7 @@ All calls are on `/x/v1`, with the agent's existing bearer token. Bodies are clo
 
 ```json
 { "deviceId": "6f1c…", "deviceName": "studio", "clientVersion": "1.4.0",
-  "adapters": [{ "name": "codex", "output": "codex-jsonl" }],
+  "adapters": [{ "name": "codex", "output": "jsonl-events" }],
   "capabilities": ["claim", "progress", "ask", "session"],
   "sessions": [{ "conversationId": "c_…", "adapter": "codex" }] }
 ```

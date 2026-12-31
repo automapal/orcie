@@ -21,6 +21,9 @@ export interface StreamState {
   readonly agentWorkingIn: Readonly<Record<string, readonly string[]>>;
   /** Agent ids currently typing, per conversation. */
   readonly typing: Readonly<Record<string, readonly string[]>>;
+  /** byo-agents §9.7 [automapal-orcie-fe-3]: an external agent's status card, per conversation and agent, from its latest
+   *  `typing` event with a claim id; dropped when it stops or posts. Live only, like `typing`. */
+  readonly externalCards?: Readonly<Record<string, Readonly<Record<string, ExternalCardView>>>>;
   /** Live tool calls of the running turn, per conversation and agent (owner only; design §6). */
   readonly activity: Readonly<Record<string, Readonly<Record<string, readonly ActivityCall[]>>>>;
   /** Sent as Last-Event-ID when the stream reconnects. */
@@ -97,12 +100,44 @@ function setCalls(state: StreamState, cid: string, agentId: string, calls: reado
   return { ...state.activity, [cid]: here };
 }
 
+/** byo-agents §9.7 [automapal-orcie-fe-3]: what the status card shows. The times are the server's; the card only counts from them. */
+export interface ExternalCardView {
+  readonly claimId: string;
+  readonly claimAt?: string;
+  readonly step?: string;
+  readonly stepAt?: string;
+  readonly waiting?: { readonly queued: number };
+}
+
+const isTime = (v: unknown): v is string => typeof v === "string" && v.length <= 40 && Number.isFinite(Date.parse(v));
+
+/** The card from a `typing` event, or undefined when it has no usable claim id. */
+export function cardOf(ev: { claimId?: unknown; claimAt?: unknown; step?: unknown; stepAt?: unknown; waiting?: unknown; queued?: unknown }): ExternalCardView | undefined {
+  if (typeof ev.claimId !== "string" || !/^[0-9a-f]{8,64}$/.test(ev.claimId)) return undefined;
+  const q = ev.queued;
+  return {
+    claimId: ev.claimId,
+    ...(isTime(ev.claimAt) ? { claimAt: ev.claimAt } : {}),
+    ...(typeof ev.step === "string" && ev.step !== "" ? { step: ev.step.slice(0, 200) } : {}),
+    ...(isTime(ev.stepAt) ? { stepAt: ev.stepAt } : {}),
+    ...(ev.waiting === "session" ? { waiting: { queued: typeof q === "number" && Number.isInteger(q) && q >= 0 ? q : 0 } } : {}),
+  };
+}
+
+function setCard(state: StreamState, cid: string, agentId: string, card: ExternalCardView | undefined): StreamState["externalCards"] {
+  const all = state.externalCards ?? {};
+  if (!card && !all[cid]?.[agentId]) return state.externalCards;
+  const here = { ...(all[cid] ?? {}) };
+  if (card) here[agentId] = card; else delete here[agentId];
+  return { ...all, [cid]: here };
+}
+
 /** Live state is not replayed, so after a reconnect it is dropped and rebuilt from fresh events. */
 export function clearLive(state: StreamState): StreamState {
   // Agent statuses go too: the app refetches GET /api/agents on reconnect, and a stale status from
   // before the gap must not override the fresh list. The same goes for remote agents' live state (#359): the app
   // refetches GET /api/conversations on reconnect, and the server drops a state older than its 2-minute TTL.
-  return { ...state, typing: {}, activity: {}, agents: {}, agentWorkingIn: {}, agentBrowser: {}, roomActivity: {} };
+  return { ...state, typing: {}, externalCards: {}, activity: {}, agents: {}, agentWorkingIn: {}, agentBrowser: {}, roomActivity: {} };
 }
 
 export function initialState(): StreamState {
@@ -167,7 +202,7 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       if (ev.thread) list = applyThread(list, ev.thread); // applies even if the reply was a duplicate
       // An agent's message ends its typing indicator.
       const typingHere = (state.typing[id] ?? []).filter((a) => a !== ev.message.senderId);
-      return { ...base, messages: { ...state.messages, [id]: list }, typing: { ...state.typing, [id]: typingHere }, activity: setCalls(state, id, ev.message.senderId, []) };
+      return { ...base, messages: { ...state.messages, [id]: list }, typing: { ...state.typing, [id]: typingHere }, externalCards: setCard(state, id, ev.message.senderId, undefined), activity: setCalls(state, id, ev.message.senderId, []) };
     }
     case "conversation":
       return { ...base, unread: { ...state.unread, [ev.conversationId]: ev.unread } };
@@ -182,8 +217,11 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
     case "typing": {
       const now = (state.typing[ev.conversationId] ?? []).filter((a) => a !== ev.agentId);
       const typing = { ...state.typing, [ev.conversationId]: ev.on ? [...now, ev.agentId] : now };
+      // §9.7: a line with a claim id replaces the agent's card; one without keeps it (a plain renewal); off drops it.
+      const card = ev.on ? cardOf(ev) : undefined;
+      const externalCards = !ev.on || card ? setCard(state, ev.conversationId, ev.agentId, card) : state.externalCards;
       // A turn that ends clears its live calls; the finished ones are in the message's work log.
-      return { ...base, typing, activity: ev.on ? state.activity : setCalls(state, ev.conversationId, ev.agentId, []) };
+      return { ...base, typing, externalCards, activity: ev.on ? state.activity : setCalls(state, ev.conversationId, ev.agentId, []) };
     }
     case "activity": {
       const calls = state.activity[ev.conversationId]?.[ev.agentId] ?? [];
@@ -276,8 +314,9 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       // the event is known and dropped. [automapal-orcie-be]
       return base;
     case "policy.changed":
-      // #1672 slice 3 [automapal-orcie-be-3]: a policy naming this person or their role changed (d1672 §8). fe-3's web slice 5
-      // refetches /api/access/me on it; until then the event is known and dropped.
+      // #1672 slice 3 [automapal-orcie-be-3]: a policy naming this person or their role changed (d1672 §8). Nothing in the
+      // stream state follows it: App bumps policyVersion, so /api/access/me and the access tables read again, and refetches the
+      // session. [automapal-orcie-fe-2]
       return base;
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
