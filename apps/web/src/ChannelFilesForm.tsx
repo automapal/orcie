@@ -8,6 +8,7 @@ import { useT } from "./i18n";
 import { cutText, type ChannelBinding } from "./channelBindings";
 import { capMax, capOf, capText, defaultBindingFiles } from "./channelFiles";
 import type { PluginNote } from "./PluginManage";
+import { HeldFilesList } from "./HeldFilesList"; // #1794 slice 5b [automapal-orcie-fe-3]: the held files list, in fe-2's slot
 
 const escape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
 const TYPES: readonly string[] = [...PLUGIN_CHANNEL_FILE_TYPES.in, ...PLUGIN_CHANNEL_FILE_TYPES.held, ...PLUGIN_CHANNEL_FILE_TYPES.blocked];
@@ -90,7 +91,7 @@ export function ChannelFilesForm({ api, row, b, files, first, close, run, put, o
               </fieldset>
             </>
           ) : null}
-          <div data-testid="plugins-channel-files-held-slot" />
+          <div data-testid="plugins-channel-files-held-slot"><HeldFilesList api={api} bindingId={b.bindingId} /></div>
         </fieldset>
       ) : null}
       {files.out ? (
