@@ -142,6 +142,21 @@ describe("#1794 binding files", () => {
     expect(screen.queryByTestId("plugins-channel-files-cap")).toBeNull();
     expect(screen.queryByTestId("plugins-channel-files-types")).toBeNull();
   });
+  it("saves Files from the group turned off alone as files.in", async () => {
+    const { edit } = setup();
+    await openFiles();
+    fireEvent.click(box("plugins-channel-files-in-switch"));
+    fireEvent.click(screen.getByTestId("plugins-channel-files-save"));
+    await waitFor(() => expect(edit).toHaveBeenCalledWith("bridge", B1, { files: { in: false } }));
+  });
+  it("saves Files from the group turned on alone as files.in", async () => {
+    const { edit } = setup({ b: binding({ files: { in: false, out: false, maxBytes: 10 * MB, letIn: [] } }) });
+    await openFiles();
+    expect(box("plugins-channel-files-in-switch").checked).toBe(false);
+    fireEvent.click(box("plugins-channel-files-in-switch"));
+    fireEvent.click(screen.getByTestId("plugins-channel-files-save"));
+    await waitFor(() => expect(edit).toHaveBeenCalledWith("bridge", B1, { files: { in: true } }));
+  });
   it("refuses a cap over the entry's maxBytes and doesn't save", async () => {
     const { edit } = setup({ files: { in: true, out: true, maxBytes: 4 * MB } });
     await openFiles();
