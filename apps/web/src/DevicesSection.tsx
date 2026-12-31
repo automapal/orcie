@@ -118,7 +118,7 @@ export function DevicesSection({ api, onSignedOut }: { api: Api; onSignedOut: ()
             const off = busy === s.id;
             return (
               <li key={s.id} className="provider-row" data-testid="device" data-id={s.id} data-current={s.current ? "true" : "false"}>
-                <p>
+                <p className="device-head">
                   <strong data-testid="device-name">{nameOf(s)}</strong>
                   {s.current ? <> <span className="badge" data-testid="device-current">{tr("devices.current")}</span></> : null}
                 </p>

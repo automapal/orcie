@@ -99,7 +99,7 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
   const isBusy = busy !== undefined;
 
   return (
-    <div className="hdr-pop" ref={pop.box}>
+    <div className="hdr-pop room-admins" ref={pop.box}>
       <button type="button" className="hdr-btn" data-testid="room-admins" aria-label={tr("roomAdmins.openFor", { title })} title={tr("roomAdmins.open")}
         aria-expanded={pop.open} onClick={() => pop.setOpen((o) => !o)}>
         <span aria-hidden="true" className="hdr-icon"><Icon name="people" /></span><span aria-hidden="true" className="hdr-word">{tr("roomAdmins.open")}</span>
@@ -114,8 +114,8 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
                 <ul className="pop-list" aria-labelledby={ids.admins} data-testid="room-admins-list">
                   {view.admins.map((a) => (
                     <li key={a.personId} data-testid="room-admin">
-                      <span>{a.name}</span>
-                      {a.creator ? <span className="badge" data-testid="room-admin-creator"> {tr("roomAdmins.creator")}</span> : null}
+                      <span className="pop-list-name">{a.name}</span>
+                      {a.creator ? <span className="badge" data-testid="room-admin-creator">{tr("roomAdmins.creator")}</span> : null}
                       {canManage && (!a.creator || isOwner) ? (
                         <button type="button" data-testid="room-admin-remove" aria-label={tr("roomAdmins.removeFor", { name: a.name })}
                           aria-disabled={isBusy || undefined} aria-describedby={describe(`admin-${a.personId}`)}
@@ -135,6 +135,7 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
                   if (!id) return;
                   void run("admin-add", () => api.setRoomAdmin(roomId, id), () => { setAdminPick(""); return tr("roomAdmins.done.added", { name: nameOf(id) }); });
                 }}>
+                  <div className="pop-label">
                   <label htmlFor={ids.adminPick}>{tr("roomAdmins.addLabel")}</label>
                   <span className="pop-inline">
                     <select id={ids.adminPick} data-testid="room-admin-pick" value={adminPick} onChange={(e) => setAdminPick(e.target.value)} aria-describedby={describe("admin-add")}>
@@ -143,6 +144,7 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
                     </select>
                     <button type="submit" data-testid="room-admin-add" aria-disabled={isBusy || !adminPick || undefined} aria-describedby={describe("admin-add")}>{tr("roomAdmins.add")}</button>
                   </span>
+                  </div>
                 </form>
               ) : null}
               {canManage && isOwner && people ? (
@@ -151,7 +153,7 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
                   <ul className="pop-list" aria-labelledby={ids.people} data-testid="room-people-list">
                     {inRoom.map((p) => (
                       <li key={p.id} data-testid="room-person">
-                        <span>{p.displayName}</span>
+                        <span className="pop-list-name">{p.displayName}</span>
                         <button type="button" data-testid="room-person-remove" aria-label={tr("roomAdmins.removePersonFor", { name: p.displayName })}
                           aria-disabled={isBusy || undefined} aria-describedby={describe(`person-${p.id}`)}
                           onClick={() => void run(`person-${p.id}`, () => api.removeRoomMember(roomId, p.id), () => tr("roomAdmins.done.personRemoved", { name: p.displayName }))}>
@@ -167,6 +169,7 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
                       if (!id) return;
                       void run("person-add", () => api.addRoomPerson(roomId, id), () => { setPersonPick(""); return tr("roomAdmins.done.personAdded", { name: nameOf(id) }); });
                     }}>
+                      <div className="pop-label">
                       <label htmlFor={ids.personPick}>{tr("roomAdmins.addPersonLabel")}</label>
                       <span className="pop-inline">
                         <select id={ids.personPick} data-testid="room-person-pick" value={personPick} onChange={(e) => setPersonPick(e.target.value)} aria-describedby={describe("person-add")}>
@@ -175,6 +178,7 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
                         </select>
                         <button type="submit" data-testid="room-person-add" aria-disabled={isBusy || !personPick || undefined} aria-describedby={describe("person-add")}>{tr("roomAdmins.addPerson")}</button>
                       </span>
+                      </div>
                     </form>
                   ) : null}
                 </>
@@ -189,7 +193,7 @@ export function RoomAdminsPanel({ api, roomId, title, isOwner, agents, memberIds
                         const why = `${uid}-why-${a.id}`;
                         return (
                           <li key={a.id} data-testid="room-agent-candidate" data-not-shared={missing ? "true" : undefined}>
-                            <span>{a.name}</span>
+                            <span className="pop-list-name">{a.name}</span>
                             <button type="button" data-testid="room-agent-add" aria-label={tr("roomAdmins.addAgentFor", { name: a.name })}
                               aria-disabled={isBusy || missing !== undefined || undefined}
                               aria-describedby={describe(`agent-${a.id}`, missing ? why : undefined, missing && missing.length > 0 ? `${why}-who` : undefined)}
