@@ -11,8 +11,10 @@
 //
 // Asset names follow scripts/install.sh (#643 part 2): orcie-<version>-<darwin|linux>-<arm64|x64> for the single binaries,
 // each with a .sha256 beside it. A machine whose binary isn't in the release gets no button, and the section points to the
-// npm install instead. Owner #1172: the page shows only the Linux server install, so only the linux-* rows are drawn;
-// MACHINES stays install.sh's full set. [automapal-orcie-frontend]
+// npm install instead. Owner #3241 (replacing #1172's Linux-only rule): every MACHINES row is drawn, the Mac ones too, with one
+// line on running the Mac binary: install.sh (Darwin is one of its platforms) fetches it with curl, so no quarantine flag is set
+// on the binary, which isn't notarised (tools/release-binaries.sh), and on a Mac it runs without sudo. No Windows: there's no
+// binary. [automapal-orcie-frontend]
 // #643 step 5: releases carry no orcie-<version>.tar.gz package any more, so the page has no package row. [automapal-orcie-be-4]
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -21,6 +23,8 @@ export const REPO = "automapal/orcie-releases";
 // owner #1172: the site shows only the server install (D147: `sudo orcie setup` on Linux is the server setup).
 export const INSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh\nsudo orcie setup";
 // owner 12-24: show the npm way too, for a desktop or a laptop (not the server service: sudo orcie upgrade needs the installer).
+// owner #3241: the Mac binary, through install.sh without sudo (its Darwin branch; `sudo orcie setup` is the Linux server setup).
+export const MAC = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sh\norcie setup";
 export const NPM = "npm install -g @automapal/orcie\norcie setup";
 export const START = "<!-- downloads:start (written by tools/site-downloads.mjs; edit that, not this) -->";
 export const END = "<!-- downloads:end -->";
@@ -73,8 +77,10 @@ export function render(files) {
     `      <pre tabindex="0" aria-label="npm install commands"><code>${esc(NPM)}</code></pre>`,
     `      <h3 id="downloads">Or download Orcie ${esc(version)}</h3>`,
     `      <ul class="downloads" aria-labelledby="downloads">`,
-    ...files.binaries.filter((b) => b.id.startsWith("linux-")).map((b) => row(b.label, b.file, `No single binary in ${version}: install with npm above.`)),
+    ...files.binaries.map((b) => row(b.label, b.file, `No single binary in ${version}: install with npm above.`)),
     `      </ul>`,
+    `      <p class="soon">On a Mac, let the installer fetch and check the binary (it isn't notarised, and the installer's download isn't quarantined), with no sudo:</p>`,
+    `      <pre tabindex="0" aria-label="Mac install commands"><code>${esc(MAC)}</code></pre>`,
     `      <p class="soon">Check a file with <code>sha256sum &lt;file&gt;</code>. ` +
       `<a href="https://github.com/${REPO}/releases/tag/v${esc(version)}">All files in ${esc(version)}</a> · <a href="/download">Install details</a></p>`,
     `    </div>`,

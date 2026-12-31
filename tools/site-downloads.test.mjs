@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { END, INSTALL, MACHINES, NPM, START, filesOf, latest, render, splice } from "./site-downloads.mjs";
+import { END, INSTALL, MAC, MACHINES, NPM, START, filesOf, latest, render, splice } from "./site-downloads.mjs";
 
 const REL = "https://github.com/automapal/orcie-releases/releases/download/v1.2.3/";
 const sum = (c) => c.repeat(64);
@@ -13,6 +13,7 @@ const SUMS = Object.fromEntries(ALL.map((n, i) => [n, sum("abcdef0123"[i])]));
 test("the binary names are the ones scripts/install.sh downloads", () => {
   const sh = readFileSync(new URL("../scripts/install.sh", import.meta.url), "utf8");
   assert.match(sh, /bname="orcie-\$VERSION-\$plat-\$narch"/);
+  assert.match(sh, /Darwin\) plat=darwin/); // owner #3241: the Mac line sends Macs to install.sh
   for (const m of MACHINES) {
     const [plat, arch] = m.id.split("-");
     assert.match(sh, new RegExp(`\\b${plat}\\b`)); assert.match(sh, new RegExp(`\\b${arch}\\b`));
@@ -20,14 +21,18 @@ test("the binary names are the ones scripts/install.sh downloads", () => {
   assert.deepEqual(MACHINES.map((m) => m.id), ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"]);
 });
 
-test("a full release: a button and a sha256 for each Linux server, and no Mac row (owner #1172)", () => {
+test("a full release: a button and a sha256 for each machine, Macs first, and no Windows (owner #3241)", () => {
   const html = render(filesOf(release(ALL), SUMS));
-  for (const n of ALL.filter((n) => !n.includes("darwin"))) {
+  for (const n of ALL) {
     assert.ok(html.includes(`href="${REL}${n}" download`), n);
     assert.ok(html.includes(`<code>${SUMS[n]}</code>`), `${n} sha256`);
   }
-  assert.equal((html.match(/class="btn dl-btn"/g) ?? []).length, 2);
-  assert.doesNotMatch(html, /darwin|macOS|Mac\b|Windows/);
+  assert.equal((html.match(/class="btn dl-btn"/g) ?? []).length, 4);
+  const at = MACHINES.map((m) => html.indexOf(`>${m.label}<span`));
+  assert.ok(at.every((i, k) => i > 0 && (k === 0 || i > at[k - 1])), "the MACHINES order");
+  assert.doesNotMatch(html, /Windows|win32|\.exe\b/);
+  assert.ok(html.includes(`<code>${MAC}</code>`)); // owner #3241: how to run the Mac binary
+  assert.equal(MAC, "curl -fsSL https://orcie.automapal.com/releases/install.sh | sh\norcie setup");
   assert.ok(html.includes(`<code>${INSTALL}</code>`));
   assert.equal(INSTALL, "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh\nsudo orcie setup");
   assert.ok(html.includes(`<code>${NPM}</code>`)); // owner 12-24: the npm way is on the page too
@@ -38,11 +43,11 @@ test("a full release: a button and a sha256 for each Linux server, and no Mac ro
   assert.doesNotMatch(html, /No single binary/);
 });
 
-test("a release without binaries: no buttons, each Linux row points to npm, the one-liner still there", () => {
+test("a release without binaries: no buttons, each row points to npm, the one-liner still there", () => {
   const html = render(filesOf(release([]), SUMS));
   assert.equal((html.match(/class="btn dl-btn"/g) ?? []).length, 0);
-  assert.equal((html.match(/No single binary in 1\.2\.3: install with npm above\./g) ?? []).length, 2);
-  for (const m of MACHINES) assert.equal(html.includes(m.label), m.id.startsWith("linux-"), m.label);
+  assert.equal((html.match(/No single binary in 1\.2\.3: install with npm above\./g) ?? []).length, 4);
+  for (const m of MACHINES) assert.ok(html.includes(m.label), m.label);
   assert.ok(html.includes(`<code>${INSTALL}</code>`));
   assert.doesNotMatch(html, /[Pp]ackage/);
 });
@@ -50,7 +55,7 @@ test("a release without binaries: no buttons, each Linux row points to npm, the 
 test("a release that still has a package (before #643 step 5) gets no package row", () => {
   const html = render(filesOf(release(["orcie-1.2.3.tar.gz", ...ALL]), { ...SUMS, "orcie-1.2.3.tar.gz": sum("9") }));
   assert.doesNotMatch(html, /tar\.gz|[Pp]ackage/);
-  assert.equal((html.match(/class="btn dl-btn"/g) ?? []).length, 2);
+  assert.equal((html.match(/class="btn dl-btn"/g) ?? []).length, 4);
 });
 
 test("a file without a valid sha256, or not on the release repo, is never offered", () => {
