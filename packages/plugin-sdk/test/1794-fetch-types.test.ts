@@ -5,11 +5,14 @@ import type { Orcie } from "../src/runtime.js";
 
 describe("orcie.fetch types (d1794 §3.2, §6)", () => {
   it("answers each request shape with its own result", () => {
-    const f = (null as unknown as Orcie).fetch;
-    expectTypeOf(f({ url: "u", method: "GET" })).resolves.toEqualTypeOf<PluginFetchBodyResult>();
-    expectTypeOf(f({ url: "u", method: "POST", body: "{}" })).resolves.toMatchTypeOf<{ body: string }>();
-    expectTypeOf(f({ url: "u", method: "PUT", bodyFile: "f" })).resolves.toEqualTypeOf<PluginFetchBodyResult>();
-    expectTypeOf(f({ url: "u", method: "GET", saveTo: "s" })).resolves.toEqualTypeOf<PluginFetchSaveResult>();
-    expectTypeOf(f({ url: "u", method: "GET", saveTo: "s" })).resolves.toMatchTypeOf<{ size: number }>();
+    // Checked by tsc only: the function is never called, so no fetch runs.
+    const shapes = (f: Orcie["fetch"]) => {
+      expectTypeOf(f({ url: "u", method: "GET" })).resolves.toEqualTypeOf<PluginFetchBodyResult>();
+      expectTypeOf(f({ url: "u", method: "POST", body: "{}" })).resolves.toMatchTypeOf<{ body: string }>();
+      expectTypeOf(f({ url: "u", method: "PUT", bodyFile: "f" })).resolves.toEqualTypeOf<PluginFetchBodyResult>();
+      expectTypeOf(f({ url: "u", method: "GET", saveTo: "s" })).resolves.toEqualTypeOf<PluginFetchSaveResult>();
+      expectTypeOf(f({ url: "u", method: "GET", saveTo: "s" })).resolves.toMatchTypeOf<{ size: number }>();
+    };
+    expectTypeOf(shapes).toBeFunction();
   });
 });
