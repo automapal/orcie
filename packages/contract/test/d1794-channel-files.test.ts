@@ -45,10 +45,10 @@ describe("channel file codes (§3, §6, §8)", () => {
   it("names what a saveTo, bodyFile or multipart fetch refuses with", () => {
     expect(PLUGIN_FETCH_FILE_ERRORS).toEqual(["save_used", "file_scope", "too_large", "revoked"]);
   });
-  it("leaves channel.deliver's codes as d1662 has them: each file is refused on its own, a malformed files[] is bad_params", () => {
+  it("adds too_many_files and bad_file to channel.deliver's d1662 codes: too many files[] entries, or one that isn't {key, name, size?, contentType?}", () => {
     expect(PLUGIN_CHANNEL_DELIVER_ERRORS).toEqual([
       "not_granted", "wrong_tenant", "unbound_group", "revoked", "no_agent", "no_room", "sender_blocked", "sender_not_allowed",
-      "unverified", "wrong_binding", "events_full", "too_long", "holds_secret", "empty", "rate_limited",
+      "unverified", "wrong_binding", "events_full", "too_long", "holds_secret", "empty", "rate_limited", "too_many_files", "bad_file",
     ]);
   });
 });
