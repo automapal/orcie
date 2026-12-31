@@ -424,6 +424,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/plugins/:id/channels/tenants", access: "owner" },
   /** Body {channelId, conversationId, agentId, grant, senders, groupLabel, secrets?, tenant?, group?}; 201 {binding, code?, expiresAt?}. */
   { method: "POST", pattern: "/api/plugins/:id/channels/bindings", access: "owner" },
+  /** Body {grant?, senders?, groupLabel?, files?: ChannelBindingFilesPatch (#1794 §9)}; 200 the binding view, with `files`. */
   { method: "PATCH", pattern: "/api/plugins/:id/channels/bindings/:bid", access: "owner" },
   { method: "DELETE", pattern: "/api/plugins/:id/channels/bindings/:bid", access: "owner" },
   /** A new pairing code: {code, expiresAt}. */

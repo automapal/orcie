@@ -245,6 +245,13 @@ export function channelFileTypeClass(contentType: string, ownerLetIn: readonly s
 }
 /** §2: what the plugin can do with files on this channel. The owner still switches each way per binding. */
 export interface PluginChatChannelFiles { readonly in: boolean; readonly out: boolean; readonly maxBytes: number }
+/**
+ * #1794 slice 2 [automapal-orcie-be-4] (lead #632): a binding's file settings, on the binding view as `files`. `letIn` lists the held
+ * types (§4.2 step 4) the owner lets in on this binding.
+ */
+export interface ChannelBindingFilesView { readonly in: boolean; readonly out: boolean; readonly maxBytes: number; readonly letIn: readonly string[] }
+/** The `files` part of `PATCH /api/plugins/:id/channels/bindings/:bid`, with the view's names. Turning `out` on needs the owner and a two-step confirm (§9). */
+export interface ChannelBindingFilesPatch { readonly in?: boolean; readonly out?: boolean; readonly maxBytes?: number; readonly letIn?: readonly string[] }
 /** §3.1: one file on `channel.deliver`. `key` is the plugin's own handle, passed back on `channel.file_get`. */
 export interface PluginChannelDeliverFile { key: string; name: string; size?: number; contentType?: string }
 /** §6: one file on `channel.reply`. `fileRef` is good only for this reply's `fetch` `bodyFile` or `multipart`. */
