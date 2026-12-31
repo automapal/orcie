@@ -426,7 +426,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/plugins/:id/channels", access: "owner" },
   /** Body {tenants: string[]}; answers the view. */
   { method: "PUT", pattern: "/api/plugins/:id/channels/tenants", access: "owner" },
-  /** Body {channelId, conversationId, agentId, grant, senders, groupLabel, secrets?, tenant?, group?}; 201 {binding, code?, expiresAt?}. */
+  /** Body {channelId, conversationId, agentId, grant? (default "discuss", #1662 §8), senders, groupLabel, secrets?, tenant?, group?}; 201 {binding, code?, expiresAt?}. */
   { method: "POST", pattern: "/api/plugins/:id/channels/bindings", access: "owner" },
   /** Body {grant?, senders?, groupLabel?, files?: ChannelBindingFilesPatch (#1794 §9)}; 200 the binding view, with `files`. */
   { method: "PATCH", pattern: "/api/plugins/:id/channels/bindings/:bid", access: "owner" },
@@ -474,7 +474,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
    *  `?principal=` and `?resource=` filter. Two-step required (403 2fa_setup_required). */
   { method: "GET", pattern: "/api/policies", access: "owner" },
   /** Body exactly PolicyInput; answers 201 the Policy. 400 bad_request | outside_ceiling | fixed_role, 409 exists. Two-step
-   *  required, audited policy.set, sends `policy.changed` to the owners and to the person or role it names. */
+   *  required, audited policy.set, sends `policy.changed` to the owners and to the person or role it names. The principal is
+   *  person:<id>, role:<name> or group:<sourceId>:<group> of a known sign-in source (#1672 criterion 5 [automapal-orcie-be-3]). */
   { method: "POST", pattern: "/api/policies", access: "owner" },
   /** Removes a stored row (204; 404 when unknown or built-in). Two-step required, audited policy.set, sends `policy.changed`. */
   { method: "DELETE", pattern: "/api/policies/:id", access: "owner" },

@@ -532,7 +532,9 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     const o = isObj(body) ? body : {};
     const e = typeof o.channelId === "string" ? info.channels.find((c) => c.id === o.channelId) : undefined;
     if (!e) throw new ChannelOpError("not_found", 404);
-    if (o.grant !== "discuss" && o.grant !== "execute") throw new ChannelOpError("bad_params", 400);
+    // #1662 §8 [automapal-orcie-be-2]: no grant is discuss; execute only when the owner names it.
+    const grant: ChannelGrant = o.grant === undefined ? "discuss" : (o.grant as ChannelGrant);
+    if (grant !== "discuss" && grant !== "execute") throw new ChannelOpError("bad_params", 400);
     if (o.senders !== "all" && o.senders !== "listed") throw new ChannelOpError("bad_params", 400);
     const gl = label(o.groupLabel, L.groupLabelChars);
     if (!gl) throw new ChannelOpError("bad_label", 400);
@@ -548,7 +550,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     const row: ChannelBindingRow = {
       bindingId: randomBytes(16).toString("hex"), pluginId: pid, channelId: e.id,
       ...(byHand ? { tenant: o.tenant as string, group: o.group as string } : {}), groupLabel: gl,
-      conversationId: o.conversationId as string, agentId: o.agentId as string, grant: o.grant, senders: o.senders,
+      conversationId: o.conversationId as string, agentId: o.agentId as string, grant, senders: o.senders,
       state: byHand ? "on" : "pairing", createdBy: who, createdAt: now(), hasHookKey: false,
     };
     if (store.create(row) !== "ok") throw new ChannelOpError("taken", 409);

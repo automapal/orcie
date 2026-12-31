@@ -5,12 +5,16 @@
 // the section says so and offers to set it up; when it needs passing again the app's two-step prompt asks.
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError, CUSTOM_ROLE_LABEL_MAX, SignedOutError, type Api } from "./api";
-import { EDITABLE_ROLES, IMPLICIT_ONLY_VERBS, OWNER_ONLY_VERBS, PERMISSION_VERBS, PERMISSIONS, RESOURCE_SCOPES, isCustomRoleName, resourceFits, type CustomRole, type EditableRole, type Permission, type Policy, type PolicyEffect, type Resource } from "./contract";
+import { EDITABLE_ROLES, IMPLICIT_ONLY_VERBS, OWNER_ONLY_VERBS, PERMISSION_VERBS, PERMISSIONS, RESOURCE_SCOPES, isCustomRoleName, resourceFits, type CustomRole, type EditableRole, type Permission, type Policy, type PolicyEffect, type Principal, type Resource } from "./contract";
+import { GroupPicker, groupOf, groupPrincipal, groupSources, type GroupPick, type GroupSource } from "./GroupPicker";
 import { InlineConfirm } from "./InlineConfirm";
 import { tryAgainText } from "./notEncrypted";
 import { t, useT, type TKey } from "./i18n";
 
-type Data = { policies: readonly Policy[]; custom: readonly CustomRole[] | undefined };
+type Data = { policies: readonly Policy[]; custom: readonly CustomRole[] | undefined; sources: readonly GroupSource[] };
+
+/** #1672 criterion 5: the "Sign-in groups" tab's key; never a role name (a role name has no `@`). */
+const GROUPS_TAB = "@groups";
 type Status = { ok: boolean; text: string } | undefined;
 
 /** Verbs a policy may name; `agent.share` comes only with managing an agent (§4), so it is never offered. */
@@ -65,12 +69,14 @@ export function RolesPoliciesSection({ api, onSignedOut, twoFactor, onSetUpTwoFa
   }, [onSignedOut]);
 
   const load = useCallback(async () => {
-    const [p, r] = await Promise.all([
+    const [p, r, s] = await Promise.all([
       api.policies(),
       // before custom roles (d1672 slice 4) the server has no list, or no route: the section shows the two built-in roles only
       api.customRoles().catch((e: unknown) => { if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return { custom: undefined }; throw e; }),
+      // the sources a group can come from; without them the groups tab still lists stored group rows, and says how to add a source
+      Promise.resolve().then(() => api.signinSettings()).catch((e: unknown) => { if (e instanceof SignedOutError) throw e; return undefined; }),
     ]);
-    return { policies: p.policies, custom: r.custom } satisfies Data;
+    return { policies: p.policies, custom: r.custom, sources: groupSources(s?.sources) } satisfies Data;
   }, [api]);
 
   useEffect(() => {
@@ -115,12 +121,15 @@ export function RolesPoliciesSection({ api, onSignedOut, twoFactor, onSetUpTwoFa
 
   const custom = data?.custom;
   const roles: string[] = [...EDITABLE_ROLES, ...(custom ?? []).map((c) => c.name)];
-  const shownTab = roles.includes(tab) ? tab : "member";
-  const roleName = (r: string) => (r === "member" || r === "viewer" ? tr(`people.roles.role.${r}`) : custom?.find((c) => c.name === r)?.label ?? r);
+  const tabs: string[] = [...roles, GROUPS_TAB];
+  const shownTab = tabs.includes(tab) ? tab : "member";
+  // "_groups": a custom role name never has "_", so its tab and panel ids never meet a role's
+  const tabKey = (r: string) => (r === GROUPS_TAB ? "_groups" : r);
+  const roleName = (r: string) => (r === GROUPS_TAB ? tr("roles.groups.tab") : r === "member" || r === "viewer" ? tr(`people.roles.role.${r}`) : custom?.find((c) => c.name === r)?.label ?? r);
 
   function onTabKey(e: KeyboardEvent<HTMLButtonElement>) {
-    const i = roles.indexOf(shownTab);
-    const next = e.key === "ArrowRight" ? roles[(i + 1) % roles.length] : e.key === "ArrowLeft" ? roles[(i - 1 + roles.length) % roles.length] : e.key === "Home" ? roles[0] : e.key === "End" ? roles[roles.length - 1] : undefined;
+    const i = tabs.indexOf(shownTab);
+    const next = e.key === "ArrowRight" ? tabs[(i + 1) % tabs.length] : e.key === "ArrowLeft" ? tabs[(i - 1 + tabs.length) % tabs.length] : e.key === "Home" ? tabs[0] : e.key === "End" ? tabs[tabs.length - 1] : undefined;
     if (next === undefined) return;
     e.preventDefault(); setTab(next); setStatus(undefined); tabRefs.current[next]?.focus();
   }
@@ -146,8 +155,8 @@ export function RolesPoliciesSection({ api, onSignedOut, twoFactor, onSetUpTwoFa
         <>
           <div className="roles-tabs-row">
             <div role="tablist" className="audit-tabs" aria-label={tr("roles.tabs")} data-testid="roles-policies-tabs">
-              {roles.map((r) => (
-                <button key={r} type="button" role="tab" className="chip" id={`${ids}-tab-${r}`} data-testid={`roles-policies-tab-${r}`} aria-selected={r === shownTab} aria-controls={`${ids}-panel-${r}`} tabIndex={r === shownTab ? 0 : -1}
+              {tabs.map((r) => (
+                <button key={r} type="button" role="tab" className="chip" id={`${ids}-tab-${tabKey(r)}`} data-testid={r === GROUPS_TAB ? "roles-policies-groups-tab" : `roles-policies-tab-${r}`} aria-selected={r === shownTab} aria-controls={`${ids}-panel-${tabKey(r)}`} tabIndex={r === shownTab ? 0 : -1}
                   ref={(el) => { tabRefs.current[r] = el; }} onClick={() => { setTab(r); setStatus(undefined); }} onKeyDown={onTabKey}>{roleName(r)}</button>
               ))}
             </div>
@@ -173,8 +182,7 @@ export function RolesPoliciesSection({ api, onSignedOut, twoFactor, onSetUpTwoFa
                   onTurnOff={(perm) => void write(`off-${perm}`, () => api.addPolicy({ principal: `role:${r}`, effect: "deny", perm, resource: "*" }), tr("roles.turnedOff", { perm: permLabel(perm) }))}
                   onTurnOn={(p) => void write(`off-${p.perm}`, () => api.deletePolicy(p.id!), tr("roles.turnedOn", { perm: permLabel(p.perm) }))}
                   onRemove={(p) => void write(`rm-${p.id}`, () => api.deletePolicy(p.id!), tr("roles.removed", { perm: permLabel(p.perm) }))}
-                  onAdd={(perm, resource, effect) => write("add", () => api.addPolicy({ principal: `role:${r}`, effect, perm, resource: resource as Resource }), tr("roles.added", { perm: permLabel(perm) }), (e) =>
-                    !(e instanceof ApiError) ? undefined : e.code === "exists" ? tr("roles.err.exists.policy") : e.code === "outside_ceiling" ? tr("roles.ceiling") : e.code === "fixed_role" ? tr("roles.err.fixed") : undefined)}
+                  onAdd={(perm, resource, effect) => write("add", () => api.addPolicy({ principal: `role:${r}`, effect, perm, resource: resource as Resource }), tr("roles.added", { perm: permLabel(perm) }), addError)}
                   confirming={confirmDelete === r} onAskDelete={() => setConfirmDelete(r)} onCancelDelete={() => setConfirmDelete(undefined)}
                   onDelete={() => void write(`del-${r}`, () => api.deleteRole(r), tr("roles.deleted", { role: roleName(r) }), (e) => {
                     if (!(e instanceof ApiError)) return undefined;
@@ -188,9 +196,83 @@ export function RolesPoliciesSection({ api, onSignedOut, twoFactor, onSetUpTwoFa
               ) : null}
             </div>
           ))}
+          <div role="tabpanel" id={`${ids}-panel-_groups`} aria-labelledby={`${ids}-tab-_groups`} hidden={shownTab !== GROUPS_TAB} data-testid="roles-policies-groups-panel">
+            {shownTab === GROUPS_TAB ? (
+              <GroupsPanel policies={data.policies} sources={data.sources} busy={busy} resourceLabel={resourceLabel} rooms={rooms} agents={agents}
+                onRemove={(p) => void write(`rm-${p.id}`, () => api.deletePolicy(p.id!), tr("roles.removed", { perm: permLabel(p.perm) }))}
+                onAdd={(perm, resource, effect, principal, group) => write("add", () => api.addPolicy({ principal, effect, perm, resource: resource as Resource }), tr("roles.groups.added", { perm: permLabel(perm), group }), addError)} />
+            ) : null}
+          </div>
         </>
       ) : null}
     </section>
+  );
+}
+
+/** A refused policy add, in words; undefined leaves it to the section's own failure text. */
+function addError(e: unknown): string | undefined {
+  if (!(e instanceof ApiError)) return undefined;
+  return e.code === "exists" ? t("roles.err.exists.policy") : e.code === "outside_ceiling" ? t("roles.ceiling") : e.code === "fixed_role" ? t("roles.err.fixed") : undefined;
+}
+
+/** #1672 criterion 5: what sign-in groups may do. Each stored `group:` row says Group (never Role), then which group, then the
+ *  verb, place and effect, with Remove; then the add form, which asks for a source and the group's name first. */
+function GroupsPanel({ policies, sources, busy, resourceLabel, rooms, agents, onRemove, onAdd }: {
+  policies: readonly Policy[]; sources: readonly GroupSource[]; busy: string | undefined; resourceLabel: (r: string) => string;
+  rooms?: readonly { id: string; title: string }[] | undefined; agents?: readonly { id: string; name: string }[] | undefined;
+  onRemove: (p: Policy) => void;
+  onAdd: (perm: Permission, resource: string, effect: PolicyEffect, principal: Principal, group: string) => Promise<boolean>;
+}) {
+  const tr = useT();
+  const ids = useId();
+  // an unknown source (removed since) reads by its id
+  const sourceLabel = (id: string) => sources.find((s) => s.id === id)?.label ?? id;
+  const rows = policies.flatMap((p) => { const g = !p.builtin && p.id ? groupOf(p.principal) : undefined; return g ? [{ p, g, source: sourceLabel(g.source) }] : []; })
+    .sort((a, b) => a.g.group.localeCompare(b.g.group) || a.source.localeCompare(b.source) || POLICY_VERBS.indexOf(a.p.perm) - POLICY_VERBS.indexOf(b.p.perm));
+  const disabled = busy !== undefined;
+
+  return (
+    <>
+      <h3 id={`${ids}-title`}>{tr("roles.groups.title")}</h3>
+      <p className="admin-sub">{tr("roles.groups.lead")}</p>
+      {rows.length === 0 ? <p className="admin-sub" data-testid="roles-policies-groups-empty">{tr("roles.groups.empty")}</p> : (
+        // a table like "Who can do what here": one row per stored group row, each column one thing, Remove in its own cell
+        <div className="access-who-scroll" tabIndex={0} role="region" aria-labelledby={`${ids}-title`}>
+          <table className="access-who-table roles-groups-table" data-testid="roles-policies-groups">
+            <thead>
+              <tr>
+                <th scope="col">{tr("access.who.who")}</th>
+                <th scope="col">{tr("access.group.source")}</th>
+                <th scope="col">{tr("roles.add.perm")}</th>
+                <th scope="col">{tr("roles.add.resource")}</th>
+                <th scope="col">{tr("roles.add.effect")}</th>
+                <th scope="col"><span className="sr-only">{tr("roles.remove")}</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ p, g, source }) => (
+                <tr key={p.id} data-testid={`roles-policies-row-${p.id}`} data-principal={p.principal}>
+                  <th scope="row"><span className="access-row-kind" data-testid="roles-policies-row-group-label">{tr("access.group.label")}</span> <span className="roles-row-who">{g.group}</span></th>
+                  <td className="roles-row-source">{source}</td>
+                  <td className="roles-row-perm">{permLabel(p.perm)}</td>
+                  <td className="roles-row-res">{resourceLabel(p.resource)}</td>
+                  <td className={`roles-row-effect access-cell-effect access-cell-${p.effect}`}>{p.effect === "deny" ? tr("roles.deny") : tr("roles.allow")}</td>
+                  <td>
+                    <button type="button" className="access-remove" data-testid={`roles-policies-remove-${p.id}`} aria-disabled={disabled || undefined}
+                      aria-label={tr("roles.groups.remove.label", { perm: permLabel(p.perm), resource: resourceLabel(p.resource), group: g.group })}
+                      onClick={() => { if (!disabled) onRemove(p); }}>{tr("roles.remove")}</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {sources.length === 0 ? <p className="admin-sub" role="note" data-testid="roles-policies-groups-none">{tr("access.group.none")}</p> : (
+        <AddForm busy={busy === "add"} disabled={disabled} rooms={rooms} agents={agents} resourceLabel={resourceLabel} groupSources={sources}
+          onAdd={(perm, res, effect, group) => (group ? onAdd(perm, res, effect, group.principal, group.name) : Promise.resolve(false))} />
+      )}
+    </>
   );
 }
 
@@ -258,14 +340,19 @@ function RolePanel({ role, roleName, base, isCustom, policies, busy, resourceLab
   );
 }
 
-function AddForm({ busy, disabled, rooms, agents, resourceLabel, onAdd }: {
+function AddForm({ busy, disabled, rooms, agents, resourceLabel, groupSources: sources, onAdd }: {
   busy: boolean; disabled: boolean;
   rooms?: readonly { id: string; title: string }[] | undefined; agents?: readonly { id: string; name: string }[] | undefined;
   resourceLabel: (r: string) => string;
-  onAdd: (perm: Permission, resource: string, effect: PolicyEffect) => Promise<boolean>;
+  /** Given: the row is for a sign-in group, picked first (a source, then the group's name). */
+  groupSources?: readonly GroupSource[] | undefined;
+  onAdd: (perm: Permission, resource: string, effect: PolicyEffect, group?: { principal: Principal; name: string }) => Promise<boolean>;
 }) {
   const tr = useT();
   const ids = useId();
+  const [group, setGroup] = useState<GroupPick>({ source: "", group: "" });
+  const [groupInvalid, setGroupInvalid] = useState(false);
+  const groupRef = useRef<HTMLInputElement | null>(null);
   const [perm, setPerm] = useState<Permission>("room.read");
   const [resource, setResource] = useState("*");
   const [effect, setEffect] = useState<PolicyEffect>("allow");
@@ -280,29 +367,41 @@ function AddForm({ busy, disabled, rooms, agents, resourceLabel, onAdd }: {
     <form className="roles-add" aria-labelledby={`${ids}-title`} data-testid="roles-policies-add" onSubmit={(e) => {
       e.preventDefault();
       if (blocked) return;
+      if (sources) {
+        const principal = groupPrincipal({ source: group.source || sources[0]?.id || "", group: group.group });
+        setGroupInvalid(!principal);
+        if (!principal) { groupRef.current?.focus(); return; }
+        const name = group.group.trim();
+        void onAdd(perm, res, effect, { principal, name }).then((ok) => { if (ok) { setResource("*"); setEffect("allow"); setGroup((g) => ({ ...g, group: "" })); } });
+        return;
+      }
       void onAdd(perm, res, effect).then((ok) => { if (ok) { setResource("*"); setEffect("allow"); } });
     }}>
       <h3 id={`${ids}-title`}>{tr("roles.add")}</h3>
-      <div className="roles-add-field">
-        <label htmlFor={`${ids}-perm`}>{tr("roles.add.perm")}</label>
-        <select id={`${ids}-perm`} data-testid="roles-policies-add-perm" value={perm} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined} onChange={(e) => setPerm(e.target.value as Permission)}>
-          {POLICY_VERBS.map((v) => <option key={v} value={v}>{OWNER_ONLY_VERBS.includes(v) ? tr("roles.add.ownerOnlyOption", { perm: permLabel(v) }) : permLabel(v)}</option>)}
-        </select>
+      <div className="roles-add-fields">
+        {sources ? <GroupPicker ref={groupRef} idBase={ids} testid="roles-policies-add" sources={sources} value={group} invalid={groupInvalid}
+          onChange={(v) => { setGroup(v); if (groupInvalid) setGroupInvalid(false); }} /> : null}
+        <div className="roles-add-field">
+          <label htmlFor={`${ids}-perm`}>{tr("roles.add.perm")}</label>
+          <select id={`${ids}-perm`} data-testid="roles-policies-add-perm" value={perm} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined} onChange={(e) => setPerm(e.target.value as Permission)}>
+            {POLICY_VERBS.map((v) => <option key={v} value={v}>{OWNER_ONLY_VERBS.includes(v) ? tr("roles.add.ownerOnlyOption", { perm: permLabel(v) }) : permLabel(v)}</option>)}
+          </select>
+        </div>
+        <div className="roles-add-field">
+          <label htmlFor={`${ids}-res`}>{tr("roles.add.resource")}</label>
+          <select id={`${ids}-res`} data-testid="roles-policies-add-resource" value={res} onChange={(e) => setResource(e.target.value)}>
+            {choices.map((r) => <option key={r} value={r}>{resourceLabel(r)}</option>)}
+          </select>
+        </div>
+        <div className="roles-add-field">
+          <label htmlFor={`${ids}-effect`}>{tr("roles.add.effect")}</label>
+          <select id={`${ids}-effect`} data-testid="roles-policies-add-effect" value={effect} onChange={(e) => setEffect(e.target.value as PolicyEffect)}>
+            <option value="allow">{tr("roles.allow")}</option>
+            <option value="deny">{tr("roles.deny")}</option>
+          </select>
+        </div>
+        <button type="submit" className="field-row-button" data-testid="roles-policies-add-submit" aria-disabled={blocked || undefined} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined}>{busy ? tr("roles.adding") : tr("roles.add")}</button>
       </div>
-      <div className="roles-add-field">
-        <label htmlFor={`${ids}-res`}>{tr("roles.add.resource")}</label>
-        <select id={`${ids}-res`} data-testid="roles-policies-add-resource" value={res} onChange={(e) => setResource(e.target.value)}>
-          {choices.map((r) => <option key={r} value={r}>{resourceLabel(r)}</option>)}
-        </select>
-      </div>
-      <div className="roles-add-field">
-        <label htmlFor={`${ids}-effect`}>{tr("roles.add.effect")}</label>
-        <select id={`${ids}-effect`} data-testid="roles-policies-add-effect" value={effect} onChange={(e) => setEffect(e.target.value as PolicyEffect)}>
-          <option value="allow">{tr("roles.allow")}</option>
-          <option value="deny">{tr("roles.deny")}</option>
-        </select>
-      </div>
-      <button type="submit" data-testid="roles-policies-add-submit" aria-disabled={blocked || undefined} aria-describedby={ownerOnly ? `${ids}-ceiling` : undefined}>{busy ? tr("roles.adding") : tr("roles.add")}</button>
       {ownerOnly ? <p className="admin-sub" id={`${ids}-ceiling`} data-testid="roles-policies-ceiling">{tr("roles.ceiling")}</p> : null}
     </form>
   );

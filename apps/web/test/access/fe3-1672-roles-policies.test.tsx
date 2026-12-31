@@ -102,19 +102,22 @@ describe("#1672 slice 5 Settings → People → Roles & policies", () => {
     render(<RolesPoliciesSection api={fake({ custom: [{ name: "support", label: "Support", base: "viewer" }] })} onSignedOut={() => {}} />);
     const member = await screen.findByTestId("roles-policies-tab-member");
     const tabs = within(screen.getByTestId("roles-policies-tabs")).getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Member", "Viewer", "Support"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Member", "Viewer", "Support", "Sign-in groups"]);
     expect(member.getAttribute("aria-selected")).toBe("true");
-    expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1, -1]);
+    expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1, -1, -1]);
     fireEvent.keyDown(member, { key: "ArrowRight" });
     expect(document.activeElement).toBe(screen.getByTestId("roles-policies-tab-viewer"));
     expect(screen.getByTestId("roles-policies-panel-member").hidden).toBe(true);
     expect(screen.getByTestId("roles-policies-panel-viewer").hidden).toBe(false);
     fireEvent.keyDown(document.activeElement!, { key: "End" });
+    expect(document.activeElement).toBe(screen.getByTestId("roles-policies-groups-tab"));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
     expect(document.activeElement).toBe(screen.getByTestId("roles-policies-tab-support"));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
     fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
     expect(document.activeElement).toBe(member);
     fireEvent.keyDown(member, { key: "ArrowLeft" });
-    expect(document.activeElement).toBe(screen.getByTestId("roles-policies-tab-support"));
+    expect(document.activeElement).toBe(screen.getByTestId("roles-policies-groups-tab"));
     fireEvent.keyDown(document.activeElement!, { key: "Home" });
     expect(document.activeElement).toBe(member);
     const panel = screen.getByTestId("roles-policies-panel-member");
@@ -237,7 +240,7 @@ describe("#1672 slice 5 Settings → People → Roles & policies", () => {
     const api = fake({ over: { customRoles: vi.fn(async () => { throw new ApiError(404, "not_found"); }) } });
     render(<RolesPoliciesSection api={api} onSignedOut={() => {}} />);
     await screen.findByTestId("roles-policies-tab-member");
-    expect(within(screen.getByTestId("roles-policies-tabs")).getAllByRole("tab")).toHaveLength(2);
+    expect(within(screen.getByTestId("roles-policies-tabs")).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Member", "Viewer", "Sign-in groups"]);
     expect(screen.queryByTestId("roles-policies-new")).toBeNull();
   });
 
