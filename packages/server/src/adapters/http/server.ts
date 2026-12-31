@@ -6541,9 +6541,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const perm = b["perm"], resource = b["resource"], effect = b["effect"] as "allow" | "deny";
           if (!isPermission(perm)) return bad("bad_request", "unknown perm");
           const pr = parsePrincipal(b["principal"]);
-          // v1 writes name a person or a role; groups (#1632), room and workspace principals (d1659) are later.
+          // v1 writes name a person, a role or a sign-in group; room and workspace principals (d1659) are later.
           // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): a role is member, viewer or a custom role that exists
-          if (!pr || (pr.kind !== "person" && pr.kind !== "role")) return bad("bad_request", "principal is person:<id> or role:<name>");
+          // #1672 criterion 5 [automapal-orcie-be-3] (d1672 §2): a group is `group:<sourceId>:<group>` (parsePrincipal checks the
+          // shape).
+          if (!pr || (pr.kind !== "person" && pr.kind !== "role" && pr.kind !== "group")) return bad("bad_request", "principal is person:<id>, role:<name> or group:<sourceId>:<group>");
+          // The source must be one this workspace knows (GET /api/settings/signin); the plugin reports who is in the group, so a group
+          // nobody is in yet is still a valid row.
+          if (pr.kind === "group" && !signinSources.get(pr.id.slice(0, pr.id.indexOf(":")))) return bad("bad_request", "unknown sign-in source");
           if (typeof resource !== "string" || !resourceFits(perm, resource)) return bad("bad_request", "resource does not fit the perm");
           if (OWNER_ONLY_VERBS.includes(perm) || IMPLICIT_ONLY_VERBS.includes(perm)) return bad("outside_ceiling", `${perm} is not a policy's in v1`);
           const res0 = parseResource(resource);
