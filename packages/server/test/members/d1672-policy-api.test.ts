@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { canSend } from "../../src/domain/stream-filter.js";
 import { base32Decode, codeAt } from "../../src/domain/totp.js";
 
@@ -35,8 +36,10 @@ async function owner2fa(): Promise<S> {
 }
 
 /** An owner (two-step passed); room "Open" (echo) granted to Mia and room "Back" not; agents B and C; Mia a member who may send. */
-async function world() {
+async function world(o: { google?: boolean } = {}) {
   dir = mkdtempSync(join(tmpdir(), "orcie-1672s3-")); dirs.push(dir);
+  // #1672 criterion 5 [automapal-orcie-be-3]: Google set up, so `group:google:<group>` names a known sign-in source
+  if (o.google) { const c = openFileCredentials(dir, "default"); c.put("signin", "google-client-id", "123-abc.apps.googleusercontent.com"); c.put("signin", "google-client-secret", "GOCSPX-secretvalue"); }
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
   const owner = await owner2fa();
   const room = (await json(await call(owner, "POST", "/api/rooms", { title: "Open", agentIds: ["echo"] }))).id as string;
@@ -103,6 +106,43 @@ describe("#1672 slice 3 policy.changed filter", () => {
   });
 });
 
+describe("#1672 criterion 5 POST /api/policies with a group principal (d1672 §2) [automapal-orcie-be-3]", () => {
+  const g = "group:google:eng@example.com";
+  it("stores, lists, filters, audits and removes a group row; the same row again is 409", async () => {
+    const w = await world({ google: true });
+    const r = await w.add(g, "allow", "agent.configure", `agent:${w.B}`);
+    expect(r.status).toBe(201);
+    const made = await json(r);
+    expect(made).toMatchObject({ principal: g, effect: "allow", perm: "agent.configure", resource: `agent:${w.B}` });
+    expect((await json(await call(w.owner, "GET", `/api/policies?principal=${encodeURIComponent(g)}`))).policies.map((p: any) => p.id)).toEqual([made.id]);
+    expect((await w.add(g, "allow", "agent.configure", `agent:${w.B}`)).status).toBe(409);
+    const deny = await w.set(g, "deny", "room.post", `room:${w.room}`); // a deny row is a group's too
+    expect((await call(w.owner, "DELETE", `/api/policies/${made.id}`)).status).toBe(204);
+    expect((await call(w.owner, "DELETE", `/api/policies/${deny}`)).status).toBe(204);
+    const a = await w.audit();
+    expect(a).toContain(`+allow agent.configure agent:${w.B} ${g}`);
+    expect(a).toContain(`-deny room.post room:${w.room} ${g}`);
+  });
+
+  it("the ceilings still hold for a group row", async () => {
+    const w = await world({ google: true });
+    for (const [perm, resource] of [["vault.use", "*"], ["audit.view", "*"], ["agent.share", `agent:${w.B}`], ["room.read", "room:dm-echo"]] as const) {
+      const r = await w.add(g, "allow", perm, resource);
+      expect(r.status, perm).toBe(400);
+      expect((await json(r)).code, perm).toBe("outside_ceiling");
+    }
+  });
+
+  it("a group of a sign-in source the workspace does not know is 400; one nobody is in yet is a valid row", async () => {
+    const w = await world();
+    const r = await w.add(g, "allow", "agent.configure", `agent:${w.B}`); // Google is not set up here
+    expect(r.status).toBe(400);
+    expect(await json(r)).toMatchObject({ code: "bad_request", detail: "unknown sign-in source" });
+    expect((await w.add("group:acme--sso:eng", "allow", "agent.view", "*")).status).toBe(400);
+    expect((await w.add("group:password:anyone", "allow", "agent.view", "*")).status).toBe(201); // a known source
+  });
+});
+
 describe("#1672 slice 3 Policy API (§8)", () => {
   it("§11: without two-step every policy route answers 403 2fa_setup_required, audited", async () => {
     dir = mkdtempSync(join(tmpdir(), "orcie-1672s3-")); dirs.push(dir);
@@ -160,7 +200,9 @@ describe("#1672 slice 3 Policy API (§8)", () => {
     expect(await code(await w.add(p, "maybe", "agent.run", "*"), 400)).toBe("bad_request");
     expect(await code(await w.add(p, "allow", "agent.fly", "*"), 400)).toBe("bad_request");
     expect(await code(await w.add("nobody", "allow", "agent.run", "*"), 400)).toBe("bad_request");
-    expect(await code(await w.add("group:google:eng@example.com", "allow", "agent.run", "*"), 400)).toBe("bad_request"); // groups are later
+    // #1672 criterion 5 [automapal-orcie-be-3]: a group principal is `group:<sourceId>:<group>`; one without its source is refused
+    expect(await code(await w.add("group:eng@example.com", "allow", "agent.run", "*"), 400)).toBe("bad_request");
+    expect(await code(await w.add("group:google:", "allow", "agent.run", "*"), 400)).toBe("bad_request");
     expect(await code(await call(w.owner, "POST", "/api/policies", { principal: p, effect: "allow", perm: "agent.run", resource: "*", extra: 1 }), 400)).toBe("bad_request");
     expect(await code(await w.add(p, "allow", "vault.use", "*"), 400)).toBe("outside_ceiling");
     expect(await code(await w.add(p, "allow", "audit.view", "*"), 400)).toBe("outside_ceiling");
