@@ -258,7 +258,7 @@ describe("d1794 §10.2 inbound", () => {
 
   it("9: no route or tool reaches a quarantine path", () => {
     const src = join(dirname(fileURLToPath(import.meta.url)), "../../src");
-    const allowed = new Set(["domain/channel-files-in.ts", "domain/channel-files-out.ts", "server.ts"]);
+    const allowed = new Set(["domain/channel-files-in.ts", "domain/channel-files-out.ts", "adapters/http/server.ts"]);
     const hits = (readdirSync(src, { recursive: true }) as string[])
       .filter((f) => f.endsWith(".ts"))
       .filter((f) => /quarantine/i.test(readFileSync(join(src, f), "utf8")))

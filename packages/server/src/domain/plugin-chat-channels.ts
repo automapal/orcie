@@ -85,6 +85,8 @@ export interface PluginChannelsDeps {
   oauthDrop?(pluginId: string, bindingId: string): void;
   /** #1794 §3 [automapal-orcie-be-4]: a posted line's `files[]` (channel-files-in.ts); only a new line's, never a duplicate's. */
   filesIn?(binding: ChannelBindingRow, messageKey: string, files: readonly PluginChannelDeliverFile[], posted: { seq: number }): void;
+  /** #1794 §7 [automapal-orcie-be-4]: the binding was revoked (by the owner or a plugin remove): its running and held files end. */
+  filesRevoked?(bindingId: string): void;
 }
 
 /** #1794 §3.1 [automapal-orcie-be-4]: one `files[]` entry is `{key, name, size?, contentType?}` with a 1–512 character key. */
@@ -599,6 +601,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     if (!store.revoke(b.bindingId, who, now())) return;
     audit("channel.revoked", `${b.pluginId} ${b.bindingId} by ${who}`);
     deps.oauthDrop?.(b.pluginId, b.bindingId);
+    try { deps.filesRevoked?.(b.bindingId); } catch { /* the held-file sweep catches up */ }
     if (pluginRemoved) { try { deps.markChannelRemoved(b.bindingId); } catch { /* the badge catches up on reload */ } }
     const info = deps.pluginInfo(b.pluginId);
     if (info) {
@@ -686,6 +689,12 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     setSecret, roomChannels, removePlugin, sweep, bindingSecret,
     /** For tests and the room's guest id: the guest id of a sender. */
     guestIdOf: (bid: string, tenant: string, senderId: string) => guestId(bid, senderHash(bid, tenant, senderId)),
+    /** #1794 [automapal-orcie-be-4]: the binding's handle as `channel.deliver` gives it, for `channel.file_get`; undefined once uninstalled. */
+    refOf: (b: ChannelBindingRow) => { const info = deps.pluginInfo(b.pluginId); return info ? bindingRef(b.pluginId, info.installId, b.bindingId) : undefined; },
+    /** #1794 [automapal-orcie-be-4]: the binding's file settings under its approved manifest entry (files off: undefined). */
+    filesOfBinding: (b: ChannelBindingRow) => filesOf(b, infoEntry(b.pluginId, b.channelId)),
+    /** #1794 [automapal-orcie-be-4]: the approved manifest entry's `files`, if any. */
+    manifestFiles: (pid: string, channelId: string) => infoEntry(pid, channelId)?.files,
   };
 }
 export type PluginChatChannels = ReturnType<typeof createPluginChatChannels>;

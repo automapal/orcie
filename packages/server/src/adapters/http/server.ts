@@ -89,6 +89,7 @@ import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js
 import { createHirePlans } from "../../domain/hire-plan.js";
 import { isFileId, cleanFileName, contentDisposition, detectType, isInlineImage, ORPHAN_BYTES_MIN_AGE_MS, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
+import { createChannelFilesIn } from "../../domain/channel-files-in.js";
 import { devicesPage, devicesQuery } from "../../domain/external-devices.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
 import { DiskTooSmall } from "../agent-disks.js";
@@ -1856,7 +1857,34 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     recentAudit: (pid) => audit.page({ limit: 500, kind: "channel." }).filter((e) => e.detail.startsWith(`${pid} `))
       .map((e) => ({ at: e.at, kind: e.kind, detail: e.detail })),
     oauthDrop: (pid, bid) => { pluginOAuth.drop(pid, bid); },
+    filesIn: (b, key, fs, posted) => { channelFilesIn.accept(b, key, fs, posted); },
+    filesRevoked: (bid) => { channelFilesIn.revoke(bid); },
   });
+  // #1794 slice 2 [automapal-orcie-be-4]: files from the group (domain/channel-files-in.ts, d1794 §3-§5). A let-in file is written
+  // under a new id and attached to the guest's line, so it reads guest and tainted; nothing else names the quarantine folder.
+  const channelFilesIn = createChannelFilesIn({
+    settings: (b) => { const v = channels.filesOfBinding(b); return v && { in: v.in, maxBytes: v.maxBytes, letIn: v.letIn }; },
+    manifestIn: (pid, cid) => channels.manifestFiles(pid, cid)?.in === true,
+    manifestMaxBytes: (pid, cid) => channels.manifestFiles(pid, cid)?.maxBytes,
+    bindingRef: (b) => channels.refOf(b) ?? "",
+    fileGet: (pid, params) => pluginHost.callPlugin(pid, "channel.file_get", params),
+    store: (f) => {
+      const id = `f_${randomBytes(16).toString("base64url")}`;
+      fileDisk.write(id, f.bytes);
+      try {
+        store.addFile({ id, conversationId: f.binding.conversationId, name: f.name, contentType: f.contentType, size: f.bytes.length,
+          createdAt: clock.now().toISOString(), messageSeq: f.seq });
+      } catch (e) { fileDisk.remove(id); throw e; }
+      roomChanged(f.binding.conversationId);
+      return id;
+    },
+    on: (pid, bid) => channelStore.get(pid, bid)?.state === "on",
+    audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); },
+    now: () => clock.now().getTime(),
+    quarantineDir: join(opts.dataDir, "quarantine"),
+    storedBytes: () => store.fileBytes(),
+  });
+  setInterval(() => { try { channelFilesIn.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS).unref();
   // #1795 slice (c) [automapal-orcie-be-4]: `oauth.token` (d1662 §14.3). The key slots are the approved manifest's, as granted; an install
   // slot's value is the plugin store's, a binding's is its sealed channel secret (only while the binding is on).
   const pluginOAuth = createPluginOAuth({ audit, resolve: pluginResolve,
@@ -1881,7 +1909,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // #1662 §7.3 [automapal-orcie-be]: during a channel.reply, only that binding's own `{{secret:..}}` slots are filled.
       bindingScope: (pid) => pluginHost.bindingScope(pid), bindingSecretValue: (pid, bid, name) => channelSecret(pid, bid, name),
       // #1795 §14.3 [automapal-orcie-be-4]: a token the plugin was given is taken out of its fetch answers while it lives.
-      extraRedactions: (pid) => pluginOAuth.liveTokens(pid) }),
+      extraRedactions: (pid) => pluginOAuth.liveTokens(pid),
+      // #1794 §4.1 [automapal-orcie-be-4]: `saveTo` fills only a live one-use ref's own quarantine file.
+      saveSlot: (pid, ref) => channelFilesIn.saveSlot(pid, ref) }),
     // #1601 §3 [automapal-orcie-be-2]: `messages.post` posts like a member: the room checks, the member POST's text and person checks,
     // then the append and the wake. Closures, since the store, router and canSee are made further down.
     messages: {

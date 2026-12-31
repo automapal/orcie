@@ -26,7 +26,7 @@ export interface FileDisk {
   /** Moves a received upload to its id. */
   commit(tmp: string, id: string): void;
   discard(tmp: string): void;
-  /** #1794 [automapal-orcie-be-4]: stores bytes already in memory (a guest file let in from quarantine) under its id, through a temporary file. */
+  /** #1794 [automapal-orcie-be-4]: stores bytes already in memory (a guest file the owner let in) under its id, through a temporary file. */
   write(id: string, bytes: Uint8Array): void;
   /** The stored bytes, or undefined when the id is not a file id or nothing is stored under it. */
   open(id: string): { stream: ReadStream; size: number } | undefined;

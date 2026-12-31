@@ -22,7 +22,7 @@ const entries: PluginChatChannelEntry[] = [
   { id: "plain", label: "Plain" },
 ];
 
-function setup(dir = mkdtempSync(join(tmpdir(), "orcie-1794fs-"))) {
+function setup(dir = mkdtempSync(join(tmpdir(), "orcie-1794fs-")), extra: { filesRevoked?: (bid: string) => void; calls?: Array<[string, unknown]> } = {}) {
   if (!dirs.includes(dir)) dirs.push(dir);
   const store = openSqliteChannels(dir, "w1");
   let open = true;
@@ -32,7 +32,8 @@ function setup(dir = mkdtempSync(join(tmpdir(), "orcie-1794fs-"))) {
   const ch = createPluginChatChannels({
     store, serverKey: () => Buffer.alloc(32, 7), audit: (kind, detail) => { audit.push({ kind, detail }); }, now: () => Date.UTC(2026, 11, 1),
     pluginSecret: () => undefined, canPost: () => true, isAgentMember: () => true, checkText: () => undefined,
-    postGuest: () => ({ seq: 1, threadSeq: 1 }), callPlugin: async () => ({}), markChannelRemoved: () => undefined,
+    postGuest: () => ({ seq: 1, threadSeq: 1 }), callPlugin: async (_pid: string, method: string, params: unknown) => { extra.calls?.push([method, params]); return {}; }, markChannelRemoved: () => undefined,
+    ...(extra.filesRevoked ? { filesRevoked: extra.filesRevoked } : {}),
     pluginInfo: (pid) => (pid === "acme" ? { name: "Acme", installId: "inst-1", channels: entries } : undefined),
   });
   ch.setTenants("acme", ["T1"], "owner");
@@ -110,5 +111,29 @@ describe("#1794 s2: binding file settings (§9)", () => {
     const u = setup(t.dir);
     expect(u.store.byId(bid)?.files).toEqual({ in: true, out: true, maxBytes: 2048, letIn: ["application/gzip"] });
     expect(u.ch.view("acme").bindings[0]!.files).toEqual({ in: true, out: true, maxBytes: 2048, letIn: ["application/gzip"] });
+  });
+
+  it("refOf is the handle the plugin gets, filesOfBinding and manifestFiles read the approved entry, and a revoke drops the held files", async () => {
+    const revoked: string[] = [];
+    const calls: Array<[string, unknown]> = [];
+    const t = setup(undefined, { filesRevoked: (bid) => { revoked.push(bid); throw new Error("disk"); }, calls });
+    const bid = t.bind("inonly", "G1");
+    const plain = t.bind("plain", "G2");
+    const row = t.store.byId(bid)!;
+    const ref = t.ch.refOf(row);
+    expect(ref).toMatch(/\S{16,}/);
+    expect(t.ch.refOf(t.store.byId(plain)!)).not.toBe(ref);
+    expect(t.ch.filesOfBinding(row)).toEqual({ in: true, out: false, maxBytes: 4 * MB, letIn: [] });
+    expect(t.ch.filesOfBinding(t.store.byId(plain)!)).toBeUndefined();
+    expect(t.ch.manifestFiles("acme", "both")).toEqual({ in: true, out: true, maxBytes: 50 * MB });
+    expect(t.ch.manifestFiles("acme", "plain")).toBeUndefined();
+    expect(t.ch.manifestFiles("other", "both")).toBeUndefined();
+    // A throwing hook does not stop the revoke; the plugin is told with the same handle.
+    await t.ch.revoke("acme", bid, "owner");
+    expect(revoked).toEqual([bid]);
+    expect(calls).toContainEqual(["channel.unbound", { bindingRef: ref }]);
+    expect(t.store.byId(bid)?.state).toBe("revoked");
+    await t.ch.revoke("acme", bid, "owner");
+    expect(revoked).toEqual([bid]);
   });
 });
