@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { PLUGIN_CHANNEL_FILE_LIMITS as FL } from "@orcie/contract";
 import { createChannelReplies, type ChannelReplyRequest, type ChannelReplyResult } from "../../src/domain/channel-replies.js";
 import { createChannelFilesOut, type ChannelFilesView } from "../../src/domain/channel-files-out.js";
 import { createPluginFetch, PluginFetchError, type PluginFetchOptions } from "../../src/adapters/plugin-fetch.js";
@@ -14,7 +15,7 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 function setup(o: { view?: Partial<ChannelFilesView> | null; manifestOut?: boolean; secret?: RegExp; answer?: (req: ChannelReplyRequest) => ChannelReplyResult; hold?: boolean } = {}) {
-  const now = 1_000_000;
+  const clock = { now: 1_000_000 };
   const rows = new Map<string, ChannelBindingRow>();
   const routes = new Map<string, { group: string; lastMessage: string }>();
   const add = (bindingId: string, extra: Partial<ChannelBindingRow> = {}) => rows.set(bindingId, {
@@ -43,14 +44,15 @@ function setup(o: { view?: Partial<ChannelFilesView> | null; manifestOut?: boole
   const quarantine = mkdtempSync(join(tmpdir(), "q1794-"));
   dirs.push(quarantine);
   let n = 0;
+  const reads: string[] = [];
   const filesOut = createChannelFilesOut({
     settings: () => o.view === null ? undefined : { in: true, out: true, maxBytes: 0, letIn: [], ...o.view },
     manifestOut: () => o.manifestOut ?? true,
     file: (id) => files.get(id),
-    read: (id) => bytes.get(id),
+    read: (id) => { reads.push(id); return bytes.get(id); },
     holdsSecret: (_a, t) => (o.secret ?? /sk-live-[a-z0-9]+/).test(t),
     on: (pid, bid) => channels.get(pid, bid)?.state === "on",
-    now: () => now,
+    now: () => clock.now,
     quarantineDir: quarantine,
     random: () => `ref${++n}`,
   });
@@ -65,7 +67,7 @@ function setup(o: { view?: Partial<ChannelFilesView> | null; manifestOut?: boole
   const audit: Array<{ kind: string; detail?: string }> = [];
   const fileMarks: Array<{ seq: number; fileId: string; code: string }> = [];
   const replies = createChannelReplies({
-    channels, host, now: () => now, redact: (t) => t, files: filesOut,
+    channels, host, now: () => clock.now, redact: (t) => t, files: filesOut,
     audit: { record: (e: unknown) => { audit.push(e as { kind: string; detail?: string }); }, recent: () => [] } as never,
     mark: () => undefined,
     markFile: (_c, seq, fileId, m) => fileMarks.push({ seq, fileId, code: m.code }),
@@ -73,10 +75,10 @@ function setup(o: { view?: Partial<ChannelFilesView> | null; manifestOut?: boole
   });
   add("b1");
   routes.set("b1/10", { group: "G", lastMessage: "m9" });
-  const post = (x: { seq?: number; agentId?: string; files: string[]; tainted?: boolean; conversationId?: string }) =>
-    replies.agentPosted({ conversationId: x.conversationId ?? "c1", seq: x.seq ?? 12, threadSeq: 10, agentId: x.agentId ?? "a1", text: "here", files: x.files, tainted: x.tainted });
+  const post = (x: { seq?: number; threadSeq?: number; agentId?: string; files: string[]; tainted?: boolean; conversationId?: string }) =>
+    replies.agentPosted({ conversationId: x.conversationId ?? "c1", seq: x.seq ?? 12, threadSeq: x.threadSeq ?? 10, agentId: x.agentId ?? "a1", text: "here", files: x.files, tainted: x.tainted });
   const fileOut = () => audit.filter((a) => a.kind === "channel.file_out").map((a) => a.detail);
-  return { rows, routes, add, put, files, quarantine, filesOut, replies, calls, audit, fileMarks, post, fileOut };
+  return { rows, routes, add, put, files, quarantine, filesOut, replies, calls, audit, fileMarks, post, fileOut, clock, reads };
 }
 
 describe("#1794 §6.1 what may leave Orcie", () => {
@@ -171,6 +173,51 @@ describe("#1794 §6.1 what may leave Orcie", () => {
     expect(s.fileOut()).toEqual(expect.arrayContaining(["p1 b1 c1 12 r1 9 refused not_ready", "p1 b1 c1 12 big 5120 refused too_large", "p1 b1 c1 12 zip 9 refused bad_type", "p1 b1 c1 12 ok 9 error vendor_said_no"]));
     expect(s.fileMarks.find((m) => m.fileId === "ok")?.code).toBe("error");
   });
+
+  // §6.1 step 6: per binding, FL.outFilesPerHour files an hour and FL.outBytesPerDay bytes a day. Each post is its own reply in
+  // its own thread, so the replies' per-thread limit never is what stops it.
+  const sendOne = async (s: ReturnType<typeof setup>, seq: number, size?: number) => {
+    const id = `s${seq}`;
+    s.put(id, { messageSeq: seq, ...(size === undefined ? {} : { size }) });
+    const before = s.calls.length;
+    s.routes.set(`b1/${seq}`, { group: "G", lastMessage: "m" });
+    s.post({ seq, threadSeq: seq, files: [id] });
+    await flush();
+    return { id, sent: (s.calls[before]?.req.files ?? []).map((f) => f.name) };
+  };
+
+  it("limited: the file over the hour's count stays, the text still goes, and an hour later files go again", async () => {
+    const s = setup();
+    for (let i = 1; i < FL.outFilesPerHour; i++) expect((await sendOne(s, 100 + i)).sent).toEqual([`s${100 + i}.png`]);
+    // One post with two files at the last free slot: the first takes it, the second is over.
+    s.put("x1", { messageSeq: 200 });
+    s.put("x2", { messageSeq: 200 });
+    s.routes.set("b1/200", { group: "G", lastMessage: "m" });
+    s.post({ seq: 200, threadSeq: 200, files: ["x1", "x2"] });
+    await flush();
+    expect(s.calls.at(-1)!.req.files?.map((f) => f.name)).toEqual(["x1.png"]);
+    expect(s.fileOut()).toContain("p1 b1 c1 200 x2 9 limited");
+    const over = await sendOne(s, 201);
+    expect(over.sent).toEqual([]);
+    expect(s.calls.at(-1)!.req.text).toBe("here");
+    expect(s.fileMarks.filter((m) => m.code === "limited").map((m) => m.fileId)).toEqual(["x2", "s201"]);
+    s.clock.now += 60 * 60 * 1000 + 1;
+    expect((await sendOne(s, 202)).sent).toEqual(["s202.png"]);
+  });
+
+  it("limited: the file that would pass the day's bytes stays, still an hour later, and goes the next day", async () => {
+    const s = setup({ view: { maxBytes: FL.maxBytes } });
+    const n = Math.floor(FL.outBytesPerDay / FL.maxBytes);
+    expect(n).toBeLessThan(FL.outFilesPerHour); // so the bytes, not the count, are what refuses
+    for (let i = 1; i <= n; i++) expect((await sendOne(s, 300 + i, FL.maxBytes)).sent).toEqual([`s${300 + i}.png`]);
+    const over = await sendOne(s, 400, FL.outBytesPerDay - n * FL.maxBytes + 1);
+    expect(over.sent).toEqual([]);
+    expect(s.fileOut().at(-1)).toMatch(/ s400 1 limited$/);
+    s.clock.now += 60 * 60 * 1000 + 1;
+    expect((await sendOne(s, 401, FL.maxBytes)).sent).toEqual([]);
+    s.clock.now += 24 * 60 * 60 * 1000;
+    expect((await sendOne(s, 402, FL.maxBytes)).sent).toEqual(["s402.png"]);
+  });
 });
 
 describe("#1794 §7 revoke cuts the binding's transfers", () => {
@@ -199,6 +246,19 @@ describe("#1794 §7 revoke cuts the binding's transfers", () => {
     expect(s.filesOut.open("p1", { bindingId: "b1" }, ref)).toEqual({ error: "file_scope" });
     expect(s.filesOut.track("p1", "b1", "download")).toEqual({ error: "revoked" });
     expect(s.fileOut()).toEqual(["p1 b1 c1 12 f1 9 dropped revoked"]);
+  });
+
+  it("a binding that goes off after the ref was given out, before cut has run, opens nothing: no bytes read, no upload", async () => {
+    const s = setup({ hold: true });
+    s.put("f1");
+    s.post({ files: ["f1"] });
+    await flush();
+    const ref = s.calls[0]!.req.files![0]!.fileRef;
+    // The row is revoked (e.g. by another path) and the refs are still there: `open` reads `on` again instead of trusting them.
+    s.rows.set("b1", { ...s.rows.get("b1")!, state: "revoked" });
+    expect(s.filesOut.open("p1", { bindingId: "b1" }, ref)).toEqual({ error: "revoked" });
+    expect(s.reads).toEqual([]);
+    expect(s.filesOut.running("b1")).toBe(0);
   });
 
   it("a ref opens only for its own binding and plugin", async () => {
