@@ -216,6 +216,7 @@ import { openSqlitePlugins } from "../sqlite-plugins.js";
 import { CHANNEL_SWEEP_MS, ChannelOpError, createPluginChatChannels } from "../../domain/plugin-chat-channels.js";
 import { createPluginHost as createPluginRuntime, type InstalledPlugin, type PluginSigninCheck } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
+import { createJwksFetch } from "../plugin-jwks-fetch.js";
 import { pluginFetcher } from "../plugin-fetch.js";
 import { createPluginOAuth } from "../plugin-oauth.js";
 import { PluginRpcError } from "../../domain/plugin-rpc.js";
@@ -307,6 +308,8 @@ export interface ServerOptions {
     readonly signedIn?: SignedIn;
     /** #1440 slice 3 [automapal-orcie-be-4]: the DNS lookup a plugin's `fetch` uses (adapters/plugin-fetch.ts); tests set a fake. */
     readonly resolve?: (host: string) => Promise<string[]>;
+    /** #1795 §14.2 [automapal-orcie-be]: replaces the guarded `jwksUrl` GET (adapters/plugin-jwks-fetch.ts); tests set a fake. */
+    readonly jwks?: import("../../domain/plugin-jwks.js").JwksFetch;
   };
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
@@ -1848,6 +1851,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!r?.current) return undefined;
       return { name: r.current.manifest.name, installId: r.installId, channels: r.current.grants?.ports.channels ?? [] };
     },
+    // #1795 §14.2 [automapal-orcie-be]: `jwt-rs256` key sets, fetched under the plugin-host.md §5 guard (not the plugin's fetch rate).
+    jwks: opts.plugins?.jwks ?? createJwksFetch({ resolve: pluginResolve }),
     recentAudit: (pid) => audit.page({ limit: 500, kind: "channel." }).filter((e) => e.detail.startsWith(`${pid} `))
       .map((e) => ({ at: e.at, kind: e.kind, detail: e.detail })),
     oauthDrop: (pid, bid) => { pluginOAuth.drop(pid, bid); },
@@ -4316,6 +4321,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const agentSubjectOf = (p: Person): Subject => ({ ...subjectOf(p), grantedAgents: [] });
   const checkAgent = (p: Person, perm: Permission, aid: string) => evaluate(policiesStore.rows(), agentSubjectOf(p), perm, { kind: "agent", id: aid });
   /**
+   * #1672 GAP_ORG [automapal-orcie-be-2] (d1672 §2: agent.configure covers PATCH /api/org/agents/:id): the agents an approved member
+   * edits from the web. The D125-managed ones as before, then every agent they hold agent.configure on by policy, if D125 would let a
+   * person manage it at all (a worker, not HR, a host or a connected agent). Read on every request, so a revoke drops it on the next.
+   */
+  const orgAgentIds = (p: Person): string[] => {
+    if (!managerPersonOk(p.id)) return [];
+    const ids = managedBy(p.id), rows = policiesStore.rows(), sub = agentSubjectOf(p);
+    for (const a of store.agents()) {
+      if (!ids.includes(a.id) && managerEligible(a) && evaluate(rows, sub, "agent.configure", { kind: "agent", id: a.id }).ok) ids.push(a.id);
+    }
+    return ids;
+  };
+  /**
    * Whether `p` may read `cid`. #1672 slice 2 [automapal-orcie-be-3] (lead #7792): `seer(p)` answers for many conversations with
    * one subject, one read of the agents and at most one chart walk (a scoped owner's scope set is built once too); `canSee` is a
    * pass of one, read fresh on every call.
@@ -6014,9 +6032,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // included, gets an empty list, never a 404, so a manager and a non-manager look alike from outside.
         case "GET /api/org": {
           const me = session!.person;
-          const ids = managedBy(me.id); // empty for anyone but an approved member (managerPersonOk)
+          const ids = orgAgentIds(me); // empty for anyone but an approved member (managerPersonOk)
           const agents = ids.map((x) => store.agent(x)).filter((a): a is AgentRow => a !== undefined);
-          return send(res, 200, { agents: agents.map((a) => managedView(a, ids)) });
+          // #1672 (lead #8168): an agent reached only by a policy agent.configure is marked, so the web keeps Needs, the browser
+          // and hire (which still check managedBy) on the D125 agents.
+          const d125 = ids.length ? managedBy(me.id) : [];
+          return send(res, 200, { agents: agents.map((a) => ({ ...managedView(a, ids), ...(d125.includes(a.id) ? {} : { viaPolicy: true }) })) });
         }
         // D125 slice 4 (owner decision): a manager hires into their own chain. `reportsTo` is "me" (managerPerson = the caller) or an
         // agent they manage (manager = it); any other id is 404. The hire gets the owner's defaults (HR's provider and model, the
@@ -6072,7 +6093,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // agent until an owner saves the field (conversation-router). Audited with the field names only.
         case "PATCH /api/org/agents/:id": {
           const me = session!.person;
-          const ids = managedBy(me.id);
+          const ids = orgAgentIds(me);
           if (!ids.includes(id!)) { req.resume(); return notFound(res); }
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
