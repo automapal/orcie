@@ -1,7 +1,7 @@
 // #1440 slice 1: the manifest validator, every rule of docs/design/plugin-host.md §2. Pure: no I/O. All problems are reported
 // at once, each with the field's path and a fixed code, so the owner sees every reason a package was refused. [automapal-orcie-be]
 import {
-  PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHANNEL_ID, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginChatChannelEntry, PLUGIN_MESSAGE_AS, PLUGIN_RESERVED_IDS, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME,
+  PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHANNEL_ID, PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginChatChannelEntry, PLUGIN_MESSAGE_AS, PLUGIN_RESERVED_IDS, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME,
   PLUGIN_TOOL_NAME_MAX, pluginToolName, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_ID_MAX, PLUGIN_ID_MIN, PLUGIN_LIMITS,
   PLUGIN_OAUTH_LIMITS, PLUGIN_OAUTH_SCOPE, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_RUNTIMES, PLUGIN_SECRET_NAME, PLUGIN_UNSAFE_TEXT, pluginChannelId,
   type PluginHookEntry, type PluginManifest, type PluginMessagesEntry, type PluginToolDecl, type PluginNotifyEntry, type PluginPortEntry, type PluginSecretSlot,
@@ -176,7 +176,7 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
       const p = `ports.channels[${i}]`;
       portCount++;
       if (!isObj(e)) { bad(p, "not_object", `${p} must be an object`); return; }
-      fields(p, e, ["id", "label", "hook", "jwt", "secrets"]);
+      fields(p, e, ["id", "label", "hook", "jwt", "secrets", "files"]);
       const pid = e["id"];
       if (typeof pid !== "string" || pid.length > PLUGIN_ID_MAX || !PLUGIN_PORT_ID.test(pid)) bad(`${p}.id`, "port_id_invalid", `${p}.id must be a-z, 0-9 and single inner "-", starting with a letter`);
       else if (chIds.has(pid)) bad(`${p}.id`, "duplicate", `${p}.id "${pid}" is listed twice`);
@@ -187,6 +187,23 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
         if (typeof hk !== "string" || !paths.has(hk)) bad(`${p}.hook`, "hook_unknown", `${p}.hook must be one of the ports.hooks paths`);
         else if (chHooks.has(hk)) bad(`${p}.hook`, "duplicate", `${p}.hook "${hk}" is used by another channel`);
         else chHooks.add(hk);
+      }
+      // #1794 §2 [automapal-orcie-be-2]: what the plugin can do with files; the owner still switches each way per binding.
+      if ("files" in e) {
+        const fp = `${p}.files`;
+        const f = e["files"];
+        if (!isObj(f)) bad(fp, "not_object", `${fp} must be an object`);
+        else {
+          fields(fp, f, ["in", "out", "maxBytes"]);
+          for (const k of ["in", "out"] as const) {
+            if (!(k in f)) bad(`${fp}.${k}`, "required", `${fp}.${k} must be true or false`);
+            else if (typeof f[k] !== "boolean") bad(`${fp}.${k}`, "not_boolean", `${fp}.${k} must be true or false`);
+          }
+          const mb = f["maxBytes"];
+          const { maxBytesMin, maxBytes } = PLUGIN_CHANNEL_FILE_LIMITS;
+          if (!("maxBytes" in f)) bad(`${fp}.maxBytes`, "required", `${fp}.maxBytes must be a whole number of bytes from ${maxBytesMin} to ${maxBytes}`);
+          else if (!(Number.isSafeInteger(mb) && (mb as number) >= maxBytesMin && (mb as number) <= maxBytes)) bad(`${fp}.maxBytes`, "max_bytes_invalid", `${fp}.maxBytes must be a whole number of bytes from ${maxBytesMin} to ${maxBytes}`);
+        }
       }
       // #1795 §14.1 [automapal-orcie-be]: where `jwt-rs256` tokens for this entry come from. Core fetches the key set, so its host is
       // not in `net`; the rule is the §5 one (https, 443, no userinfo), checked again by the fetch guard.

@@ -376,8 +376,8 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
         return res;
       }
       case "fetch":
-        fetches.push(p as FetchParams);
-        return (await opts.fetch?.(p as FetchParams)) ?? { status: 204, headers: {}, body: "" };
+        fetches.push(p as unknown as FetchParams);
+        return (await opts.fetch?.(p as unknown as FetchParams)) ?? { status: 204, headers: {}, body: "" };
       case "kv.get":
         return { value: kv.get(String(p.key)) ?? null };
       case "kv.put":

@@ -115,7 +115,10 @@ export interface MessageView {
  * `fetching`: asked of the host, not here yet. `unavailable`: the host would not serve it (gone, no longer in the room, over the
  * limit). `failed`: the pairing or the transfer failed; it is final: nothing retries it, and the host must post the file again. Only a mirror's post has a state other than ready.
  */
-export type AttachmentState = "ready" | "fetching" | "unavailable" | "failed";
+export const ATTACHMENT_STATES = ["ready", "fetching", "unavailable", "failed", "scanning", "held", "blocked"] as const;
+/** #1794 §4.1 [automapal-orcie-be-2]: a guest file from a chat channel is `scanning` while core checks it, `held` for the owner,
+ *  or `blocked` (refused; never released). Only a mirror's post or a channel delivery has a state other than ready. */
+export type AttachmentState = (typeof ATTACHMENT_STATES)[number];
 /**
  * One file on a message. A message of this Orcie's own rooms has `url`, `contentType`, `name` and `size` only (no `id`, no
  * `state`; read as ready). A mirrored post's file also has `id` (the guest-side file id once stored, otherwise the host's handle)
