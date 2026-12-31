@@ -50,7 +50,6 @@ export interface PluginFetchFiles {
     { readonly bytes: Buffer; readonly contentType: string; readonly signal: AbortSignal; done(): void } | { readonly error: PluginFetchFileError };
 }
 type OpenFile = Exclude<ReturnType<PluginFetchFiles["open"]>, { readonly error: PluginFetchFileError }>;
-export interface PluginFetchRequest { readonly url: string; readonly method?: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string; readonly saveTo?: string }
 /** A `saveTo` fetch answers `size` and no `body` (d1794 §3.2). */
 export type PluginFetchBodyResponse = { readonly status: number; readonly headers: Record<string, string>; readonly body: string; readonly size?: undefined };
 export type PluginFetchResponse =
