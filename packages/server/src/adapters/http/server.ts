@@ -4502,19 +4502,27 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!p || p.role !== "member" || p.state !== "approved") return false;
       return (dm || readsRoom(p, cid)) && talksTo(p, agentId, { conversation: { id: cid, kind: dm ? "dm" : "room" } });
     };
+    /** #1672 [automapal-orcie-be-3] (criterion 9): whether pid may still post in room `cid` (D88a can-send, room.read, room.post). */
+    const posts = (pid: string, cid: string): boolean => {
+      const p = people.get(pid);
+      return p !== undefined && canPost(p) && readsRoom(p, cid) && check(p, "room.post", { kind: "room", id: cid }).ok;
+    };
     const before = convs.map((c) => {
       const md = store.memberDmOf(c.id), dm = md !== undefined && md.agentId === agentId;
       const unseen = routerDelivery.unseen(agentId, c.id, 10_000).filter((m) => m.senderRole === "member");
       const pids = new Set(dm ? [md!.personId] : unseen.map((m) => m.senderId));
       const passed = ext && c.kind === "room" && notSharedReaders(c.id, agentId).length === 0;
-      return { cid: c.id, dm, unseen, talked: [...pids].filter((pid) => can(pid, c.id, dm)), readers: new Set(passed ? roomReaders(c.id).map((x) => x.p.id) : []), passed };
+      return { cid: c.id, dm, unseen, talked: [...pids].filter((pid) => can(pid, c.id, dm)), posted: dm ? [] : [...pids].filter((pid) => posts(pid, c.id)),
+        readers: new Set(passed ? roomReaders(c.id).map((x) => x.p.id) : []), passed };
     });
     return () => {
       const now = clock.now(), name = store.agent(agentId)?.name ?? agentId;
       for (const b of before) {
         const gone = b.talked.filter((pid) => !can(pid, b.cid, b.dm));
-        if (!gone.length) continue;
-        for (const pid of gone) {
+        // #1672 [automapal-orcie-be-3]: one who can no longer post in the room loses their queued work there too (no line: A is still shared).
+        const dropped = [...new Set([...gone, ...b.posted.filter((pid) => !posts(pid, b.cid))])];
+        if (!dropped.length) continue;
+        for (const pid of dropped) {
           const seqs = b.unseen.filter((m) => m.senderId === pid).map((m) => m.seq);
           if (ext && seqs.length) {
             const n = external.withdraw(agentId, b.cid, seqs, "revoked", now);
@@ -4523,8 +4531,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (cl && seqs.some((q) => q <= cl.upto)) external.revokeClaim(cl.claimId);
           }
         }
-        if (!ext && b.dm) router.stopIn(agentId, b.cid);
-        roomLine(b.cid, `${name} is no longer shared with you.`, ["sharing.revoked", { agent: name }]);
+        if (!ext && b.dm && gone.length) router.stopIn(agentId, b.cid);
+        // #1672 [automapal-orcie-be-3] (d1659 §9 step 2): a built-in agent reads by position, so in a room its queued work from
+        // those who lost it is dropped by moving past the unread run at the front that is all theirs. A post from anyone else
+        // after it keeps its place, and the lost posts before that post stay as its turn's context.
+        if (!ext && !b.dm) {
+          const lost = new Set(dropped);
+          let upto = 0;
+          for (const m of routerDelivery.unseen(agentId, b.cid, 10_000)) { if (m.senderRole !== "member" || !lost.has(m.senderId)) break; upto = m.seq; }
+          if (upto > 0) routerDelivery.advance(agentId, b.cid, upto);
+        }
+        if (gone.length) roomLine(b.cid, `${name} is no longer shared with you.`, ["sharing.revoked", { agent: name }]);
       }
       // Only a reader who was there and talked before counts: a reader who just gained the room (an access change) is §6's add check, not a revoke.
       for (const b of before) if (b.passed && roomReaders(b.cid).some((x) => b.readers.has(x.p.id) && !readerTalks(x.p, agentId, b.cid))) removeFromRoom(b.cid, agentId, true);
@@ -6368,7 +6385,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const principalOf = (r: PolicyRow) => `${r.principalKind}:${r.principalId}`;
           const shown = (r: PolicyRow) => ({ id: r.id, principal: principalOf(r), effect: r.effect, perm: r.perm, resource: r.resource });
           const changed = (r: PolicyRow, sign: "+" | "-") => {
-            audit.record({ kind: "policy.set", detail: `${sign}${r.effect} ${r.perm} ${r.resource} ${principalOf(r)}` }, clock.now());
+            // #1672 criterion 10 [automapal-orcie-be-3]: who, like the share and room-admin lines.
+            audit.record({ kind: "policy.set", detail: `${sign}${r.effect} ${r.perm} ${r.resource} ${principalOf(r)} (by ${session!.person.id})` }, clock.now());
             // §8: open sessions of the person or role it names re-read their access (stream-filter: owners and those holders)
             store.publishEvent({ type: "policy.changed", version: policiesStore.version(), ...(r.principalKind === "person" ? { personId: r.principalId } : { role: r.principalId }) });
             recheckTodos();
