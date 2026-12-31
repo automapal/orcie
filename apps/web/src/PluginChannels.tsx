@@ -14,6 +14,8 @@ import {
   type ChannelBinding, type ChannelGrant, type ChannelSenders, type PluginChannelsView,
 } from "./channelBindings";
 import type { PluginNote } from "./PluginManage";
+import { ChannelFilesForm } from "./ChannelFilesForm";
+import { entryFilesOf } from "./channelFiles";
 import { useScrolls } from "./MessageText";
 import { ago } from "./relativeTime";
 
@@ -24,6 +26,8 @@ const REFUSALS: Readonly<Record<string, TKey>> = {
   no_tenants: "plugins.channels.noTenants", bad_room: "plugins.channels.badRoom", not_member: "plugins.channels.notMember",
   bad_label: "plugins.channels.badLabel", bad_tenant: "plugins.channels.badTenant", taken: "plugins.channels.taken",
   pair_locked: "plugins.channels.pairLocked", not_found: "plugins.channels.notFound",
+  // #1794 [automapal-orcie-fe-2]: files to the group is owner-only; a cap past the entry's maxBytes is refused.
+  owner_only: "plugins.channels.ownerOnly", bad_cap: "plugins.channels.badCap",
 };
 
 export interface ChannelsProps {
@@ -189,7 +193,7 @@ function BindingActions({ api, row, b, canPair, blocked, onNote, markBusy, isBus
 }) {
   const tr = useT();
   const key = `${row.id}/channels/${b.bindingId}`;
-  const [open, setOpen] = useState<"edit" | "revoke" | "senders" | undefined>(undefined);
+  const [open, setOpen] = useState<"edit" | "revoke" | "senders" | "files" | undefined>(undefined);
   const [code, setCode] = useState<{ code: string; expiresAt: string } | undefined>(undefined);
   const [hook, setHook] = useState<string | undefined>(undefined);
   const first = useRef<HTMLElement | null>(null);
@@ -203,6 +207,7 @@ function BindingActions({ api, row, b, canPair, blocked, onNote, markBusy, isBus
   };
   const busy = isBusy(key) || undefined;
   const label = cutText(b.groupLabel, 40);
+  const entryFiles = entryFilesOf(entry.files);
   const pairAgain = () => run(async () => {
     const r = await api.pairChannelAgain(row.id, b.bindingId);
     setCode(r);
@@ -219,8 +224,8 @@ function BindingActions({ api, row, b, canPair, blocked, onNote, markBusy, isBus
     put({ ...b, state: "revoked" });
     onNote({ id: key, text: tr("plugins.channels.revoked", { label }), alert: false });
   });
-  const opens = (which: "edit" | "revoke" | "senders") => (el: HTMLButtonElement | null) => { if (el && open === undefined) opener.current = el === document.activeElement ? el : opener.current; void which; };
-  const btn = (which: "edit" | "revoke" | "senders", testId: string, text: string, danger = false) => (
+  const opens = (which: "edit" | "revoke" | "senders" | "files") => (el: HTMLButtonElement | null) => { if (el && open === undefined) opener.current = el === document.activeElement ? el : opener.current; void which; };
+  const btn = (which: "edit" | "revoke" | "senders" | "files", testId: string, text: string, danger = false) => (
     <button type="button" className={danger ? "danger" : undefined} data-testid={testId} ref={opens(which)} aria-expanded={open === which}
       aria-disabled={blocked ? true : undefined} aria-describedby={blocked}
       onClick={(ev) => { if (blocked) return; opener.current = ev.currentTarget; setOpen(open === which ? undefined : which); }}>{text}</button>
@@ -239,6 +244,7 @@ function BindingActions({ api, row, b, canPair, blocked, onNote, markBusy, isBus
         {entry.hook && b.state === "on" ? <button type="button" data-testid="plugins-channel-new-hook" aria-disabled={blocked || busy ? true : undefined}
           aria-describedby={blocked} onClick={() => void newHook()}>{tr("plugins.channels.newHook")}</button> : null}
         {btn("senders", "plugins-channel-senders-open", tr("plugins.channels.sendersOpen", { n: b.rules.length }))}
+        {entryFiles && b.state !== "revoked" ? btn("files", "plugins-channel-files-open", tr("plugins.channels.filesOpen")) : null}
         {btn("revoke", "plugins-channel-revoke", tr("plugins.channels.revoke"), true)}
       </div>
       </td>
@@ -250,6 +256,8 @@ function BindingActions({ api, row, b, canPair, blocked, onNote, markBusy, isBus
         {rich(tr("plugins.channels.hookAddress"), { address: <code>{address}</code> })}</p> : null}
       {open === "edit" ? <EditBinding api={api} row={row} b={b} first={first} close={close} run={run} put={put} onNote={onNote} busy={!!busy}
         refuses={view.refusesGuests.includes(b.agentId)} /> : null}
+      {open === "files" && entryFiles ? <ChannelFilesForm api={api} row={row} b={b} files={entryFiles} first={first} close={close} run={run} put={put}
+        onNote={onNote} busy={!!busy} /> : null}
       {open === "senders" ? <Senders api={api} row={row} b={b} first={first} close={close} run={run} put={put} /> : null}
       {open === "revoke" ? (
         <div className="confirm-card" role="note" data-testid="plugins-channel-revoke-confirm" onKeyDown={escape(close)}>

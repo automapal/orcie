@@ -19,6 +19,8 @@ export { SESSION_ENDED_CODES, sessionEndedCode, SIGNIN_UNAVAILABLE_HEADER } from
 export type { SessionEndedBody, SessionEndedCode } from "@orcie/contract";
 export type { SessionBody, PostMessageBody, MessagesQuery, AgentView, CreateAgentBody, CreateRoomBody } from "@orcie/contract";
 export { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, ROOM_NOTE_MAX } from "@orcie/contract";
+export { ROOM_POLICY_LIMITS } from "@orcie/contract"; // byo-agents §9.5 [automapal-orcie-fe-3]
+export type { RoomPolicy, RoomAssign } from "@orcie/contract";
 export type { AgentRole, AgentResources } from "@orcie/contract";
 export type { AgentCreateRefusal, AgentProfile, ProfileRefusal, UpdateAgentBody } from "@orcie/contract";
 export { PROFILE_LIMITS, ORG_LIMITS } from "@orcie/contract";
@@ -102,6 +104,8 @@ export { SESSION_BUILTIN_SOURCES, SESSION_POLICY_DEFAULTS, SESSION_POLICY_LIMITS
 export type { SessionPolicy, SessionPolicyWorkspace, SessionPolicyOverride, SessionPolicySettings } from "@orcie/contract";
 // #1662 slice 5 [automapal-orcie-fe-3]: slice 1's `ports.channels` (docs/design/d1662-chat-channels.md §2, §3, §11).
 export { PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_CHANNEL_PAIR_ERRORS, PLUGIN_HOOK_KEY, type PluginChannelPairError, type PluginChatChannelEntry } from "@orcie/contract";
+// #1794 slice 5a [automapal-orcie-fe-2]: files over a chat channel (d1794 §2, §4.2).
+export { PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_CHANNEL_FILE_TYPES, channelFileTypeClass, type PluginChatChannelFiles } from "@orcie/contract";
 // #1669 [automapal-orcie-fe-2]: personal to-dos (d1669 §2).
 export type { TodoCard, TodoAction, TodoState, TodoLink, TodoListBody, TodoBody, TodoActionBody } from "@orcie/contract";
 export { TODO_STATES, TODO_ACTIONS, TODO_LIMITS } from "@orcie/contract";

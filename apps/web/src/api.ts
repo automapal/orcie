@@ -9,6 +9,7 @@ import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract";
 import { SIGNIN_UNAVAILABLE_HEADER, sessionEndedCode, type SessionEndedCode } from "./contract";
 import type { AgentSharing, AgentSharingUpdate, SharedWithMe } from "./contract";
+import type { RoomPolicy } from "./contract";
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
@@ -16,6 +17,7 @@ import type { RoomAdmin, RoomAdmins } from "./contract"; // #1659 slice 5
 import { urlSlotReasonOf, type UrlSlotReason } from "./pluginUrlSlot";
 import { messagesEntriesOf, toolEntriesOf, type PluginAgentPortsApproval } from "./pluginAgentPorts";
 import { channelBindingCreatedOf, channelBindingOf, isPairCode, pluginChannelsOf, roomChannelsOf, type ChannelBinding, type ChannelBindingCreated, type ChannelGrant, type ChannelSenders, type NewChannelBinding, type PluginChannelsView, type RoomChannel } from "./channelBindings";
+import { entryFilesOf } from "./channelFiles";
 import { PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginChatChannelEntry, type PluginGrants, type PluginManifest, type PluginSecretSlot } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
@@ -379,7 +381,8 @@ function skillRefusalsOf(v: unknown): SkillRefusal[] {
 export const DOWNLOAD_CAP_FALLBACK_MB = 10240;
 
 /** #279 [automapal-orcie-frontend]: one agent a member manages, as GET /api/org gives it. */
-export interface ManagedOrgAgent { readonly id: string; readonly name: string; readonly role: string; readonly team: string; readonly manager: string }
+/** #1672: `viaPolicy` marks an agent the member reaches only by a policy agent.configure (not D125): no Needs, browser or hire for it. */
+export interface ManagedOrgAgent { readonly id: string; readonly name: string; readonly role: string; readonly team: string; readonly manager: string; readonly viaPolicy?: true }
 
 /** #1444: one notification channel as GET /api/me/notifications lists it. */
 export interface NotificationChannel {
@@ -2319,7 +2322,7 @@ export class Api {
     if (!v) throw new ApiError(500, "bad_answer");
     return v;
   }
-  async editChannelBinding(id: string, bindingId: string, patch: { grant?: ChannelGrant; senders?: ChannelSenders; groupLabel?: string }): Promise<ChannelBinding> {
+  async editChannelBinding(id: string, bindingId: string, patch: { grant?: ChannelGrant; senders?: ChannelSenders; groupLabel?: string; files?: { in?: boolean; out?: boolean; maxBytes?: number; letIn?: readonly string[] } }): Promise<ChannelBinding> {
     const v = channelBindingOf(await this.call<unknown>("PATCH", Api.bindingPath(id, bindingId), patch));
     if (!v) throw new ApiError(500, "bad_answer");
     return v;
@@ -2577,9 +2580,10 @@ export class Api {
     const b = await this.call<{ agents?: unknown }>("GET", "/api/org");
     const s80 = (v: unknown) => (typeof v === "string" ? v.slice(0, 80) : "");
     return (Array.isArray(b.agents) ? b.agents : []).slice(0, 500).flatMap((a: unknown) => {
-      const r = a as { id?: unknown; name?: unknown; role?: unknown; team?: unknown; manager?: unknown };
+      const r = a as { id?: unknown; name?: unknown; role?: unknown; team?: unknown; manager?: unknown; viaPolicy?: unknown };
       return isValidId(r?.id) && typeof r.name === "string"
-        ? [{ id: r.id, name: r.name.slice(0, 80), role: s80(r.role), team: s80(r.team), manager: isValidId(r.manager) && r.manager !== r.id ? r.manager : "" }]
+        ? [{ id: r.id, name: r.name.slice(0, 80), role: s80(r.role), team: s80(r.team), manager: isValidId(r.manager) && r.manager !== r.id ? r.manager : "",
+          ...(r.viaPolicy === true ? { viaPolicy: true as const } : {}) }]
         : [];
     });
   }
@@ -2917,7 +2921,7 @@ export class Api {
   async clearAgentReport(agentId: string): Promise<void> {
     await this.call<unknown>("DELETE", `/api/agents/${Api.id(agentId)}/report`);
   }
-  async updateRoom(roomId: string, change: { title?: string; purpose?: string; note?: string; replyMode?: "parallel" | "sequential"; archived?: boolean }): Promise<ConversationView> {
+  async updateRoom(roomId: string, change: { title?: string; purpose?: string; note?: string; replyMode?: "parallel" | "sequential"; archived?: boolean; policy?: RoomPolicy }): Promise<ConversationView> {
     const body: Record<string, unknown> = {};
     if (change.title !== undefined) { const t = change.title.trim(); if (t.length < 1 || t.length > ROOM_TITLE_MAX) throw new Error("invalid room title"); body["title"] = t; }
     if (change.purpose !== undefined) { const p = change.purpose.trim(); if (purposeProblem(p) !== undefined) throw new Error("invalid room purpose"); body["purpose"] = p; }
@@ -2925,6 +2929,8 @@ export class Api {
     if (change.note !== undefined) { const n = cleanNote(change.note); if (noteProblem(n) !== undefined) throw new Error("invalid room note"); body["note"] = n; }
     if (change.replyMode !== undefined) { if (change.replyMode !== "parallel" && change.replyMode !== "sequential") throw new Error("invalid reply mode"); body["replyMode"] = change.replyMode; }
     if (change.archived !== undefined) body["archived"] = change.archived === true;
+    // byo-agents §9.5 [automapal-orcie-fe-3]: the room policy, replaced whole; {} clears it. The server checks every field.
+    if (change.policy !== undefined) body["policy"] = change.policy;
     if (Object.keys(body).length === 0) throw new Error("nothing to change");
     return normalizeConversation(await this.call<ConversationView>("PATCH", `/api/rooms/${Api.id(roomId)}`, body));
   }
@@ -4128,7 +4134,9 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
     });
     if (Array.isArray(e.secrets) && slots.length !== (e.secrets as unknown[]).length) return [];
     const secretsOk = uniq(slots, (x) => x.name).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.channelSecrets);
-    return [{ id: e.id, label, ...(typeof e.hook === "string" ? { hook: e.hook } : {}), ...(secretsOk.length ? { secrets: secretsOk } : {}) }];
+    // #1794 slice 5a [automapal-orcie-fe-2] (d1794 §2): a bad `files` is dropped, not the entry.
+    const files = entryFilesOf(e.files);
+    return [{ id: e.id, label, ...(typeof e.hook === "string" ? { hook: e.hook } : {}), ...(secretsOk.length ? { secrets: secretsOk } : {}), ...(files ? { files } : {}) }];
   }), (e) => e.id).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.channelsEntries);
   if (channels.length) ports.channels = channels;
   const runtime = m.runtime === "node20" ? m.runtime : "node20";
