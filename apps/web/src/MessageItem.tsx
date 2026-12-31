@@ -271,7 +271,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
 type Attachment = MessageView["attachments"][number];
 type HeldAction = "let_in" | "delete";
 
-/** #1794 slice 5b [automapal-orcie-fe-3] (§4.4, §6, §4.3): beside a file's card, never inside its link: where a guest's file came
+/** #1794 slice 5b [automapal-orcie-fe-3] (§4.4, §6, §4.3): under a file's card, never inside its link: where a guest's file came
  *  from (a word, with a note that opens), the agent's file that didn't reach the group and why, and the owner's held-file actions. */
 function FileMarks({ a, name, isOwner, lineBinding, onHeldFile }: { a: Attachment; name: string; isOwner: boolean; lineBinding: string | undefined;
   onHeldFile: ((bindingId: string, fileId: string, action: HeldAction) => Promise<void>) | undefined }) {
@@ -279,7 +279,11 @@ function FileMarks({ a, name, isOwner, lineBinding, onHeldFile }: { a: Attachmen
   const bindingId = a.origin?.bindingId ?? lineBinding;
   const notSent = a.notSent;
   const group = notSent?.groupLabel ? cutText(notSent.groupLabel, 40) : "";
-  return <>
+  const held = a.state === "held" && isOwner && onHeldFile !== undefined && !!a.id && !!bindingId;
+  if (!a.origin && !a.tainted && !notSent && !held) return null;
+  // #617 [automapal-orcie-fe-3]: the marks sit in one block under their own card, so on a phone they are not squeezed beside it
+  // and the held file's Let in and Delete plainly belong to that file, not to the card next to it.
+  return <div className="post-file-marks" data-testid="attachment-marks">
     {a.origin ? <TrustMark testId="attachment-origin" label={tr("msg.file.fromGuest")} note={tr("msg.file.fromGuestNote")} />
       : a.tainted ? <TrustMark testId="attachment-origin" label={tr("msg.file.untrusted")} note={tr("msg.file.untrustedNote")} /> : null}
     {notSent ? <span className="post-file-not-sent" data-testid="attachment-not-sent">{group
@@ -287,7 +291,7 @@ function FileMarks({ a, name, isOwner, lineBinding, onHeldFile }: { a: Attachmen
       : tr("msg.file.notSentNoGroup", { reason: fileOutReasonText(notSent.code) })}</span> : null}
     {a.state === "held" && isOwner && onHeldFile && a.id && bindingId
       ? <HeldFileActions bindingId={bindingId} fileId={a.id} name={name} onHeldFile={onHeldFile} /> : null}
-  </>;
+  </div>;
 }
 
 /** §4.3: Let in and Delete on a held file's line. Each asks once, naming the file; while it works the button keeps focus and takes

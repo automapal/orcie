@@ -2632,3 +2632,36 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
   .access-add-form { display: grid; align-items: stretch; }
   .access-add-form select, .access-add-form button { width: 100%; }
 }
+
+/* #617 [automapal-orcie-fe-3] (d1794 UI pass): a file's marks (where it came from, not sent, Let in / Delete) sit in a block under
+   its own card, as wide as the card, so on a phone nothing is squeezed beside it and each action plainly belongs to its file. */
+.post-files li.post-file { flex-direction: column; align-items: stretch; max-width: 280px; }
+.post-files li.post-file > .file-card { max-width: none; }
+.post-file-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; max-width: min(320px, 100%); padding: 2px 2px 0; font-size: 12px; }
+.post-file-not-sent { flex-basis: 100%; color: var(--muted); overflow-wrap: anywhere; }
+.post-file-held { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.post-file-held .error { flex-basis: 100%; }
+@media (max-width: 640px) { .post-file-held button { min-height: 44px; } }
+
+/* #617: the held files list never stretches the binding form; when its box is narrow the rows stack as cards with visible labels. */
+.plugins-channel-files-held, .held-files { min-width: 0; }
+.held-files { container-type: inline-size; }
+.held-files-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+/* The list sits inside a .plugins-channel-table cell, whose th/td are nowrap + keep-all; undo that here so a long name wraps. */
+.held-files-table th, .held-files-table td { padding: 6px 8px 6px 0; text-align: left; vertical-align: top; white-space: normal; overflow-wrap: normal; word-break: normal; }
+.held-files-table thead th { font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); }
+.held-files-table tbody tr + tr > * { border-top: 1px solid var(--line); }
+.held-files-table .held-file-name { overflow-wrap: anywhere; font-weight: 600; }
+.held-files-table .held-file-actions { white-space: nowrap; }
+.held-file-actions .error { display: block; white-space: normal; }
+.held-file-label { display: none; }
+@container (max-width: 639px) {
+  .held-files-table, .held-files-table tbody, .held-files-table tr, .held-files-table th, .held-files-table td { display: block; }
+  .held-files-table thead { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .held-files-table tbody tr { padding: 8px 0; border-top: 1px solid var(--line); }
+  .held-files-table tbody tr + tr > * { border-top: 0; }
+  .held-files-table tbody th, .held-files-table tbody td { padding: 2px 0; }
+  .held-file-label { display: inline; margin-right: 6px; color: var(--muted); font-size: 12px; }
+  .held-files-table tbody td.held-file-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; white-space: normal; }
+}
+@media (max-width: 640px) { .held-file-actions button { min-height: 44px; } }
