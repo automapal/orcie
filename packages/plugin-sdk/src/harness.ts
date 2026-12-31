@@ -5,8 +5,12 @@
 // #1662 slice 4 [automapal-orcie-frontend]: and the chat-channel side (d1662-chat-channels.md §3.1-§3.4, §4, §9): pairing codes and
 // hand-made bindings, each binding's hook URL, `hook.verify` against secrets the plugin never sees, `channel.pair` and
 // `channel.deliver` with the server's refusals in its order, `reply` and `revoke`.
+// #1794 slice 4 [automapal-orcie-be-3]: and channel files (d1794-channel-files.md §3, §6): `fileGet` mints a one-use `saveRef` and
+// sends `channel.file_get`; a `fetch` with `saveTo` fills it (`saved`); `reply` with `files` mints `fileRef`s good for that reply
+// only, and a `fetch` with `bodyFile` or `multipart` sends their bytes (`uploads`). The refusals are the host's: `file_scope`,
+// `save_used`, `too_large`.
 import { createHmac, createPublicKey, generateKeyPairSync, randomBytes, sign as rsaSign, timingSafeEqual, verify as rsaVerify, verify as verifySignature, type KeyObject } from "node:crypto";
-import { isPluginAudienceSlot, PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginHookVerifyScheme, PLUGIN_LIMITS, type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginPorts } from "@orcie/contract";
+import { isPluginAudienceSlot, PLUGIN_AGENT_LIMITS, PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginHookVerifyScheme, PLUGIN_LIMITS, type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginPorts } from "@orcie/contract";
 import { PluginError, type Plugin, type PluginEndpoint } from "./runtime.js";
 
 type PostParams = PluginPluginCalls["messages.post"][0];
@@ -39,12 +43,28 @@ export interface HarnessBinding {
 }
 export interface HarnessDelivery extends Omit<DeliverParams, "requestId" | "thread"> { readonly bindingRef: string; readonly thread: string; readonly seq: number }
 
+/** #1794: a reply file a test hands `reply`; the harness keeps the bytes and gives the plugin only a `fileRef`. */
+export interface HarnessReplyFile { readonly name: string; readonly contentType: string; readonly body: string }
+/** #1794 §3.2: a `saveTo` fetch the host took into its slot. */
+export interface HarnessSaved {
+  readonly bindingRef: string; readonly key: string; readonly saveRef: string; readonly url: string;
+  readonly status: number; readonly contentType?: string; readonly body: string; readonly size: number;
+}
+/** #1794 §6: a `bodyFile` or `multipart` fetch, with the bytes the host put in for each ref. */
+export interface HarnessUpload {
+  readonly url: string; readonly method: string;
+  /** `bodyFile`: the file sent as the body. */
+  readonly file?: HarnessReplyFile;
+  /** `multipart`: the parts as sent, a file part with its bytes. */
+  readonly parts?: readonly ({ name: string; value: string } | { name: string; filename: string; file: HarnessReplyFile })[];
+}
+
 export interface HarnessOptions {
   readonly pluginId: string;
   /** What the owner granted. Left out, everything the definition declares is granted (`messages` entries `as: ["self"]`). */
   readonly grants?: Partial<Omit<PluginGrants, "ports">> & { readonly ports?: PluginPorts };
   /** The answer to the plugin's `fetch`. Default `{status: 204, headers: {}, body: ""}`. */
-  readonly fetch?: (req: FetchParams) => FetchResult | Promise<FetchResult>;
+  readonly fetch?: (req: FetchParams, ctx: { readonly upload?: HarnessUpload }) => FetchResult | Promise<FetchResult>;
   /** Answer a plugin call before the harness does: return a result, throw a PluginError to refuse, or return undefined to pass. */
   readonly answer?: (method: string, params: Record<string, unknown>) => unknown;
   /** #1662: the vendor tenants the owner allowed; left out, any. */
@@ -90,7 +110,11 @@ export interface PluginHarness {
   /** §3.4: a request on a binding's hook URL. An unknown or revoked key answers 404 without waking the plugin. */
   channelHook(hookKey: string, req?: { headers?: Record<string, string>; body?: string }): Promise<PluginHostCalls["hook.request"][1]>;
   /** §4: the agent replies in a binding's thread (default: the latest delivery's). A revoked binding's reply is dropped. */
-  reply(bindingRef: string, r: { text: string; thread?: string }): Promise<PluginHostCalls["channel.reply"][1] | { dropped: "revoked" }>;
+  reply(bindingRef: string, r: { text: string; thread?: string; files?: readonly HarnessReplyFile[] }): Promise<PluginHostCalls["channel.reply"][1] | { dropped: "revoked" }>;
+  /** #1794 §3.2: core asks for one file a delivery named; the plugin fills a fresh one-use `saveRef` (see `saved`). */
+  fileGet(bindingRef: string, key: string): Promise<PluginHostCalls["channel.file_get"][1] & { saveRef: string }>;
+  readonly saved: HarnessSaved[];
+  readonly uploads: HarnessUpload[];
   /** §3.1/§9: the owner removes a binding; the plugin gets `channel.unbound`. */
   revoke(bindingRef: string): Promise<PluginHostCalls["channel.unbound"][1]>;
   /** #1795 (d1662 §14.2, §14.6): the chat service's fake key set, which a `jwt-rs256` verify reads instead of the manifest's
@@ -169,6 +193,12 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
   const seenMessages = new Map<string, DeliverResult>();
   const messageThread = new Map<string, string>();
   const threadLast = new Map<string, string>();
+  // #1794: saveRef slots and the live reply's fileRefs.
+  const slots = new Map<string, { bindingRef: string; key: string; at: number; used: boolean }>();
+  const fileRefs = new Map<string, { bindingRef: string; file: HarnessReplyFile }>();
+  const saved: HarnessSaved[] = [];
+  const uploads: HarnessUpload[] = [];
+  const newRef = (prefix: string) => `${prefix}_${randomBytes(9).toString("base64url")}`;
 
   const channelEntry = (id: string) => (grants.ports.channels ?? []).find((e) => e.id === id);
   const channelSlots = new Set((grants.ports.channels ?? []).flatMap((e) => (e.secrets ?? []).map((s) => s.name)));
@@ -229,7 +259,12 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
     if (typeof p.text !== "string" || p.text.length > L.deliverTextChars) refuse("too_long");
     const values = [...Object.values(opts.secrets ?? {}), ...Object.values(row.secrets)].filter((v) => v.length > 0);
     if (values.some((v) => p.text.includes(v))) refuse("holds_secret");
-    if (p.text.trim() === "") refuse("empty");
+    const files = p.files ?? [];
+    if (files.length > 0 && entry.files === undefined) refuse("files_off");
+    if (files.length > PLUGIN_CHANNEL_FILE_LIMITS.filesPerMessage) refuse("too_many_files");
+    if (files.some((f) => typeof f.key !== "string" || f.key === "" || f.key.length > PLUGIN_CHANNEL_FILE_LIMITS.keyChars)) refuse("bad_file");
+    if (files.some((f) => values.some((v) => String(f.name).includes(v)))) refuse("holds_secret");
+    if (p.text.trim() === "" && files.length === 0) refuse("empty");
     const thread = (p.thread !== undefined ? messageThread.get(`${row.bindingRef}\n${p.thread}`) : undefined) ?? `ct_${nextThread++}`;
     const res = { seq: ++seq, thread };
     seenEvents.set(ek, res);
@@ -238,7 +273,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
     threadLast.set(`${row.bindingRef}\n${thread}`, p.message);
     deliveries.push({
       bindingRef: row.bindingRef, channel: p.channel, tenant: p.tenant, group: p.group, event: p.event, message: p.message, thread,
-      sender: p.sender, text: p.text, mention: p.mention, seq: res.seq,
+      sender: p.sender, text: p.text, mention: p.mention, seq: res.seq, ...(files.length > 0 ? { files } : {}),
     });
     return res;
   }
@@ -377,7 +412,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       }
       case "fetch":
         fetches.push(p as unknown as FetchParams);
-        return (await opts.fetch?.(p as unknown as FetchParams)) ?? { status: 204, headers: {}, body: "" };
+        return fileFetch(p);
       case "kv.get":
         return { value: kv.get(String(p.key)) ?? null };
       case "kv.put":
@@ -401,6 +436,50 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       default:
         throw new PluginError("unknown_method");
     }
+  }
+
+  /** #1794 §3.2, §6: a plain fetch, or one that fills a saveRef slot or sends reply files by ref. */
+  async function fileFetch(p: Record<string, unknown>): Promise<unknown> {
+    const req = p as unknown as FetchParams;
+    const answer = async (ctx: { upload?: HarnessUpload }): Promise<FetchResult> =>
+      (await opts.fetch?.(req, ctx)) ?? { status: 204, headers: {}, body: "" };
+    const fileOf = (ref: unknown): HarnessReplyFile => fileRefs.get(String(ref))?.file ?? refuse("file_scope");
+    if (p.saveTo !== undefined) {
+      const slot = slots.get(String(p.saveTo));
+      if (slot === undefined || now() - slot.at > PLUGIN_CHANNEL_FILE_LIMITS.saveRefTtlMs) return refuse("file_scope");
+      const row = bindings.find((b) => b.bindingRef === slot.bindingRef);
+      if (row?.state === "revoked") refuse("revoked");
+      if (slot.used) refuse("save_used");
+      slot.used = true;
+      const r = await answer({});
+      const body = typeof r.body === "string" ? r.body : "";
+      const size = Buffer.byteLength(body);
+      const cap = (row !== undefined ? channelEntry(row.channel)?.files?.maxBytes : undefined) ?? PLUGIN_CHANNEL_FILE_LIMITS.maxBytes;
+      if (size > cap) refuse("too_large");
+      const contentType = lower(r.headers ?? {})["content-type"];
+      saved.push({
+        bindingRef: slot.bindingRef, key: slot.key, saveRef: String(p.saveTo), url: req.url, status: r.status, body, size,
+        ...(contentType !== undefined ? { contentType } : {}),
+      });
+      return { status: r.status, headers: r.headers ?? {}, size };
+    }
+    if (p.bodyFile !== undefined) {
+      const upload: HarnessUpload = { url: req.url, method: String(p.method ?? "GET"), file: fileOf(p.bodyFile) };
+      uploads.push(upload);
+      return answer({ upload });
+    }
+    if (Array.isArray(p.multipart)) {
+      const parts = p.multipart.map((part: unknown) => {
+        const x = isRecord(part) ? part : {};
+        return x.fileRef !== undefined
+          ? { name: String(x.name), filename: String(x.filename ?? ""), file: fileOf(x.fileRef) }
+          : { name: String(x.name), value: String(x.value ?? "") };
+      });
+      const upload: HarnessUpload = { url: req.url, method: String(p.method ?? "GET"), parts };
+      uploads.push(upload);
+      return answer({ upload });
+    }
+    return answer({});
   }
 
   const send = (msg: Record<string, unknown>): void => {
@@ -455,7 +534,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       await readyNow;
     },
     get ready() { return ready; },
-    registered, posts, fetches, logs, oauthCalls, kv,
+    registered, posts, fetches, logs, oauthCalls, kv, saved, uploads,
     lastPost: () => results.at(-1),
     call,
     callTool: (name, input, c = { agent: "ag_test" }) => call("tool.call", { name, input, call: c }) as Promise<PluginHostCalls["tool.call"][1]>,
@@ -495,7 +574,27 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       const thread = r.thread ?? deliveries.filter((d) => d.bindingRef === bindingRef).at(-1)?.thread;
       if (thread === undefined) throw new Error("harness: nothing to reply to");
       const replyTo = threadLast.get(`${bindingRef}\n${thread}`) ?? "";
-      return call("channel.reply", { bindingRef, group: row.group ?? "", replyTo, threadRef: thread, text: r.text, key: String(++seq) }) as Promise<PluginHostCalls["channel.reply"][1]>;
+      // #1794 §6: each file gets a ref good only while this reply is out.
+      const refs = (r.files ?? []).map((file) => {
+        const fileRef = newRef("fr");
+        fileRefs.set(fileRef, { bindingRef, file });
+        return { fileRef, name: file.name, size: Buffer.byteLength(file.body), contentType: file.contentType };
+      });
+      try {
+        return await (call("channel.reply", {
+          bindingRef, group: row.group ?? "", replyTo, threadRef: thread, text: r.text, key: String(++seq), ...(refs.length > 0 ? { files: refs } : {}),
+        }) as Promise<PluginHostCalls["channel.reply"][1]>);
+      } finally {
+        for (const f of refs) fileRefs.delete(f.fileRef);
+      }
+    },
+    async fileGet(bindingRef, key) {
+      const row = bindings.find((b) => b.bindingRef === bindingRef);
+      if (row === undefined) throw new Error(`harness: no binding ${bindingRef}`);
+      const saveRef = newRef("sv");
+      slots.set(saveRef, { bindingRef, key, at: now(), used: false });
+      const r = await (call("channel.file_get", { bindingRef, key, saveRef }) as Promise<PluginHostCalls["channel.file_get"][1]>);
+      return { ...r, saveRef };
     },
     async revoke(bindingRef) {
       const row = bindings.find((b) => b.bindingRef === bindingRef);
