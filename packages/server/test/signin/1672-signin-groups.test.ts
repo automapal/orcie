@@ -208,6 +208,32 @@ describe("#1672 criterion 5 on the server", { timeout: 60_000 }, () => {
     expect([403, 404]).toContain((await limits(w, zed, aid)).status);
   });
 
+  // #1672 criterion 5, who-can (lead #652) [automapal-orcie-be-4]: GET /api/access says a group row decided it, and which group.
+  it("GET /api/access names a group row as via group with the group and policyId, for allow and deny; a person row still wins", async () => {
+    const w = await boot();
+    const aid = ((await w.json(w.owner, "POST", "/api/agents", { name: "Ops", providerId: "fake" })).body as any).id as string;
+    const ann = await member(w, "ann@acme.example");
+    const rows = async (perm: string) => (((await w.json(w.owner, "GET", `/api/access?resource=agent:${aid}`)).body.rows as any[]).filter((r) => r.principal === `person:${ann.id}` && r.perm === perm));
+    const allow = groupRow("acme--main:eng", "agent.configure", `agent:${aid}`);
+    expect(await rows("agent.configure")).toEqual([]);
+    await w.pluginSignIn(ann.id, ["eng"]);
+    expect(await rows("agent.configure")).toEqual([{ principal: `person:${ann.id}`, name: expect.any(String), perm: "agent.configure", effect: "allow", via: "group", group: "acme--main:eng", policyId: allow }]);
+    // a deny from a group: via group too
+    const ps = openSqlitePolicies(dir, "default");
+    const deny = ps.add({ principalKind: "group", principalId: "acme--main:eng", effect: "deny", perm: "agent.run", resource: "*", createdBy: "test" }, new Date());
+    ps.close();
+    expect(await rows("agent.run")).toEqual([{ principal: `person:${ann.id}`, name: expect.any(String), perm: "agent.run", effect: "deny", via: "group", group: "acme--main:eng", policyId: deny }]);
+    // a person allow on the same target is named first, with no group
+    const mine = ((await w.json(w.owner, "POST", "/api/policies", { principal: `person:${ann.id}`, effect: "allow", perm: "agent.configure", resource: `agent:${aid}` })).body as any).id as string;
+    expect(await rows("agent.configure")).toEqual([{ principal: `person:${ann.id}`, name: expect.any(String), perm: "agent.configure", effect: "allow", via: "person", policyId: mine }]);
+    // a role row stays via role, with no group
+    const roleDeny = ((await w.json(w.owner, "POST", "/api/policies", { principal: "role:member", effect: "deny", perm: "agent.talk", resource: `agent:${aid}` })).body as any).id as string;
+    expect(await rows("agent.talk")).toEqual([{ principal: `person:${ann.id}`, name: expect.any(String), perm: "agent.talk", effect: "deny", via: "role", policyId: roleDeny }]);
+    // losing the group drops the group's rows
+    await w.pluginSignIn(ann.id, []);
+    expect(await rows("agent.run")).toEqual([]);
+  });
+
   it("a group share row gives the member a DM with the agent (the light subject), and a re-sign-in without the group takes it", async () => {
     const w = await boot();
     const aid = ((await w.json(w.owner, "POST", "/api/agents", { name: "Ops", providerId: "fake" })).body as any).id as string;

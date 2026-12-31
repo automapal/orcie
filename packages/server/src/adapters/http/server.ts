@@ -6548,7 +6548,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             return send(res, 200, { perms });
           }
           if (me.role !== "owner" && !may(me, kind === "agent" ? "agent.configure" : "room.manage")) return notFound(res);
-          const rows: Array<{ principal: string; name: string; perm: Permission; effect: "allow" | "deny"; via: "owner" | "person" | "role" | "scope"; policyId?: string }> = [];
+          const rows: Array<{ principal: string; name: string; perm: Permission; effect: "allow" | "deny"; via: "owner" | "person" | "role" | "group" | "scope"; group?: string; policyId?: string }> = [];
+          // #1672 criterion 5, who-can (lead #652) [automapal-orcie-be-4]: a group row says so, and names its `<source>:<group>`.
+          const why = (x: PolicyRow) => (x.principalKind === "person" ? { via: "person" as const } : x.principalKind === "group" ? { via: "group" as const, group: x.principalId } : { via: "role" as const });
           const all = policiesStore.rows(), members = people.list().filter((p) => p.role !== "owner" && p.state === "approved");
           for (const v of verbs) {
             if (OWNER_ONLY_VERBS.includes(v) || IMPLICIT_ONLY_VERBS.includes(v)) continue;
@@ -6559,10 +6561,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               const base = { principal: `person:${p.id}`, name: memberLabel(p), perm: v };
               if (verdict.ok) {
                 const a = hits.find((x) => x.effect === "allow" && x.principalKind === "person") ?? hits.find((x) => x.effect === "allow");
-                rows.push({ ...base, effect: "allow", via: a ? (a.principalKind === "person" ? "person" : "role") : "scope", ...(a?.id ? { policyId: a.id } : {}) });
+                rows.push({ ...base, effect: "allow", ...(a ? why(a) : { via: "scope" as const }), ...(a?.id ? { policyId: a.id } : {}) });
               } else if (verdict.reason === "deny") {
                 const d = hits.find((x) => x.effect === "deny");
-                rows.push({ ...base, effect: "deny", via: d?.principalKind === "person" ? "person" : "role", ...(d?.id ? { policyId: d.id } : {}) });
+                rows.push({ ...base, effect: "deny", ...(d ? why(d) : { via: "role" as const }), ...(d?.id ? { policyId: d.id } : {}) });
               }
             }
           }
