@@ -1,6 +1,6 @@
 // #1672 acceptance audit [automapal-orcie-be-3] (issue #1672 acceptance criteria; docs/design/d1672-policies.md §5, §8, §10,
-// §11): the criteria the slice tests left uncovered, checked end to end through the Policy API. Each `it.fails` marks a gap
-// that needs a code fix, named in the #1672 audit comment; it flips to a failure (and must become a plain `it`) once fixed.
+// §11): the criteria the slice tests left uncovered, checked end to end through the Policy API. The two gaps the audit found
+// (a revoke drops queued work, the policy.set line names who) are fixed and tested as plain `it`s.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -166,9 +166,8 @@ describe("#1672 acceptance: revoking takes effect at once (criterion 9)", () => 
     expect((await replies()).length).toBeGreaterThan(n);
   });
 
-  // GAP (code fix needed): d1659 §9 step 2 drops a revoked principal's queued work; DELETE /api/policies/:id and a new deny
-  // only audit, publish policy.changed and re-check to-dos. Mia's message stays queued and is answered after the revoke.
-  it.fails("a room.post deny on X drops the member's message still queued for the paused agent (not answered on resume)", async () => {
+  // d1659 §9 step 2: a revoked principal's queued work is dropped (was a gap in the audit; fixed in revokeSnapshot).
+  it("a room.post deny on X drops the member's message still queued for the paused agent (not answered on resume)", async () => {
     const w = await world();
     const mia = await w.person("mia@example.com", [w.X]);
     expect((await call(w.owner, "POST", "/api/agents/echo/pause", {})).status).toBe(200);
@@ -180,6 +179,23 @@ describe("#1672 acceptance: revoking takes effect at once (criterion 9)", () => 
     expect((await call(w.owner, "POST", "/api/agents/echo/resume", {})).status).toBe(200);
     await srv!.idle();
     expect((await replies()).length).toBe(n);
+    // echo is still shared with her: no "no longer shared" line
+    expect(JSON.stringify(await j(await call(w.owner, "GET", `/api/conversations/${w.X}/messages`)))).not.toContain("no longer shared");
+  });
+
+  it("a room.post deny on one member keeps another member's later queued post: it is still answered on resume", async () => {
+    const w = await world();
+    const mia = await w.person("mia@example.com", [w.X]);
+    const ned = await w.person("ned@example.com", [w.X]);
+    expect((await call(w.owner, "POST", "/api/agents/echo/pause", {})).status).toBe(200);
+    expect((await call(mia, "POST", `/api/conversations/${w.X}/messages`, { text: "from mia", clientMessageId: "q1" })).status).toBe(201);
+    expect((await call(ned, "POST", `/api/conversations/${w.X}/messages`, { text: "from ned", clientMessageId: "q2" })).status).toBe(201);
+    await srv!.idle();
+    await w.set(`person:${mia.id}`, "deny", "room.post", `room:${w.X}`);
+    expect((await call(w.owner, "POST", "/api/agents/echo/resume", {})).status).toBe(200);
+    await srv!.idle();
+    const texts = ((await j(await call(w.owner, "GET", `/api/conversations/${w.X}/messages`))).messages as Array<{ senderId: string; text: string }>).filter((m) => m.senderId === "echo").map((m) => m.text);
+    expect(texts.join("\n")).toContain("from ned");
   });
 });
 
@@ -198,9 +214,8 @@ describe("#1672 acceptance: policy changes in the audit log, who, what, when (cr
     for (const l of lines) expect(Date.parse(l.at)).toBeGreaterThanOrEqual(t0);
   });
 
-  // GAP (code fix needed): the Policy API's policy.set line names what and when but not who; the share and room-admin lines
-  // carry "(by <person>)", these don't (server.ts, the policy route's changed()).
-  it.fails("the policy.set line names who made the change", async () => {
+  // Like the share and room-admin lines, the policy.set line carries "(by <person>)" (was a gap in the audit).
+  it("the policy.set line names who made the change", async () => {
     const w = await world();
     const mia = await w.person("mia@example.com", [w.X]);
     await w.set(`person:${mia.id}`, "allow", "agent.configure", `agent:${w.B}`);
