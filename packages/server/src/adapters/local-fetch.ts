@@ -7,7 +7,7 @@ import { isIP } from "node:net";
 import { checkLocalAddress } from "./local-address.js";
 
 export type Resolve = (host: string) => Promise<string[]>;
-export interface LocalFetchInit { method?: string; headers?: Record<string, string>; body?: ArrayBuffer | string; signal?: AbortSignal }
+export interface LocalFetchInit { method?: string; headers?: Record<string, string>; body?: ArrayBuffer | Uint8Array | string; signal?: AbortSignal }
 
 /** Throws `local_bad_url` when the address now fails the rules (a name that moved), or the connection error when it can't be reached. */
 export function createLocalFetch(resolve: Resolve): (url: string, init?: LocalFetchInit) => Promise<Response> {
@@ -25,7 +25,7 @@ export function createLocalFetch(resolve: Resolve): (url: string, init?: LocalFe
  */
 export function pinnedRequest(a: { ip: string; port: number; https: boolean; host: string }, u: URL, init: LocalFetchInit = {}, tls?: { readonly ca?: string; readonly rejectUnauthorized?: boolean }): Promise<Response> {
   const mod = a.https ? https : http;
-  const body = init.body === undefined ? undefined : typeof init.body === "string" ? Buffer.from(init.body) : Buffer.from(init.body);
+  const body = init.body === undefined ? undefined : typeof init.body === "string" ? Buffer.from(init.body) : init.body instanceof Uint8Array ? Buffer.from(init.body.buffer, init.body.byteOffset, init.body.byteLength) : Buffer.from(init.body);
   return new Promise<Response>((ok, fail) => {
     const req = mod.request({
       host: a.ip, port: a.port, path: `${u.pathname}${u.search}`, method: init.method ?? "GET", signal: init.signal,
