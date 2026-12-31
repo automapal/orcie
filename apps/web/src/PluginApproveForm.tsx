@@ -165,10 +165,22 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
       const k = portKey("channels", e.id);
       const why = grants.autoOff.get(k);
       const noteId = `${id}-ch-${e.id}`;
+      // #1794 §9 [automapal-orcie-fe-2]: what the entry's files let it do, and that let-in files other than text aren't scanned.
+      const files = e.files;
+      const filesNote = files ? (
+        <>
+          {files.in ? <p className="admin-sub" data-testid="plugins-channel-files-in" data-entry={e.id}>{tr("plugins.grant.channelFilesIn")}</p> : null}
+          {files.out ? <p className="admin-sub" data-testid="plugins-channel-files-out" data-entry={e.id}>{tr("plugins.grant.channelFilesOut")}</p> : null}
+          {files.out ? <p className="admin-sub" role="note" data-testid="plugins-channel-files-noscan" data-entry={e.id}>{tr("plugins.grant.channelFilesNoScan")}</p> : null}
+        </>
+      ) : null;
       return grant(k, rich(tr("plugins.grant.channels"), { label: e.label }), {
         described: why || !e.hook ? noteId : undefined,
-        children: why ? <p className="admin-sub" id={noteId} data-testid="plugins-channel-why" data-entry={e.id}>{rich(tr("plugins.grant.channelNeedsHook"), { path: code(`/plugins/${m.id}/hook/${why}`) })}</p>
-          : !e.hook ? <p className="admin-sub" role="note" id={noteId} data-testid="plugins-channel-nohook" data-entry={e.id}>{tr("plugins.grant.channelNoHook")}</p> : null,
+        children: <>
+          {why ? <p className="admin-sub" id={noteId} data-testid="plugins-channel-why" data-entry={e.id}>{rich(tr("plugins.grant.channelNeedsHook"), { path: code(`/plugins/${m.id}/hook/${why}`) })}</p>
+            : !e.hook ? <p className="admin-sub" role="note" id={noteId} data-testid="plugins-channel-nohook" data-entry={e.id}>{tr("plugins.grant.channelNoHook")}</p> : null}
+          {filesNote}
+        </>,
       });
     }),
   ];

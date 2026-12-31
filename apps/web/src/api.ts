@@ -17,6 +17,7 @@ import type { RoomAdmin, RoomAdmins } from "./contract"; // #1659 slice 5
 import { urlSlotReasonOf, type UrlSlotReason } from "./pluginUrlSlot";
 import { messagesEntriesOf, toolEntriesOf, type PluginAgentPortsApproval } from "./pluginAgentPorts";
 import { channelBindingCreatedOf, channelBindingOf, isPairCode, pluginChannelsOf, roomChannelsOf, type ChannelBinding, type ChannelBindingCreated, type ChannelGrant, type ChannelSenders, type NewChannelBinding, type PluginChannelsView, type RoomChannel } from "./channelBindings";
+import { entryFilesOf } from "./channelFiles";
 import { PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginChatChannelEntry, type PluginGrants, type PluginManifest, type PluginSecretSlot } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
@@ -2321,7 +2322,7 @@ export class Api {
     if (!v) throw new ApiError(500, "bad_answer");
     return v;
   }
-  async editChannelBinding(id: string, bindingId: string, patch: { grant?: ChannelGrant; senders?: ChannelSenders; groupLabel?: string }): Promise<ChannelBinding> {
+  async editChannelBinding(id: string, bindingId: string, patch: { grant?: ChannelGrant; senders?: ChannelSenders; groupLabel?: string; files?: { in?: boolean; out?: boolean; maxBytes?: number; letIn?: readonly string[] } }): Promise<ChannelBinding> {
     const v = channelBindingOf(await this.call<unknown>("PATCH", Api.bindingPath(id, bindingId), patch));
     if (!v) throw new ApiError(500, "bad_answer");
     return v;
@@ -4133,7 +4134,9 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
     });
     if (Array.isArray(e.secrets) && slots.length !== (e.secrets as unknown[]).length) return [];
     const secretsOk = uniq(slots, (x) => x.name).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.channelSecrets);
-    return [{ id: e.id, label, ...(typeof e.hook === "string" ? { hook: e.hook } : {}), ...(secretsOk.length ? { secrets: secretsOk } : {}) }];
+    // #1794 slice 5a [automapal-orcie-fe-2] (d1794 §2): a bad `files` is dropped, not the entry.
+    const files = entryFilesOf(e.files);
+    return [{ id: e.id, label, ...(typeof e.hook === "string" ? { hook: e.hook } : {}), ...(secretsOk.length ? { secrets: secretsOk } : {}), ...(files ? { files } : {}) }];
   }), (e) => e.id).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.channelsEntries);
   if (channels.length) ports.channels = channels;
   const runtime = m.runtime === "node20" ? m.runtime : "node20";
