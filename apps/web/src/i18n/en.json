@@ -3303,6 +3303,7 @@
  "externalCard.s": "{n} s",
  "externalCard.min": "{n} min",
  "externalCard.h": "{h} h {m} min",
+ "externalCard.stalled": "no progress for {n} min",
  "activity.lead": "Every tool call an agent made, newest first: the tool, a short summary, how long it took and how it ended. Tool output is never kept. Calls are kept for 30 days.",
  "activity.agent": "Agent",
  "activity.allAgents": "All agents",
