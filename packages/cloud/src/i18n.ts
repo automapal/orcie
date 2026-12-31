@@ -174,6 +174,9 @@ export const ACCOUNT_MESSAGES: Readonly<Record<Lang, Readonly<Record<string, str
     failed: "That didn't work. Reload the page and try again.",
     unnamed: "Orcie {n}",
     signout_failed: "Signing out didn't work. Reload the page and try again.",
+    member: "Member",
+    open: "Open",
+    open_for: "Open {label}",
   },
   "zh-CN": {
     loading: "正在加载你的 Orcie…",
@@ -201,5 +204,8 @@ export const ACCOUNT_MESSAGES: Readonly<Record<Lang, Readonly<Record<string, str
     failed: "没有成功。请刷新页面后重试。",
     unnamed: "Orcie {n}",
     signout_failed: "退出没有成功。请刷新页面后重试。",
+    member: "成员",
+    open: "打开",
+    open_for: "打开 {label}",
   },
 };
