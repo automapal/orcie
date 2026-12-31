@@ -24,6 +24,7 @@ import { useFocusAfter } from "./focusAfter";
 import { useBusy } from "./busy";
 import { GuestBadge } from "./GuestBadge";
 import { channelOf, channelReplyOf, cutText, guestOf } from "./channelBindings";
+import { fileInReasonText, fileOutReasonText } from "./heldFiles";
 
 // As the earlier Orcie: agents need no tag (their colour and avatar say who they are); people other than the owner are marked.
 const roleWord = (r: MessageView["senderRole"]): string => (r === "member" ? t("msg.role.member") : "");
@@ -57,7 +58,7 @@ async function toClipboard(text: string): Promise<boolean> {
 }
 
 /** One message in the conversation (spec 08 section 1.1). `showHeader` is false for a follow-on in a run. */
-export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, ownOrg, hostOrg, onNoticeAction, agentName, agentAccount, onDeliveryRetry, onDeliveryDelete, connectedSender, onBlockGuest, onViewBinding }: {
+export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, ownOrg, hostOrg, onNoticeAction, agentName, agentAccount, onDeliveryRetry, onDeliveryDelete, connectedSender, onBlockGuest, onViewBinding, onHeldFile }: {
   message: MessageView; showHeader: boolean; isOwner: boolean; focused: boolean; onOpenThread?: ((seq: number) => void) | undefined;
   /** D111: this Orcie's own label, beside one of our agents' posts in a room where another Orcie's agent has the same name. */
   ownOrg?: string | undefined;
@@ -78,6 +79,8 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   /** #1662 §6.1, owner only: the guest badge's "Block this sender in this group" and "View binding". */
   onBlockGuest?: ((bindingId: string, guestId: string, label: string) => Promise<void>) | undefined;
   onViewBinding?: ((bindingId: string) => void) | undefined;
+  /** #1794 slice 5b [automapal-orcie-fe-3] (§4.3): the owner lets a held guest file in or deletes it from the line. */
+  onHeldFile?: ((bindingId: string, fileId: string, action: "let_in" | "delete") => Promise<void>) | undefined;
 }) {
   const tr = useT();
   const relaxed = useContext(RelaxedHere);
@@ -202,6 +205,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
                       reader meets it once, on the caption; the picture stays a click target. */}
                   <a href={href} target="_blank" rel="noopener noreferrer" title={tr("msg.openFull", { name })} tabIndex={-1} aria-hidden="true" data-testid="attachment-image"><img src={href} alt={name} loading="lazy" /></a>
                   <span className="file-cap"><a href={href} target="_blank" rel="noopener noreferrer" className="file-name">{name}</a>{size ? <span className="post-file-size">{size}</span> : null}</span>
+                  <FileMarks a={a} name={name} isOwner={isOwner} lineBinding={channelOf(m)?.bindingId} onHeldFile={onHeldFile} />
                 </li>
               );
               // Anything else is a download card: what kind of file, its name, its size, and that clicking downloads it.
@@ -209,6 +213,11 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
               const state = a.state ?? "ready";
               const stateText = state === "fetching" ? tr("msg.file.fetching")
                 : state === "unavailable" ? tr("msg.file.unavailable", { org: hostOrg ?? tr("msg.file.otherOrg") })
+                // #1794 slice 5b [automapal-orcie-fe-3] (§4, §7): a chat guest's file says in words where it stands and why.
+                : state === "scanning" ? tr("msg.file.scanning")
+                : state === "held" ? tr("msg.file.held")
+                : state === "blocked" ? tr("msg.file.blocked", { reason: fileInReasonText(a.code) })
+                : state === "failed" && (a.origin || a.code) ? tr("msg.file.guestFailed", { reason: fileInReasonText(a.code) })
                 : state === "failed" ? tr("msg.file.failed", { org: hostOrg ?? tr("msg.file.otherOrg") })
                 : href ? tr("msg.download") : tr("msg.unavailable");
               const body = <>
@@ -219,6 +228,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
               return (
                 <li key={i} className="post-file" data-testid="attachment" data-state={state}>
                   {href && state === "ready" ? <a className="file-card" href={href} rel="noopener" download="" title={tr("msg.downloadName", { name })}>{body}</a> : <span className="file-card">{body}</span>}
+                  <FileMarks a={a} name={name} isOwner={isOwner} lineBinding={channelOf(m)?.bindingId} onHeldFile={onHeldFile} />
                 </li>
               );
             })}
@@ -255,6 +265,68 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
         </div>
       ) : null}
     </li>
+  );
+}
+
+type Attachment = MessageView["attachments"][number];
+type HeldAction = "let_in" | "delete";
+
+/** #1794 slice 5b [automapal-orcie-fe-3] (§4.4, §6, §4.3): beside a file's card, never inside its link: where a guest's file came
+ *  from (a word, with a note that opens), the agent's file that didn't reach the group and why, and the owner's held-file actions. */
+function FileMarks({ a, name, isOwner, lineBinding, onHeldFile }: { a: Attachment; name: string; isOwner: boolean; lineBinding: string | undefined;
+  onHeldFile: ((bindingId: string, fileId: string, action: HeldAction) => Promise<void>) | undefined }) {
+  const tr = useT();
+  const bindingId = a.origin?.bindingId ?? lineBinding;
+  const notSent = a.notSent;
+  const group = notSent?.groupLabel ? cutText(notSent.groupLabel, 40) : "";
+  return <>
+    {a.origin ? <TrustMark testId="attachment-origin" label={tr("msg.file.fromGuest")} note={tr("msg.file.fromGuestNote")} />
+      : a.tainted ? <TrustMark testId="attachment-origin" label={tr("msg.file.untrusted")} note={tr("msg.file.untrustedNote")} /> : null}
+    {notSent ? <span className="post-file-not-sent" data-testid="attachment-not-sent">{group
+      ? tr("msg.file.notSent", { group, reason: fileOutReasonText(notSent.code) })
+      : tr("msg.file.notSentNoGroup", { reason: fileOutReasonText(notSent.code) })}</span> : null}
+    {a.state === "held" && isOwner && onHeldFile && a.id && bindingId
+      ? <HeldFileActions bindingId={bindingId} fileId={a.id} name={name} onHeldFile={onHeldFile} /> : null}
+  </>;
+}
+
+/** §4.3: Let in and Delete on a held file's line. Each asks once, naming the file; while it works the button keeps focus and takes
+ *  one press (aria-disabled, as DeliveryState); a refusal is an alert and focus goes back to the button. */
+function HeldFileActions({ bindingId, fileId, name, onHeldFile }: { bindingId: string; fileId: string; name: string;
+  onHeldFile: (bindingId: string, fileId: string, action: HeldAction) => Promise<void> }) {
+  const tr = useT();
+  const [busy, setBusy] = useState<HeldAction | undefined>(undefined);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [status, setStatus] = useState("");
+  const box = useRef<HTMLSpanElement>(null);
+  const focusAfter = useFocusAfter(box);
+  const { start, end, isBusy } = useBusy();
+  const describeId = useId();
+  const live = useRef(true);
+  useEffect(() => () => { live.current = false; }, []);
+  const act = (action: HeldAction) => {
+    if (isBusy()) return;
+    if (!window.confirm(t(action === "let_in" ? "msg.file.letInConfirm" : "msg.file.deleteConfirm", { name }))) return;
+    if (!start()) return;
+    setBusy(action); setError(undefined); setStatus("");
+    onHeldFile(bindingId, fileId, action).then(() => {
+      if (live.current) setStatus(t(action === "let_in" ? "msg.file.letInDone" : "msg.file.deletedDone", { name }));
+    }).catch((e: unknown) => {
+      if (!live.current) return;
+      setError(lanPowerText(e) ?? lanRefusalText(e) ?? (e instanceof Error && e.message ? e.message : tryAgainText(e)));
+      focusAfter({ testid: action === "let_in" ? "attachment-let-in" : "attachment-delete" });
+    }).finally(() => { end(); if (live.current) setBusy(undefined); });
+  };
+  return (
+    <span ref={box} className="post-file-held">
+      <span className="sr-only" id={describeId}>{tr("msg.file.heldDescribe", { name })}</span>
+      <button type="button" data-testid="attachment-let-in" aria-disabled={busy !== undefined} aria-describedby={describeId}
+        onClick={() => act("let_in")}>{busy === "let_in" ? tr("msg.file.lettingIn") : tr("msg.file.letIn")}</button>{" "}
+      <button type="button" data-testid="attachment-delete" aria-disabled={busy !== undefined} aria-describedby={describeId}
+        onClick={() => act("delete")}>{busy === "delete" ? tr("delivery.deleting") : tr("common.delete")}</button>
+      {error ? <span className="error" role="alert" data-testid="attachment-held-error">{error}</span> : null}
+      <span className="sr-only" role="status" data-testid="attachment-held-status">{status}</span>
+    </span>
   );
 }
 

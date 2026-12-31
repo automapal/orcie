@@ -1990,6 +1990,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               connectedSender={(id) => connectorOf(allAgents.find((a) => a.id === id)) !== undefined}
               onBlockGuest={isOwner ? async (bindingId, guestId, label) => { await api.blockChannelSender(bindingId, guestId, label); } : undefined}
               onViewBinding={isOwner ? () => openPage("settings", "connectors") : undefined}
+              // #1794 slice 5b [automapal-orcie-fe-3]: the attachment's new state (ready, or blocked "deleted") arrives as a message update.
+              onHeldFile={isOwner ? async (bindingId, fileId, action) => { await (action === "let_in" ? api.letInHeldFile(bindingId, fileId) : api.deleteHeldFile(bindingId, fileId)); } : undefined}
               emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : headerMembers && headerMembers.length === 0)
                 ? (selected.mirror ? tr("app.empty.mirror") : !isOwner ? tr("app.empty.member", { title: selected.title }) : tr("app.empty.owner", { title: selected.title }))
                 : tr("app.empty.room", { title: selected.title })) : tr("app.empty.dm", { name: openAgent?.name ?? selected.title })} />

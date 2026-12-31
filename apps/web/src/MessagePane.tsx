@@ -51,6 +51,8 @@ export interface MessagePaneProps {
   /** #1662 §6.1 [automapal-orcie-fe-3], owner only: the guest badge's Block sender and View binding. */
   onBlockGuest?: ((bindingId: string, guestId: string, label: string) => Promise<void>) | undefined;
   onViewBinding?: ((bindingId: string) => void) | undefined;
+  /** #1794 slice 5b [automapal-orcie-fe-3]: the owner lets a held guest file in or deletes it. */
+  onHeldFile?: ((bindingId: string, fileId: string, action: "let_in" | "delete") => Promise<void>) | undefined;
   /** #463: whether this conversation's history has been read yet. New replies are announced only after it has, so the
    *  history itself is never read out. */
   historyLoaded?: boolean | undefined;
@@ -219,7 +221,7 @@ export function MessagePane(props: MessagePaneProps) {
           {entries.map((e) => {
             if (e.kind === "day") return <li key={e.key} className="pane-day"><span role="separator" aria-label={e.label}>{e.label}</span></li>;
             if (e.kind === "unread") return <li key={e.key} className="pane-new" data-testid="new-divider"><span role="separator" aria-label={tr("pane.newAria")}>{tr("pane.new")}</span></li>;
-            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} onDeliveryRetry={deliveryRetry} onDeliveryDelete={deliveryDelete} onNoticeAction={props.onNoticeAction} agentName={props.agentName} agentAccount={props.agentAccount} connectedSender={props.connectedSender} onBlockGuest={props.onBlockGuest} onViewBinding={props.onViewBinding} ownOrg={props.ownOrg?.(e.message)} hostOrg={props.hostOrg} />;
+            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} onDeliveryRetry={deliveryRetry} onDeliveryDelete={deliveryDelete} onNoticeAction={props.onNoticeAction} agentName={props.agentName} agentAccount={props.agentAccount} connectedSender={props.connectedSender} onBlockGuest={props.onBlockGuest} onViewBinding={props.onViewBinding} onHeldFile={props.onHeldFile} ownOrg={props.ownOrg?.(e.message)} hostOrg={props.hostOrg} />;
           })}
           {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
         </ol>
