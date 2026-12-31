@@ -178,6 +178,8 @@ export const PLUGIN_CHAT_CHANNEL_LIMITS = {
 export const PLUGIN_CHANNEL_DELIVER_ERRORS = [
   "not_granted", "wrong_tenant", "unbound_group", "revoked", "no_agent", "no_room", "sender_blocked", "sender_not_allowed",
   "unverified", "wrong_binding", "events_full", "too_long", "holds_secret", "empty", "rate_limited",
+  // #1794 §3.1 [automapal-orcie-be-4]: more than filesPerMessage files, or a files[] entry that isn't {key, name, size?, contentType?}.
+  "too_many_files", "bad_file",
 ] as const;
 export type PluginChannelDeliverError = (typeof PLUGIN_CHANNEL_DELIVER_ERRORS)[number];
 

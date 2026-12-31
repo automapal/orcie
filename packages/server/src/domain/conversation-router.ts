@@ -970,6 +970,10 @@ export function createRouter(d: RouterDeps): Router {
         const images: Array<{ id: string; contentType: string; data: string }> = [];
         for (const im of d.imageData && rt === undefined ? turnImages(unseen) : []) {
           const data = await d.imageData!(im.id, TURN_IMAGE_BYTES).catch(() => undefined);
+          // #1794 §5 [automapal-orcie-be-4]: an image a guest sent, or one from a tainted line, taints the turn before it is inlined,
+          // whoever attached it to this turn's line.
+          const origin = data ? d.store.fileOrigin?.(im.id) : undefined;
+          if (origin && (origin.tainted || origin.senderRole === "guest")) taintNow();
           if (data) images.push({ ...im, data });
         }
         const turn = found.provider.runTurn({
