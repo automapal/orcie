@@ -6527,8 +6527,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             return send(res, 200, { perms });
           }
           if (me.role !== "owner" && !may(me, kind === "agent" ? "agent.configure" : "room.manage")) return notFound(res);
-          const rows: Array<{ principal: string; name: string; perm: Permission; effect: "allow" | "deny"; via: "owner" | "person" | "role" | "scope"; policyId?: string }> = [];
+          const rows: Array<{ principal: string; name: string; perm: Permission; effect: "allow" | "deny"; via: "owner" | "person" | "group" | "role" | "scope"; policyId?: string }> = [];
           const all = policiesStore.rows(), members = people.list().filter((p) => p.role !== "owner" && p.state === "approved");
+          // #1672 criterion 5 [automapal-orcie-be-4]: a row that matched through a sign-in group says so (via "group"), so the web
+          // can label it; a person row wins over a group row, a group row over a role row.
+          const viaOf = (k: string): "person" | "group" | "role" => (k === "person" || k === "group" ? k : "role");
+          const pick = (hits: ReturnType<typeof matching>, effect: "allow" | "deny") =>
+            hits.find((x) => x.effect === effect && x.principalKind === "person") ?? hits.find((x) => x.effect === effect && x.principalKind === "group") ?? hits.find((x) => x.effect === effect);
           for (const v of verbs) {
             if (OWNER_ONLY_VERBS.includes(v) || IMPLICIT_ONLY_VERBS.includes(v)) continue;
             rows.push({ principal: "role:owner", name: "Owner", perm: v, effect: "allow", via: "owner" });
@@ -6537,11 +6542,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               const verdict = evaluate(all, sub, v, t), hits = matching(all, sub, v, t);
               const base = { principal: `person:${p.id}`, name: memberLabel(p), perm: v };
               if (verdict.ok) {
-                const a = hits.find((x) => x.effect === "allow" && x.principalKind === "person") ?? hits.find((x) => x.effect === "allow");
-                rows.push({ ...base, effect: "allow", via: a ? (a.principalKind === "person" ? "person" : "role") : "scope", ...(a?.id ? { policyId: a.id } : {}) });
+                const a = pick(hits, "allow");
+                rows.push({ ...base, effect: "allow", via: a ? viaOf(a.principalKind) : "scope", ...(a?.id ? { policyId: a.id } : {}) });
               } else if (verdict.reason === "deny") {
-                const d = hits.find((x) => x.effect === "deny");
-                rows.push({ ...base, effect: "deny", via: d?.principalKind === "person" ? "person" : "role", ...(d?.id ? { policyId: d.id } : {}) });
+                const d = pick(hits, "deny");
+                rows.push({ ...base, effect: "deny", via: viaOf(d?.principalKind ?? "role"), ...(d?.id ? { policyId: d.id } : {}) });
               }
             }
           }

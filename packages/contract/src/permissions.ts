@@ -310,7 +310,8 @@ export interface AccessRow {
   readonly name: string;
   readonly perm: Permission;
   readonly effect: PolicyEffect;
-  readonly via: "owner" | "role" | "person" | "scope" | "room" | "workspace" | "sharer";
+  /** #1672 criterion 5 [automapal-orcie-be-4]: `group` when a `group:<sourceId>:<group>` row of the person's last sign-in decided it. */
+  readonly via: "owner" | "role" | "person" | "group" | "scope" | "room" | "workspace" | "sharer";
   readonly policyId?: string;
 }
 

@@ -208,6 +208,33 @@ describe("#1672 criterion 5 on the server", { timeout: 60_000 }, () => {
     expect([403, 404]).toContain((await limits(w, zed, aid)).status);
   });
 
+  // #1672 criterion 5 [automapal-orcie-be-4]: the who-can list names the group (via "group") so the web can label the row.
+  it("GET /api/access says via group for a row a sign-in group decided; a person row wins; a group deny says so too", async () => {
+    const w = await boot();
+    const aid = ((await w.json(w.owner, "POST", "/api/agents", { name: "Ops", providerId: "fake" })).body as any).id as string;
+    const ann = await member(w, "ann@acme.example");
+    const row = async (perm: string) => {
+      const r = await w.json(w.owner, "GET", `/api/access?resource=agent:${aid}`);
+      expect(r.status).toBe(200);
+      return (r.body.rows as any[]).find((x) => x.principal === `person:${ann.id}` && x.perm === perm);
+    };
+    const g = groupRow("acme--main:eng", "agent.configure", `agent:${aid}`);
+    expect((await row("agent.configure"))?.via).not.toBe("group");
+    await w.pluginSignIn(ann.id, ["eng"]);
+    expect(await row("agent.configure")).toMatchObject({ effect: "allow", via: "group", policyId: g });
+    // a person allow on the same verb is the one shown
+    const p = await w.json(w.owner, "POST", "/api/policies", { principal: `person:${ann.id}`, effect: "allow", perm: "agent.configure", resource: `agent:${aid}` });
+    expect(p.status).toBe(201);
+    expect(await row("agent.configure")).toMatchObject({ effect: "allow", via: "person", policyId: p.body.id });
+    // a group deny
+    const ps = openSqlitePolicies(dir, "default");
+    const d = (() => { try { return ps.add({ principalKind: "group", principalId: "acme--main:eng", effect: "deny", perm: "agent.run", resource: `agent:${aid}`, createdBy: "test" }, new Date()); } finally { ps.close(); } })();
+    expect(await row("agent.run")).toMatchObject({ effect: "deny", via: "group", policyId: d });
+    // the group gone from the last sign-in: neither group row decides
+    await w.pluginSignIn(ann.id, []);
+    expect((await row("agent.run"))?.via).not.toBe("group");
+  });
+
   it("a group share row gives the member a DM with the agent (the light subject), and a re-sign-in without the group takes it", async () => {
     const w = await boot();
     const aid = ((await w.json(w.owner, "POST", "/api/agents", { name: "Ops", providerId: "fake" })).body as any).id as string;
