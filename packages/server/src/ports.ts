@@ -241,8 +241,8 @@ export interface Store {
   pendingCount?(conversationId: string): number;
   messageByClientId?(conversationId: string, senderId: string, clientMessageId: string): MessageView | undefined;
   messageBySeq?(conversationId: string, seq: number): MessageView | undefined;
-  /** G5 files: the row only; the caller has already written the bytes. */
-  addFile(f: Omit<StoredFile, "messageSeq">): void;
+  /** G5 files: the row only; the caller has already written the bytes. `messageSeq`: #1794 a guest file let in, attached to its posted line. */
+  addFile(f: Omit<StoredFile, "messageSeq"> & { readonly messageSeq?: number }): void;
   /** #484: a fetched file's state; "ready" clears it and sets the stored byte count. */
   setFileState?(id: string, state: "ready" | "fetching" | "unavailable" | "failed", size?: number, contentType?: string): void;
   file(id: string): StoredFile | undefined;
