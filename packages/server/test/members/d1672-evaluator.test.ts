@@ -103,7 +103,7 @@ describe("#1672 evaluate (§6)", () => {
     expect(evaluate([allowB], { ...mia, canPost: false }, "agent.configure", agent("b"))).toMatchObject({ ok: false, reason: "cannot_send" });
     expect(evaluate([allowB], { ...mia, approved: false }, "agent.configure", agent("b"))).toMatchObject({ ok: false, reason: "identity" });
   });
-  it("ceilings: owner-only verbs, DMs, the owner role and group rows are never read", () => {
+  it("ceilings: owner-only verbs, DMs and the owner role are never read; a group row reads only for its members", () => {
     const rows = [
       { principalKind: "person", principalId: "p1", effect: "allow", perm: "vault.use", resource: "*" },
       { principalKind: "person", principalId: "p1", effect: "allow", perm: "room.read", resource: "*" },
@@ -116,6 +116,33 @@ describe("#1672 evaluate (§6)", () => {
     expect(evaluate(rows, mia, "agent.run", agent("z")).ok).toBe(false);
     expect(evaluate(rows, { ...mia, role: "owner" }, "room.read", { kind: "room", id: "r9" }).ok).toBe(true);
     expect(evaluate([{ principalKind: "person", principalId: "p1", effect: "allow", perm: "agent.run", resource: "room:r1" }], mia, "agent.run", agent("z")).ok).toBe(false); // resource must fit the verb
+  });
+  // #1672 criterion 5 [automapal-orcie-be-3] (d1672 §2): group rows apply to a subject whose groups name them.
+  it("a group allow reaches only the subject in that group, and unions with role and person rows", () => {
+    const eng = { principalKind: "group", principalId: "acme:eng", effect: "allow", perm: "agent.run", resource: "agent:z" };
+    const inEng: Subject = { ...mia, groups: ["acme:ops", "acme:eng"] };
+    expect(evaluate([eng], inEng, "agent.run", agent("z"))).toMatchObject({ ok: true });
+    expect(evaluate([eng], { ...mia, groups: ["acme:ops"] }, "agent.run", agent("z"))).toMatchObject({ ok: false, reason: "no_allow", reach: false });
+    expect(evaluate([eng], { ...mia, groups: ["other:eng"] }, "agent.run", agent("z")).ok).toBe(false); // the source is part of the id
+    expect(evaluate([eng], mia, "agent.run", agent("z")).ok).toBe(false); // no groups: none apply
+    expect(evaluate([eng], inEng, "agent.run", agent("y"))).toMatchObject({ ok: false, reason: "no_allow", reach: true });
+    const roleY = { principalKind: "role", principalId: "member", effect: "allow", perm: "agent.run", resource: "agent:y" };
+    const personX = { principalKind: "person", principalId: "p1", effect: "allow", perm: "agent.run", resource: "agent:x" };
+    for (const id of ["x", "y", "z", "m1"]) expect(evaluate([eng, roleY, personX], inEng, "agent.run", agent(id)).ok).toBe(true);
+    expect(evaluate([eng], { ...inEng, canPost: false }, "agent.run", agent("z"))).toMatchObject({ ok: false, reason: "cannot_send" });
+    expect(evaluate([eng], { ...inEng, approved: false }, "agent.run", agent("z"))).toMatchObject({ ok: false, reason: "identity" });
+  });
+  it("deny wins across groups, roles and people", () => {
+    const allow = (kind: string, id: string) => ({ principalKind: kind, principalId: id, effect: "allow", perm: "agent.run", resource: "agent:z" });
+    const denyEng = { principalKind: "group", principalId: "acme:eng", effect: "deny", perm: "agent.run", resource: "*" };
+    const inEng: Subject = { ...mia, groups: ["acme:eng"] };
+    for (const a of [allow("person", "p1"), allow("role", "member"), allow("group", "acme:ops")]) {
+      expect(evaluate([a, denyEng], { ...inEng, groups: ["acme:eng", "acme:ops"] }, "agent.run", agent("z"))).toMatchObject({ ok: false, reason: "deny", reach: true });
+    }
+    expect(evaluate([denyEng], inEng, "agent.run", agent("m1"))).toMatchObject({ ok: false, reason: "deny", reach: true }); // over a built-in default too
+    expect(evaluate([denyEng], { ...mia, groups: ["acme:ops"] }, "agent.run", agent("m1")).ok).toBe(true); // not in the group: not denied
+    const denyPerson = { principalKind: "person", principalId: "p1", effect: "deny", perm: "agent.run", resource: "agent:z" };
+    expect(evaluate([allow("group", "acme:eng"), denyPerson], inEng, "agent.run", agent("z"))).toMatchObject({ ok: false, reason: "deny" });
   });
 });
 

@@ -23,8 +23,7 @@ In: principals (person, role, custom role), per-resource verbs, resources (`room
 "mine" scopes), one evaluator for every API route, the event stream and the web menus, migration from `role_perms_off`,
 the policy API, audit, the owner UI, and the "who can do what here" panel.
 
-Later (named here so the grammar fits them without a migration): a sign-in-plugin group as a principal (#1632), and
-`connector:<id>`, `plugin:<id>` and `vault:<entry>` resources.
+Later (named here so the grammar fits them without a migration): `connector:<id>`, `plugin:<id>` and `vault:<entry>` resources.
 
 Out: conditions (time, IP, device), delegation (a non-owner writing policies), and policies on owners.
 
@@ -34,7 +33,7 @@ Out: conditions (time, IP, device), delegation (a non-owner writing policies), a
 |---|---|---|
 | `person` | person id | an approved member or viewer. Never an owner or co-owner (400 `fixed_role`). |
 | `role` | `member`, `viewer`, or a custom role name | `owner` is fixed and holds everything; a policy naming it is 400 `fixed_role`. |
-| `group` (later, #1632) | `<sourceId>:<group>` | a sign-in plugin's group. The plugin only reports membership; the owner writes the policies. |
+| `group` | `<sourceId>:<group>` | a sign-in plugin's group (#1632). The plugin only reports membership; the owner writes the policies. A group row applies to a person whose sign-in groups (`Subject.groups`) list it; it unions with their role and person rows, and deny still wins. [automapal-orcie-be-3] |
 
 - **One role per person** (v1, §13 choice 5). Their effective policies are the role's plus their own person policies.
 - **Custom roles** are a name, a label and a **base** (`member` or `viewer`). The base decides the route `access` levels

@@ -36,6 +36,11 @@ export interface Subject {
    * room the subject reads. Read only when the check's context is a room; absent means none.
    */
   readonly inRoomAgents?: readonly string[];
+  /**
+   * #1672 criterion 5 [automapal-orcie-be-3] (d1672 §2): the sign-in groups the subject is in, as `<sourceId>:<group>`, filled by
+   * the caller from sign-in. A `group` row applies when its id is listed here; absent means none.
+   */
+  readonly groups?: readonly string[];
 }
 
 /** What the check is about. `dm` marks a direct conversation: §5 ceiling 1, no policy reaches it. */
@@ -88,20 +93,21 @@ const fits = (s: Subject, resource: string, t: Target, ctx?: CheckContext): bool
   return (r.scope === "managed" ? s.managedAgents : s.grantedAgents).includes(t.id);
 };
 
-/** A row the evaluator reads: well formed, inside the §5 ceilings, never about the owner role (owners are fixed). */
+/** A row the evaluator reads: well formed, inside the §5 ceilings, never about the owner role (owners are fixed). Group rows too (d1672 §2). */
 const usable = (row: PolicyRow): row is PolicyRow & { perm: Permission } => {
   if (row.effect !== "allow" && row.effect !== "deny") return false;
   if (!isPermission(row.perm) || OWNER_ONLY_VERBS.includes(row.perm) || !resourceFits(row.perm, row.resource)) return false;
   const p = parsePrincipal(`${row.principalKind}:${row.principalId}`);
-  return !!p && p.kind !== "group" && !(p.kind === "role" && p.id === "owner");
+  return !!p && !(p.kind === "role" && p.id === "owner");
 };
 
 /**
- * d1659 §4: `workspace:*` names every approved non-owner (owners never reach here); `room:<id>` names whoever asks in
+ * d1672 §2: `group:<sourceId>:<group>` names a subject whose groups list it. d1659 §4: `workspace:*` names every approved non-owner (owners never reach here); `room:<id>` names whoever asks in
  * that room. The caller passes a room context only for a room the subject reads, so a room row is "every reader of R".
  */
 const names = (s: Subject, row: PolicyRow, ctx?: CheckContext): boolean =>
   (row.principalKind === "person" && row.principalId === s.id) || (row.principalKind === "role" && row.principalId === s.role)
+  || (row.principalKind === "group" && (s.groups ?? []).includes(row.principalId))
   || (row.principalKind === "workspace" && row.principalId === "*" && s.approved)
   || (row.principalKind === "room" && principalInContext(`room:${row.principalId}`, ctx));
 

@@ -97,10 +97,8 @@ describe("#1672 audit: criterion 5, effective permissions are the union", () => 
     expect(await json(c)).toMatchObject({ code: "forbidden_perm", perm: "agent.configure", resource: `agent:${w.C}` });
   });
 
-  // Gap: group principals are "later (#1632)" in the design (§2) and the evaluator ignores group rows (d1672-evaluator.test.ts:106),
-  // so criterion 5's "group" target is not met. Fix: automapal-orcie-be-3 (policy evaluator), with automapal-orcie-be-4 (#1632
-  // sign-in plugin group membership on the subject).
-  it.fails("a group allow reaches a person in that group", () => {
+  // Was a gap (group rows ignored). Closed [automapal-orcie-be-3]: evaluate() reads group rows for a subject's groups (d1672 §2).
+  it("a group allow reaches a person in that group", () => {
     const inEng = { id: "p1", role: "member", approved: true, canPost: true, grantedRooms: [], grantedAgents: [], managedAgents: [], groups: ["acme--main:eng"] } as Subject;
     const rows = [{ principalKind: "group", principalId: "acme--main:eng", effect: "allow", perm: "agent.run", resource: "agent:z" }];
     expect(evaluate(rows, inEng, "agent.run", { kind: "agent", id: "z" }).ok).toBe(true);

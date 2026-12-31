@@ -4027,7 +4027,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       ix = new Map();
       for (const r of rows) {
         if (r.effect !== "allow" || !SHARE_VERBS.includes(r.perm) || !r.resource.startsWith("agent:")) continue;
-        if (r.principalKind !== "person" && r.principalKind !== "room" && r.principalKind !== "workspace") continue;
+        // #1672 criterion 5 [automapal-orcie-be-3]: group rows share too (d1672 §2); they name whoever the subject's groups list.
+        if (r.principalKind !== "person" && r.principalKind !== "room" && r.principalKind !== "workspace" && r.principalKind !== "group") continue;
         const id = r.resource.slice("agent:".length), l = ix.get(id) ?? [];
         l.push(r);
         ix.set(id, l);
