@@ -1247,7 +1247,7 @@ describe("taint (D30, spec 04.5)", () => {
   };
   const stubFiles = (asked: Array<[string, number]>) => async (bid: string, seq: number) => {
     asked.push([bid, seq]);
-    return { waiting: [{ name: "logs.zip", note: "waiting for the owner" }], quotes: [{ fileId: "f_txtaaaaaaaaaaaaaaaaaaa", text: "QUOTE-MARKER", cut: false }] };
+    return { waiting: [{ name: "logs.zip", note: "waiting for the owner" }], quotes: [{ fileId: "f_txtaaaaaaaaaaaaaaaaaaa", name: "notes.txt", text: "QUOTE-MARKER", cut: false }] };
   };
   it("d1794 §5: a guest line in a normal turn gets its waiting file line and its text quote after the messages", async () => {
     const asked: Array<[string, number]> = [];
