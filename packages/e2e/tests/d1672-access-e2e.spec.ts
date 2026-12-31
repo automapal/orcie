@@ -44,8 +44,6 @@ let owner: Who & { cookies: Cookie[] }, ann: Who;
 const agents: Record<"B" | "C", { id: string; name: string; dmId: string }> = {} as never;
 const rooms: Record<"X" | "Y", string> = {} as never;
 const policy: { agent?: string; room?: string } = {};
-// Known gaps on main (#1672), kept as expected failures so CI stays green and flips red once fixed: then drop the test.fail line.
-const GAP_ADMINS = "#1672 gap: RoomAdminsPanel reads canManage only when it opens, not on policy.changed";
 
 test.beforeAll(async () => {
   const o = await srv.owner();
@@ -156,7 +154,6 @@ const mark = (page: Page) => page.evaluate(() => { (window as unknown as { __d16
 const marked = (page: Page) => page.evaluate(() => (window as unknown as { __d1672?: number }).__d1672 === 1);
 
 test("(25) revoking room.manage while X is open removes the edit UI within 5 s, with no reload", async ({ browser }) => {
-  test.fail(true, GAP_ADMINS);
   const page = await open(browser, ann.cookies);
   await row(page, rooms.X).click();
   await expect(page.getByTestId("access-who")).toBeVisible();
@@ -167,7 +164,7 @@ test("(25) revoking room.manage while X is open removes the edit UI within 5 s, 
 
   expect((await owner.call("DELETE", `/api/policies/${policy.room}`)).status).toBe(204);
   await expect(page.getByTestId("access-who")).toHaveCount(0, { timeout: 5000 });
-  // Gap on main: RoomAdminsPanel loads canManage only when it opens, so an open panel keeps its manage controls.
+  // The open panel re-reads canManage on policy.changed.
   await expect(page.getByTestId("room-admins-readonly")).toBeVisible({ timeout: 5000 });
   expect(await marked(page)).toBe(true);
   await page.context().close();
