@@ -188,7 +188,7 @@ export function createChannelReplies(d: ChannelRepliesDeps): ChannelReplies {
     // §9 step 1 and 3: the waiting replies go in the same step as the row, so nothing waiting can be sent after it.
     const ok = d.channels.revoke(bindingId, by, d.now());
     for (const j of [...(jobs.get(bindingId) ?? [])]) dropped(j);
-    // #1794 §7: running downloads and uploads stop, refs go and the quarantine is deleted, even when the row was already revoked.
+    // #1794 §7: running downloads and uploads stop, refs go and the held files are deleted, even when the row was already revoked.
     try { d.files?.cut(bindingId); } catch { /* the cut is best effort past the row */ }
     if (!ok) return false;
     try { d.audit.record({ kind: "channel.revoked", detail: `${pluginId} ${bindingId} ${by === "plugin remove" ? "by plugin remove" : by}` }, new Date(d.now())); } catch { /* ignore */ }
