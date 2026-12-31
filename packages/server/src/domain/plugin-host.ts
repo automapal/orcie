@@ -4,11 +4,11 @@
 // "Link my account" state. A plugin never sees a person id, a session or a cookie.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
-  PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_LIMITS, PLUGIN_SIGNIN_CHECK_REASONS, PLUGIN_SIGNIN_CHECK_TIMEOUT_MS, pluginApiHasSigninCheck,
+  PLUGIN_AGENT_LIMITS, PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_API_VERSION, PLUGIN_LIMITS, PLUGIN_SIGNIN_CHECK_REASONS, PLUGIN_SIGNIN_CHECK_TIMEOUT_MS, pluginApiHasSigninCheck,
   type PluginSigninCheckReason, type PluginGrants, type PluginNotifyEntry, type PluginToolDecl } from "@orcie/contract";
 import type { AuditLog, MemberNotification, NotificationPrefs, PluginProcess, PluginProcessFactory, PluginStore } from "../ports.js";
 import type { Notifier } from "./notifications.js";
-import type { ChannelReplyHost, ChannelReplyRequest } from "./channel-replies.js";
+import type { ChannelReplyHost, ChannelReplyRequest, ChannelReplyResult } from "./channel-replies.js";
 import { buildPluginChannel, pluginChannelId } from "./plugin-channel.js";
 import { createPluginRpc, PluginRpcError, type PluginRpcPeer } from "./plugin-rpc.js";
 import { httpsHost } from "./vault-egress.js";
@@ -848,7 +848,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       if (s && typeof ref === "string" && ref) void sendUnbound(s, ref, false);
     },
     channelReply(pluginId, req: ChannelReplyRequest, live) {
-      const run = async (): Promise<"ok" | "dropped" | { code: string }> => {
+      const run = async (): Promise<ChannelReplyResult> => {
         const s = slots.get(pluginId);
         const r = s?.run;
         if (!live()) return "dropped";
@@ -856,13 +856,21 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         const params = {
           bindingRef: bindingRef(pluginId, req.bindingId), group: req.group, replyTo: req.replyTo,
           threadRef: `${req.threadSeq}.${threadRef(pluginId, req.conversationId, req.threadSeq)}`, text: req.text, key: req.key,
+          ...(req.files && req.files.length > 0 ? { files: req.files.map((f) => ({ fileRef: f.fileRef, name: f.name, size: f.size, contentType: f.contentType })) } : {}),
         };
         // Revoke wins: asked again right before the write, after everything above.
         if (!live()) return "dropped";
         scopes.set(pluginId, { bindingId: req.bindingId, channelId: req.channelId });
         try {
-          await r.rpc.call("channel.reply", params, PLUGIN_AGENT_LIMITS.toolTimeoutMs);
-          return "ok";
+          // #1794 §6.2 [automapal-orcie-be]: with files the plugin uploads them in this call, each with up to 60 s.
+          const files = params.files?.length ?? 0;
+          const res = await r.rpc.call("channel.reply", params, files > 0 ? PLUGIN_AGENT_LIMITS.toolTimeoutMs + files * PLUGIN_CHANNEL_FILE_LIMITS.transferTimeoutMs : PLUGIN_AGENT_LIMITS.toolTimeoutMs);
+          if (files === 0) return "ok";
+          const list = res !== null && typeof res === "object" && Array.isArray((res as { files?: unknown }).files) ? (res as { files: unknown[] }).files : [];
+          return { ok: true, files: Array.from({ length: files }, (_v, i) => {
+            const x = list[i] as { ok?: unknown; error?: unknown } | undefined;
+            return x && typeof x === "object" && x.ok === true ? { ok: true as const } : { error: x && typeof x === "object" && typeof x.error === "string" ? x.error : "internal" };
+          }) };
         } catch (e) {
           if (!(e instanceof PluginRpcError) || e.code === "closed" || s.run !== r || r.rpc.closed) return { code: "stopped" };
           return { code: e.code };
