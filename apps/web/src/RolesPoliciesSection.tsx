@@ -74,7 +74,7 @@ export function RolesPoliciesSection({ api, onSignedOut, twoFactor, onSetUpTwoFa
       // before custom roles (d1672 slice 4) the server has no list, or no route: the section shows the two built-in roles only
       api.customRoles().catch((e: unknown) => { if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return { custom: undefined }; throw e; }),
       // the sources a group can come from; without them the groups tab still lists stored group rows, and says how to add a source
-      api.signinSettings().catch((e: unknown) => { if (e instanceof SignedOutError) throw e; return undefined; }),
+      Promise.resolve().then(() => api.signinSettings()).catch((e: unknown) => { if (e instanceof SignedOutError) throw e; return undefined; }),
     ]);
     return { policies: p.policies, custom: r.custom, sources: groupSources(s?.sources) } satisfies Data;
   }, [api]);
@@ -123,7 +123,8 @@ export function RolesPoliciesSection({ api, onSignedOut, twoFactor, onSetUpTwoFa
   const roles: string[] = [...EDITABLE_ROLES, ...(custom ?? []).map((c) => c.name)];
   const tabs: string[] = [...roles, GROUPS_TAB];
   const shownTab = tabs.includes(tab) ? tab : "member";
-  const tabKey = (r: string) => (r === GROUPS_TAB ? "groups" : r);
+  // "_groups": a custom role name never has "_", so its tab and panel ids never meet a role's
+  const tabKey = (r: string) => (r === GROUPS_TAB ? "_groups" : r);
   const roleName = (r: string) => (r === GROUPS_TAB ? tr("roles.groups.tab") : r === "member" || r === "viewer" ? tr(`people.roles.role.${r}`) : custom?.find((c) => c.name === r)?.label ?? r);
 
   function onTabKey(e: KeyboardEvent<HTMLButtonElement>) {
@@ -195,7 +196,7 @@ export function RolesPoliciesSection({ api, onSignedOut, twoFactor, onSetUpTwoFa
               ) : null}
             </div>
           ))}
-          <div role="tabpanel" id={`${ids}-panel-groups`} aria-labelledby={`${ids}-tab-groups`} hidden={shownTab !== GROUPS_TAB} data-testid="roles-policies-groups-panel">
+          <div role="tabpanel" id={`${ids}-panel-_groups`} aria-labelledby={`${ids}-tab-_groups`} hidden={shownTab !== GROUPS_TAB} data-testid="roles-policies-groups-panel">
             {shownTab === GROUPS_TAB ? (
               <GroupsPanel policies={data.policies} sources={data.sources} busy={busy} resourceLabel={resourceLabel} rooms={rooms} agents={agents}
                 onRemove={(p) => void write(`rm-${p.id}`, () => api.deletePolicy(p.id!), tr("roles.removed", { perm: permLabel(p.perm) }))}
