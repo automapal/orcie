@@ -4058,8 +4058,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return rows.filter((r) => live.has(r.source)).map((r) => `${r.source}:${r.group}`);
   };
   /** A subject without the D125 chart walk: a share row names a person, room, workspace or group, never `agent:managed`. */
-  const lightSubject = (p: Person): Subject => ({ id: p.id, role: p.role, approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
-    grantedRooms: people.grants(p.id).rooms, grantedAgents: [], managedAgents: [], groups: groupsOf(p.id) });
+  // `groups` is lazy (lead #647): readsRoom builds one of these per room, and only a `group:` row reads it.
+  const lightSubject = (p: Person): Subject => {
+    let gs: readonly string[] | undefined;
+    return { id: p.id, role: p.role, approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
+      grantedRooms: people.grants(p.id).rooms, grantedAgents: [], managedAgents: [], get groups() { return (gs ??= groupsOf(p.id)); } };
+  };
   /** Whether p reads room `rid` as a member does (canSee's room branch, without the DM and owner paths). */
   const readsRoom = (p: Person, rid: string): boolean => {
     if (!evaluate(policiesStore.rows(), lightSubject(p), "room.read", { kind: "room", id: rid }).ok) return false;
@@ -4378,9 +4382,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const subjectOf = (p: Person, pass: Pass = newPass()): Subject => {
     const g = people.grants(p.id);
     let managed: readonly string[] | undefined;
+    let gs: readonly string[] | undefined; // lazy as managedAgents is (lead #647): only a `group:` row reads it
     // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): a custom role's holder is matched by its name; its defaults are its base's
     return { id: p.id, role: p.customRole ?? p.role, ...(p.role !== "owner" ? { base: p.role } : {}), approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
-      grantedRooms: g.rooms, grantedAgents: g.agents, get managedAgents() { return (managed ??= p.state === "approved" ? pass.managedBy(p.id) : []); }, groups: groupsOf(p.id) };
+      grantedRooms: g.rooms, grantedAgents: g.agents, get managedAgents() { return (managed ??= p.state === "approved" ? pass.managedBy(p.id) : []); }, get groups() { return (gs ??= groupsOf(p.id)); } };
   };
   const check = (p: Person, perm: Permission, t: Target) => evaluate(policiesStore.rows(), subjectOf(p), perm, t);
   // #1672 slice 2 [automapal-orcie-be-3]: `agent:granted` is list-only (the org chart); the per-agent routes read without it.
