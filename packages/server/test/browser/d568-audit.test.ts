@@ -137,7 +137,8 @@ describe("#568 audit: browser downloads land in the agent's storage as untrusted
     expect(BROWSER_NOTE).not.toContain("are not in your storage and you cannot open them");
   });
 
-  it.fails("(2) GAP: the agent is never told the download's type or source URL (only the owner's list has them)", async () => {
+  // Met (Q116): the saved line gives the type and the quoted source URL, as the owner's list has them. [automapal-orcie-be-4]
+  it("(2) the agent is told the download's type and source URL, as the owner's list has them", async () => {
     const { files, urls, turn } = await boot();
     files.set("export.zip", Buffer.alloc(2048, 1)); urls.set("export.zip", URL_ZIP);
     const { told } = await turn("browser_navigate");
