@@ -287,7 +287,8 @@ describe("a leftover host-block helper never blocks later starts (#2700)", () =>
       await expect(r.ensure(spec)).rejects.toThrow(/volume/);
       expect(cs).toHaveLength(1);
       expect(d.calls.some((c) => c[0] === "rm" && c.at(-1) === "5a11e0000001")).toBe(false);
-      expect(await r.hostBlockOrphans!()).toEqual([]); // running: not an orphan
+      // running: listed for the doctor's own row (#1469 (3), Q98 [automapal-orcie-be-4]), still never removed
+      expect(await r.hostBlockOrphans!()).toEqual([{ name: "busy_bee", image: "orcie-agent:1", volume: VOL, running: true }]);
     }
   });
   it("#1469: the doctor's orphan listing reads only ours (D34), and skips one holding no host-block volume", async () => {

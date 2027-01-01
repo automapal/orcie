@@ -643,7 +643,7 @@ export interface ContainerRuntime {
   /** #176: containers the engine holds in the Created state (made, never started), by name and image; for the doctor's stray-container row. */
   listCreated?(): Promise<Array<{ name: string; image: string }>>;
   /** #1469: containers of ours, not running, that still hold an agent's host-block volume (not that agent's own container). */
-  hostBlockOrphans?(): Promise<Array<{ name: string; image: string; volume: string }>>;
+  hostBlockOrphans?(): Promise<Array<{ name: string; image: string; volume: string; running?: true }>>;
   stop(agentId: string): Promise<void>;
   /** Removes the container only; storage stays. */
   remove(agentId: string): Promise<void>;

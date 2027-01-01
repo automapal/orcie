@@ -555,22 +555,28 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     }
   }
   /**
-   * #1469 (doctor): containers of ours that are not running and still mount an agent's host-block marker volume, other than
-   * that agent's own container. Each one keeps the volume in use, so the next start of that agent fails "volume is in use".
+   * #1469 (doctor): containers of ours that still mount an agent's host-block marker volume, other than that agent's own
+   * container. Each one keeps the volume in use, so the next start of that agent fails "volume is in use". A stopped one
+   * (Created, Exited, Dead) that start removes itself; a running one it never removes (the start fails closed), so it is listed
+   * with `running: true` for the doctor to name [automapal-orcie-be-4]. The agent's own helper while it runs is not listed: it
+   * is a one-shot `--rm` run of the start in progress.
    */
-  async function hostBlockOrphans(): Promise<Array<{ name: string; image: string; volume: string }>> {
+  async function hostBlockOrphans(): Promise<Array<{ name: string; image: string; volume: string; running?: true }>> {
     const r = await exec(["ps", "--all", "--filter", `label=${label}`, "--format", "{{.ID}}"]);
     if (r.code !== 0) return [];
-    const out: Array<{ name: string; image: string; volume: string }> = [];
+    const out: Array<{ name: string; image: string; volume: string; running?: true }> = [];
     for (const id of r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x))) {
       const i = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}|{{.Name}}|{{.Config.Image}}|{{range .Mounts}}{{.Name}}={{.Destination}}\t{{end}}|{{.State.Status}}`, id]);
       if (i.code !== 0) continue;
       const [ws, rawName = "", image = "", mounts = "", state = ""] = i.stdout.trim().split("|");
-      if (ws !== opts.workspaceId || !["created", "exited", "dead"].includes(state.trim())) continue;
+      if (ws !== opts.workspaceId) continue;
+      const running = !["created", "exited", "dead"].includes(state.trim());
       const name = rawName.replace(/^\//, "");
       const vol = mounts.split("\t").map((m) => m.split("=")[0] ?? "").find((v) => v.endsWith("-hostblock"));
-      if (!vol || name === vol.slice(0, -"-hostblock".length)) continue;
-      out.push({ name, image, volume: vol });
+      if (!vol) continue;
+      const agent = vol.slice(0, -"-hostblock".length);
+      if (name === agent || (running && name === `${agent}.hostblock`)) continue;
+      out.push(running ? { name, image, volume: vol, running: true } : { name, image, volume: vol });
     }
     return out;
   }
