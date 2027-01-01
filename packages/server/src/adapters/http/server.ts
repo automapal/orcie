@@ -2958,6 +2958,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const fileTools = createFileTools({
     clock, audit, disk: fileDisk, store, uploads,
     isMember: (agentId, cid) => delivery.members(cid).some((a) => a.id === agentId),
+    canRead: (agentId, cid) => inMirror(agentId, cid), // #505: a file on a mirrored post reaches the mirror's agents (read-only)
     holdsSecret: platformSecretCheck({ vaultSecrets: (a) => vault?.redactionSecrets(a) ?? [], containsLiveToken: (t) => external.containsLiveToken(t), agentToken: (a) => opts.containers?.token(a) }),
     post: (agentId, cid, text, tainted, fileId) => router.post(agentId, cid, text, tainted, [fileId]),
   });
