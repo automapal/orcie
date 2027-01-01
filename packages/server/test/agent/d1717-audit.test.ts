@@ -5,7 +5,7 @@
 // - 7: the generator reads docs/guide/*.md only, not "the user-facing parts of docs/design/*" (proposal 2), so two of the
 //   issue's own examples, sign-in plugins (#1632) and signed-in devices (#1660), are not on HR's list.
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -24,7 +24,8 @@ const english = readdirSync(join(repo, "docs/guide")).filter((f) => f.endsWith("
 const profile = { ...EMPTY_PROFILE, role: "Writer", instructions: "Write." };
 
 let dirs: string[] = []; let srv: RunningServer | undefined;
-const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); dirs.push(d); return d; };
+// realpath [automapal-orcie-be-3]: macOS tmp is a /var symlink to /private/var; the copied script compares its real import.meta path with argv[1]
+const tmp = (p: string) => { const d = realpathSync(mkdtempSync(join(tmpdir(), p))); dirs.push(d); return d; };
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of dirs) rmSync(d, { recursive: true, force: true }); dirs = []; });
 
 describe("#1717 audit: HR's generated capabilities section", () => {
