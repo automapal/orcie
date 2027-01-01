@@ -83,7 +83,7 @@ export interface AgentContainers {
   /** #176: containers stuck in Created that use one of this install's images (agent or browser) and aren't the container of a known agent: name and image. */
   strayCreated?(known: (name: string) => boolean): Promise<Array<{ name: string; image: string }>>;
   /** #1469: stopped containers of ours that keep an agent's host-block volume in use (the doctor's orphan row). */
-  hostBlockOrphans?(): Promise<Array<{ name: string; image: string; volume: string }>>;
+  hostBlockOrphans?(): Promise<Array<{ name: string; image: string; volume: string; running?: true }>>;
   /** The engine's CPUs and memory, if the runtime can tell. */
   engine(): Promise<{ cpus: number; memoryMb: number } | undefined>;
   /** Restart: removes the container and starts a new one on the current image. Storage is kept. */
@@ -258,8 +258,8 @@ export function createAgentContainers(opts: {
     async stopBrowser(agentId) { try { await opts.runtime.stopBrowser?.(agentId); } catch (e) { console.error("browser stop failed:", e instanceof Error ? e.message : "unknown error"); } },
     async browserLive(agentId) { return opts.runtime.browserLive?.(agentId); },
     async startConnectors(agentId, fingerprint) {
-      if (!opts.connectors) throw new Error("this server has no connectors image; run setup again");
-      if (!opts.runtime.startConnectors) throw new Error("this runtime can't run local connectors");
+      if (!opts.connectors) throw new Error("this server has no plugins image; run setup again");
+      if (!opts.runtime.startConnectors) throw new Error("this runtime can't run local plugins");
       await requireBuild(opts.connectors.image);
       await opts.runtime.startConnectors({ agentId, image: opts.connectors.image, egressImage: opts.connectors.egressImage, fingerprint, ...(opts.user ? { user: opts.user } : {}) });
     },

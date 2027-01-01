@@ -47,7 +47,7 @@ export function geminiSkillCallAllowed(input: unknown, skills: readonly string[]
  * (mcp.ts in connector mode, the ticked tools only), its CLI names in tools.core and its own --allowed-mcp-server-names.
  */
 export function geminiConnectors(input: RunInput): ConnectorTools {
-  if (input.connectorTools !== undefined && !validConnectorTools(input.connectorTools)) throw new Error("invalid connector tools");
+  if (input.connectorTools !== undefined && !validConnectorTools(input.connectorTools)) throw new Error("invalid plugin tools");
   return input.tools ? input.connectorTools ?? [] : [];
 }
 /** The CLI's name for a connector tool. Built directly: a server name may hold `_`, which cliName's pattern does not take. */

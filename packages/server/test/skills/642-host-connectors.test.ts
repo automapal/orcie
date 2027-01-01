@@ -52,9 +52,9 @@ describe("writeHostMcpConfig with connectors", () => {
   it("a name breaking the connector rules, or a duplicate, throws", () => {
     const dir = mkdtempSync(join(tmpdir(), "h642-")); dirs.push(dir);
     for (const bad of ["orcie", "browser", "Bad", "a__b", "x_", "../x", "a/b", ""]) {
-      expect(() => writeHostMcpConfig(dir, { url: "http://x/host-mcp", sessionKey: KEY, connectors: [bad] }), bad).toThrow("invalid connector name");
+      expect(() => writeHostMcpConfig(dir, { url: "http://x/host-mcp", sessionKey: KEY, connectors: [bad] }), bad).toThrow("invalid plugin name");
     }
-    expect(() => writeHostMcpConfig(dir, { url: "http://x/host-mcp", sessionKey: KEY, connectors: ["my_notes", "my_notes"] })).toThrow("invalid connector name");
+    expect(() => writeHostMcpConfig(dir, { url: "http://x/host-mcp", sessionKey: KEY, connectors: ["my_notes", "my_notes"] })).toThrow("invalid plugin name");
     expect(hostConnectorServer("my_notes")).toBe(true);
     expect(hostConnectorNames(notes)).toEqual(new Set(["mcp__my_notes__search", "mcp__my_notes__get_page", "mcp__linear-app__list_issues"]));
   });
@@ -96,7 +96,7 @@ describe("/host-mcp/c/<server>", () => {
   });
   it("a bad server name, a wrong key, the switch off: refused", async () => {
     const { d } = deps();
-    for (const bad of ["orcie", "Bad", "a__b", "x/y"]) expect((await hostMcpHandle(d, KEY, rpc("tools/list"), bad)).body, bad).toMatchObject({ error: { message: "no such connector" } });
+    for (const bad of ["orcie", "Bad", "a__b", "x/y"]) expect((await hostMcpHandle(d, KEY, rpc("tools/list"), bad)).body, bad).toMatchObject({ error: { message: "no such plugin" } });
     expect((await hostMcpHandle(d, "nope", rpc("tools/list"), "my_notes")).status).toBe(401);
     const off = deps({ enabled: () => false });
     expect((await hostMcpHandle(off.d, KEY, rpc("tools/list"), "my_notes")).body).toMatchObject({ error: { code: -32002 } });

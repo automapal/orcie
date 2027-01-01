@@ -305,7 +305,7 @@ async function buildImages(d: Deps, hadCodex: boolean, hadGemini = false): Promi
   if (!b.ok) d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
   // #642 slice 3 [automapal-orcie-be-2]: the connector sidecar's image, the same way: only local MCP connectors need it.
   const k = await obtainImage(d, "packages/connectors/Dockerfile", img.connectors, label);
-  if (!k.ok) d.log("Building the connectors image failed (see above). Agents work; local MCP connectors will not start until setup builds it.");
+  if (!k.ok) d.log("Building the plugins image failed (see above). Agents work; local MCP plugins will not start until setup builds it.");
   // P1: the Codex image. A failure does not stop setup: Claude agents work, and OpenAI is simply not offered.
   const c = await obtainImage(d, "packages/agent/Dockerfile.codex", img.codex, label);
   // Fails closed (lead on aa2d987): a failed rebuild drops the recorded image, so Codex agents never keep running on an older

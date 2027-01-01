@@ -2,6 +2,8 @@
 
 Status: proposed. Issue #1660 (related #1632, #1633, #1440). Design only; no code lands with this note. [automapal-orcie-be-4]
 
+<!-- hr-capability: Stay signed in through network drops and restarts, see your signed-in devices and sign out of one you don't use, and set how long sessions last for each sign-in method; Settings → Security → Signed-in devices (everyone) and Settings → Sign-in methods → Sessions (owners) -->
+
 The problem: pilot users are signed out after short network drops and after restarts. The rule this note keeps everywhere:
 **a person is signed out only when their session is really over (expired, revoked, deactivated, or the identity source says
 no). A network error, a restart or a plugin that is down never signs anyone out.**

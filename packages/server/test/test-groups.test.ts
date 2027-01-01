@@ -149,8 +149,9 @@ describe("server test groups", () => {
     // Slice 23 [automapal-orcie-be-4]: hiring (5), files (3), usage (4) and support (3) are in their own folders.
     // #1317 [automapal-orcie-be-3]: + d125-manager-limits (1329) and d125-manager-self-edit (1324), so 7; + d125-manager-requests (1348), so 8; + d125-manager-readonly, so 9.
     // #1717 [automapal-orcie-be]: + d1717-hr-capabilities, so 10.
-    expect(groups.hiring).toHaveLength(10);
-    expect(groups.hiring).toEqual(expect.arrayContaining(["test/hiring/hiring.test.ts", "test/hiring/hire-plan.test.ts", "test/hiring/d206-hr-org.test.ts", "test/hiring/d125-manager-limits.test.ts", "test/hiring/d125-manager-self-edit.test.ts", "test/hiring/d125-manager-requests.test.ts", "test/hiring/d125-manager-readonly.test.ts"]));
+    // Q74 [automapal-orcie-be-4]: + d206-audit, so 11.
+    expect(groups.hiring).toHaveLength(11);
+    expect(groups.hiring).toEqual(expect.arrayContaining(["test/hiring/hiring.test.ts", "test/hiring/hire-plan.test.ts", "test/hiring/d206-hr-org.test.ts", "test/hiring/d125-manager-limits.test.ts", "test/hiring/d125-manager-self-edit.test.ts", "test/hiring/d125-manager-requests.test.ts", "test/hiring/d125-manager-readonly.test.ts", "test/hiring/d206-audit.test.ts"]));
     expect(groups.files).toHaveLength(3);
     expect(groups.files).toEqual(expect.arrayContaining(["test/files/files.test.ts", "test/files/file-tools.test.ts", "test/files/d85-orphan-file-bytes.test.ts"]));
     expect(groups.usage).toHaveLength(6);

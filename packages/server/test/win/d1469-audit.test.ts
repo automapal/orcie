@@ -111,7 +111,10 @@ describe("#1469 orphans holding an agent's host-block volume", () => {
       { id: "f0f0f0000001", name: "theirs", ws: "other", mounts: [`${VOL}=/out`], state: "created" },
     ];
     const d = engine(cs);
-    const orphans = await rt(d.exec).hostBlockOrphans!();
+    const all = await rt(d.exec).hostBlockOrphans!();
+    // Q98 [automapal-orcie-be-4]: the running one is listed too, marked running, for its own row (the (3) gap below)
+    expect(all.filter((o) => o.running).map((o) => o.name)).toEqual(["busy_bee"]);
+    const orphans = all.filter((o) => !o.running);
     expect(orphans.map((o) => o.name)).toEqual(["nifty_ganguly", "eager_hopper", "dazzling_kare", "gone_gauss"]);
     expect(orphans.every((o) => o.volume === VOL && o.image === "orcie-agent:0.1.221")).toBe(true);
     expect(d.removed()).toEqual([]); // the doctor only reads
@@ -129,10 +132,22 @@ describe("#1469 orphans holding an agent's host-block volume", () => {
     expect(readFileSync(resolve(import.meta.dirname, "../../src/domain/agent-containers.ts"), "utf8")).toContain("async hostBlockOrphans() { try { return (await opts.runtime.hostBlockOrphans?.()) ?? []; } catch { return []; } },");
   });
 
-  it.fails("(3) gap: a running container of ours holding an agent's volume fails that agent's every start, but the doctor shows no row for it", async () => {
+  // Q98 [automapal-orcie-be-4]: gap fixed; the doctor has a row for a running holder (its own, with a fix that stops it).
+  it("(3) a running container of ours holding an agent's volume fails that agent's every start, and the doctor shows a row for it", async () => {
     const d = engine([{ id: "5a11e0000001", name: "busy_bee", ws: "default", mounts: [`${VOL}=/out`], state: "running" }]);
     const orphans = await rt(d.exec).hostBlockOrphans!();
-    expect(reachChecks({ probed: 1, unreachable: [], strays: [], orphans }).map((x) => x.detail).join("\n")).toContain("busy_bee");
+    const rows = reachChecks({ probed: 1, unreachable: [], strays: [], orphans });
+    expect(rows.map((x) => x.detail).join("\n")).toContain("busy_bee");
+    const row = rows.find((x) => x.id === "containers-hostblock-busy");
+    expect(row).toMatchObject({ level: "warn" });
+    expect(row!.detail).toContain(VOL);
+    expect(row!.detail).toContain("volume is in use");
+    expect(row!.fix).toContain("`docker rm --force busy_bee`");
+    expect(rows.find((x) => x.id === "containers-hostblock-orphan")).toBeUndefined(); // not told "the next start removes it"
+    expect(d.removed()).toEqual([]); // the doctor only reads
+    // the agent's own helper mid-start (a one-shot --rm run) is no row
+    const h = engine([{ id: "4e1e00000001", name: "automapal-orcie-default-alice.hostblock", ws: "default", mounts: [`${VOL}=/out`], state: "running" }]);
+    expect(await rt(h.exec).hostBlockOrphans!()).toEqual([]);
   });
 
   it("(4) every `docker run` in the server names its container and labels it, the one-shot probes and the Claude sign-in probe too", () => {

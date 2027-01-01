@@ -98,7 +98,7 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
     when the exchange fails. A sign-in started in another tab, or more than 10 minutes ago, can't be finished and has to be
     started again.
 - **needs_sign_in.** When the token has expired and a refresh fails, the audit records `connector.oauth_refresh_failed`. An
-  agent's call fails with "this connector needs sign-in again", and the owner sees "*name* needs you to sign in again before
+  agent's call fails with the error `this connector needs sign-in again`, and the owner sees "*name* needs you to sign in again before
   agents can use it" with a **Sign in again** button.
 - **Sign in again.** An OAuth plugin's row shows **Sign in again** in place of Edit. The new tokens replace the old ones in
   the same vault entries. If the new sign-in fails, the old tokens are put back.
@@ -135,7 +135,7 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
     last **Refresh**, so a changed hint takes effect after the owner refreshes.
   - An owner can override the label (see "Labels" below), and the owner's label wins over the annotations.
   - A `write` tool also asks an owner before each call by default (see "Approval per call" below).
-- **Labels.** Each tool of a connector has one label, `read` or `write`, shared by every agent that uses the connector. The
+- **Labels.** Each tool of a plugin has one label, `read` or `write`, shared by every agent that uses the plugin. The
   owner sees where it came from: the tool's hints (annotations), the API method (OpenAPI imports, §5), or an owner.
   - An owner can set a tool to **Read** or **Write**, and **Use default** drops that choice so the label comes from the
     hints or method again. This needs a full owner who passed the second sign-in step; members, agents and owners limited to some agents can't change labels.
@@ -148,7 +148,7 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
   - A label change takes effect at the next call. A tick with no who of its own (below) follows it: a tool held or set to
     `write` is then for owners only, and a tool set to `read` opens to members. A who the owner chose stays as chosen.
     A `{name}` tick made before PR 1450 keeps the who it stored when it was ticked.
-  - Removing a connector removes its labels too.
+  - Removing a plugin removes its labels too.
   - So change a tool's annotations or schema only when you mean to, and expect owners to check the tool again.
   - *This part by [automapal-orcie-frontend].*
 - **Who may use a tool.** Each tool an owner ticks for an agent has a *who*: the people whose messages may lead the agent
@@ -161,8 +161,9 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
   - Every person behind the turn must be allowed: each person who wrote in the batch the agent is answering, and, for an
     agent's message, the person whose chain it started from. A linked Orcie's guest, or a turn with no person behind it,
     counts as a member.
-  - A refused call never reaches your server. The agent is told `this connector tool is not allowed for member` (or `for
-    owner`), and the audit log has `connector.called` with `<connector>.<tool>: refused (not allowed for member)`.
+  - A refused call never reaches your server. The agent is told
+    `this connector tool is not allowed for member` (or `for owner`), and the audit log has `connector.called` with
+    `<connector>.<tool>: refused (not allowed for member)`.
   - Ticks saved before this existed have no stored who: they use the default for the tool's label at each call, so a tool
     that gains `readOnlyHint` opens to members once an owner clears its hold (see "Labels"). A who the owner
     chose is kept as chosen. A stored who that can't be read counts as `owners`.

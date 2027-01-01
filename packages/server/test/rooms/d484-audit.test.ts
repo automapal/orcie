@@ -4,7 +4,7 @@
 // Gaps:
 // - 3: a guest agent can't fetch_file the mirrored file: server.ts checks membership with delivery.members (room_members rows),
 //   and a mirror's agents are only in net_mirror_agents, so it answers "no such file" (the same gap as #505 test 6).
-// - 5: the mirror composer is text only, but nothing in the UI says so (no mirror.* string mentions files).
+// - 5: fixed (Q99 [automapal-orcie-fe], base b622e74c2): MirrorBar shows mirror.textOnly under the mirror composer.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -238,8 +238,8 @@ describe("#484 acceptance audit [automapal-orcie-be-3]", () => {
     expect(mirrorBox()).not.toContain("onUpload");
   });
 
-  // Gap: #484 asks for a row saying the mirror composer is text only; no mirror.* string (en) says files can't be sent there.
-  it.fails("5b. the UI says files can't be sent from the mirror", () => {
+  // Was a gap: fixed in Q99 [automapal-orcie-fe], base b622e74c2: mirror.textOnly, shown as mirror-text-only under the composer.
+  it("5b. the UI says files can't be sent from the mirror", () => {
     const en = JSON.parse(web("src/i18n/en.json")) as Record<string, string>;
     expect(Object.entries(en).filter(([k, v]) => k.startsWith("mirror.") && /file|attach/i.test(v))).not.toEqual([]);
   });

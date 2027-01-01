@@ -126,10 +126,9 @@ describe.each(["en", "zh-CN"] as const)("#1518 audit (%s)", (lang) => {
     expect(body.grants.secrets).toEqual(["ACME_KEY", "ACME_PUSH"]);
   });
 
-  // Gap: the Update card's grant boxes only toggle their own key (PluginManage.tsx, the new-grant checkbox onChange); it does
-  // not use pluginGrants.setGrant, so unticking the new host push.acme.example leaves ACME_PUSH ticked with its field, and no
-  // `plugins-secret-why` note shows. The install approve form (PluginApproveForm.tsx) does both.
-  it.fails("#1518: unticking a new secret's host unticks the secret, drops its field and says why (plugins-secret-why)", async () => {
+  // Met (Q94) [automapal-orcie-fe-2]: the Update card's new-grant boxes go through pluginGrants.setNewGrant, the approve form's
+  // host → slot rule, so unticking the new host unticks ACME_PUSH, drops its field and shows `plugins-secret-why`.
+  it("#1518: unticking a new secret's host unticks the secret, drops its field and says why (plugins-secret-why)", async () => {
     act(() => setLocale(lang));
     await setup();
     const card = await openCard();

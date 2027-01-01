@@ -37,12 +37,12 @@ export async function checkMcpAddress(u: URL, resolve: Resolve, allowPrivate: bo
   const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   let ips: string[];
   if (isIP(host)) ips = [host];
-  else { try { ips = await resolve(host); } catch { throw new McpError("the connector's name does not resolve", "unreachable"); } }
-  if (ips.length === 0) throw new McpError("the connector's name does not resolve", "unreachable");
+  else { try { ips = await resolve(host); } catch { throw new McpError("the plugin's name does not resolve", "unreachable"); } }
+  if (ips.length === 0) throw new McpError("the plugin's name does not resolve", "unreachable");
   const mine = own ?? ownAddresses();
   for (const ip of ips) { // every answer must pass: a mixed answer is a rebinding trick
     const why = refusedAddress(ip, allowPrivate, mine);
-    if (why) throw new McpError(`the connector's address is ${why}, which a connector added in Orcie may not reach`, "private_address");
+    if (why) throw new McpError(`the plugin's address is ${why}, which a plugin added in Orcie may not reach`, "private_address");
   }
   return ips[0]!;
 }
@@ -51,7 +51,7 @@ export async function checkMcpAddress(u: URL, resolve: Resolve, allowPrivate: bo
 export function pinnedMcpFetch(ip: string, origin: string, tls?: EgressTls): Fetch {
   return async (url, init) => {
     const u = new URL(url);
-    if (u.origin !== origin) throw new McpError("the connector asked for another server", "unreachable");
+    if (u.origin !== origin) throw new McpError("the plugin asked for another server", "unreachable");
     const host = u.hostname.replace(/^\[|\]$/g, "");
     return pinnedRequest({ ip, port: u.port ? Number(u.port) : 443, https: true, host }, u,
       { method: init.method, headers: init.headers, ...(init.body !== undefined ? { body: init.body } : {}), ...(init.signal ? { signal: init.signal } : {}) }, tls);
