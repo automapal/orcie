@@ -1279,3 +1279,69 @@ describe("reset (owner: remove everything to start over)", () => {
     expect(existsSync(join(root, "fakehome"))).toBe(true);
   });
 });
+
+// #385 item 1 [automapal-orcie-fe-3]: what the up-front answers do: the cloud "yes" links after start with the name given, a bad
+// name is asked again (3 tries), and the saved name reaches the server's env.
+describe("#385 setup answers", () => {
+  /** A fake local server for the link: every cloud route answers as a cloud that approves; `start` can be made to fail. */
+  function linking(o: { startStatus?: number } = {}) {
+    const posts: Array<{ path: string; body: unknown; spawnedBefore: number }> = [];
+    let spawnedNow = 0;
+    const post: Deps["post"] = async (u, _h, b) => {
+      const path = new URL(u).pathname; const body = b?.json;
+      posts.push({ path, body, spawnedBefore: spawnedNow });
+      if (path === "/api/2fa/local-status") return { status: 200, body: { enrolled: true } };
+      if (path === "/api/cloud/device/name-check") return { status: 200, body: { status: "free" } };
+      if (path === "/api/cloud/device/start") return o.startStatus ? { status: o.startStatus, body: {} } : { status: 200, body: { userCode: "ABCD-1234", linkUrl: "https://cloud.example/link", keyPrefix: "k1" } };
+      if (path === "/api/cloud/device/poll") return { status: 200, body: { state: "confirm", email: "me@example.com", name: "my-orcie" } };
+      if (path === "/api/cloud/device/confirm") return { status: 200, body: { state: "done" } };
+      return { status: 200, body: { link: "http://127.0.0.1:8088/api/local-signin?t=x" } };
+    };
+    return { posts, post, spawned: () => { spawnedNow++; } };
+  }
+  const answering = (names: string[]) => { const q = [...names]; return async (question: string, f: string) => (/^Name for this Orcie/.test(question) ? q.shift() ?? "" : f); };
+  const starts = (posts: Array<{ path: string }>) => posts.filter((p) => p.path === "/api/cloud/device/start");
+
+  it("cloud yes with a name links once, with that name, after the server started; setup returns 0", async () => {
+    const l = linking();
+    const w = world({ interactive: true, confirm: async (q, f) => (/automapal account/i.test(q) ? true : f), ask: answering(["My-Orcie"]), post: l.post });
+    const spawn = w.deps.spawnServer; w.deps = { ...w.deps, spawnServer: (env) => { l.spawned(); return spawn(env); } };
+    expect(await setup(w.deps)).toBe(0);
+    expect(starts(l.posts)).toHaveLength(1);
+    expect(starts(l.posts)[0]).toMatchObject({ body: { name: "my-orcie" } });
+    expect(starts(l.posts)[0]!.spawnedBefore).toBeGreaterThan(0);
+    expect(w.logs.join("\n")).toMatch(/Linked to me@example\.com as owner of "my-orcie"/);
+    expect(w.logs.join("\n")).not.toMatch(/Not linked/);
+  });
+  it("cloud yes with no name skips the link and says how to link later", async () => {
+    const l = linking();
+    const w = world({ interactive: true, confirm: async (q, f) => (/automapal account/i.test(q) ? true : f), ask: answering([""]), post: l.post });
+    expect(await setup(w.deps)).toBe(0);
+    expect(l.posts.filter((p) => p.path.startsWith("/api/cloud/") || p.path === "/api/2fa/local-status")).toEqual([]);
+    expect(w.logs.join("\n")).toMatch(/No name: the cloud link is skipped\. Link it later with `.*connect`/);
+  });
+  it("a failed link prints the retry line and setup still returns 0", async () => {
+    const l = linking({ startStatus: 502 });
+    const w = world({ interactive: true, confirm: async (q, f) => (/automapal account/i.test(q) ? true : f), ask: answering(["my-orcie"]), post: l.post });
+    expect(await setup(w.deps)).toBe(0);
+    expect(starts(l.posts)).toHaveLength(1);
+    expect(w.logs.join("\n")).toMatch(/Not linked; Orcie runs on this machine as usual\. Link it later with `.*connect`/);
+    expect(w.logs.some((l2) => l2.includes("Orcie is running:"))).toBe(true);
+  });
+  it("a bad name is asked again; the good one is saved and reaches the server's env", async () => {
+    const w = world({ interactive: true, ask: answering(["Bad_Name!", "good-name"]) });
+    expect(await setup(w.deps)).toBe(0);
+    expect(w.logs.filter((l2) => l2 === "Names are 3 to 32 characters: a-z, 0-9 and inner -.")).toHaveLength(1);
+    expect(readSettings(w.deps)?.name).toBe("good-name");
+    expect(w.spawned.at(-1)?.["ORCIE_INSTANCE_NAME"]).toBe("good-name");
+  });
+  it("three bad names leave no name: none saved, none in the server's env, no fourth question", async () => {
+    let asked = 0; const names = answering(["x", "Bad_Name!", "-no-"]);
+    const w = world({ interactive: true, ask: async (q, f) => { if (/^Name for this Orcie/.test(q)) asked++; return names(q, f); } });
+    expect(await setup(w.deps)).toBe(0);
+    expect(asked).toBe(3);
+    expect(w.logs.filter((l2) => l2 === "Names are 3 to 32 characters: a-z, 0-9 and inner -.")).toHaveLength(3);
+    expect(readSettings(w.deps)?.name).toBeUndefined();
+    expect(w.spawned.at(-1)?.["ORCIE_INSTANCE_NAME"]).toBeUndefined();
+  });
+});
