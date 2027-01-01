@@ -169,8 +169,8 @@ async function boot() {
 describe("#1672 criterion 5 on the server", { timeout: 60_000 }, () => {
   const stored = (personId: string) => { const st = openSqliteSigninSources(dir, "default"); try { return st.signinGroups(personId).map((g) => `${g.source}:${g.group}`); } finally { st.close(); } };
 
-  // The policy API doesn't take a `group:` row yet (d1672-policy-api: "groups are later"), so the row goes in through the store,
-  // which bumps the version the server's policy cache reads.
+  // Most rows go in through the store (which bumps the version the server's policy cache reads), so a test can name a source
+  // the plugin doesn't declare; the first test adds its row through POST /api/policies (#1861) [automapal-orcie-be-4].
   const groupRow = (principal: string, perm: "agent.configure" | "agent.view", resource: string) => {
     const ps = openSqlitePolicies(dir, "default");
     try { return ps.add({ principalKind: "group", principalId: principal, effect: "allow", perm, resource, createdBy: "test" }, new Date()); } finally { ps.close(); }
@@ -192,7 +192,8 @@ describe("#1672 criterion 5 on the server", { timeout: 60_000 }, () => {
     const aid = ((await w.json(w.owner, "POST", "/api/agents", { name: "Ops", providerId: "fake" })).body as any).id as string;
     const ann = await member(w, "ann@acme.example");
     const zed = await member(w, "zed@acme.example");
-    groupRow("acme--main:eng", "agent.configure", `agent:${aid}`);
+    const posted = await w.json(w.owner, "POST", "/api/policies", { principal: "group:acme--main:eng", effect: "allow", perm: "agent.configure", resource: `agent:${aid}` });
+    expect(posted.status).toBe(201);
     expect([403, 404]).toContain((await limits(w, ann, aid)).status);
     await w.pluginSignIn(ann.id, ["eng", "Staff"]);
     await w.pluginSignIn(zed.id, ["sales"]);
