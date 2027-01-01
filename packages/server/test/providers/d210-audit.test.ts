@@ -95,7 +95,8 @@ describe("#210 audit: turns during an image rebuild", () => {
     expect(texts(room.id)).toEqual(expect.arrayContaining(["ada here", "bo here"]));
   });
 
-  it.fails("(3) GAP: one notice per room, not one per agent: two agents failing in one room during the build post two (\"Ada will answer…\", \"Bo will answer…\")", async () => {
+  // [automapal-orcie-be-3] #210 (3) fixed: in a room the notice names no agent, so the agents failing there share one.
+  it("(3) one notice per room, not one per agent: two agents failing in one room during the build post one, naming neither", async () => {
     const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
     const b = store.createAgent({ name: "Bo", providerId: "fake", model: "m" });
     const room = store.createRoom({ title: "Team", agentIds: [a.id, b.id] });
@@ -103,7 +104,26 @@ describe("#210 audit: turns during an image rebuild", () => {
     fake.script([{ fail: "transient" }], a.id);
     fake.script([{ fail: "transient" }], b.id);
     await ownerSays(room.id, "@here status?");
-    expect(buildNotices(room.id)).toHaveLength(1);
+    expect(fake.turns).toHaveLength(2);
+    const n = buildNotices(room.id);
+    expect(n).toHaveLength(1);
+    expect(n[0]).toContain("Your message is kept");
+    expect(n[0]).not.toMatch(/Ada|Bo\b|send the message again/i);
+    const row = store.messages(room.id, {})!.find((m) => m.text === n[0]);
+    expect(row?.noticeReason).toBe("turn.images_building");
+    expect(row?.noticeParams ?? {}).toEqual({});
+    expect(row?.noticeAgentId).toBeUndefined();
+  });
+
+  it("(3) each agent's own DM still gets the notice naming it", async () => {
+    const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+    const b = store.createAgent({ name: "Bo", providerId: "fake", model: "m" });
+    fake.script([{ fail: "transient" }], a.id);
+    fake.script([{ fail: "transient" }], b.id);
+    await ownerSays(a.dmId, "status?");
+    await ownerSays(b.dmId, "status?");
+    expect(buildNotices(a.dmId)).toEqual([expect.stringMatching(/^Ada will answer/)]);
+    expect(buildNotices(b.dmId)).toEqual([expect.stringMatching(/^Bo will answer/)]);
   });
 
   it("(4) the same queue as a busy agent's: messages sent during the build are answered in that one turn, not one turn each", async () => {
