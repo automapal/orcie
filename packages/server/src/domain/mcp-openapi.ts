@@ -168,7 +168,7 @@ export function parseOpenApi(text: string, opts: OpenApiOptions = {}): OpenApiPa
 }
 
 function readDoc(text: string): unknown {
-  const t = text.replace(/^﻿/, "").trimStart();
+  const t = text.replace(/^\uFEFF/, "").trimStart();
   if (t.startsWith("{")) {
     try { return JSON.parse(t); } catch (e) { throw new OpenApiError("bad_syntax", `the JSON doesn't parse: ${(e as Error).message}`); }
   }
