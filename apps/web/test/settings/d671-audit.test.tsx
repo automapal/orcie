@@ -81,8 +81,8 @@ describe("#671 box 2: owner-power catch lines", () => {
     expect(text(LAN())).toContain(localHintText());
   });
 
-  // GAP: PUT /api/agents/:id/rooms/:roomId/grant is owner power; MirrorGrant's catch says "Couldn't change this. Try again."
-  it.fails("Allow tools for an external agent (MirrorGrant)", async () => {
+  // PUT /api/agents/:id/rooms/:roomId/grant is owner power. Closed by Q101 [automapal-orcie-fe-3]: MirrorGrant's catch says why and where.
+  it("Allow tools for an external agent (MirrorGrant)", async () => {
     const save = vi.fn(async (_g: ExternalGrant): Promise<ExternalGrant> => { throw LAN(); });
     render(<MirrorGrant agentName="Byo" load={async () => "discuss"} save={save} />);
     fireEvent.click(await screen.findByTestId("mirror-grant-execute"));
@@ -90,9 +90,9 @@ describe("#671 box 2: owner-power catch lines", () => {
     saysWhyAndWhere(await screen.findByTestId("mirror-grant-error"));
   });
 
-  // GAP: PUT /api/agents/:id/sharing is owner power; SharingPanel maps every 403 to "Only the agent's owner can change who it is
-  // shared with", which is wrong for the owner on the LAN.
-  it.fails("Sharing panel save", async () => {
+  // PUT /api/agents/:id/sharing is owner power. Closed by Q101 [automapal-orcie-fe-3]: SharingPanel no longer maps the LAN
+  // refusal to "Only the agent's owner can change who it is shared with"; it says why and where.
+  it("Sharing panel save", async () => {
     const first: AgentSharing = { people: [], rooms: [{ id: "r-ops", name: "Ops", see: true, talk: false, execute: false }], workspace: null, peers: [], canEdit: true };
     const api = { agentSharing: vi.fn(async () => first), putAgentSharing: vi.fn(async () => { throw LAN(); }) } as unknown as Api;
     render(<SharingPanel api={api} agentId="a-1" name="Ada" external people={[]} rooms={[{ id: "r-ops", name: "Ops" }]} />);
