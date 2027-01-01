@@ -315,6 +315,28 @@ describe("the card's waiting-for-owner and offline states (#1631 gap 5) [automap
     expect(typing.at(-1)).not.toHaveProperty("offline");
   });
 
+  it("a bare client with no registered device is never offline: no hello, so no heartbeat to lose [automapal-orcie-be-2]", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const dm = a.agent.dmId;
+    const typing: any[] = [];
+    srv.store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "typing" && e.conversationId === dm) typing.push(e); });
+    await send(s, "POST", `/api/conversations/${dm}/messages`, { text: "hello", clientMessageId: "g5n" });
+    await srv.idle();
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: dm }));
+    const work = () => x(a.token, "POST", "/x/v1/working", { conversationId: dm, on: true, claimId: c.claimId });
+    expect((await work()).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: c.claimId });
+    // The sweep, the owner-wait republish and a renewal each work the flags out again; none may call the device-less agent offline.
+    await ctl("/api/test/clock", { advanceMs: 0 });
+    expect((await ask(a.token, { conversationId: dm, kind: "decision", title: "Go?", options: ["Yes", "No"] })).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: c.claimId, owner: true });
+    expect((await work()).status).toBe(200);
+    await ctl("/api/test/clock", { advanceMs: 0 });
+    expect(typing.length).toBeGreaterThan(2);
+    for (const e of typing) expect(e).not.toHaveProperty("offline");
+  });
+
   it("an fyi ask does not put owner on the card (nothing to answer)", async () => {
     const s = await login();
     const a = await hire(s);

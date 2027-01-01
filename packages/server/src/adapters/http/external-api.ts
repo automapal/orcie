@@ -53,7 +53,7 @@ export interface ExternalApiDeps {
    */
   startedBy?(agentId: string, conversationId: string, messages: readonly DeliveredMessage[]): string | undefined;
   /** #1631 gap 5 [automapal-orcie-fe-2]: the card's waiting-for-owner and offline marks, added to every card this API sends. */
-  cardFlags?(agentId: string, conversationId: string): Pick<TypingCard, "waiting" | "offline">;
+  cardFlags?(agentId: string, conversationId: string): Pick<TypingCard, "owner" | "offline">;
   /** §9.5: after a reply posts, the line saying replies stopped waking their assigner, when that cap was just reached. */
   assignerCap?(agentId: string, conversationId: string, posted: { seq: number; text: string }): void;
   /** #1661: the client versions hello checks; EXTERNAL_CLIENT unless a test raises them. */
