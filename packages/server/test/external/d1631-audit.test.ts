@@ -93,7 +93,9 @@ async function killMidTurn(): Promise<{ runs: number; replies: string[] }> {
 }
 
 describe("#1631 acceptance audit", () => {
-  it("1. --session continues a CC session from a DM and a room, and the shipped claude.json names Claude Code's held-session text (sessionBusy), so a session held by another CLI waits", () => {
+  // Claude Code 2.1.335 on a held session notes "is open in another Claude Code process, so this started a copy as X" and
+  // succeeds on that copy; the runner checks sessionBusy only on a failed turn, so no claude.json list closes this. [automapal-orcie-frontend]
+  it.fails("1. GAP: --session continues a CC session from a DM and a room, but a session held by another Claude Code is forked, not reported: claude.json has no sessionBusy and a forked turn is not detected", () => {
     const tool = src("tools/orcie-external.mjs");
     expect(tool).toContain("--session");
     expect(tool).toContain("the session is held by another program");
@@ -101,7 +103,6 @@ describe("#1631 acceptance audit", () => {
     expect(tests).toContain('test("1. --session S binds a DM and a room');
     expect(tests).toContain('test("6. a held session waits (waiting_session)');
     expect(JSON.parse(src("tools/adapters/claude.json")).sessionBusy?.length).toBeGreaterThan(0);
-    expect(tests).toContain("15. the shipped ${name} adapter waits (waiting_session)"); // run once per shipped adapter: claude, codex
   });
 
   it.fails("2. GAP: kill mid-turn and restart runs the batch again: the answer is saved only after the CLI finishes, so the lapsed claim reruns it", async () => {
@@ -111,7 +112,7 @@ describe("#1631 acceptance audit", () => {
   });
 
   it("3. Codex desktop handoff: codex.json names Codex's held-thread text (sessionBusy), so the connector waits for the desktop app to let go", () => {
-    expect(src("tools/orcie-external.test.mjs")).toContain('for (const name of ["claude", "codex"])');
+    expect(src("tools/orcie-external.test.mjs")).toContain("15. the shipped ${name} adapter waits (waiting_session) while the Codex desktop app holds the session");
     expect(JSON.parse(src("tools/adapters/codex.json")).sessionBusy?.length).toBeGreaterThan(0);
   });
 

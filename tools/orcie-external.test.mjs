@@ -427,13 +427,12 @@ test("14. a state file that exists but cannot be read (here a directory: EISDIR)
   } finally { await srv.close(); }
 });
 
-// GOAL #1631 gaps 1 and 3 [automapal-orcie-frontend]: the shipped claude and codex adapters name the text their CLI prints
-// when another program (a terminal, the desktop app) holds the session, so a held session waits instead of failing.
-// The texts are the ones in the real programs (Claude Code 2.1.335, Codex 0.180.0); the fake prints them and exits 1.
-// Caveat: read from the binaries' strings, not from a live run. Claude Code's note says it "started a copy", so a real resume
-// may succeed on a fork instead of failing; the runner checks sessionBusy only on a failed turn, so that case is not covered here.
+// GOAL #1631 gap 3 [automapal-orcie-frontend]: the shipped codex adapter names the text Codex prints when another program
+// (the desktop app, another codex) holds the thread, so a held session waits instead of failing.
+// The text is the one in the real program (Codex 0.180.0); the fake prints it and exits 1.
+// Read from the binary's strings, not a live run. Claude Code is left out (gap 1 stays open): on a held session it notes that it
+// "started a copy" and succeeds, so a sessionBusy check on failed turns would never fire for it.
 const HELD = {
-  claude: "note: session S8 is open in another Claude Code process, so this started a copy as 5f0c2e1a. The original conversation is unchanged.",
   codex: "Error: timed out waiting for the thread writer coordination lock; another Codex process may be suspended on this or another host",
 };
 /** A fake of the shipped CLI `name`, taking that adapter's own args: it resumes after `--resume` (claude) or `resume` (codex). */
@@ -454,8 +453,8 @@ else { console.log(JSON.stringify({ type: "thread.started", thread_id: session }
   chmodSync(f, 0o755);
   return f;
 }
-for (const name of ["claude", "codex"]) {
-  test(`15. the shipped ${name} adapter waits (waiting_session) while ${name === "claude" ? "another Claude Code" : "the Codex desktop app"} holds the session`, async () => {
+for (const name of ["codex"]) {
+  test(`15. the shipped ${name} adapter waits (waiting_session) while the Codex desktop app holds the session`, async () => {
     const shipped = JSON.parse(readFileSync(new URL(`./adapters/${name}.json`, import.meta.url), "utf8"));
     validateAdapter(shipped);
     assert.ok(sessionHeld(shipped.sessionBusy, HELD[name]), `${name}.json sessionBusy does not match ${name}'s held-session text`);
