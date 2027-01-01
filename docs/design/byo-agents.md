@@ -244,7 +244,9 @@ reply but before it saved its state may post twice. Two runners on one token bot
   streams are files in the claim's turn folder (`<state dir>/turns/<agentId>/<hash of the claim id>`, owner-only); it writes its
   pid first and `exit.json` last. A killed runner leaves it to finish. When the lapsed claim comes back with the same id, the
   restarted runner takes that answer (renewing the claim while the CLI still runs) and replies once. The batch runs again only
-  when the turn left no answer and no live wrapper. The folder is removed after the reply or a failure.
+  when the turn left no answer and no live wrapper. A saved pid counts as the wrapper only while that process's command line holds
+  the turn folder (`/proc`, or `ps` without it), so a pid an unrelated process took over after a reboot is not waited on; the wait
+  also ends `ORCIE_EXTERNAL_LEFT_TURN_MAX_MS` (default 6 h) after the wrapper started. The folder is removed after the reply or a failure.
 
 **Trust:** the claim grants nothing; it is the read position made explicit. Audit `external.claim` (agent, conversation, `upto`,
 never text) once per new claim, not per renewal.

@@ -34,9 +34,9 @@
 // Optional: ORCIE_AGENT_CMD (the program, instead of the adapter's cmd), ORCIE_AGENT_ARGS (a JSON array of extra arguments, for example
 // '["--allowedTools","Bash(orcie-external read *)"]'), ORCIE_EXTERNAL_STATE (folder for session ids; default
 // ~/.orcie-external, mode 700).
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { isIP } from "node:net";
 import { homedir, hostname } from "node:os";
@@ -381,13 +381,31 @@ function turnResult(dir, session) {
   catch (e) { if (session && !e.sessionMissing && sessionHeld(ADAPTER.sessionBusy, err)) e.sessionBusy = true; throw e; }
 }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === "EPERM"; } };
+/** Is `pid` still this turn's wrapper? A live pid is not enough: after a reboot an unrelated process can hold the saved pid (lead #8513).
+ * The wrapper's only argument is the turn folder, so its command line holds it: read from /proc, or from `ps` where there is no /proc.
+ * When neither can tell, a live pid counts, and the wait limit in leftTurn still applies. */
+function isWrapper(pid, dir) {
+  if (!alive(pid)) return false;
+  if (existsSync("/proc/self/cmdline")) {
+    try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").includes(dir); }
+    catch (e) { return e?.code !== "ENOENT" && e?.code !== "ESRCH"; } // gone (ENOENT): not ours; unreadable (EACCES): cannot tell
+  }
+  const ps = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+  if (ps.error || (ps.status !== 0 && ps.status !== 1)) return true; // no usable ps: cannot tell
+  return ps.stdout.includes(dir);
+}
+/** How long a restarted runner waits for a turn a killed runner left, counted from when its wrapper started (the pid file). */
+const LEFT_TURN_MAX_MS = Number(env.ORCIE_EXTERNAL_LEFT_TURN_MAX_MS) > 0 ? Number(env.ORCIE_EXTERNAL_LEFT_TURN_MAX_MS) : 6 * 3600_000;
 /** A turn a killed runner left under the same claim: its answer once the wrapper writes it, or undefined when there is none to wait for
- * (no wrapper started, or it died without finishing), so the batch runs again. */
+ * (no wrapper started, it died without finishing, its pid now belongs to another process, or it has run past LEFT_TURN_MAX_MS), so the
+ * batch runs again. */
 async function leftTurn(dir, session) {
   for (;;) {
     if (readOr(join(dir, "exit.json")) !== undefined) return turnResult(dir, session);
     const pid = Number(readOr(join(dir, "pid"), ""));
-    if (!(Number.isInteger(pid) && pid > 1 && alive(pid))) return readOr(join(dir, "exit.json")) !== undefined ? turnResult(dir, session) : undefined;
+    let started; try { started = statSync(join(dir, "pid")).mtimeMs; } catch { started = 0; }
+    const wait = Number.isInteger(pid) && pid > 1 && Date.now() - started < LEFT_TURN_MAX_MS && isWrapper(pid, dir);
+    if (!wait) return readOr(join(dir, "exit.json")) !== undefined ? turnResult(dir, session) : undefined;
     await sleep(200);
   }
 }

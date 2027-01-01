@@ -3,9 +3,10 @@
 // Gaps on this base (71e3fa80): 1 (the shipped claude.json has no sessionBusy, so a held CC session is never reported), 3 (no Codex desktop
 // handoff: codex.json has no sessionBusy), 5 (no waiting-for-owner or offline/reconnecting state), 14 (no test that an agent connects from the docs alone).
 // 6 is met [automapal-orcie-fe-3]: the card has a state, notes, offline/blocked and a fold, and a step's secret is redacted.
-// [automapal-orcie-fe-3] 2 and 12 closed (lead #669): the CLI writes into the claim's turn folder, so a restarted runner replies from it once.
+// [automapal-orcie-fe-3] 2 and 12 closed (lead #669): the CLI writes into the claim's turn folder, so a restarted runner replies from it once;
+// 2b-2d (lead #8513): a restart while the CLI still runs waits for it; a reused pid or a wrapper past the wait limit is not waited on.
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,7 +59,7 @@ async function hire(s: S, name = "far"): Promise<A> {
 }
 const until = async (f: () => Promise<boolean>, ms = 30_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error("timed out"); };
 
-// The runner, with a fake CLI that logs each call's message lines, takes two seconds on "slow" and answers "echo: <last line>".
+// The runner, with a fake CLI that logs each call's message lines, takes two seconds on "slow" (six on "slower") and answers "echo: <last line>".
 function fakeCli() {
   const f = join(dir, "fake-cli.mjs");
   writeFileSync(f, `#!/usr/bin/env node
@@ -67,31 +68,39 @@ let s = ""; for await (const c of process.stdin) s += c;
 const lines = s.split("\\n").filter((l) => /^\\[[^\\]]*\\] /.test(l)).map((l) => l.replace(/^\\[[^\\]]*\\] /, ""));
 appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, JSON.stringify(lines) + "\\n");
 const last = lines.at(-1) ?? "";
-if (last === "slow") await new Promise((r) => setTimeout(r, 2000));
+if (last === "slow" || last === "slower") await new Promise((r) => setTimeout(r, last === "slow" ? 2000 : 6000));
 console.log(JSON.stringify({ type: "result", is_error: false, result: "echo: " + last, session_id: "sess-1" }));
 `);
   chmodSync(f, 0o755);
   return f;
 }
 const calls = () => (existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]) : []);
-const runner = (token: string) => spawn(process.execPath, [TOOL, "run"], { env: { ...process.env, ORCIE_URL: srv.externalUrl!, ORCIE_TOKEN: token, ORCIE_AGENT_CMD: fakeCli(), ORCIE_EXTERNAL_STATE: join(dir, "state") }, stdio: "ignore" });
+const runner = (token: string, extra: Record<string, string> = {}) => spawn(process.execPath, [TOOL, "run"], { env: { ...process.env, ORCIE_URL: srv.externalUrl!, ORCIE_TOKEN: token, ORCIE_AGENT_CMD: fakeCli(), ORCIE_EXTERNAL_STATE: join(dir, "state"), ...extra }, stdio: "ignore" });
 async function stop(p: ChildProcess, signal: NodeJS.Signals = "SIGTERM") { if (p.exitCode !== null || p.signalCode !== null) return; const done = new Promise((r) => p.once("exit", r)); p.kill(signal); await done; }
 
-/** A runner killed while the CLI works on "slow", then started again once the claim has lapsed: how often did "slow" run? */
-async function killMidTurn(): Promise<{ runs: number; replies: string[] }> {
+/** A runner killed while the CLI works on `text`, then started again once the claim has lapsed: how often did it run, and was the
+ * orphaned turn still unfinished when the new runner started? `settleMs` waits before the restart; `tamper` edits the turn folder first. */
+async function killMidTurn(o: { text?: string; settleMs?: number; tamper?: (turn: string) => void | Promise<void>; env?: Record<string, string> } = {}) {
+  const text = o.text ?? "slow";
   const s = await login();
   const a = await hire(s);
   child = runner(a.token);
-  await say(s, a.agent.dmId, "slow");
+  await say(s, a.agent.dmId, text);
   await until(async () => calls().length === 1);
+  const turns = join(dir, "state", "turns", a.agent.id);
+  await until(async () => existsSync(turns) && readdirSync(turns).some((t) => existsSync(join(turns, t, "pid"))), 5000);
+  const turn = join(turns, readdirSync(turns)[0]!);
   await stop(child, "SIGKILL");
-  await new Promise((r) => setTimeout(r, 2500)); // the orphaned CLI finishes into a closed pipe
+  await new Promise((r) => setTimeout(r, o.settleMs ?? 2500)); // by default the orphaned CLI finishes into a closed pipe
+  await o.tamper?.(turn);
   await advance(EXTERNAL_LIMITS.claimTtlMs + 60_000);
-  child = runner(a.token);
+  const leftRunning = !existsSync(join(turn, "exit.json"));
+  child = runner(a.token, o.env);
   await until(async () => calls().length >= 2 || (await agentTexts(s, a.agent.dmId)).length > 0, 20_000).catch(() => {});
   await until(async () => (await agentTexts(s, a.agent.dmId)).length > 0, 10_000).catch(() => {});
-  return { runs: calls().filter((c) => c.includes("slow")).length, replies: await agentTexts(s, a.agent.dmId) };
+  return { runs: calls().filter((c) => c.includes(text)).length, replies: await agentTexts(s, a.agent.dmId), leftRunning };
 }
+const pidOf = (turn: string) => Number(readFileSync(join(turn, "pid"), "utf8"));
 
 describe("#1631 acceptance audit", () => {
   it.fails("1. GAP: --session continues a CC session from a DM and a room, but the shipped claude.json has no sessionBusy, so a session held by another CLI is never reported", () => {
@@ -108,6 +117,40 @@ describe("#1631 acceptance audit", () => {
     const r = await killMidTurn();
     expect(r.replies).toEqual(["echo: slow"]);
     expect(r.runs).toBe(1);
+  });
+
+  it("2b. restarted while the orphaned CLI still runs: the new runner waits for that turn's answer instead of running the batch again", async () => {
+    const r = await killMidTurn({ text: "slower", settleMs: 0 });
+    expect(r.leftRunning).toBe(true);
+    expect(r.replies).toEqual(["echo: slower"]);
+    expect(r.runs).toBe(1);
+  });
+
+  it("2c. a saved pid now held by an unrelated live process (pid reuse after a reboot) is not waited on: the batch runs again, once", async () => {
+    const r = await killMidTurn({
+      text: "slower", settleMs: 0,
+      tamper: (turn) => { process.kill(pidOf(turn), "SIGKILL"); writeFileSync(join(turn, "pid"), String(process.pid)); }, // the wrapper died unfinished; this test's pid took its number
+    });
+    expect(r.leftRunning).toBe(true);
+    expect(r.replies).toEqual(["echo: slower"]);
+    expect(r.runs).toBe(2);
+  });
+
+  it("2d. a left wrapper that never finishes is waited on only up to ORCIE_EXTERNAL_LEFT_TURN_MAX_MS, then the batch runs again", async () => {
+    let hung: ChildProcess | undefined;
+    try {
+      const r = await killMidTurn({
+        text: "slower", settleMs: 0, env: { ORCIE_EXTERNAL_LEFT_TURN_MAX_MS: "3000" },
+        tamper: (turn) => { // a process that looks like the turn's wrapper (its command line holds the folder) and never ends
+          process.kill(pidOf(turn), "SIGKILL");
+          hung = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", turn], { stdio: "ignore" });
+          writeFileSync(join(turn, "pid"), String(hung.pid));
+        },
+      });
+      expect(r.leftRunning).toBe(true);
+      expect(r.replies).toEqual(["echo: slower"]);
+      expect(r.runs).toBe(2);
+    } finally { if (hung) await stop(hung, "SIGKILL"); }
   });
 
   it.fails("3. GAP: no Codex desktop handoff: codex.json has no sessionBusy, so the connector cannot wait for the desktop app to let go", () => {
