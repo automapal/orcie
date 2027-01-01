@@ -121,6 +121,10 @@ describe("#2036 gap 5: an external agent shared with a peer [automapal-orcie-fe-
     const w = await x("POST", "/todos/td_nothing/withdraw", {});
     expect(w.status).toBe(403);
     expect((await j(w)).code).toBe("tainted");
+    // #9274 [automapal-orcie-be-3]: reads stay open; only the POSTs wait.
+    const g = await x("GET", "/todos/td_nothing");
+    expect(g.status).toBe(404);
+    expect((await j(g)).code).toBe("not_found");
   });
 
   it("a /reply ends the turn: a queued second DM then reaches the inbox and gets its own answer", async () => {
