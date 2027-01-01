@@ -20,7 +20,7 @@ import { heldFilesOf } from "./heldFiles"; // #1794 slice 5b [automapal-orcie-fe
 import { FILE_ID_PATTERN, type ChannelHeldFile } from "./contract";
 import { channelBindingCreatedOf, channelBindingOf, isPairCode, pluginChannelsOf, roomChannelsOf, type ChannelBinding, type ChannelBindingCreated, type ChannelGrant, type ChannelSenders, type NewChannelBinding, type PluginChannelsView, type RoomChannel } from "./channelBindings";
 import { entryFilesOf } from "./channelFiles";
-import { PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginChatChannelEntry, type PluginGrants, type PluginManifest, type PluginSecretSlot } from "./contract";
+import { PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_OAUTH_LIMITS, PLUGIN_OAUTH_SCOPE, type PluginChannelJwt, type PluginOAuthDecl, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginChatChannelEntry, type PluginGrants, type PluginManifest, type PluginSecretSlot } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, AgentPluginToolsView, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
@@ -4103,6 +4103,36 @@ async function pluginRefusalOf(res: Response, refused: typeof PluginRefusedError
   const code = word(body.code, /^[a-z0-9_]{1,40}$/) ?? word(body.error, /^[a-z0-9_]{1,40}$/);
   return new refused(res.status, code, word(body.field, /^[A-Za-z0-9_.[\]-]{1,64}$/), word(body.range, /^[0-9A-Za-z.^~<>=| *-]{1,40}$/));
 }
+/** An https URL with no port, user or password (the SDK's rules); `host` when it passes, else undefined. */
+const httpsHostOf = (v: unknown, max: number, opts: { hash?: boolean } = {}): string | undefined => {
+  if (typeof v !== "string" || v.length > max || !/^[\x21-\x7e]+$/.test(v) || v.includes("{{") || !v.startsWith("https://")) return undefined;
+  try {
+    const u = new URL(v);
+    if (u.protocol !== "https:" || u.port !== "" || u.username !== "" || u.password !== "" || (opts.hash === false && (u.hash !== "" || v.includes("#")))) return undefined;
+    return u.hostname;
+  } catch { return undefined; }
+};
+/** #1795 §14.1 [automapal-orcie-fe-3]: `manifest.oauth`, or undefined when it isn't well formed (the server refuses such a manifest). */
+function oauthDeclOf(v: unknown, host: (x: unknown) => string | undefined): PluginOAuthDecl | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  const h = host(httpsHostOf(o.tokenUrl, 2048, { hash: false }));
+  // The host is written as parsed (no IP literal, no upper case) and no placeholder hides in it, as the SDK's `isTokenUrl`.
+  if (!h || /%7B%7Bsecret:/i.test(o.tokenUrl as string) || /^https:\/\/[^/?#@]+/i.exec(o.tokenUrl as string)?.[0].slice(8) !== h) return undefined;
+  if (!Array.isArray(o.scopes) || o.scopes.length === 0 || o.scopes.length > PLUGIN_OAUTH_LIMITS.scopes) return undefined;
+  const scopes = (o.scopes as unknown[]).filter((x): x is string => typeof x === "string" && PLUGIN_OAUTH_SCOPE.test(x));
+  if (scopes.length !== o.scopes.length || new Set(scopes).size !== scopes.length) return undefined;
+  return { tokenUrl: o.tokenUrl as string, scopes };
+}
+/** #1795 §14.2 [automapal-orcie-fe-3]: a channel entry's `jwt`, or undefined when it isn't well formed. */
+function channelJwtOf(v: unknown): PluginChannelJwt | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const j = v as Record<string, unknown>;
+  const issuer = j.issuer;
+  if (typeof issuer !== "string" || issuer.length === 0 || issuer.length > PLUGIN_CHAT_CHANNEL_LIMITS.issuerChars || !/^[\x20-\x7e]+$/.test(issuer)) return undefined;
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(issuer) && !/^https:\/\/[^/?#\s]+/.test(issuer)) return undefined;
+  return httpsHostOf(j.jwksUrl, 2048) ? { issuer, jwksUrl: j.jwksUrl as string } : undefined;
+}
 /** The upload answer, or undefined when it isn't one. Malformed ports, hosts and slots are left out, so the form can't offer them. */
 export function pluginPendingOf(v: unknown): PluginPending | undefined {
   if (typeof v !== "object" || v === null) return undefined;
@@ -4134,9 +4164,14 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
   // `"url": true` with no `hosts`: the owner's URL gives the host. Past `PLUGIN_LIMITS.urlSlots` of them the rest are left out, as the
   // server refuses such a manifest [automapal-orcie-frontend].
   let urls = 0;
+  // #1795 §14.1 [automapal-orcie-fe-3]: `oauth`, the one token endpoint and its scopes; an RS256 `key` slot needs it.
+  const oauth = oauthDeclOf(m.oauth, host);
+  const keySlot = (x: Record<string, unknown>, name: string, label: string) =>
+    x.key === "rs256" && oauth && !("hosts" in x) && !("url" in x) && !("audience" in x) ? [{ name, label, key: "rs256" as const }] : [];
   const secrets = uniq(list(m.secrets).flatMap((x): PluginSecretSlot[] => {
     const label = str(x.label, PLUGIN_LIMITS.labelChars);
     if (typeof x.name !== "string" || !PLUGIN_SECRET_NAME.test(x.name) || !label) return [];
+    if ("key" in x) return keySlot(x, x.name, label);
     if ("url" in x) return x.url === true && !("hosts" in x) && urls++ < PLUGIN_LIMITS.urlSlots ? [{ name: x.name, label, url: true }] : [];
     const hosts = Array.isArray(x.hosts) ? (x.hosts as unknown[]).filter((h): h is string => typeof h === "string") : [];
     return hosts.length > 0 && hosts.every((h) => net.includes(h)) ? [{ name: x.name, label, hosts: uniq(hosts, (h) => h) }] : [];
@@ -4147,17 +4182,22 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
     const label = str(e.label, PLUGIN_CHAT_CHANNEL_LIMITS.channelLabelChars);
     if (typeof e.id !== "string" || !PLUGIN_PORT_ID.test(e.id) || e.id.length > 32 || !label) return [];
     if ("hook" in e && !(typeof e.hook === "string" && hooks.some((h) => h.path === e.hook))) return [];
-    const slots = list(e.secrets).flatMap((x) => {
+    // #1795 §14.2 [automapal-orcie-fe-3]: a `jwt` entry needs a `hook`; a bad one drops the entry, as the server refuses it.
+    const jwt = "jwt" in e ? channelJwtOf(e.jwt) : undefined;
+    if ("jwt" in e && (!jwt || typeof e.hook !== "string")) return [];
+    const slots = list(e.secrets).flatMap((x): NonNullable<PluginChatChannelEntry["secrets"]>[number][] => {
       const l = str(x.label, PLUGIN_LIMITS.labelChars);
+      if (typeof x.name !== "string" || !PLUGIN_SECRET_NAME.test(x.name) || !l) return [];
+      if ("key" in x) return keySlot(x, x.name, l);
+      if ("audience" in x) return x.audience === true && !("hosts" in x) && !("url" in x) ? [{ name: x.name, label: l, audience: true }] : [];
       const hs = Array.isArray(x.hosts) ? (x.hosts as unknown[]).filter((h): h is string => typeof h === "string") : [];
-      return typeof x.name === "string" && PLUGIN_SECRET_NAME.test(x.name) && l && hs.length > 0 && hs.every((h) => net.includes(h))
-        ? [{ name: x.name, label: l, hosts: uniq(hs, (h) => h) }] : [];
+      return hs.length > 0 && hs.every((h) => net.includes(h)) ? [{ name: x.name, label: l, hosts: uniq(hs, (h) => h) }] : [];
     });
     if (Array.isArray(e.secrets) && slots.length !== (e.secrets as unknown[]).length) return [];
     const secretsOk = uniq(slots, (x) => x.name).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.channelSecrets);
     // #1794 slice 5a [automapal-orcie-fe-2] (d1794 §2): a bad `files` is dropped, not the entry.
     const files = entryFilesOf(e.files);
-    return [{ id: e.id, label, ...(typeof e.hook === "string" ? { hook: e.hook } : {}), ...(secretsOk.length ? { secrets: secretsOk } : {}), ...(files ? { files } : {}) }];
+    return [{ id: e.id, label, ...(typeof e.hook === "string" ? { hook: e.hook } : {}), ...(jwt ? { jwt } : {}), ...(secretsOk.length ? { secrets: secretsOk } : {}), ...(files ? { files } : {}) }];
   }), (e) => e.id).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.channelsEntries);
   if (channels.length) ports.channels = channels;
   const runtime = m.runtime === "node20" ? m.runtime : "node20";
@@ -4167,7 +4207,7 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
     badge: PLUGIN_BADGES.find((b) => b === o.badge) ?? "unsigned",
     manifest: {
       id, name, version, author: str(m.author, PLUGIN_LIMITS.authorChars) ?? "", orcieApi: str(m.orcieApi, 40) ?? "", entry: str(m.entry, 255) ?? "", runtime,
-      ports, net, ...(secrets.length ? { secrets } : {}), ...(people.length ? { people: [...new Set(people)] } : {}), ...(tools.length ? { tools } : {}),
+      ports, net, ...(oauth ? { oauth } : {}), ...(secrets.length ? { secrets } : {}), ...(people.length ? { people: [...new Set(people)] } : {}), ...(tools.length ? { tools } : {}),
     },
   };
 }
