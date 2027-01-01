@@ -39,6 +39,8 @@
  "signin.outcome.disabled": "This account has been turned off by the owner of this Orcie.",
  "signin.outcome.link_unknown": "That invite link doesn't work any more: it was used up, expired or revoked. Ask whoever sent it for a new one.",
  "signin.outcome.already_member": "You already have access to this Orcie, so the invite link wasn't used. Sign in as usual.",
+ "signin.outcome.pluginSaid": "{label} said:",
+ "signin.outcome.pluginRefused": "This sign-in was refused.",
  "password.error.bad_email": "That doesn't look like an email address.",
  "password.error.bad_request": "Fill in both fields.",
  "password.error.email_taken": "Someone here already uses that email. Sign in instead, or use another address.",

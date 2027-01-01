@@ -5873,6 +5873,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const sources = signinSources.list().filter((r) => r.enabled && (r.kind !== "google" || google)).map((r) => ({ id: r.id, kind: r.kind, label: r.label, state: r.state }));
           return send(res, 200, { google, ...(lan ? { lan: true } : {}), ...(automapal ? { automapal: true, memberPassword: true } : {}), sources });
         }
+        // d1632 §4 [automapal-orcie-be-3]: the refusal a sign-in plugin gave, for the sign-in page; one-use, so a second read is 404.
+        case "GET /api/auth/signin-outcome/:id": {
+          req.resume();
+          const v = pluginRoutes.takeOutcome(hit.params["id"] ?? "");
+          return v ? send(res, 200, v) : send(res, 404, { error: "not_found" });
+        }
         case "GET /api/auth/google/start":
         case "GET /api/auth/google/link": {
           req.resume();

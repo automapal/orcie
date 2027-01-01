@@ -12,10 +12,16 @@
 // Core owns every step that touches the browser: `GET /plugins/<id>/signin/start` makes a one-use `state` (10 minutes, bound to this
 // browser by an HttpOnly cookie), asks the plugin for its URL and checks it (https, port 443, no userinfo, host in the granted `net`).
 // `GET /plugins/<id>/signin/callback` checks and spends the `state` before the plugin is called (a missing, reused, expired, other-plugin
-// or other-browser `state` never reaches it), then `signin.complete {query}` returns `{sub, email?, name?}`, which core checks and
-// hands to `signedIn` (people, 2FA, the session and its cookie). Without the owner's `people: ["link"]` grant the sign-in is refused.
+// or other-browser `state` never reaches it), then `signin.complete {query}` returns `{sub, tenant?, email?, name?, groups?}`, which core
+// checks and hands to `signedIn` (people, 2FA, the session and its cookie). Without the owner's `people: ["link"]` grant the sign-in is refused.
 // The plugin gets `signin.linked {id, sub, personRef}`, with the sub it returned so it can map its user to the person, and never a
 // cookie. Audit: `plugin.signin <id> ok` or `<id> refused <code>`, never the sub, the email or the name. Every plugin call has a 10 s timeout.
+//
+// Refusals (d1632 §4) [automapal-orcie-be-3]. `signin.complete` may answer `{error: "<code>", message?: {en?, "zh-CN"?}}` instead: the
+// code (`^[a-z][a-z0-9_]{0,31}$`, else `bad_reply`) is audited, the message never is. Each text is plain, trimmed, stripped of control
+// characters and cut at 200 characters; other locales are dropped. The callback lands on `/?signin=failed&outcome=<id>`: a one-use
+// id (2 minutes, in memory) the page trades on `GET /api/auth/signin-outcome/:id` for `{source, code, message?}`, so the text is never
+// in a URL, a cookie or a log. A throw, a timeout or a malformed reply stays a core code with core's own text.
 //
 // Cookies (D1660 §1, slice 5) [automapal-orcie-be-4]. Plugins never set cookies: nothing a plugin answers becomes a response header,
 // and core's own cookies (the session, the state cookie) are the only ones set. A reply that tries anyway (`headers` with a
@@ -25,7 +31,7 @@
 // The server and plugin-host wiring (the live plugin list, `call`) follows be's slice 2 (#1478); this module takes them as inputs.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import type { RoutePolicy } from "@orcie/contract";
+import type { RoutePolicy, SigninOutcomeView } from "@orcie/contract";
 import type { AuditLog } from "../ports.js";
 import type { RouteRegistry } from "../route-registry.js";
 import { httpsHost } from "../domain/vault-egress.js";
@@ -48,6 +54,11 @@ export const PLUGIN_ROUTE_LIMITS = {
   stateMax: 1000,
   /** Open sign-ins per client; a client's oldest is dropped past it. */
   statePerClient: 5,
+  /** d1632 §4: how long a plugin's refusal waits for the sign-in page, and how many wait at once (the oldest gives way). */
+  outcomeTtlMs: 2 * 60_000,
+  outcomeMax: 1000,
+  /** The longest refusal text per locale, in characters; a longer one is cut and ends in "…". */
+  refusalMaxChars: 200,
 } as const;
 
 export const PLUGIN_ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -97,6 +108,32 @@ export const PLUGIN_PORT_CODES = ["timeout", "plugin_error", "bad_reply", "bad_u
 export type PluginPortCode = (typeof PLUGIN_PORT_CODES)[number];
 export class PluginPortError extends Error {
   constructor(readonly code: PluginPortCode) { super(code); this.name = "PluginPortError"; }
+}
+/** The refusal texts a plugin may give (d1632 §4), per locale. */
+export type RefusalTexts = NonNullable<SigninOutcomeView["message"]>;
+/** d1632 §4 [automapal-orcie-be-3]: `signin.complete` answered `{error, message?}`: the plugin refused this sign-in on purpose. */
+export class PluginRefusal extends Error {
+  constructor(readonly code: string, readonly texts: RefusalTexts | undefined) { super(code); this.name = "PluginRefusal"; }
+}
+export const REFUSAL_CODE = /^[a-z][a-z0-9_]{0,31}$/;
+const REFUSAL_LOCALES = ["en", "zh-CN"] as const;
+// eslint-disable-next-line no-control-regex
+const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/g;
+/** One refusal text as shown: plain text, control characters stripped, trimmed, cut at 200 characters with "…". Empty: undefined. */
+export function refusalText(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const t = v.slice(0, 4096).replace(CONTROLS, "").trim();
+  if (!t) return undefined;
+  const chars = [...t];
+  const max = PLUGIN_ROUTE_LIMITS.refusalMaxChars;
+  return chars.length <= max ? t : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
+}
+/** A refusal reply's `message`: the known locales' texts, the rest dropped; undefined when none is left (or it is not an object). */
+export function refusalTexts(v: unknown): RefusalTexts | undefined {
+  if (!isObj(v)) return undefined;
+  const out: { en?: string; "zh-CN"?: string } = {};
+  for (const l of REFUSAL_LOCALES) { const t = refusalText(v[l]); if (t !== undefined) out[l] = t; }
+  return Object.keys(out).length ? out : undefined;
 }
 
 async function callWithTimeout(p: MountedPlugin, method: string, params: unknown, ms: number): Promise<unknown> {
@@ -163,6 +200,12 @@ export function pluginSigninProvider(p: MountedPlugin, entry: { id: string; labe
     },
     async complete({ query }) {
       const r = noRoleClaim(seen(await callWithTimeout(p, "signin.complete", { id: entry.id, query }, timeoutMs)));
+      // d1632 §4: a refusal on purpose. A code core can't use is a malformed reply (core's code, core's text).
+      if (isObj(r) && "error" in r) {
+        const code = r["error"];
+        if (typeof code !== "string" || !REFUSAL_CODE.test(code)) throw new PluginPortError("bad_reply");
+        throw new PluginRefusal(code, refusalTexts(r["message"]));
+      }
       if (!isObj(r) || !text(r["sub"], 255)) throw new PluginPortError("bad_identity");
       const email = r["email"], name = r["name"], tenant = r["tenant"];
       if (tenant !== undefined && !(typeof tenant === "string" && /^[\x21-\x7e]{1,255}$/.test(tenant))) throw new PluginPortError("bad_identity");
@@ -246,6 +289,8 @@ export interface PluginRoutes {
   handle(req: IncomingMessage, res: ServerResponse): Promise<boolean>;
   /** The sign-in buttons of the enabled plugins with the `people: ["link"]` grant. */
   signinButtons(): SigninButton[];
+  /** d1632 §4: a plugin refusal's outcome, once: undefined when the id is unknown, already taken or older than 2 minutes. */
+  takeOutcome(id: string): SigninOutcomeView | undefined;
 }
 
 const OURS = new Set(PLUGIN_ROUTES.map((r) => `${r.method} ${r.pattern}`));
@@ -256,6 +301,7 @@ const STRIPPED = new Set(["cookie", "authorization", "proxy-authorization", "con
 const COOKIE = "orcie_plugin_signin";
 const sha = (v: string) => createHash("sha256").update(v).digest();
 
+interface Outcome { readonly view: SigninOutcomeView; readonly created: number }
 interface Flow { readonly pluginId: string; readonly signinId: string; readonly preHash: Buffer; readonly created: number; readonly client: string; readonly joinHash?: string }
 
 export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
@@ -264,6 +310,7 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
   const now = o.now ?? Date.now;
   const timeoutMs = o.timeoutMs ?? PLUGIN_ROUTE_LIMITS.timeoutMs;
   const flows = new Map<string, Flow>();
+  const outcomes = new Map<string, Outcome>();
   const audit = (kind: string, detail: string) => { o.audit.record({ kind, detail }, new Date(now())); };
   // D1660 §1: the plugins whose cookie was dropped since this start, so each audits once.
   const cookieDropped = new Set<string>();
@@ -309,6 +356,15 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     return true;
   };
   const sweep = () => { const t = now(); for (const [k, f] of flows) if (t - f.created > PLUGIN_ROUTE_LIMITS.stateTtlMs) flows.delete(k); };
+  const sweepOutcomes = () => { const t = now(); for (const [k, x] of outcomes) if (t - x.created > PLUGIN_ROUTE_LIMITS.outcomeTtlMs) outcomes.delete(k); };
+  /** Keeps a refusal for the sign-in page and returns its one-use id. */
+  const keepOutcome = (view: SigninOutcomeView): string => {
+    sweepOutcomes();
+    while (outcomes.size >= PLUGIN_ROUTE_LIMITS.outcomeMax) outcomes.delete(outcomes.keys().next().value as string);
+    const oid = randomBytes(18).toString("base64url");
+    outcomes.set(oid, { view, created: now() });
+    return oid;
+  };
 
   async function hook(req: IncomingMessage, res: ServerResponse, id: string, path: string, key?: string): Promise<boolean> {
     const p = find(id);
@@ -435,6 +491,12 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
     try {
       identity = await provider.complete({ query: url.search.replace(/^\?/, "") });
     } catch (e) {
+      if (e instanceof PluginRefusal) {
+        // d1632 §4: the code is audited, the text only waits (in memory) for the page that asks with the one-use id.
+        audit("plugin.signin", `${p.id} refused ${e.code}`);
+        const oid = keepOutcome({ source: entry.label, code: e.code, ...(e.texts ? { message: e.texts } : {}) });
+        return redirect(res, `/?signin=failed&outcome=${oid}`, clear);
+      }
       return refuse(e instanceof PluginPortError ? e.code : "plugin_error");
     }
     // Cleared before and after core's step: core sets its session cookie on `res` and the clear is added to it, never in its place.
@@ -478,6 +540,12 @@ export function createPluginRoutes(o: PluginRoutesOptions): PluginRoutes {
       return o.plugins().filter((p) => p.enabled && validId(p.id) && linkGranted(p)).flatMap((p) => (p.ports.signin ?? []).filter((e) => !o.sources || sourceOf(p.id, e.id)?.enabled === true).map((e) => ({
         pluginId: p.id, id: e.id, label: e.label, href: `/plugins/${p.id}/signin/start?entry=${encodeURIComponent(e.id)}`,
       })));
+    },
+    takeOutcome(id) {
+      const x = outcomes.get(id);
+      if (!x) return undefined;
+      outcomes.delete(id);
+      return now() - x.created > PLUGIN_ROUTE_LIMITS.outcomeTtlMs ? undefined : x.view;
     },
   };
 }

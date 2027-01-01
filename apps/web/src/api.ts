@@ -43,7 +43,7 @@ import { normalizeExportList, normalizeExportView, normalizePreview, normalizeRe
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, type RequestDownload, type RequestMcp, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type SigninSourceSetting, type SigninSourceUpdate, type SigninSourceView, type SigninGroupRole, type SigninGroupRoles, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type SigninSourceSetting, type SigninSourceUpdate, type SigninSourceView, type SigninGroupRole, type SigninGroupRoles, type SigninOutcomeView, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
@@ -2012,6 +2012,20 @@ export class Api {
     // the page goes by the booleans above.
     const sources = signinSourcesOf((r as { sources?: unknown } | undefined)?.sources);
     return sources ? { ...base, sources } : base;
+  }
+  /**
+   * d1632 §4 [automapal-orcie-be-3]: open, a sign-in plugin's refusal by the one-use `outcome` id of its redirect. Undefined once
+   * taken, after 2 minutes, or from an older server. Only strings are kept; the page shows them as text.
+   */
+  async signinOutcome(id: string): Promise<SigninOutcomeView | undefined> {
+    let r: unknown;
+    try { r = await this.call<unknown>("GET", `/api/auth/signin-outcome/${encodeURIComponent(id)}`); }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+    const o = (typeof r === "object" && r !== null ? r : {}) as Record<string, unknown>;
+    if (typeof o["source"] !== "string" || typeof o["code"] !== "string") return undefined;
+    const m = (typeof o["message"] === "object" && o["message"] !== null ? o["message"] : {}) as Record<string, unknown>;
+    const message = { ...(typeof m["en"] === "string" ? { en: m["en"] } : {}), ...(typeof m["zh-CN"] === "string" ? { "zh-CN": m["zh-CN"] } : {}) };
+    return { source: o["source"], code: o["code"], ...(Object.keys(message).length ? { message } : {}) };
   }
   /** #1632 slice 2: Settings → Sign-in (owner only). Every source with its switch; undefined when the server doesn't serve it. */
   async signinSettings(): Promise<SigninSettingsView | undefined> {
