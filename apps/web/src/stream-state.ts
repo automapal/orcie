@@ -8,7 +8,7 @@ import { normalizeProviderSetup, type ProviderSetupStatus } from "./api";
 import { normalizeServerDrain, type ServerDrain } from "./drain";
 import type { HirePlanView } from "./contract";
 import type { BrowserState } from "./contract";
-import { assertNever, isValidId, type ActivityEndReason, type AgentStatus, type MessageView, type StreamEvent, type ThreadSummary } from "./contract";
+import { assertNever, isValidId, type ActivityEndReason, type AgentStatus, type MessageStep, type MessageView, type StreamEvent, type ThreadSummary } from "./contract";
 
 export interface StreamState {
   /** Messages per conversation, unique by seq and sorted ascending. Thread replies are included. */
@@ -110,6 +110,15 @@ export interface ExternalCardView {
   /** byo-agents §9.5 stall guard: the claim's last progress, and `stalled` once the server marked it (a step or the reply clears it). */
   readonly progressAt?: string;
   readonly stalled?: true;
+  /**
+   * #1631 gap 6 [automapal-orcie-fe-3]: the claim ended in the agent's message. The card folds to "Done" with the steps it
+   * published (their publicNote too), until the next claim or another message in the conversation. `at` is the message's time.
+   */
+  readonly done?: { readonly steps: readonly MessageStep[]; readonly at: string };
+  /** The typing line went off without a message: the server paused the agent, or it went away. Shown only while the agent is blocked; dropped once it is not (dropOffCards). */
+  readonly off?: true;
+  /** The id of the event that turned it off: the app decides it lapsed only from an agent list read after it (#8502). */
+  readonly offEvent?: number;
 }
 
 const isTime = (v: unknown): v is string => typeof v === "string" && v.length <= 40 && Number.isFinite(Date.parse(v));
@@ -135,6 +144,34 @@ function setCard(state: StreamState, cid: string, agentId: string, card: Externa
   const here = { ...(all[cid] ?? {}) };
   if (card) here[agentId] = card; else delete here[agentId];
   return { ...all, [cid]: here };
+}
+
+/**
+ * #1631 gap 6: a message in `cid` folds its sender's card to done (when it had one), and drops the other senders' cards that
+ * are no longer live (done, or off): the conversation has moved on.
+ */
+function cardsAfterMessage(state: StreamState, m: MessageView): StreamState["externalCards"] {
+  const all = state.externalCards ?? {};
+  const was = all[m.conversationId];
+  if (!was) return state.externalCards;
+  const here: Record<string, ExternalCardView> = {};
+  for (const [id, c] of Object.entries(was)) {
+    if (id === m.senderId) here[id] = { claimId: c.claimId, ...(c.claimAt ? { claimAt: c.claimAt } : {}), done: { steps: m.steps ?? [], at: m.createdAt } };
+    else if (!c.done && !c.off) here[id] = c;
+  }
+  return { ...all, [m.conversationId]: here };
+}
+
+/** #1631 gap 6 [automapal-orcie-fe-3]: drops these off cards (lapsedOffCards: their agent is not blocked). A live or done card stays. */
+export function dropOffCards(state: StreamState, which: readonly { conversationId: string; agentId: string }[]): StreamState {
+  let all = state.externalCards;
+  for (const { conversationId, agentId } of which) {
+    const here = all?.[conversationId];
+    if (!here?.[agentId]?.off || here[agentId]!.done) continue;
+    const { [agentId]: _gone, ...rest } = here;
+    all = { ...all, [conversationId]: rest };
+  }
+  return all === state.externalCards ? state : { ...state, externalCards: all };
 }
 
 /** Live state is not replayed, so after a reconnect it is dropped and rebuilt from fresh events. */
@@ -207,7 +244,7 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       if (ev.thread) list = applyThread(list, ev.thread); // applies even if the reply was a duplicate
       // An agent's message ends its typing indicator.
       const typingHere = (state.typing[id] ?? []).filter((a) => a !== ev.message.senderId);
-      return { ...base, messages: { ...state.messages, [id]: list }, typing: { ...state.typing, [id]: typingHere }, externalCards: setCard(state, id, ev.message.senderId, undefined), activity: setCalls(state, id, ev.message.senderId, []) };
+      return { ...base, messages: { ...state.messages, [id]: list }, typing: { ...state.typing, [id]: typingHere }, externalCards: cardsAfterMessage(state, ev.message), activity: setCalls(state, id, ev.message.senderId, []) };
     }
     case "conversation":
       return { ...base, unread: { ...state.unread, [ev.conversationId]: ev.unread } };
@@ -222,9 +259,11 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
     case "typing": {
       const now = (state.typing[ev.conversationId] ?? []).filter((a) => a !== ev.agentId);
       const typing = { ...state.typing, [ev.conversationId]: ev.on ? [...now, ev.agentId] : now };
-      // §9.7: a line with a claim id replaces the agent's card; one without keeps it (a plain renewal); off drops it.
-      const card = ev.on ? cardOf(ev) : undefined;
-      const externalCards = !ev.on || card ? setCard(state, ev.conversationId, ev.agentId, card) : state.externalCards;
+      // §9.7: a line with a claim id replaces the agent's card; one without keeps it (a plain renewal). #1631 gap 6: off keeps
+      // the card marked `off` (the app shows it only while the agent is blocked or offline); a done card stays done.
+      const had = state.externalCards?.[ev.conversationId]?.[ev.agentId];
+      const card = ev.on ? cardOf(ev) : had && !had.done && !had.off ? { ...had, off: true as const, offEvent: ev.id } : undefined;
+      const externalCards = card ? setCard(state, ev.conversationId, ev.agentId, card) : state.externalCards;
       // A turn that ends clears its live calls; the finished ones are in the message's work log.
       return { ...base, typing, externalCards, activity: ev.on ? state.activity : setCalls(state, ev.conversationId, ev.agentId, []) };
     }

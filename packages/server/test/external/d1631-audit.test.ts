@@ -1,8 +1,8 @@
 // #1631 acceptance audit [automapal-orcie-be-2] (lead #570; like d1669-audit for #1669). One test per acceptance criterion in
 // issue 1631. A plain `it` is a criterion main meets; `it.fails` marks a gap, with its reason in the title.
 // Gaps on this base (71e3fa80): 1 (the shipped claude.json has no sessionBusy, so a held CC session is never reported), 2 and 12 (a runner killed mid-turn runs the batch again once the claim lapses; it posts once), 3 (no Codex desktop
-// handoff: codex.json has no sessionBusy), 5 (no waiting-for-owner or offline/reconnecting state), 6 (the card has no state, notes,
-// disconnected/blocked or fold, and a secret in a step is stored as sent), 14 (no test that an agent connects from the docs alone).
+// handoff: codex.json has no sessionBusy), 5 (no waiting-for-owner or offline/reconnecting state), 14 (no test that an agent connects from the docs alone).
+// 6 is met [automapal-orcie-fe-3]: the card has a state, notes, offline/blocked and a fold, and a step's secret is redacted.
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -133,7 +133,7 @@ describe("#1631 acceptance audit", () => {
     expect(typing).toMatch(/offline|reconnect/);
   });
 
-  it.fails("6. GAP: the live card has no state, progress notes, disconnected/blocked or fold, and a secret in a step is stored as sent", async () => {
+  it("6. the live card shows its state, progress notes, offline/blocked and folds when done; a secret in a step is stored redacted", async () => {
     const s = await login();
     const a = await hire(s);
     const dm = a.agent.dmId;
@@ -144,6 +144,7 @@ describe("#1631 acceptance audit", () => {
     expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: dm, claimId: c.claimId, text: "pushed" })).status).toBe(200);
     const posted = (await msgs(s, dm)).find((m) => m.senderRole === "agent");
     expect(JSON.stringify(posted.steps ?? [])).not.toContain(secret);
+    expect(posted.steps).toEqual([expect.objectContaining({ step: "push with [token:github]", status: "done" })]);
     const card = src("apps/web/src/ExternalCard.tsx");
     for (const word of ["publicNote", "offline", "blocked"]) expect(card).toContain(word);
   });
@@ -221,11 +222,15 @@ describe("#1631 acceptance audit", () => {
     expect(src("packages/server/src/domain/room-policy.ts")).not.toMatch(/\b(lead|manager|worker)Role\b/);
   });
 
-  it.fails("14. GAP: one protocol and adapter format for Codex, DeepSeek and Claude, but no test that an agent connects from the docs alone", () => {
+  it("14. one protocol and adapter format for Codex, DeepSeek and Claude, and local CI checks an agent connects from the docs alone", () => {
     for (const v of ["claude", "codex", "deepseek"]) expect(JSON.parse(src(`tools/adapters/${v}.json`)).version).toBe(1);
     expect(existsSync(join(ROOT, "tools/check-no-vendor.mjs"))).toBe(true);
+    // [automapal-orcie-frontend] tools/check-connect-from-docs.mjs runs the page's "Connect yourself" steps against a test server.
     const ci = src("tools/local-ci.sh");
-    expect(ci).toMatch(/docs-alone|connect-from-docs|self-connect/);
+    expect(ci).toMatch(/node tools\/check-connect-from-docs\.mjs \|\| fail/);
+    expect(ci).toMatch(/node --test tools\/check-connect-from-docs\.test\.mjs/);
+    expect(src("tools/check-connect-from-docs.mjs")).toContain("docs/ops/external-agents-protocol.md");
+    for (const r of ["/me", "/inbox", "/claim", "/working", "/progress", "/reply"]) expect(src("docs/ops/external-agents-protocol.md")).toContain(`$ORCIE_URL/x/v1${r}`);
   });
 
   it("15. /x/v1 changes are tested and the protocol docs exist in English and zh-CN, checked in CI", () => {
