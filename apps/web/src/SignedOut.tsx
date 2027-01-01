@@ -105,8 +105,9 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
       <div className="so-top"><p className="so-brand"><Logo />Orcie</p><LanguagePicker /></div>
       <h1>{tr(kind === "first" ? "signin.title.first" : kind === "by-hand" ? "signin.title.byHand" : "signin.title.ended")}</h1>
       {/* #450 [automapal-orcie-fe-4]: the failed sign-in is the description of the button that tries it again. */}
+      {/* #1660 [automapal-orcie-fe-3]: after a session ends the lead opens with d1660 §6's line, session.ended. */}
       {outcome ? <p className="error" role="alert" data-testid="signin-outcome" id={outcomeId}>{tr(OUTCOME_KEY[outcome])}</p>
-        : <p className="so-lead">{tr(kind === "first" ? "signin.lead.first" : kind === "by-hand" ? "signin.lead.byHand" : "signin.lead.ended")}</p>}
+        : <p className="so-lead">{kind === "ended" ? <>{tr("session.ended")} </> : null}{tr(kind === "first" ? "signin.lead.first" : kind === "by-hand" ? "signin.lead.byHand" : "signin.lead.ended")}</p>}
       {/* D149 PR 2: on the https home-network address through the cloud, one Automapal button (the cloud's page has Google and
           email), and the password form only for members, behind a toggle. */}
       {sources ? <div className="signin-sources" data-testid="signin-sources">{sources.map((s) => <SourceButton key={s.id} source={s} automapal={automapal} describedBy={outcome ? outcomeId : undefined} api={api} onSignedIn={onSignedIn} />)}</div> : <>
