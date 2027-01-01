@@ -550,7 +550,7 @@ assertionSeconds: 300, expiresInMin: 60, expiresInMax: 86400}`.
 | `jwt` on a channel entry | Orcie checks that events for *label* are signed by *issuer*, with keys from *jwks host*. | Orcie 会检查“*label*”的事件是否由 *issuer* 签名，密钥来自 *jwks host*。 |
 | `oauth` | Orcie signs in to *token host* for this plugin with a service key you add, for: *scopes*. The plugin gets short-lived access, never the key. | Orcie 会用你添加的服务密钥替此插件登录 *token host*，范围：*scopes*。插件只获得短期访问权限，永远拿不到密钥。 |
 
-Not on main yet: no web page shows these two card lines or the `key` slot text below (§14.8 item 1). A `key` slot's form field says "Paste the service key file. Orcie keeps it and never gives it to the plugin." / "粘贴服务密钥文件。
+The install card shows these two lines, the `oauth` line under its network grants; an audience slot shows its value in clear on the binding page. A `key` slot's form field says "Paste the service key file. Orcie keeps it and never gives it to the plugin." / "粘贴服务密钥文件。
 Orcie 保管它，绝不交给插件。" An `audience` slot shows its value in clear on the binding page.
 
 ### 14.5 What this guards against
@@ -582,7 +582,7 @@ Both slices are on main: (b) in #1811, (c) in #1804, with the key-slot and `isHe
   `kid`s in a minute make one refetch; an unreachable set is `no_keys`, and a stale good set is used until its 24 hours end; a
   private-address `jwksUrl` is refused.
 - **(c) `oauth.token`.** Contract (call, codes, `key` slot, `oauth`, limits); server signer, cache, rate and audit; the binding page
-  and card fields (en and zh-CN, not on main yet, §14.8 item 1); SDK helpers `orcie.oauth.token({slot, scope})` and `orcie.oauth.bearer({slot, scope})`, which returns `Bearer <token>` and
+  and card fields (en and zh-CN); SDK helpers `orcie.oauth.token({slot, scope})` and `orcie.oauth.bearer({slot, scope})`, which returns `Bearer <token>` and
   throws `PluginError(code)` on an error answer; harness `oauth` answer (default: a fixed test token for an hour) and `oauthCalls`; harness
   fake token endpoint that checks the assertion's signature, `aud`, `exp` and `scope`. Tests: an undeclared scope is `bad_scope`;
   a binding slot outside its scope is `secret_scope`; a second call within the lifetime hits the cache, and one 60 s before expiry
@@ -603,8 +603,8 @@ Both slices are on main: (b) in #1811, (c) in #1804, with the key-slot and `isHe
 Checked against main fc030643 (#1804, #1807, #1811). §14.1–14.6 above now follow the code; these are the places where the code
 differs from what the addendum first said, or where the doc still describes something main doesn't have:
 
-1. **The card is not built.** No web page shows the §14.4 `jwt` and `oauth` lines or the `key` slot form text (en or zh-CN).
-   The server and the update hold are in place.
+1. **The manage page doesn't list a `key` slot.** The install card and the binding page show the §14.4 lines and the `key` slot
+   text (en and zh-CN); an installed plugin's grant list doesn't show its `key` slot or its `oauth` line yet.
 2. **`token_type`** is compared to `bearer` in any case, not exactly `Bearer`.
 3. **`tokenUrl` is stricter than `jwksUrl`.** The manifest also refuses a fragment, whitespace, `%7B%7Bsecret:`, an IP literal and a
    host that isn't a lowercase DNS name. A `jwksUrl` with an IP host passes the manifest, but the fetch refuses it (`bad_url`).
