@@ -3854,6 +3854,7 @@
  "local.removeWarn": "使用其模型的智能体需要改用其他模型。",
  "local.toolsOk": "工具可用",
  "local.toolsNo": "不支持工具调用",
+ "local.toolsUnverified": "未验证",
  "local.toolsNote": "标记为“不支持工具调用”的模型可以聊天，但不能使用工具，因此使用它们的智能体无法编辑文件或运行命令。",
  "local.noModels": "此端点没有列出模型。",
  "local.noteAdded": "已添加 {label}。",
