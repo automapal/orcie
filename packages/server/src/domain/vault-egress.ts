@@ -122,7 +122,7 @@ export function createVaultEgress(o: { onClear?: (agentId: string) => void } = {
       }
       // #642 slice 2: an owner's connector tool (mcp__notion__search) is egress to a third party, so it is refused. Its name is
       // lower case, so without this it would pass as a bare platform name below. [automapal-orcie-be-3]
-      if (connectorName(tool)) return refuse("connector tools are not allowed after vault_get");
+      if (connectorName(tool)) return refuse("plugin tools are not allowed after vault_get");
       if (tool.startsWith(PLATFORM_PREFIX) || /^[a-z_]+$/.test(tool)) {
         const name = tool.startsWith(PLATFORM_PREFIX) ? tool.slice(PLATFORM_PREFIX.length) : tool;
         return PLATFORM_REFUSED.has(name) ? refuse(`${name} is not allowed after vault_get`) : { allow: true };

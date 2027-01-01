@@ -27,6 +27,8 @@ export interface FileToolDeps {
   };
   /** Is the agent a member of the conversation now (asked on every call). */
   isMember(agentId: string, conversationId: string): boolean;
+  /** #505: may the agent read the conversation without being a member (an active mirror it was added to). fetch_file only; never posting. */
+  canRead?(agentId: string, conversationId: string): boolean;
   /** The instance-wide budget of stored bytes (domain/files.ts uploadBudget). */
   uploads: { start(): { take(n: number): boolean; release(): void } };
   /** True when the text holds a vault secret or a live agent token: such a file is never shared. */
@@ -60,7 +62,7 @@ export function createFileTools(d: FileToolDeps): FileTools {
     const id = arg(args, "id", 40)!;
     const f = FILE_ID_PATTERN.test(id) ? d.store.file(id) : undefined;
     // Membership now, on every call: after a removal or a lay-off it is the same answer as a file that doesn't exist.
-    if (!f || f.state !== undefined || !d.isMember(ctx.agentId, f.conversationId)) throw new Error("no such file");
+    if (!f || f.state !== undefined || !(d.isMember(ctx.agentId, f.conversationId) || d.canRead?.(ctx.agentId, f.conversationId) === true)) throw new Error("no such file");
     const now = d.clock.now().getTime();
     const recent = (served.get(ctx.agentId) ?? []).filter((x) => now - x.at < DAY_MS);
     const used = recent.reduce((a, x) => a + x.bytes, 0);

@@ -97,10 +97,13 @@ export function openSqliteRequests(dataDir: string, workspaceId: string): Reques
             }
             return { request: view(same), existing: true };
           }
-          const open = (q("SELECT COUNT(*) AS n FROM requests WHERE workspace_id=? AND agent_id=? AND state IN ('open','snoozed')").get(workspaceId, agentId) as { n: number }).n;
-          if (open >= REQUEST_LIMITS.openPerAgent) return { refused: "limit", error: `you already have ${REQUEST_LIMITS.openPerAgent} open requests; wait for answers first` };
-          const hour = (q("SELECT COUNT(*) AS n FROM requests WHERE workspace_id=? AND agent_id=? AND kind<>'fyi' AND created_at>?").get(workspaceId, agentId, iso(new Date(now.getTime() - HOUR))) as { n: number }).n;
-          if (hour >= REQUEST_LIMITS.asksPerHour) return { refused: "rate", error: `at most ${REQUEST_LIMITS.asksPerHour} requests an hour` };
+          // [automapal-orcie-be-3] #474 5b: these limits are an agent's; the server's own open cards (one per signed-out agent) skip them.
+          if (agentId !== PLATFORM) {
+            const open = (q("SELECT COUNT(*) AS n FROM requests WHERE workspace_id=? AND agent_id=? AND state IN ('open','snoozed')").get(workspaceId, agentId) as { n: number }).n;
+            if (open >= REQUEST_LIMITS.openPerAgent) return { refused: "limit", error: `you already have ${REQUEST_LIMITS.openPerAgent} open requests; wait for answers first` };
+            const hour = (q("SELECT COUNT(*) AS n FROM requests WHERE workspace_id=? AND agent_id=? AND kind<>'fyi' AND created_at>?").get(workspaceId, agentId, iso(new Date(now.getTime() - HOUR))) as { n: number }).n;
+            if (hour >= REQUEST_LIMITS.asksPerHour) return { refused: "rate", error: `at most ${REQUEST_LIMITS.asksPerHour} requests an hour` };
+          }
         }
         const id = (q("SELECT COALESCE(MAX(id),0)+1 AS n FROM requests WHERE workspace_id=?").get(workspaceId) as { n: number }).n;
         q(`INSERT INTO requests (workspace_id, id, agent_id, conversation_id, kind, state, urgency, title, body, options, action, action_hash, tainted, created_at, expires_at, site, detail, download, mcp)

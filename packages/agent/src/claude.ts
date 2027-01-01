@@ -231,8 +231,8 @@ export const VAULT_TOOL_NAMES: readonly string[] = ["mcp__orcie__vault_list", "m
 export const CLAUDE_MCP_TOOLS: readonly string[] = [...VAULT_TOOL_NAMES, ...(VAULT_FILL_ENABLED ? ["mcp__orcie__vault_fill"] : [])];
 /** #372: the CLI's own built-in tools; every other platform tool is a shell command (orcie-tool), so no schema rides in the session. */
 export const CLAUDE_BUILTIN_TOOLS: readonly string[] = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "ToolSearch"];
-/** #372: one-line list of the shell commands the Claude runner offers, appended to its system prompt (legacy harness/orcie-tool way). */
-export const CLI_TOOLS_NOTE = "Platform tools are shell commands in your PATH (not MCP tools): remember, recall, list_rooms, read_room, send_message, room_note, remind_me, still_working, task_next, task_add, task_finish, self_update, runbook_list, runbook_read, runbook_write, runbook_delete, list_reminders, cancel_reminder, promise_add, promise_list, promise_done, promise_cancel, ask_owner, check_request, use_approval, report_status, list_todo_recipients, assign_todo, check_todo, withdraw_todo, fetch_file, share_file, request_browser_help, hire_agent, propose_plan, set_agent_org, create_room. Run `orcie-tool` for every command's usage, or `<command> --help` for one (e.g. remember \"a durable note\", read_room \"#room\", send_message owner \"text\"). Vault tools stay MCP tools: mcp__orcie__vault_list, mcp__orcie__vault_get, mcp__orcie__vault_request.";
+/** #372: a compact note on the shell commands the Claude runner offers, appended to its system prompt; `orcie-tool` lists them all (legacy harness way). */
+export const CLI_TOOLS_NOTE = "Platform tools are shell commands in your PATH, not MCP tools (remember, recall, read_room, send_message, request_browser_help, hire_agent and more). Run `orcie-tool` to list them all with usage, or `<command> --help` for one. Vault tools stay MCP tools: mcp__orcie__vault_list, mcp__orcie__vault_get, mcp__orcie__vault_request.";
 
 /**
  * #642 slice 1: the owner's Claude Code skills, copied by the server into a read-only snapshot (a plugin named SKILLS_PLUGIN)
@@ -420,7 +420,7 @@ export function claudeArgs(input: RunInput): string[] {
   // No user, project or local settings: the agent can write those files, so only managed settings (the hooks, D39) apply.
   if (input.skills !== undefined && !validSkills(input.skills)) throw new Error("invalid skills");
   const skills = input.skills ?? []; // #642: skills are text, so a limited turn keeps them
-  if (input.connectorTools !== undefined && !validConnectorTools(input.connectorTools)) throw new Error("invalid connector tools");
+  if (input.connectorTools !== undefined && !validConnectorTools(input.connectorTools)) throw new Error("invalid plugin tools");
   const held = input.limited === true && input.relaxed !== true; // D112: a limited turn outside relaxed mode has no vault and no browser
   const browser = input.web === true && input.browser === true && !held;
   const denied = [...(input.web === true ? [] : WEB_TOOLS), ...(browser ? BROWSER_DENIED : [BROWSER_SERVER]), ...(held ? VAULT_TOOL_NAMES : [])];

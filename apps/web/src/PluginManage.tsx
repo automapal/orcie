@@ -7,6 +7,7 @@ import { useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 import { messagesEntriesOf, targetRooms, threadLine, type PluginMessagesTarget } from "./pluginAgentPorts";
 import { urlSlotSyntax, type UrlSlotCheck } from "./pluginUrlSlot";
+import { setNewGrant, type GrantState } from "./pluginGrants";
 import { ago } from "./relativeTime";
 
 /**
@@ -127,7 +128,9 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   const [settings, setSettings] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [card, setCard] = useState<{ from: "plugins-update" | "plugins-update-review"; stage: "file" | "loading" | "confirm"; pkg?: PluginPackage; error?: ReactNode } | undefined>(undefined);
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  // #1518 [automapal-orcie-fe-2]: the new grants still ticked, and the new slots unticked because a new host they need was (as on the approve card).
+  const [grantState, setGrantState] = useState<GrantState>({ on: new Set(), autoOff: new Map() });
+  const ticked = grantState.on;
   /** An unsigned upload's "I understand" tick (§5): the same as an unsigned install's, and Confirm waits for it. */
   const [accepted, setAccepted] = useState(false);
   const unsignedRef = useRef<HTMLInputElement>(null);
@@ -177,11 +180,11 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   const updateKey = `${row.id}/update`;
   const openUpdate = () => {
     if (needs2fa || card) return;
-    onNote(undefined); setTicked(new Set()); wantFirst.current = true; setRemoving(false);
+    onNote(undefined); setGrantState({ on: new Set(), autoOff: new Map() }); wantFirst.current = true; setRemoving(false);
     setCard({ from: "plugins-update", stage: "file" });
   };
   const showPackage = (pkg: PluginPackage, from: "plugins-update" | "plugins-update-review") => {
-    setTicked(new Set(grantLines(row.id, pkg.update?.newGrants ?? { ports: {}, net: [], secrets: [], people: [] }, pkg.secrets, tr, false).map((l) => l.key)));
+    setGrantState({ on: new Set(grantLines(row.id, pkg.update?.newGrants ?? { ports: {}, net: [], secrets: [], people: [] }, pkg.secrets, tr, false).map((l) => l.key)), autoOff: new Map() });
     setAccepted(false);
     wantFirst.current = true; setUrlChecks(new Map());
     setCard({ from, stage: "confirm", pkg });
@@ -303,6 +306,8 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   /** A new URL slot, still ticked, whose URL fails the checks: it blocks Update. */
   const badUrl = card?.stage === "confirm" ? slotsInfo.find((x) => x.url === true && ticked.has(`secret:${x.name}`) && urlChecks.get(x.name)?.ok === false) : undefined;
   const urlBlocksId = `${rowId}-update-url-blocks`;
+  const newLines = pkg?.update ? grantLines(row.id, pkg.update.newGrants, slotsInfo, tr, false) : [];
+  const newKeys = newLines.map((l) => l.key);
   /** A new URL slot's field on the update card, under its checkbox while it stays ticked. */
   const urlField = (l: { key: string }): ReactNode => {
     if (!isUrlSlot(l.key) || !ticked.has(l.key)) return null;
@@ -391,7 +396,8 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
               </ul>
               <fieldset className="plugins-grants">
                 <legend>{tr("plugins.update.newGrants")}</legend>
-                {grantLines(row.id, pkg.update!.newGrants, slotsInfo, tr, false).map((l) => {
+                {newLines.map((l) => {
+                  const why = grantState.autoOff.get(l.key), whyId = `${rowId}-update-why-${l.key}`;
                   const name = l.key.startsWith("secret:") ? l.key.slice("secret:".length) : undefined;
                   const field = name !== undefined && ticked.has(l.key) && !isUrlSlot(l.key) && !row.slots.some((s) => s.name === name);
                   const hintId = `${rowId}-update-secret-${name}`;
@@ -399,9 +405,11 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
                     <div key={l.key} className="plugins-grant-item">
                       <label className="plugins-grant-line">
                         <input type="checkbox" data-testid="plugins-grant" data-grant={l.key} checked={ticked.has(l.key)}
-                          onChange={(e) => { const on = e.currentTarget.checked; setTicked((s) => { const n = new Set(s); if (on) n.add(l.key); else n.delete(l.key); return n; }); }} />
+                          aria-describedby={why ? whyId : undefined}
+                          onChange={(e) => { const on = e.currentTarget.checked; setGrantState((s) => setNewGrant(newKeys, slotsInfo, s, l.key, on)); }} />
                         <span>{l.text} <span className="plugins-badge new">{tr("plugins.grant.new")}</span></span>
                       </label>
+                      {why ? <p className="admin-sub" id={whyId} data-testid="plugins-secret-why">{rich(tr("plugins.grant.secretNeedsHost"), { host: <code>{why}</code> })}</p> : null}
                       {field ? (
                         <label className="vault-field plugins-update-secret">
                           {rich(tr("plugins.secret.value"), { label: slotsInfo.find((s) => s.name === name)?.label ?? name })}

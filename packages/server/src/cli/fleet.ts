@@ -2,7 +2,7 @@
 // Like ops.ts, every side effect goes through `Deps`, so the flows are tested with fakes.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { checkPrerequisites, down, engineIo, imageBuild, imagesFor, logFile, readSettings, status, up, type Deps } from "./ops.js";
+import { checkPrerequisites, down, DRAIN_TIMEOUT_MS, drainServer, endDrain, engineIo, imageBuild, imagesFor, logFile, readSettings, status, up, type Deps } from "./ops.js";
 import { currentVm, GATEWAY_COMMENT, readConsent, readVmHardening } from "./vm-harden.js";
 import { COLIMA_PROFILE } from "./engine.js";
 import { isDockerDesktop, sidecarStatusOk } from "../adapters/docker-runtime.js";
@@ -54,26 +54,35 @@ function serverRow(v: unknown): DoctorCheck | undefined {
 }
 
 /**
- * `orcie restart [--now] [--wait=SECONDS]`: waits until no agent is working (default up to 10 minutes), then `down` and `up`.
- * If agents are still working when the wait ends, it does nothing and says who, unless --now.
+ * `orcie restart [--now] [--wait=SECONDS]`: drains (no new turn starts), waits until the running turns finish (default up to 10
+ * minutes), then `down` and `up`. If turns are still running when the wait ends, it says who and restarts anyway: each cut turn is
+ * retried once after the restart (#453). --now stops the turns without waiting.
  */
 export async function restart(d: Deps, o: { now?: boolean; waitMs?: number; pollMs?: number } = {}): Promise<number> {
   const s = readSettings(d);
   if (!s) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
   const st = await status(d);
   if (st.running && !o.now) {
-    const waitMs = o.waitMs ?? 10 * 60_000, pollMs = o.pollMs ?? 2_000;
+    const waitMs = o.waitMs ?? DRAIN_TIMEOUT_MS, pollMs = o.pollMs ?? 2_000;
+    // #453 Q118 [automapal-orcie-fe-3]: drain first, as `orcie up` does (what `orcie update` runs on npm): no new turn starts while it
+    // waits, the owner sees the wait and can skip it, and it is audited. At the cap it restarts anyway; recover() retries the cut turn.
+    const took: { drained?: boolean } = {};
+    await drainServer(d, waitMs, took);
+    // A server too old for the drain route: wait on the fleet instead, and at the cap restart anyway too.
     let waited = 0, said = -1;
-    for (;;) {
+    while (!took.drained) {
       const agents = await fleet(d, s.port);
       if (!agents) { d.log("Couldn't ask the server which agents are working; restarting anyway."); break; }
       const busy = agents.filter((a) => BUSY_STATUSES.includes(a.status));
       if (busy.length === 0) break;
       const names = busy.map((a) => a.name).join(", ");
-      if (waited >= waitMs) { d.log(`Still working after ${Math.round(waitMs / 1000)} s: ${names}. Nothing was restarted. Run \`orcie restart --now\` to stop their turns.`); return 1; }
+      if (waited >= waitMs) { d.log(`Still working after ${Math.round(waitMs / 1000)} s: ${names}. Restarting anyway; each cut turn is retried once after the restart.`); break; }
       if (said < 0 || waited - said >= 15_000) { d.log(`Waiting for ${names} to finish (up to ${Math.round((waitMs - waited) / 1000)} s more)...`); said = waited; }
       await d.sleep(pollMs); waited += pollMs;
     }
+    const r = await down(d, undefined, { restart: true }).catch(async (e) => { await endDrain(d); throw e; });
+    if (r !== 0) { await endDrain(d); return r; }
+    return up(d);
   }
   if (st.running) { const r = await down(d, undefined, { restart: true }); if (r !== 0) return r; }
   return up(d);

@@ -128,7 +128,7 @@ async function readCappedJson(res: Response, failCode: McpOAuthErrorCode = "bad_
  */
 export async function discoverOAuthServer(fetch: Fetch, resource: string): Promise<OAuthServer> {
   const origin = httpsUrl(resource).origin;
-  const bad = (why: string) => new McpOAuthError("bad_metadata", `the connector's OAuth metadata ${why}`);
+  const bad = (why: string) => new McpOAuthError("bad_metadata", `the plugin's OAuth metadata ${why}`);
   let res: Response;
   try { res = await fetch(`${origin}/.well-known/oauth-authorization-server`, { method: "GET", headers: { accept: "application/json" }, redirect: "error" }); }
   catch { throw bad("can't be reached"); }
@@ -199,7 +199,7 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
   const fallbackRedirect = o.redirectUri !== undefined ? redirectUrl(o.redirectUri) : undefined;
 
   const secret = (id: string): string => {
-    try { return o.vault.secretFor(id); } catch { throw new McpOAuthError("vault_unusable", "a vault entry for this connector can't be used"); }
+    try { return o.vault.secretFor(id); } catch { throw new McpOAuthError("vault_unusable", "a vault entry for this plugin can't be used"); }
   };
   /**
    * Writes a token into the entry this module made (`known`), else a new entry. An entry it didn't make is never adopted: when the
@@ -210,7 +210,7 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
       try { o.vault.update(known, { secret: value }); return known; } catch { /* removed since: make it again */ }
     }
     try { return o.vault.create({ service: oauthEntryName(connector, which), account: connector, secret: value }).id; }
-    catch { throw new McpOAuthError("vault_unusable", "the connector's tokens can't be stored in the vault"); }
+    catch { throw new McpOAuthError("vault_unusable", "the plugin's tokens can't be stored in the vault"); }
   };
   const drop = (id: string | undefined) => { if (id !== undefined) { try { o.vault.remove(id); } catch { /* already gone */ } } };
 
@@ -240,7 +240,7 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
   const forget = (auth: OAuthAuth) => { drop(auth.accessEntry); drop(auth.refreshEntry); };
 
   const refresh = (connector: string, auth: OAuthAuth, fetch?: Fetch): Promise<OAuthAuth> => {
-    const needs = () => new McpOAuthError("needs_sign_in", "connector needs sign-in");
+    const needs = () => new McpOAuthError("needs_sign_in", "plugin needs sign-in");
     let token: string;
     try { if (auth.refreshEntry === undefined) throw needs(); token = secret(auth.refreshEntry); } catch { return Promise.reject(needs()); }
     // Keyed by the grant too: a caller holding another grant (a new sign-in meanwhile) never shares this one's result.
@@ -263,7 +263,7 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
 
   return {
     start(p) {
-      if (!CONNECTOR_SERVER.test(p.connector) || typeof p.sessionKey !== "string" || p.sessionKey === "") throw new McpOAuthError("bad_request", "bad connector or session");
+      if (!CONNECTOR_SERVER.test(p.connector) || typeof p.sessionKey !== "string" || p.sessionKey === "") throw new McpOAuthError("bad_request", "bad plugin or session");
       const scopes = p.scopes ?? [];
       if (scopes.length > OAUTH_LIMITS.scopes || !scopes.every((s) => SCOPE.test(s))) throw new McpOAuthError("bad_request", "bad scopes");
       if (p.client.clientId.length > OAUTH_LIMITS.clientIdChars || !CLIENT_ID.test(p.client.clientId)) throw new McpOAuthError("bad_request", "bad client id");
@@ -321,7 +321,7 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
         }
       } catch (e) {
         if (e instanceof McpOAuthError) throw e;
-        const msg = e instanceof Error ? e.message : "the connector did not answer";
+        const msg = e instanceof Error ? e.message : "the plugin did not answer";
         const out = new Error(hideTokens(msg, [...known]));
         if (e !== null && typeof e === "object" && "code" in e) Object.assign(out, { code: (e as { code: unknown }).code });
         throw out;

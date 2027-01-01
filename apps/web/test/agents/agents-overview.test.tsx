@@ -98,6 +98,19 @@ describe("the page", () => {
     render(<AgentsOverview api={api as never} agents={AGENTS} onSet={vi.fn()} onSignedOut={vi.fn()} />);
     expect(await screen.findByTestId("overview-work-a1")).toHaveTextContent("Not available yet");
   });
+  it("Q103 [automapal-orcie-fe-3]: Work done shows today, 7 days and 30 days, each range from its own activity request", async () => {
+    const row = (messages: number) => [{ ...ACTIVITY[0]!, messages }];
+    const api = { usage: vi.fn(async (r: UsageReport["range"]) => report(r, [])), modelsByProvider: vi.fn(async () => PROVIDERS),
+      agentActivity: vi.fn(async (r: UsageReport["range"]) => row(r === "today" ? 1 : r === "7d" ? 12 : 40)) };
+    render(<AgentsOverview api={api as never} agents={AGENTS} onSet={vi.fn()} onSignedOut={vi.fn()} />);
+    expect(await screen.findByTestId("overview-work-text-a1-today")).toHaveTextContent("Today: Messages 1 · Turns 4");
+    expect(screen.getByTestId("overview-work-text-a1")).toHaveTextContent("Last 7 days: Messages 12 · Turns 4");
+    expect(screen.getByTestId("overview-work-text-a1-30d")).toHaveTextContent("Last 30 days: Messages 40 · Turns 4");
+    // In range order, each with its own nowrap counts; an agent with no row in a range reads zero.
+    const work = screen.getByTestId("overview-work-a1");
+    expect([...work.querySelectorAll(".ov-work-line")].map((x) => x.getAttribute("data-testid"))).toEqual(["overview-work-text-a1-today", "overview-work-text-a1", "overview-work-text-a1-30d"]);
+    expect(screen.getByTestId("overview-work-text-a2-30d")).toHaveTextContent("Messages 0");
+  });
   it("agentActivityOf keeps well-formed rows and whole numbers, null for a missing PR count", () => {
     expect(agentActivityOf({ agents: [{ agentId: "a", name: "A", messages: 2.7, turns: -1, prsLinked: 0 }, { name: "x" }, null] })).toEqual([{ agentId: "a", name: "A", retired: false, messages: 2, turns: 0, actions: 0, tasksDone: 0, noReplyTurns: 0, replyTurns: 0, agentOnlyRuns: 0, noReplyRate: null, prsLinked: 0 }]);
     expect(agentActivityOf({ agents: [{ agentId: "b", noReplyTurns: 3, replyTurns: 4, noReplyRate: 0.75, agentOnlyRuns: 2 }, { agentId: "c", noReplyRate: 7 }] }).map((r) => [r.noReplyTurns, r.replyTurns, r.noReplyRate, r.agentOnlyRuns])).toEqual([[3, 4, 0.75, 2], [0, 0, null, 0]]);

@@ -20,10 +20,11 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     const toggle = page.getByTestId("archived-toggle");
     await expect(toggle).toHaveText(/^Archived \(\d+\)$/);
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    // Not in the jump list either.
+    // The jump list still finds it, marked Archived (#1639 gaps, #1895). [automapal-commander]
     await page.keyboard.press("Control+k");
     await page.getByTestId("quick-switch-input").fill(title);
-    await expect(page.locator(".qs-item").filter({ hasText: title })).toHaveCount(0);
+    await expect(page.locator(".qs-item").filter({ hasText: title })).toHaveCount(1);
+    await expect(page.locator(".qs-item").filter({ hasText: title })).toContainText("Archived");
     await page.keyboard.press("Escape");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: test.info().outputPath(`archived-rooms-folded-${w}.png`) });

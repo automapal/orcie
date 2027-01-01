@@ -2,9 +2,9 @@
 // Channels. The tenant list, each granted channel entry's bindings (Edit, Pair again, Revoke, New hook address, allowed senders), "Add
 // a binding" with its pairing code, and the last 100 channel audit lines. Every vendor or plugin string is React text only. A
 // binding's secrets live only in uncontrolled password fields, read once at submit and cleared at once.
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ApiError, type Api, type PluginRow } from "./api";
-import type { AgentView, ConversationView, PluginChatChannelEntry } from "./contract";
+import { isPluginAudienceSlot, type AgentView, type ConversationView, type PluginChatChannelEntry } from "./contract";
 import { useT, type TKey } from "./i18n";
 import { FULL, formatDate } from "./i18n/dates";
 import { rich } from "./i18n/rich";
@@ -493,11 +493,17 @@ function AddBinding({ api, row, entry, view, agents, conversations, blocked, onN
       <SendersPicker name={`${id}-senders`} senders={senders} setSenders={setSenders} />
       {(entry.secrets ?? []).length ? (
         <fieldset className="plugins-grants"><legend>{tr("plugins.channels.secrets")}</legend>
-          {(entry.secrets ?? []).map((s) => (
-            <label className="vault-field" key={s.name}>{cutText(s.label, 40)}
-              <input type="password" autoComplete="off" spellCheck={false} data-testid="plugins-channel-secret" data-secret={s.name}
-                ref={(el) => { if (el) fields.current.set(s.name, el); else fields.current.delete(s.name); }} /></label>
-          ))}
+          {/* #1795 §14.4 [automapal-orcie-fe-3]: an audience value isn't secret, so it shows in clear; a key slot says who keeps it. */}
+          {(entry.secrets ?? []).map((s) => {
+            const audience = isPluginAudienceSlot(s), key = !audience && s.key === "rs256", hintId = `${id}-key-${s.name}`;
+            return <Fragment key={s.name}>
+              <label className="vault-field">{cutText(s.label, 40)}
+                <input type={audience ? "text" : "password"} autoComplete="off" spellCheck={false} data-testid="plugins-channel-secret" data-secret={s.name}
+                  {...(audience ? { "data-audience": "true", maxLength: 255 } : {})} {...(key ? { "data-key": "rs256", "aria-describedby": hintId } : {})}
+                  ref={(el) => { if (el) fields.current.set(s.name, el); else fields.current.delete(s.name); }} /></label>
+              {key ? <p className="admin-sub" id={hintId} data-testid="plugins-key-hint">{tr("plugins.secret.keyHint")}</p> : null}
+            </Fragment>;
+          })}
         </fieldset>
       ) : null}
       <label className="check"><input type="checkbox" data-testid="plugins-channel-hand" checked={hand} onChange={(ev) => setHand(ev.currentTarget.checked)} />

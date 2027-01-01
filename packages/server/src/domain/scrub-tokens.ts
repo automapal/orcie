@@ -31,6 +31,25 @@ export function findCredential(text: string): string | undefined {
   return undefined;
 }
 
+/**
+ * #211 (Q47) [automapal-orcie-be-4]: whether `text` holds any of `secrets` whole. Its time depends on the lengths only, never on
+ * the contents: every secret is compared at every offset, code unit by code unit, with no early exit (String.includes stops at
+ * the first mismatch and .some at the first hit, so how long a refusal took would tell how much of a guess was right).
+ */
+export function holdsAnySecret(text: string, secrets: readonly string[]): boolean {
+  let hit = 0;
+  for (const s of secrets) {
+    const n = s.length;
+    if (n === 0) continue;
+    for (let i = 0; i + n <= text.length; i++) {
+      let diff = 0;
+      for (let j = 0; j < n; j++) diff |= text.charCodeAt(i + j) ^ s.charCodeAt(j);
+      hit |= (diff - 1) >>> 31; // 1 when diff is 0 (no code unit differed), else 0: no branch on the contents
+    }
+  }
+  return hit === 1;
+}
+
 export function scrubTokens(text: string): string {
   let out = text;
   for (const [re, to] of PATTERNS) out = out.replace(re, to);
