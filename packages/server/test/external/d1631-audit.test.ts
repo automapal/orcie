@@ -1,8 +1,8 @@
 // #1631 acceptance audit [automapal-orcie-be-2] (lead #570; like d1669-audit for #1669). One test per acceptance criterion in
 // issue 1631. A plain `it` is a criterion main meets; `it.fails` marks a gap, with its reason in the title.
 // Gaps on this base (71e3fa80): 1 (the shipped claude.json has no sessionBusy, so a held CC session is never reported), 3 (no Codex desktop
-// handoff: codex.json has no sessionBusy), 5 (no waiting-for-owner or offline/reconnecting state), 6 (the card has no state, notes,
-// disconnected/blocked or fold, and a secret in a step is stored as sent), 14 (no test that an agent connects from the docs alone).
+// handoff: codex.json has no sessionBusy), 5 (no waiting-for-owner or offline/reconnecting state), 14 (no test that an agent connects from the docs alone).
+// 6 is met [automapal-orcie-fe-3]: the card has a state, notes, offline/blocked and a fold, and a step's secret is redacted.
 // [automapal-orcie-fe-3] 2 and 12 closed (lead #669): the CLI writes into the claim's turn folder, so a restarted runner replies from it once.
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -134,7 +134,7 @@ describe("#1631 acceptance audit", () => {
     expect(typing).toMatch(/offline|reconnect/);
   });
 
-  it.fails("6. GAP: the live card has no state, progress notes, disconnected/blocked or fold, and a secret in a step is stored as sent", async () => {
+  it("6. the live card shows its state, progress notes, offline/blocked and folds when done; a secret in a step is stored redacted", async () => {
     const s = await login();
     const a = await hire(s);
     const dm = a.agent.dmId;
@@ -145,6 +145,7 @@ describe("#1631 acceptance audit", () => {
     expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: dm, claimId: c.claimId, text: "pushed" })).status).toBe(200);
     const posted = (await msgs(s, dm)).find((m) => m.senderRole === "agent");
     expect(JSON.stringify(posted.steps ?? [])).not.toContain(secret);
+    expect(posted.steps).toEqual([expect.objectContaining({ step: "push with [token:github]", status: "done" })]);
     const card = src("apps/web/src/ExternalCard.tsx");
     for (const word of ["publicNote", "offline", "blocked"]) expect(card).toContain(word);
   });
