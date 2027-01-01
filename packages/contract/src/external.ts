@@ -147,6 +147,9 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // GET  /x/v1/claims?taskId=                    -> {items: ExternalClaimView[]}, this agent's claims for that task, newest first,
 //      at most claimsListMax; an unknown or another agent's task is {items: []}. No taskId is 400.
 // An open inbox poll ends with 401 once the token is rotated or revoked or the agent is laid off.
+// #2036 gap 2 [automapal-orcie-be-4]: GET /x/v1/vault -> {entries} (vault_list) and POST /x/v1/vault/get {service}
+//      -> {service, account, secret, url?} (vault_get). The agent tools' checks: the owner's grant, the provider rule (an external
+//      agent only while relaxed mode is on), the taint rule, the audit. Refused: 403 vault_refused (the tool's message), 423 blocked.
 // Refusals as {error, code}: 401 (bad token; 10 failures from one address lock it out for 60 s, 429), 404 not_found (also for a
 // conversation it cannot see), 400 bad_body, 413 too_long, 423 blocked, 403 tainted, 429 rate_limited.
 // Audit kinds: external.created, external.token_issued, external.token_revoked, external.deny, external.reply, external.send,
@@ -159,7 +162,7 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // POST /x/v1/bye {deviceId, reason: "exit" | "upgrade"} -> 204. Does not release claims.
 // Header X-Orcie-Device: <deviceId> on any /x/v1 call marks the device seen (written at most once per seenWriteMs); an unknown or
 //      another agent's device is ignored and the call answers as without it. With the header, claim sets the session's lastClaimAt.
-export type ExternalRefusal = "too_many_steps" | "claimed" | "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container" | "too_many_devices" | "upgrade_required" | "revoked";
+export type ExternalRefusal = "too_many_steps" | "claimed" | "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container" | "too_many_devices" | "upgrade_required" | "revoked" | "vault_refused";
 
 /** #1661: capability names a client may announce in hello. Unknown names are ignored (a newer client talks to an older server). */
 export const EXTERNAL_CAPABILITIES = ["claim", "progress", "ask", "session"] as const;

@@ -54,6 +54,11 @@ export interface ExternalApiDeps {
   startedBy?(agentId: string, conversationId: string, messages: readonly DeliveredMessage[]): string | undefined;
   /** §9.5: after a reply posts, the line saying replies stopped waking their assigner, when that cap was just reached. */
   assignerCap?(agentId: string, conversationId: string, posted: { seq: number; text: string }): void;
+  /**
+   * #2036 gap 2 [automapal-orcie-be-4]: vault_list and vault_get for an external agent, through the agent tools' own checks (grants,
+   * provider, taint, audit). `tainted`: one of its conversations holds a member message not yet handled (as read_room). Absent: 404.
+   */
+  vault?(agentId: string, tool: "vault_list" | "vault_get", args: Record<string, unknown>, tainted: boolean): Promise<{ status: number; body: unknown }>;
   /** #1661: the client versions hello checks; EXTERNAL_CLIENT unless a test raises them. */
   client?: { readonly minVersion: string; readonly recommendedVersion: string };
 }
@@ -393,6 +398,16 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       const texts = [body["title"], body["body"], ...(Array.isArray(body["options"]) ? body["options"] : [])].filter((x): x is string => typeof x === "string");
       if (texts.some((x) => d.external.containsLiveToken(x))) { refuse(agentId, "an ask holding a live agent token; nothing was asked"); return out(400, { error: "the request holds a live agent token; nothing was asked", code: "contains_token" }); }
       const r = d.ask(agentId, c, Object.fromEntries(Object.entries(body).filter(([k]) => k !== "claimId" && k !== "conversationId")));
+      return out(r.status, r.body);
+    }
+    // #2036 gap 2 [automapal-orcie-be-4]: the vault (vault_list, vault_get), open to an external agent only where the server's
+    // provider rule lets it (relaxed mode, D102). The secret is in the answer, which is never cached (out's no-store).
+    if (d.vault && ((req.method === "GET" && route === "/vault") || (req.method === "POST" && route === "/vault/get"))) {
+      const get = route === "/vault/get";
+      if (get && (!closed(["service"], ["service"]) || typeof body["service"] !== "string")) return out(400, { error: "send {service}", code: "bad_body" });
+      const b = blocked(agentId);
+      if (b) { refuse(agentId, `${get ? "vault_get" : "vault_list"} while ${b}`); return out(423, { error: `this agent is stopped (${b})`, code: "blocked" }); }
+      const r = await d.vault(agentId, get ? "vault_get" : "vault_list", get ? { service: body["service"] } : {}, anyTainted(agentId));
       return out(r.status, r.body);
     }
     // byo-agents §9.7 [automapal-orcie-be-4]: what became of a claim, for a runner that restarted mid-turn. Its own claims only.
