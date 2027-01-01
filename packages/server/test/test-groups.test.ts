@@ -37,7 +37,8 @@ describe("server test groups", () => {
     expect(groups.core).toEqual(expect.arrayContaining(["test/core/server.e2e.test.ts", "test/core/turn-retry.test.ts", "test/core/d91-review.test.ts", "test/core/sqlite-setup.test.ts"]));
     expect(groups.core).toHaveLength(4);
     expect(groups.cloud).toContain("test/cloud/c1-instance.test.ts"); // slice 12 added cloud-* here [automapal-orcie-be]
-    expect(groups.external).toHaveLength(13); // plus d1661-audit (#1661 acceptance audit) [automapal-orcie-be], plus external-api (§9.2) [automapal-orcie-be-2], plus d1661-external-devices (d1661 test 7) [automapal-orcie-fe-2], plus byo-ask (§9.4) [automapal-orcie-be-4], plus byo-claims (§9.7) [automapal-orcie-be-4], plus external-adapters-shipped (§9.8 test 1) [automapal-orcie-be-3], plus d1631-audit (#1631 acceptance audit) [automapal-orcie-be-2]
+    expect(groups.external).toHaveLength(14); // plus d1661-audit (#1661 acceptance audit) [automapal-orcie-be], plus external-api (§9.2) [automapal-orcie-be-2], plus d1661-external-devices (d1661 test 7) [automapal-orcie-fe-2], plus byo-ask (§9.4) [automapal-orcie-be-4], plus byo-claims (§9.7) [automapal-orcie-be-4], plus external-adapters-shipped (§9.8 test 1) [automapal-orcie-be-3], plus d1631-audit (#1631 acceptance audit) [automapal-orcie-be-2], plus d1438-audit (#1438 acceptance audit) [automapal-orcie-frontend]
+    expect(groups.external).toContain("test/external/d1438-audit.test.ts");
     expect(groups.external).toContain("test/external/byo-claims.test.ts");
     expect(groups.external).toContain("test/external/byo-ask.test.ts");
     expect(groups.external).toContain("test/external/external-adapters-shipped.test.ts");
