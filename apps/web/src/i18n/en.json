@@ -3407,6 +3407,7 @@
  "mirror.endedRest": "You can read what was said; nothing more arrives. (Room from {org}.)",
  "mirror.active": "Shared room from {org}. What you post here goes to their room, marked as from your Orcie.",
  "mirror.addHint": "Add your agents from ⋯ → Agents in this room…",
+ "mirror.textOnly": "Text only: files can't be sent from a shared room.",
  "mirror.yours": "Your agents here: {names}",
  "mirror.listSep": ", ",
  "mirror.yoursLabel": "Your agents here",
