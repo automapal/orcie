@@ -954,6 +954,17 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(readSettings(w.deps)?.geminiImage).toMatch(/^orcie-agent-gemini:/);
     expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBe(T.gemini);
   });
+  // #385 review (#9222 a) [automapal-orcie-be-3]: a provider signed in only on a second account (#474) still wants its image.
+  it("#385: a provider signed in only on a second account gets its image from setup", async () => {
+    const { w, builds } = labelled({});
+    w.deps.credentials.remove("provider", "openai"); w.deps.credentials.remove("provider", "gemini");
+    w.deps.credentials.put("provider", "openai--a1", "x");
+    expect(await setup(w.deps)).toBe(0);
+    expect(builds).toContain("packages/agent/Dockerfile.codex");
+    expect(builds).not.toContain(GEM);
+    expect(readSettings(w.deps)?.codexImage).toMatch(/^orcie-agent-codex:/);
+    expect(readSettings(w.deps)?.geminiImage).toBeUndefined();
+  });
   // #385 review (#9220 c) [automapal-orcie-be-3]: an image the rebuild didn't want wasn't tried, so it isn't marked tried.
   it("#385: a stale rebuild marks only a failed image as tried, not an unwanted one; up builds it once the provider signs in", async () => {
     const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.connectors]: BUILD, [T.gemini]: BUILD });

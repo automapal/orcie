@@ -299,8 +299,10 @@ export async function obtainImage(d: Deps, file: string, tag: string, label: rea
  * on the page (Settings → AI providers), so a fresh setup builds no provider image.
  */
 function wantedProviderImages(d: Deps, s: Pick<Settings, "codexImage" | "geminiImage"> | undefined): { codex: boolean; gemini: boolean } {
-  const signedIn = d.credentials.list("provider");
-  return { codex: s?.codexImage !== undefined || signedIn.includes("openai"), gemini: s?.geminiImage !== undefined || signedIn.includes("gemini") };
+  const names = d.credentials.list("provider");
+  // #385 review #9222 a [automapal-orcie-be-3]: any account counts: the default one is `openai`, another `openai--<account>`.
+  const signedIn = (p: string) => names.some((n) => n === p || n.startsWith(`${p}--`));
+  return { codex: s?.codexImage !== undefined || signedIn("openai"), gemini: s?.geminiImage !== undefined || signedIn("gemini") };
 }
 
 /**
