@@ -25,7 +25,13 @@ export type PersonView = Omit<Wire<PersonViewJson>, "state" | "role" | "lastSeen
   /** D125 (proposed): owner's list only, for a person who manages agents; absent otherwise. */
   readonly manages?: PersonManages;
 };
-export interface PeopleListBody { readonly people: readonly PersonView[] }
+/** GET /api/people. #1633 gap 7: `nextCursor` is there only when ?limit= cut the list short; pass it back as ?cursor=. */
+export interface PeopleListBody { readonly people: readonly PersonView[]; readonly nextCursor?: string }
+/** #1633 gap 7: PUT /api/people/access. `role` is member, viewer or a custom role's name; at most 500 ids, no owner. Send
+ * is kept or lost, never given: a member keeps their canSend, a viewer loses it, and a viewer moved to member stays unable to send
+ * until their own access is set (PUT /api/people/:id/access). */
+export interface PeopleBulkAccess { readonly ids: readonly string[]; readonly role: string }
+export interface PeopleBulkAccessBody { readonly people: ReadonlyArray<{ readonly id: string; readonly role: PersonViewRole; readonly customRole?: string; readonly canSend: boolean }> }
 export type PersonPatch = Omit<Wire<PersonPatchJson>, "state"> & { readonly state: PersonPatchState };
 export type SessionView = Wire<SessionViewJson>;
 export interface SessionListBody { readonly sessions: readonly SessionView[] }
@@ -44,6 +50,15 @@ export type GoogleSettings = Omit<Wire<GoogleSettingsJson>, "clientId"> & { read
 export type GoogleSettingsUpdate = Wire<GoogleSettingsUpdateJson>;
 /** The `?signin=` code a failed Google callback adds to its redirect to "/". */
 export type SigninOutcome = SigninOutcomeSignin;
+/**
+ * d1632 §4 [automapal-orcie-be-3]: GET /api/auth/signin-outcome/:id, a sign-in plugin's refusal (404 once taken or after 2 minutes).
+ * `source` is the button's label, `code` the plugin's code; each `message` text is plain text of at most 200 characters, shown as text.
+ */
+export interface SigninOutcomeView {
+  readonly source: string;
+  readonly code: string;
+  readonly message?: { readonly en?: string; readonly "zh-CN"?: string };
+}
 export type PeopleRefusal = PeopleRefusalError;
 
 /**

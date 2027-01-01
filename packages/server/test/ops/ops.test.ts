@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { orcieCmd, buildingMark, checkPrerequisites, down, drainServer, imagesCommand, imagesFor, imageRegistryOf, reinstallLine, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../../src/cli/ops.js";
+import { orcieCmd, buildingMark, checkPrerequisites, down, drainServer, imagesCommand, imagesFor, imageRegistryOf, reinstallLine, imageTag, namespaceFor, providerCommand, readSettings, setup, setupCloudNext, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { mirrorsFromEnv, NODE_IMAGE_DIGEST } from "../../src/cli/mirrors.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
@@ -89,6 +89,27 @@ describe("setup never signs in to an AI provider (#234, owner 2026-12-18)", () =
     expect(await setup(inst.deps, { yes: true, fake: true })).toBe(0);
     expect(inst.logs.find((l) => l.startsWith("Later:"))).toBe("Later: `orcie status`, `orcie down`, `orcie up`, `orcie signin`.");
     expect(inst.logs.join("\n")).not.toContain("./orcie");
+  });
+  it("#643 item 3: setup offers the optional cloud link (never runs it); a linked Orcie names its cloud; a named stack gets none", async () => {
+    const co = world({});
+    expect(await setup(co.deps, { yes: true })).toBe(0);
+    expect(co.logs).toContain(setupCloudNext({}));
+    expect(setupCloudNext({})).toContain("`./orcie connect`");
+    expect(co.ran.filter((c) => /\bconnect\b/.test(c))).toEqual([]); // offered only: setup never runs `orcie connect`
+    const inst = world({ prebuilt: true, testBuild: true, buildId: "0.1.247+abc1234" });
+    expect(await setup(inst.deps, { yes: true, fake: true })).toBe(0);
+    expect(inst.logs).toContain(setupCloudNext({ prebuilt: true }));
+    expect(setupCloudNext({ prebuilt: true })).toContain("`orcie connect`");
+    const st = world({ stack: { name: "trial", port: 18226, peerPort: 18227 } });
+    expect(await setup(st.deps, { yes: true })).toBe(0);
+    expect(st.logs.join("\n")).not.toMatch(/connect`/);
+    const linked = world({ cloudName: () => "ann.orcie.example" });
+    expect(await setup(linked.deps, { yes: true })).toBe(0);
+    expect(linked.logs).toContain("Cloud: linked as ann.orcie.example (`./orcie status` shows it).");
+    expect(linked.logs.join("\n")).not.toMatch(/connect`/);
+    const broken = world({ cloudName: () => { throw new Error("settings unreadable"); } });
+    expect(await setup(broken.deps, { yes: true })).toBe(0);
+    expect(broken.logs).toContain(setupCloudNext({}));
   });
   it("lead #200: an installed release's `up` before setup points to plain `orcie setup`", async () => {
     const notSetUp = world({ prebuilt: true });

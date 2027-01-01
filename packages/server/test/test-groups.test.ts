@@ -43,11 +43,14 @@ describe("server test groups", () => {
     expect(groups.external).toContain("test/external/external-adapters-shipped.test.ts");
     expect(groups.external).toContain("test/external/d1661-external-devices.test.ts");
     expect(groups.plugins).toContain("test/plugins/d1662-audit.test.ts"); // #1662 acceptance audit [automapal-orcie-be-2]
+    expect(groups.plugins).toContain("test/plugins/d1538-audit.test.ts"); // #1538 acceptance audit [automapal-orcie-frontend]
+    expect(groups.codehost).toContain("test/codehost/d1017-audit.test.ts"); // #1017 acceptance audit [automapal-orcie-frontend]
     expect(groups.external).toContain("test/external/d1661-audit.test.ts");
     expect(groups.external).toContain("test/external/d1631-audit.test.ts");
-    expect(groups.members).toHaveLength(45); // 14, plus 10 in slice 17, plus peer-owner-tag and remote-sender-labels (#223), plus d153-scoped-owner (D153) [automapal-orcie-be], plus d153-scoped-owner-qa2 [automapal-orcie-be2], plus d153-slice2 [automapal-orcie-be], plus d153-slice2-qa2 [automapal-orcie-be-2], plus d1780-browser-scope (#1780) [automapal-orcie-be], plus d1317-scoped-audit (#1317) [automapal-orcie-be], plus d1633-role-perms (#1633) [automapal-orcie-be-4], plus d1659-s1-must-fail (#1659) [automapal-orcie-be-4], plus d1672-evaluator (#1672 slice 2) [automapal-orcie-be-3], plus d1659-s2-sharing (#1659 slice 2) [automapal-orcie-be-4], plus d1659-s3-admins (#1659 slice 3) [automapal-orcie-be-4], plus d1672-policy-api (#1672 slice 3) [automapal-orcie-be-3], plus d1672-custom-roles (#1672 slice 4) [automapal-orcie-be-3], plus d1659-s4-revoke (#1659 slice 4) [automapal-orcie-be], plus d1672-audit (#1672 audit) [automapal-orcie-be], plus d1672-acceptance (#1672 audit) [automapal-orcie-be-3], plus d1824-configure-routes (#1824) [automapal-orcie-be], plus d1659-audit (#1659 audit) [automapal-orcie-be], plus d1633-audit (#1633 acceptance audit) [automapal-orcie-be-2]
+    expect(groups.members).toHaveLength(46); // 14, plus 10 in slice 17, plus peer-owner-tag and remote-sender-labels (#223), plus d153-scoped-owner (D153) [automapal-orcie-be], plus d153-scoped-owner-qa2 [automapal-orcie-be2], plus d153-slice2 [automapal-orcie-be], plus d153-slice2-qa2 [automapal-orcie-be-2], plus d1780-browser-scope (#1780) [automapal-orcie-be], plus d1317-scoped-audit (#1317) [automapal-orcie-be], plus d1633-role-perms (#1633) [automapal-orcie-be-4], plus d1659-s1-must-fail (#1659) [automapal-orcie-be-4], plus d1672-evaluator (#1672 slice 2) [automapal-orcie-be-3], plus d1659-s2-sharing (#1659 slice 2) [automapal-orcie-be-4], plus d1659-s3-admins (#1659 slice 3) [automapal-orcie-be-4], plus d1672-policy-api (#1672 slice 3) [automapal-orcie-be-3], plus d1672-custom-roles (#1672 slice 4) [automapal-orcie-be-3], plus d1659-s4-revoke (#1659 slice 4) [automapal-orcie-be], plus d1672-audit (#1672 audit) [automapal-orcie-be], plus d1672-acceptance (#1672 audit) [automapal-orcie-be-3], plus d1824-configure-routes (#1824) [automapal-orcie-be], plus d1659-audit (#1659 audit) [automapal-orcie-be], plus d1633-audit (#1633 acceptance audit) [automapal-orcie-be-2], plus d1633-people-bulk (#1633 gap 7) [automapal-orcie-be-2]
     expect(groups.members).toContain("test/members/d1659-audit.test.ts");
     expect(groups.members).toContain("test/members/d1633-audit.test.ts");
+    expect(groups.members).toContain("test/members/d1633-people-bulk.test.ts");
     // Slice 4 [automapal-orcie-be-4]: the flat peer and D116/D88a member files joined peers/ and members/.
     expect(groups.peers).toEqual(expect.arrayContaining(["test/peers/peers.test.ts", "test/peers/peers-relay.test.ts", "test/peers/peer-registry.test.ts", "test/peers/peers-store-clock.test.ts"]));
     expect(groups.members).toEqual(expect.arrayContaining(["test/members/d116-member-dm.test.ts", "test/members/d88a-member-reach.test.ts"]));
@@ -119,7 +122,8 @@ describe("server test groups", () => {
     // #351 [automapal-orcie-be-2] adds the parallel stop test (23).
     // #351 QA [automapal-orcie-be-4] adds the containers-left-running test (24).
     // #1538 [automapal-orcie-be-2] adds the `orcie plugin` wiring test (25).
-    expect(groups.install).toHaveLength(25);
+    // #643 audit [automapal-orcie-be] adds the Q14 audit (26).
+    expect(groups.install).toHaveLength(26);
     expect(groups.install).toEqual(expect.arrayContaining(["test/install/d187-install.test.ts", "test/install/orcie-wrapper.test.ts", "test/install/d121-update.test.ts", "test/install/p643-release-binaries.test.ts", "test/install/p643-server-e2e.test.ts"]));
     expect(groups.units.some((f) => /^test\/(autostart|d117-|d121-|d139-|d142-|d187-|d203-scenario30|d231-|launcher-commands|orcie-wrapper|p643-|safe-cwd|server-env-passthrough)/.test(f))).toBe(false);
     // Slice 21 [automapal-orcie-be-4]: the 11 ops files (fleet, doctor, drain, data dir, second stack, export/import) are in test/ops/;

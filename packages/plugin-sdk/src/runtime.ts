@@ -7,7 +7,9 @@
 // onUnbound, and `orcie.channel.pair`/`deliver` and `orcie.hook.verify`. The SDK keeps each binding's place in kv under
 // `bindingKey`, so `channel.reply` can name the channel, tenant and group without the plugin keeping them itself.
 //
-// Sign-in and account linking (`signin.*`, `link.*`) aren't covered yet: a plugin that needs them still speaks the protocol itself.
+// Sign-in and account linking (`signin.begin`, `signin.complete`, `link.*`) have no handlers here yet: a plugin that needs them still
+// speaks those calls itself. #1632 [automapal-orcie-be-3]: signin.ts types the `signin.complete` reply (api 1.2: `tenant`, `groups`,
+// and the refusal `signinRefusal` builds).
 // #1794 slice 4 [automapal-orcie-be-3]: channel files (d1794-channel-files.md §3, §6): `onFileGet` answers `channel.file_get` and
 // `orcie.channel.saveFile` fills the host's slot; `ChannelReply.files` and `onReplyFile` send reply files, with `uploadFile` and
 // `filePart` for the two upload shapes. The bytes never pass through the plugin: only the host's refs do.

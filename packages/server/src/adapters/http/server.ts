@@ -241,6 +241,7 @@ import { createRoomGuest } from "../../domain/room-guest.js";
 import { guestRestricted } from "../../domain/guest-restricted.js";
 import { createRoomHost } from "../../domain/room-host.js";
 import { ASSIGNER_CAPPED_PREFIX, agentOnlyRun, assignAllows, assignerCappedText, holds, runWindow } from "../../domain/room-policy.js";
+import { comparePersonKey, encodePersonCursor, peoplePage, personKey } from "../../domain/people-page.js";
 import { connectErrorText, isRoomLabel, parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
 
 /** #1440 slice 5: a plugin upload's whole multipart body: the package, its signature and the part headers. */
@@ -5873,6 +5874,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const sources = signinSources.list().filter((r) => r.enabled && (r.kind !== "google" || google)).map((r) => ({ id: r.id, kind: r.kind, label: r.label, state: r.state }));
           return send(res, 200, { google, ...(lan ? { lan: true } : {}), ...(automapal ? { automapal: true, memberPassword: true } : {}), sources });
         }
+        // d1632 §4 [automapal-orcie-be-3]: the refusal a sign-in plugin gave, for the sign-in page; one-use, so a second read is 404.
+        case "GET /api/auth/signin-outcome/:id": {
+          req.resume();
+          const v = pluginRoutes.takeOutcome(hit.params["id"] ?? "");
+          return v ? send(res, 200, v) : send(res, 404, { error: "not_found" });
+        }
         case "GET /api/auth/google/start":
         case "GET /api/auth/google/link": {
           req.resume();
@@ -6177,7 +6184,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/people": {
           const managed = managedMap(), via = new Map<string, string[]>();
           for (const a of store.agents()) if (a.org.managerPerson) via.set(a.org.managerPerson, [...(via.get(a.org.managerPerson) ?? []), a.id]);
-          const list = people.list().map((p) => ({
+          // #1633 gap 7 [automapal-orcie-be-2]: ?q= (a case-insensitive prefix of the name or email), ?limit= (1 to 200) and ?cursor=
+          // (the last page's nextCursor). Without them the answer is what it always was: everyone, no nextCursor.
+          const page = peoplePage(url.searchParams);
+          if (!page.ok) return send(res, 400, { error: "bad_request", code: page.code });
+          let rows = people.list();
+          if (page.q !== undefined) rows = rows.filter((p) => p.displayName.toLowerCase().startsWith(page.q!) || (p.email ?? "").toLowerCase().startsWith(page.q!));
+          if (page.after !== undefined) { const a = page.after; rows = rows.filter((p) => comparePersonKey(personKey(p), a) > 0); }
+          const more = page.limit !== undefined && rows.length > page.limit;
+          if (page.limit !== undefined) rows = rows.slice(0, page.limit);
+          const list = rows.map((p) => ({
             id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt,
             ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null,
             ...(p.state === "pending" && people.denial(p.id, clock.now()) ? { deniedUntil: new Date(people.denial(p.id, clock.now())!).toISOString() } : {}),
@@ -6188,7 +6204,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             ...(p.role === "owner" && p.ownerScope ? { ownerScope: p.ownerScope } : {}),
             ...(managed.get(p.id)?.length || via.get(p.id)?.length ? { manages: { agents: managed.get(p.id) ?? [], via: via.get(p.id) ?? [] } } : {}),
           }));
-          return send(res, 200, { people: list });
+          return send(res, 200, { people: list, ...(more ? { nextCursor: encodePersonCursor(personKey(rows[rows.length - 1]!)) } : {}) });
         }
         // D125: the caller's managed agents, as a manager sees them (ManagedAgentView): nothing owner-only. Everyone else, the owner
         // included, gets an empty list, never a 404, so a manager and a non-manager look alike from outside.
@@ -6629,6 +6645,38 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
           }
           return send(res, 200, { rows });
+        }
+        // #1633 gap 7 [automapal-orcie-be-2]: one role for many people ({ids, role}), all or nothing: an unknown id (404
+        // unknown_person), an owner (409 owner_record) or an unknown role (400) changes no one. Each person keeps their rooms and
+        // agents, and is set as PUT /api/people/:id/access would (a viewer never sends), audited, and sent one policy.changed.
+        case "PUT /api/people/access": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          const keys = b && typeof b === "object" && !Array.isArray(b) ? Object.keys(b).sort().join() : "";
+          const raw = b?.["ids"];
+          const ids = Array.isArray(raw) && raw.length > 0 && raw.length <= 500 && raw.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100) ? [...new Set(raw as string[])] : undefined;
+          if (keys !== "ids,role" || !ids) return send(res, 400, { error: "bad_request", detail: "exactly {ids: string[] (1 to 500), role: member|viewer|<custom role>}" });
+          const given = resolveRole(b!["role"]);
+          if (!given) return send(res, 400, { error: "bad_request", code: "unknown_role" });
+          const found = ids.map((x) => people.get(x));
+          const unknown = ids.filter((_, i) => !found[i]);
+          if (unknown.length) return send(res, 404, { error: "not_found", code: "unknown_person", ids: unknown });
+          const owners = found.filter((p) => p!.role === "owner").map((p) => p!.id);
+          if (owners.length) return send(res, 409, { error: "owner_record", code: "owner_record", ids: owners });
+          const role = b!["role"] as string, out: Array<{ id: string; role: string; customRole?: string; canSend: boolean }> = [];
+          for (const person of found as NonNullable<(typeof found)[number]>[]) {
+            const g = people.grants(person.id), can = person.canSend && given.base === "member";
+            const lost = revokeSnapshotOf(agentsReachedBy(person.id, g.rooms));
+            setAccessAudited(person.id, { role: given.base, customRole: given.custom, canSend: can, rooms: g.rooms, agents: g.agents });
+            lost();
+            if (role !== (person.customRole ?? person.role)) people.setRoleMarks(person.id, { byHand: true });
+            audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${g.rooms.length} room(s), ${g.agents.length} agent(s) (bulk)` }, clock.now());
+            store.publishEvent({ type: "policy.changed", version: policiesStore.version(), personId: person.id });
+            const p = people.get(person.id)!;
+            out.push({ id: p.id, role: p.role, ...(p.customRole ? { customRole: p.customRole } : {}), canSend: p.canSend });
+          }
+          recheckTodos();
+          return send(res, 200, { people: out });
         }
         case "PUT /api/people/:id/access": {
           const body = await readJson(req);

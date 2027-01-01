@@ -29,6 +29,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/2fa/verify", access: "session" },
   /** Sign-in methods and Google sign-in (spec 04 section 1, L2.2): open, also signed out. The callback always redirects to "/". */
   { method: "GET", pattern: "/api/auth/methods", access: "public" },
+  /** d1632 §4 [automapal-orcie-be-3]: a plugin's refusal for the sign-in page, once, by the one-use `outcome` id of its redirect (2 minutes). */
+  { method: "GET", pattern: "/api/auth/signin-outcome/:id", access: "public" },
   { method: "GET", pattern: "/api/auth/google/start", access: "public" },
   { method: "GET", pattern: "/api/auth/google/callback", access: "public" },
   { method: "GET", pattern: "/api/auth/cloud/callback", access: "public" },
@@ -105,7 +107,10 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PATCH", pattern: "/api/vault/:id", access: "owner" },
   { method: "DELETE", pattern: "/api/vault/:id", access: "owner" },
   { method: "PUT", pattern: "/api/vault/:id/grants", access: "owner" },
+  /** #1633 gap 7: ?q= (name or email prefix, any case), ?limit= (1 to 200) and ?cursor= (PeopleListBody.nextCursor). */
   { method: "GET", pattern: "/api/people", access: "owner" },
+  /** #1633 gap 7: one role for many people (PeopleBulkAccess), all or nothing; each keeps their rooms and agents. */
+  { method: "PUT", pattern: "/api/people/access", access: "owner" },
   { method: "PATCH", pattern: "/api/people/:id", access: "owner" },
   /** L2.3: role (member or viewer), can-send, and the rooms and agents a member is granted. The owner's record is never changed. */
   { method: "PUT", pattern: "/api/people/:id/access", access: "owner" },

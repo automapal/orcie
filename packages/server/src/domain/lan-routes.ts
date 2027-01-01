@@ -180,6 +180,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "PUT /api/conversations/:id/relaxed",
   "PUT /api/invites/:id",
   "PUT /api/people/:id/access",
+  "PUT /api/people/access",
   "PUT /api/settings/signin/:id/groups", // #1632 slice 4 [automapal-orcie-be-4]: the group map sets other people's roles
   "DELETE /api/people/:id/role-by-hand", // #1632 slice 4: hands a person's role back to the group map
   "PUT /api/people/:id/dm-cap",
@@ -237,6 +238,7 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/2fa",
   "POST /api/2fa/verify",
   "GET /api/auth/methods",
+  "GET /api/auth/signin-outcome/:id", // d1632 §4 [automapal-orcie-be-3]: a plugin's refusal words, one-use; no secret
   "GET /api/auth/google/start",
   "GET /api/auth/google/callback",
   "GET /api/auth/cloud/callback",
