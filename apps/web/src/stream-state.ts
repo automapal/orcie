@@ -128,7 +128,7 @@ export interface ExternalCardView {
 const isTime = (v: unknown): v is string => typeof v === "string" && v.length <= 40 && Number.isFinite(Date.parse(v));
 
 /** The card from a `typing` event, or undefined when it has no usable claim id. */
-export function cardOf(ev: { claimId?: unknown; claimAt?: unknown; step?: unknown; stepAt?: unknown; waiting?: unknown; queued?: unknown; progressAt?: unknown; stalled?: unknown; offline?: unknown }): ExternalCardView | undefined {
+export function cardOf(ev: { claimId?: unknown; claimAt?: unknown; step?: unknown; stepAt?: unknown; waiting?: unknown; queued?: unknown; progressAt?: unknown; stalled?: unknown; owner?: unknown; offline?: unknown }): ExternalCardView | undefined {
   if (typeof ev.claimId !== "string" || !/^[0-9a-f]{8,64}$/.test(ev.claimId)) return undefined;
   const q = ev.queued;
   return {
@@ -139,7 +139,7 @@ export function cardOf(ev: { claimId?: unknown; claimAt?: unknown; step?: unknow
     ...(ev.waiting === "session" ? { waiting: { queued: typeof q === "number" && Number.isInteger(q) && q >= 0 ? q : 0 } } : {}),
     ...(isTime(ev.progressAt) ? { progressAt: ev.progressAt } : {}),
     ...(ev.stalled === true ? { stalled: true as const } : {}),
-    ...(ev.waiting === "owner" ? { owner: true as const } : {}),
+    ...(ev.owner === true ? { owner: true as const } : {}),
     ...(ev.offline === true ? { offline: true as const } : {}),
   };
 }

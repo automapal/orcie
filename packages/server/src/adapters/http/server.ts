@@ -3292,20 +3292,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * devices and none is online (heartbeat past onlineMs, or a goodbye). An agent with no registered device (a bare /x/v1 client) is
    * never offline: it has no heartbeat to lose.
    */
-  const externalCardFlags = (agentId: string, conversationId: string, now = clock.now()): Pick<TypingCard, "waiting" | "offline"> => {
+  const externalCardFlags = (agentId: string, conversationId: string, now = clock.now()): Pick<TypingCard, "owner" | "offline"> => {
     const asks = [...requests.list("open", agentId), ...requests.list("snoozed", agentId)];
+    // A guard only: fyi asks are stored with state 'fyi' (sqlite-requests.ts), so the open/snoozed lists never hold one today.
     const owner = asks.some((r) => r.conversationId === conversationId && r.kind !== "fyi");
     const devices = external.registry(agentId, now).devices;
     const offline = devices.length > 0 && devices.every((x) => x.state === "offline");
-    return { ...(owner ? { waiting: "owner" as const } : {}), ...(offline ? { offline: true as const } : {}) };
+    return { ...(owner ? { owner: true as const } : {}), ...(offline ? { offline: true as const } : {}) };
   };
+  /** §9.7: a republished card keeps the claim's stored "waiting for the session" and the queue behind it (as /working sends it). */
+  const sessionWait = (cl: Claim): Pick<TypingCard, "waiting" | "queued"> => cl.waiting
+    ? { waiting: "session", queued: routerDelivery.unseen(cl.agentId, cl.conversationId, 10_000).filter((x) => x.seq > cl.upto).length } : {};
   /** What each open claim's card last said about owner/offline, so the sweep republishes only on a change. */
   const cardFlagsSent = new Map<string, string>();
   const republishCard = (cl: Claim, now: Date) => {
-    const flags = externalCardFlags(cl.agentId, cl.conversationId, now), key = `${flags.waiting ?? ""}|${flags.offline ? 1 : 0}`;
-    if ((cardFlagsSent.get(cl.claimId) ?? "|0") === key) return;
+    const flags = externalCardFlags(cl.agentId, cl.conversationId, now), key = `${flags.owner ? 1 : 0}|${flags.offline ? 1 : 0}`;
+    if ((cardFlagsSent.get(cl.claimId) ?? "0|0") === key) return;
     cardFlagsSent.set(cl.claimId, key);
-    if (router.blocked(cl.agentId) === undefined) router.externalWorking(cl.agentId, cl.conversationId, true, { ...claimCard(cl), ...flags });
+    if (router.blocked(cl.agentId) === undefined) router.externalWorking(cl.agentId, cl.conversationId, true, { ...claimCard(cl), ...sessionWait(cl), ...flags });
   };
   externalAskChanged = (agentId, conversationId) => {
     const now = clock.now();
@@ -3329,7 +3333,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       store.append({ conversationId: target, senderId: "system", senderName: "System", senderRole: "system", text: `${who} has made no progress for ${minutes} min in ${room.title}`,
         ...reasonFields(["claim.stalled", { name: who, minutes, room: room.title }]) });
       const after = external.getClaim(cl.claimId);
-      if (after) router.externalWorking(cl.agentId, cl.conversationId, true, { ...claimCard(after), ...externalCardFlags(cl.agentId, cl.conversationId, now) });
+      if (after) router.externalWorking(cl.agentId, cl.conversationId, true, { ...claimCard(after), ...sessionWait(after), ...externalCardFlags(cl.agentId, cl.conversationId, now) });
     }
   };
   const fireDue = () => { if (control.paused()) return; try { externalStallSweep(); } catch (e) { console.error("stall sweep failed:", e instanceof Error ? e.message : "unknown error"); } try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } try { todoService?.sweep(); } catch (e) { console.error("to-do sweep failed:", e instanceof Error ? e.message : "unknown error"); } }; // #1669 [automapal-orcie-be]: the expiry sweep rides the reminder tick

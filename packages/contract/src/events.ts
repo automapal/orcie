@@ -229,9 +229,11 @@ export type StreamEvent =
       /** byo-agents §9.3: an external agent's latest step under its open claim (plain text), while `on`. */
       readonly step?: string
       /** byo-agents §9.7 [automapal-orcie-be-4]: the status card's "waiting for the session" and "queued (N waiting)", while `on`;
-       *  N counts the unseen messages after the claim's upto. Not a progress step. #1631 gap 5 [automapal-orcie-fe-2]: "owner" while
-       *  the agent has an open ask_owner (a decision or input) in this conversation; the answer clears it. */
-      readonly waiting?: "session" | "owner"; readonly queued?: number
+       *  N counts the unseen messages after the claim's upto. Not a progress step. */
+      readonly waiting?: "session"; readonly queued?: number
+      /** #1631 gap 5 [automapal-orcie-fe-2]: "waiting for the owner" while the agent has an open ask_owner (a decision or input, not
+       *  an fyi) in this conversation; the answer clears it. Its own field, so it can show next to `waiting: "session"`. */
+      readonly owner?: true
       /** byo-agents §9.7 [automapal-orcie-be-4]: the status card's claim and times, set by the server from the stored claim (the
        *  browser does not compute them), while `on` under an open claim. `claimAt` is when the claim was made, `stepAt` when `step`
        *  first appeared under it; every renewal repeats them, so a card rebuilt after a reload shows the same times. */

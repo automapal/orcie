@@ -211,9 +211,11 @@ export interface RouterDeps {
 export interface TypingCard { readonly claimId: string; readonly claimAt?: string; readonly step?: string; readonly stepAt?: string
   /** §9.5 stall guard: the claim's last progress, and `stalled` while the sweep has it marked (no progress for stallMinutes). */
   readonly progressAt?: string; readonly stalled?: true
-  /** #1631 gap 5 [automapal-orcie-fe-2]: "owner" while an ask_owner is open here ("session" comes from /working), and `offline` while
-   *  the connector's heartbeat is lost. The server works both out (server.ts externalCardFlags). */
-  readonly waiting?: "session" | "owner"; readonly offline?: true }
+  /** §9.7: "waiting for the session" and the queue behind the claim (from /working, or the stored claim on a republish). */
+  readonly waiting?: "session"; readonly queued?: number
+  /** #1631 gap 5 [automapal-orcie-fe-2]: `owner` while an ask_owner is open here, `offline` while the connector's heartbeat is lost.
+   *  The server works both out (server.ts externalCardFlags); `owner` is its own field so it never hides the session wait. */
+  readonly owner?: true; readonly offline?: true }
 
 export interface Router {
   /** What the router itself would restrict this conversation's turn with: the very hook it was given, so a test can prove the wiring. */
