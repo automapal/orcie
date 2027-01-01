@@ -1,7 +1,7 @@
 // #1631 acceptance audit [automapal-orcie-be-2] (lead #570; like d1669-audit for #1669). One test per acceptance criterion in
 // issue 1631. A plain `it` is a criterion main meets; `it.fails` marks a gap, with its reason in the title.
 // Gaps on this base (71e3fa80): 1 (the shipped claude.json has no sessionBusy, so a held CC session is never reported), 2 and 12 (a runner killed mid-turn runs the batch again once the claim lapses; it posts once), 3 (no Codex desktop
-// handoff: codex.json has no sessionBusy), 5 (no waiting-for-owner or offline/reconnecting state), 6 (the card has no state, notes,
+// handoff: codex.json has no sessionBusy), 6 (the card has no state, notes,
 // disconnected/blocked or fold, and a secret in a step is stored as sent), 14 (no test that an agent connects from the docs alone).
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -125,7 +125,7 @@ describe("#1631 acceptance audit", () => {
     expect((await agentTexts(s, a.agent.dmId))[0]).toBe("echo: slow");
   });
 
-  it.fails("5. GAP: the conversation state has working, queued N and waiting-for-session only: no waiting-for-owner, no offline/reconnecting", () => {
+  it("5. the conversation state has working, queued N, waiting-for-session, waiting-for-owner and offline/reconnecting", () => {
     const events = src("packages/contract/src/events.ts");
     const typing = events.slice(events.indexOf('readonly waiting?: "session"') - 400, events.indexOf("readonly stalled?: true") + 40);
     expect(typing).toContain("queued");

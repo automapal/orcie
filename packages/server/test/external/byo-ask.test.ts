@@ -274,3 +274,42 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: "asked", s
     expect(all[0]).toMatchObject({ agentId: a.agent.id, conversationId: dm, kind: "decision", title: "Pick one", options: ["A", "B"], tainted: true });
   });
 });
+
+describe("the card's waiting-for-owner and offline states (#1631 gap 5) [automapal-orcie-fe-2]", () => {
+  it("an open ask puts waiting: owner on the claim's typing card, the answer clears it; a goodbye from the only device marks it offline", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const dm = a.agent.dmId;
+    const typing: any[] = [];
+    srv.store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "typing" && e.conversationId === dm) typing.push(e); });
+    await send(s, "POST", `/api/conversations/${dm}/messages`, { text: "hello", clientMessageId: "g5" });
+    await srv.idle();
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: dm }));
+    const work = () => x(a.token, "POST", "/x/v1/working", { conversationId: dm, on: true, claimId: c.claimId });
+    expect((await work()).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: c.claimId });
+    expect(typing.at(-1)).not.toHaveProperty("waiting");
+    const r = await j(await ask(a.token, { conversationId: dm, kind: "decision", title: "Ship it?", options: ["Yes", "No"] }));
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: c.claimId, waiting: "owner" });
+    // A renewal keeps it, and the sweep does not repeat it.
+    expect((await work()).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ waiting: "owner" });
+    const before = typing.length;
+    await ctl("/api/test/clock", { advanceMs: 0 });
+    expect(typing).toHaveLength(before);
+    expect((await send(s, "POST", `/api/requests/${r.requestId}/answer`, { option: 0 })).status).toBe(200);
+    await srv.idle();
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: c.claimId });
+    expect(typing.at(-1)).not.toHaveProperty("waiting");
+    // Offline: the agent's only device says goodbye; the next sweep marks the card, a new hello clears it.
+    const dev = "0b6f2a4e-1c3d-4e5f-8a9b-0c1d2e3f4a5b";
+    const hello = { deviceId: dev, deviceName: "studio", clientVersion: "1.4.0", adapters: [{ name: "codex", output: "codex-jsonl" }], capabilities: ["claim", "progress"] };
+    expect((await x(a.token, "POST", "/x/v1/hello", hello)).status).toBe(200);
+    expect((await x(a.token, "POST", "/x/v1/bye", { deviceId: dev, reason: "exit" })).status).toBe(204);
+    await ctl("/api/test/clock", { advanceMs: 0 });
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: c.claimId, offline: true });
+    expect((await x(a.token, "POST", "/x/v1/hello", hello)).status).toBe(200);
+    await ctl("/api/test/clock", { advanceMs: 0 });
+    expect(typing.at(-1)).not.toHaveProperty("offline");
+  });
+});

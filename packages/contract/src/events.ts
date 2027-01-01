@@ -229,15 +229,20 @@ export type StreamEvent =
       /** byo-agents §9.3: an external agent's latest step under its open claim (plain text), while `on`. */
       readonly step?: string
       /** byo-agents §9.7 [automapal-orcie-be-4]: the status card's "waiting for the session" and "queued (N waiting)", while `on`;
-       *  N counts the unseen messages after the claim's upto. Not a progress step. */
-      readonly waiting?: "session"; readonly queued?: number
+       *  N counts the unseen messages after the claim's upto. Not a progress step. #1631 gap 5 [automapal-orcie-fe-2]: "owner" while
+       *  the agent has an open ask_owner (a decision or input) in this conversation; the answer clears it. */
+      readonly waiting?: "session" | "owner"; readonly queued?: number
       /** byo-agents §9.7 [automapal-orcie-be-4]: the status card's claim and times, set by the server from the stored claim (the
        *  browser does not compute them), while `on` under an open claim. `claimAt` is when the claim was made, `stepAt` when `step`
        *  first appeared under it; every renewal repeats them, so a card rebuilt after a reload shows the same times. */
       readonly claimId?: string; readonly claimAt?: string; readonly stepAt?: string
       /** byo-agents §9.5 stall guard [automapal-orcie-be-4]: the claim's last progress (claim, step, or a renewal that changed
        *  waiting), and `stalled` once it has gone stallMinutes without any; a step or the reply clears it. */
-      readonly progressAt?: string; readonly stalled?: true })
+      readonly progressAt?: string
+      /** #1631 gap 5 [automapal-orcie-fe-2]: the card's "offline, reconnecting": the agent's connector heartbeat was lost (every
+       *  registered device is past onlineMs or said goodbye) while its claim is open; the next heartbeat clears it. */
+      readonly offline?: true
+      readonly stalled?: true })
   /**
    * Live activity, owner stream only (web-ui design §8.3): `item` when a tool call starts, `update` with the same id when it ends.
    * The summary is built by the server from the tool name and an allowed argument, at most 120 characters, and never holds tool

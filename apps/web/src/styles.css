@@ -87,6 +87,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .external-card { overflow-wrap: anywhere; }
 .external-card-name { font-weight: 600; }
 .external-card-stalled { font-weight: 600; } /* §9.5: weight, not the amber --warn, which is below 4.5:1 on the light theme */
+.external-card-offline { font-weight: 600; } /* #1631 gap 5: like stalled, weight rather than a low-contrast colour */
 .create-form details.resources { border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .create-form details.resources summary { cursor: pointer; font-size: 13px; }
 
