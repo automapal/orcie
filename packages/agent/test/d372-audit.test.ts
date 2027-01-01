@@ -101,11 +101,9 @@ describe("#372 acceptance audit", () => {
     expect(Math.ceil(CLI_TOOLS_NOTE.length / 4)).toBeLessThanOrEqual(150);
   });
 
-  // GAP: the Dockerfile's link loop names 27 commands; room_note, self_update, runbook_list, runbook_read, runbook_write,
-  // runbook_delete, list_todo_recipients, assign_todo, check_todo and withdraw_todo have no link in /usr/local/bin, yet the
-  // note tells the agent they are "shell commands in your PATH". `orcie-tool self_update ...` works; `self_update ...` is
-  // command not found.
-  it.fails("5. GAP: the agent image installs /usr/local/bin/orcie-tool plus a link for every command, and keeps the MCP server", () => {
+  // Fixed (Q92): the link loop had 27 commands; room_note, self_update, runbook_*, list_todo_recipients and the *_todo
+  // commands were added, so every CLI_TOOLS name the note calls a shell command is in PATH. [automapal-orcie-frontend]
+  it("5. the agent image installs /usr/local/bin/orcie-tool plus a link for every command, and keeps the MCP server", () => {
     const df = read("packages/agent/Dockerfile");
     expect(df).toContain("COPY packages/agent/bin/orcie-tool /usr/local/bin/orcie-tool");
     expect(df).toContain("COPY --from=build /src/packages/agent/dist ./dist"); // dist/cli.js and dist/mcp.js (vault, browser help)
