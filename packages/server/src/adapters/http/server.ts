@@ -1716,6 +1716,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       roomLine(cid, `${name} left this room: it is no longer shared here.`, ["sharing.removed_from_room", { agent: name }]);
     } else roomLine(cid, `${name} left the room.`, ["room.agent_left", { agent: name }]);
     pushRoster(cid); // #357: the room's roster changed for every Orcie it is shared with
+    // #2035 §15.1 [automapal-orcie-be]: a chat room's default agent left: the earliest-added one left takes over, or none.
+    channels.agentLeft(cid, agentId, (store.conversation(cid)?.memberIds ?? []).filter((x) => store.agent(x) !== undefined));
     try { todoService?.agentLeft(agentId, cid); } catch (e) { console.error("to-do withdraw failed:", e instanceof Error ? e.message : "unknown error"); } // #1669 §7
     return "ok";
   };
@@ -1845,13 +1847,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     isAgentMember: (cid, aid) => store.conversation(cid)?.memberIds.includes(aid) === true,
     checkText: (t) => (findCredential(t) || holdsVaultSecret(t) ? "holds_secret" : t.length > MEMBER_TEXT_MAX ? "too_long" : undefined),
     postGuest: (g) => {
-      const cid = g.binding.conversationId;
+      const cid = g.conversationId;
       const r = store.append({ conversationId: cid, senderId: g.senderId, senderName: g.senderName, senderRole: "guest", text: g.text,
         ...(g.parentSeq !== undefined ? { parentSeq: g.parentSeq } : {}),
         channel: { bindingId: g.binding.bindingId, groupLabel: g.binding.groupLabel, entryLabel: g.entryLabel } });
       if (r.status !== "created") throw new Error(`guest post: ${r.status}`);
-      const wake = () => router.onMessage(cid, { senderId: g.senderId, senderRole: "guest", text: g.text,
-        ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), wakeOnly: g.binding.agentId });
+      // #2035 §15.3 [automapal-orcie-be]: the picker's agent only; none (the roster case) wakes nobody.
+      const wakeOnly = g.wakeAgent;
+      const wake = () => { if (wakeOnly) router.onMessage(cid, { senderId: g.senderId, senderRole: "guest", text: g.text,
+        ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), wakeOnly }); };
       const posted = { seq: r.message.seq, threadSeq: r.thread?.parentSeq ?? r.message.seq };
       if (!g.holdWake) { wake(); return posted; }
       // #1794 §5 [automapal-orcie-be-4]: the turn waits for the line's files to leave `scanning` (waitFor: up to 60 s), then starts.
@@ -1864,6 +1868,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       return Promise.resolve({});
     },
     markChannelRemoved: (bid) => { store.markChannelRemoved?.(bid); },
+    // #2035 §15.2 [automapal-orcie-be]: pairing a chat group makes its room; a failed pair drops it again (archive, then delete).
+    createChatRoom: (r) => {
+      const v = store.createRoom({ title: r.title, agentIds: r.agentIds, createdBy: r.createdBy });
+      return v === "no-agent" ? undefined : v.id;
+    },
+    dropChatRoom: (cid) => { store.updateRoom(cid, { archived: true }); store.deleteRoom?.(cid); },
+    // §15.1: the room's agents in the order they joined; wakeable = live, not paused and not a restricted (connected) agent.
+    roomAgents: (cid) => {
+      const live = new Set(store.agents().map((a) => a.id));
+      return (store.conversation(cid)?.memberIds ?? []).flatMap((aid) => {
+        const a = store.agent(aid);
+        if (!a) return [];
+        return [{ id: aid, name: a.name, wakeable: live.has(aid) && a.providerId !== CONNECTED_PROVIDER && control.agentPausedSince(aid) === undefined }];
+      });
+    },
+    // §15.3: the agent that answered last in the thread (its root counts when an agent wrote it).
+    lastAnswerer: (cid, threadSeq) => {
+      const t = store.thread(cid, threadSeq);
+      if (!t) return undefined;
+      const agents = new Set(store.conversation(cid)?.memberIds ?? []);
+      for (const m of [...t.replies].reverse()) if (m.senderRole === "agent" && agents.has(m.senderId)) return m.senderId;
+      return t.parent.senderRole === "agent" && agents.has(t.parent.senderId) ? t.parent.senderId : undefined;
+    },
+    roster: (pid, bid, cid, threadSeq, text) => { channelReplies.roster(pid, bid, cid, threadSeq, text); },
+    locale: () => people.get(OWNER_ID)?.locale ?? "en",
     pluginInfo: (pid) => {
       const r = pluginStore.get(pid);
       if (!r?.current) return undefined;
@@ -1889,10 +1918,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const id = `f_${randomBytes(16).toString("base64url")}`;
       fileDisk.write(id, f.bytes);
       try {
-        store.addFile({ id, conversationId: f.binding.conversationId, name: f.name, contentType: f.contentType, size: f.bytes.length,
+        // A delivering binding always has its room (§15: a room binding gets it at pair).
+        store.addFile({ id, conversationId: f.binding.conversationId ?? "", name: f.name, contentType: f.contentType, size: f.bytes.length,
           createdAt: clock.now().toISOString(), messageSeq: f.seq });
       } catch (e) { fileDisk.remove(id); throw e; }
-      roomChanged(f.binding.conversationId);
+      roomChanged(f.binding.conversationId ?? "");
       return id;
     },
     on: (pid, bid) => channelStore.get(pid, bid)?.state === "on",
@@ -1981,7 +2011,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // Every saved secret is taken out of a reply, like a connector's output; a vault that can't be read sends nothing.
     redact: (t) => createRedactor(vault?.redactionSecrets("") ?? []).quiet(t),
     mark: (cid, seq, m) => { store.setChannelReply?.(cid, seq, m); },
-    markRemoved: (bid) => { store.markChannelRemoved?.(bid); } });
+    markRemoved: (bid) => { store.markChannelRemoved?.(bid); },
+    // #2035 §15.5 [automapal-orcie-be]: a chat room's agent answers with its name in front.
+    agentName: (cid, aid) => (store.conversation(cid)?.memberIds.includes(aid) ? store.agent(aid)?.name : undefined) });
   /** §2: a binding's sealed secret, for its own plugin only and only while the binding is on (sealed by be-2's owner route). */
   const channelSecret = (pluginId: string, bindingId: string, name: string): string | undefined => channels.bindingSecret(pluginId, bindingId, name);
   /** §8: the grant of a guest line's binding, if it is on and binds this room. */
