@@ -33,6 +33,8 @@ function world(over: Partial<Deps> = {}, o: { signInWorks?: boolean } = {}): Wor
   writeFileSync(join(root, "ignore"), "");
   return w;
 }
+/** #385 [automapal-orcie-be-3]: setup and up build a provider's image only once it is signed in (or settings record it). */
+function signIn<T extends { deps: Deps }>(w: T, ...ids: string[]): T { for (const id of ids) w.deps.credentials.put("provider", id, "x"); return w; }
 
 describe("prerequisites", () => {
   it("reports each missing tool with a fix, and never installs anything; Docker is the engine step's, not a check (D79)", async () => {
@@ -514,11 +516,12 @@ describe("provider command", () => {
 
 describe("setup and Gemini (D103)", () => {
   it("builds the Gemini image, records it and starts the server with ORCIE_GEMINI_IMAGE; a failed build leaves Gemini unoffered and setup done", async () => {
-    const w = world({ confirm: async () => false });
+    const w = signIn(world({ confirm: async () => false }), "gemini");
     expect(await setup(w.deps)).toBe(0);
     expect(w.ran).toContain("docker build -f packages/agent/Dockerfile.gemini -t orcie-agent-gemini:1 .");
     expect(readSettings(w.deps)).toMatchObject({ geminiImage: "orcie-agent-gemini:1" });
     expect(w.spawned[0]!["ORCIE_GEMINI_IMAGE"]).toBe("orcie-agent-gemini:1");
+    rmSync(join(dataDir, "settings.json")); // a fresh install again (Gemini still signed in)
     const bad = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.gemini") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => false });
     expect(await setup(bad.deps)).toBe(0);
     expect(bad.logs.join("\n")).toMatch(/Gemini agent image failed/);
@@ -562,6 +565,7 @@ describe("setup and OpenAI (P1)", () => {
   it("builds the Codex image and starts with ORCIE_CODEX_IMAGE; never asks for an OpenAI sign-in (#234)", async () => {
     let asked = 0;
     const w = world({ confirm: async () => true, signInOpenAI: async () => { asked++; w.deps.credentials.put("provider", "openai", KEY); } });
+    w.deps.credentials.put("provider", "openai", KEY); // #385: signed in already, so setup builds its image
     expect(await setup(w.deps)).toBe(0);
     expect(w.ran).toContain("docker build -f packages/agent/Dockerfile.codex -t orcie-agent-codex:1 .");
     expect(asked).toBe(0);
@@ -571,6 +575,7 @@ describe("setup and OpenAI (P1)", () => {
   it("a failed Codex image build: setup still finishes, OpenAI isn't offered, no ORCIE_CODEX_IMAGE, no key asked", async () => {
     let asked = 0;
     const w = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.codex") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => true, signInOpenAI: async () => { asked++; } });
+    w.deps.credentials.put("provider", "openai", KEY);
     expect(await setup(w.deps)).toBe(0);
     expect(w.logs.join("\n")).toMatch(/Codex \(OpenAI\) agent image failed/);
     expect(asked).toBe(0);
@@ -578,7 +583,7 @@ describe("setup and OpenAI (P1)", () => {
     expect(w.spawned[0]!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
   });
   it("#1001 [automapal-orcie-be-4]: an OpenAI-only install is never asked for Claude by up; a missing Codex image is named instead", async () => {
-    const w = world({ confirm: async () => false });
+    const w = world({ confirm: async () => false }); w.deps.credentials.put("provider", "openai", KEY);
     expect(await setup(w.deps)).toBe(0); await down(w.deps);
     w.deps.credentials.remove("provider", "claude"); w.deps.credentials.put("provider", "openai", KEY);
     w.logs.length = 0; expect(await up(w.deps)).toBe(0);
@@ -593,6 +598,7 @@ describe("setup and OpenAI (P1)", () => {
   });
   it("a re-run on a running stack restarts it when the settings changed, so the server picks up ORCIE_CODEX_IMAGE; unchanged, it doesn't", async () => {
     const failing = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.codex") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => false });
+    failing.deps.credentials.put("provider", "openai", KEY);
     expect(await setup(failing.deps)).toBe(0);
     expect(failing.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
     // Same data folder, server still running; this time the image builds.
@@ -609,13 +615,14 @@ describe("setup and OpenAI (P1)", () => {
     expect(again.spawned).toHaveLength(0);
   });
   it("a failed rebuild drops an image recorded earlier: OpenAI isn't offered on the old image (lead on aa2d987)", async () => {
-    const ok = world({ confirm: async () => false });
+    const ok = world({ confirm: async () => false }); ok.deps.credentials.put("provider", "openai", KEY);
     expect(await setup(ok.deps)).toBe(0);
     expect(readSettings(ok.deps)?.codexImage).toBe("orcie-agent-codex:1");
+    ok.deps.credentials.remove("provider", "openai"); // a recorded image is rebuilt by a re-run even when signed out
     await down(ok.deps);
     const failing = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.codex") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => false });
     expect(await setup(failing.deps)).toBe(0);
-    expect(failing.logs.join("\n")).toMatch(/OpenAI agents are no longer offered until setup builds it/);
+    expect(failing.logs.join("\n")).toMatch(/OpenAI agents are no longer offered until it is built again/);
     expect(readSettings(failing.deps)?.codexImage).toBeUndefined();
     expect(failing.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
   });
@@ -655,6 +662,7 @@ describe("up and images from another build (lead on 0.0.37)", () => {
         return { code: 0, stdout: "1.0.0\n", stderr: "" };
       },
     });
+    signIn(w, "openai", "gemini"); // #385 [automapal-orcie-be-3]: so setup and up want both provider images
     return { w, builds };
   }
   const prepared = async (labels: Record<string, string>, failing: string[] = []) => {
@@ -901,6 +909,36 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(w.logs.join("\n")).toMatch(/Restarting Orcie so it offers Gemini agents/);
     expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBe(T.gemini);
   });
+  // #385 [automapal-orcie-be-3]: a provider image is built by setup or up only once that provider is signed in (or recorded).
+  it("#385: a fresh setup with only Claude signed in builds no provider image; up doesn't add one until the provider signs in", async () => {
+    const { w, builds } = labelled({});
+    w.deps.credentials.remove("provider", "openai"); w.deps.credentials.remove("provider", "gemini");
+    expect(await setup(w.deps)).toBe(0);
+    expect(builds).toEqual(["packages/agent/Dockerfile", "packages/browser/Dockerfile", "packages/connectors/Dockerfile"]);
+    expect(readSettings(w.deps)?.codexImage).toBeUndefined();
+    expect(readSettings(w.deps)?.geminiImage).toBeUndefined();
+    expect(w.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
+    expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBeUndefined();
+    await down(w.deps);
+    expect(await up(w.deps)).toBe(0);
+    expect(builds).toHaveLength(3); // up adds nothing for a provider nobody signed in
+    expect(readSettings(w.deps)?.triedImages).toBeUndefined();
+    await down(w.deps);
+    w.deps.credentials.put("provider", "gemini", "x");
+    expect(await up(w.deps)).toBe(0);
+    expect(builds.slice(3)).toEqual([GEM]); // signed in now: up builds that image alone
+    expect(readSettings(w.deps)?.geminiImage).toMatch(/^orcie-agent-gemini:/);
+    expect(readSettings(w.deps)?.codexImage).toBeUndefined();
+  });
+  it("#385: a stale rebuild rebuilds only the recorded or signed-in provider images", async () => {
+    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD });
+    withoutGemini(); w.deps.credentials.remove("provider", "gemini");
+    expect(await up(w.deps)).toBe(0);
+    expect(builds).toContain("packages/agent/Dockerfile");
+    expect(builds).not.toContain(GEM);
+    expect(readSettings(w.deps)?.geminiImage).toBeUndefined();
+    expect(readSettings(w.deps)?.codexImage).toMatch(/^orcie-agent-codex:/);
+  });
   it("no build id (QA on 6c26b10): a release refuses to start or set up; a clone warns and goes on", async () => {
     const rel = world({ prebuilt: true });
     expect(await setup(rel.deps)).toBe(1);
@@ -1021,7 +1059,7 @@ describe("D48: two installs on one machine never touch each other", () => {
     } finally { rmSync(links, { recursive: true, force: true }); }
   });
   it("setup records the namespace; up passes it, the build-tagged images and the browser image to the server", async () => {
-    const w = world({ buildId: "0.0.41+abc1234", confirm: async () => false });
+    const w = signIn(world({ buildId: "0.0.41+abc1234", confirm: async () => false }), "openai");
     expect(await setup(w.deps)).toBe(0);
     const ns = readSettings(w.deps)!.dockerNamespace;
     expect(ns).toBe(namespaceFor(dataDir));
