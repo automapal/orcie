@@ -1,0 +1,237 @@
+// #1631 acceptance audit [automapal-orcie-be-2] (lead #570; like d1669-audit for #1669). One test per acceptance criterion in
+// issue 1631. A plain `it` is a criterion main meets; `it.fails` marks a gap, with its reason in the title.
+// Gaps on this base (71e3fa80): 1 (the shipped claude.json has no sessionBusy, so a held CC session is never reported), 2 and 12 (a runner killed mid-turn runs the batch again once the claim lapses; it posts once), 3 (no Codex desktop
+// handoff: codex.json has no sessionBusy), 5 (no waiting-for-owner or offline/reconnecting state), 6 (the card has no state, notes,
+// disconnected/blocked or fold, and a secret in a step is stored as sent), 14 (no test that an agent connects from the docs alone).
+import { spawn, type ChildProcess } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { EXTERNAL_LIMITS } from "@orcie/contract";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import type { MemberNotification, NotificationChannel } from "../../src/ports.js";
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 });
+
+const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
+const src = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
+const TOOL = createRequire(import.meta.url).resolve("@orcie/tools/orcie-external");
+
+let dir: string; let srv: RunningServer; let child: ChildProcess | undefined;
+const sent: Array<{ personId: string; n: MemberNotification }> = [];
+const spy: NotificationChannel = { id: "spy", label: "Spy", defaultOn: true, send: (to, n) => { sent.push({ personId: to.personId, n }); } };
+const j = (r: Response) => r.json() as Promise<any>;
+beforeEach(async () => {
+  sent.length = 0;
+  dir = mkdtempSync(join(tmpdir(), "orcie-d1631-"));
+  srv = await startServer({ port: 0, dataDir: join(dir, "data"), testLogin: true, external: { host: "127.0.0.1", port: 0 }, notificationChannels: [spy] });
+});
+afterEach(async () => { if (child) await stop(child); child = undefined; await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
+
+const serviceToken = () => readFileSync(join(dir, "data", "service-token"), "utf8").trim();
+type S = { cookie: string; csrf: string; id: string };
+async function login(): Promise<S> {
+  const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` }, body: JSON.stringify({ as: "owner" }) });
+  const cookie = (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+  const me = await j(await fetch(`${srv.url}/api/session`, { headers: { cookie } }));
+  return { cookie, csrf: me.csrfToken as string, id: me.personId as string };
+}
+const send = (s: S, method: string, path: string, body?: unknown) =>
+  fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+const get = async (s: S, path: string) => j(await fetch(`${srv.url}${path}`, { headers: { cookie: s.cookie } }));
+const ctl = (path: string, body: unknown) => fetch(`${srv.url}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` }, body: JSON.stringify(body) });
+const x = (token: string, method: string, path: string, body?: unknown) =>
+  fetch(`${srv.externalUrl!.replace(/\/x\/v1$/, "")}${path}`, { method, headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+let n = 0;
+const say = async (s: S, conv: string, text: string) => { await send(s, "POST", `/api/conversations/${conv}/messages`, { text, clientMessageId: `m${++n}` }); await srv.idle(); };
+const msgs = async (s: S, conv: string) => ((await get(s, `/api/conversations/${conv}/messages`)).messages as any[]);
+const agentTexts = async (s: S, conv: string) => (await msgs(s, conv)).filter((m) => m.senderRole === "agent").map((m) => m.text as string);
+const advance = (ms: number) => ctl("/api/test/clock", { advanceMs: ms });
+type A = { agent: { id: string; dmId: string }; token: string };
+async function hire(s: S, name = "far"): Promise<A> {
+  const r = await send(s, "POST", "/api/agents/external", { name });
+  expect(r.status).toBe(201);
+  return j(r);
+}
+const until = async (f: () => Promise<boolean>, ms = 30_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error("timed out"); };
+
+// The runner, with a fake CLI that logs each call's message lines, takes two seconds on "slow" and answers "echo: <last line>".
+function fakeCli() {
+  const f = join(dir, "fake-cli.mjs");
+  writeFileSync(f, `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+let s = ""; for await (const c of process.stdin) s += c;
+const lines = s.split("\\n").filter((l) => /^\\[[^\\]]*\\] /.test(l)).map((l) => l.replace(/^\\[[^\\]]*\\] /, ""));
+appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, JSON.stringify(lines) + "\\n");
+const last = lines.at(-1) ?? "";
+if (last === "slow") await new Promise((r) => setTimeout(r, 2000));
+console.log(JSON.stringify({ type: "result", is_error: false, result: "echo: " + last, session_id: "sess-1" }));
+`);
+  chmodSync(f, 0o755);
+  return f;
+}
+const calls = () => (existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]) : []);
+const runner = (token: string) => spawn(process.execPath, [TOOL, "run"], { env: { ...process.env, ORCIE_URL: srv.externalUrl!, ORCIE_TOKEN: token, ORCIE_AGENT_CMD: fakeCli(), ORCIE_EXTERNAL_STATE: join(dir, "state") }, stdio: "ignore" });
+async function stop(p: ChildProcess, signal: NodeJS.Signals = "SIGTERM") { if (p.exitCode !== null || p.signalCode !== null) return; const done = new Promise((r) => p.once("exit", r)); p.kill(signal); await done; }
+
+/** A runner killed while the CLI works on "slow", then started again once the claim has lapsed: how often did "slow" run? */
+async function killMidTurn(): Promise<{ runs: number; replies: string[] }> {
+  const s = await login();
+  const a = await hire(s);
+  child = runner(a.token);
+  await say(s, a.agent.dmId, "slow");
+  await until(async () => calls().length === 1);
+  await stop(child, "SIGKILL");
+  await new Promise((r) => setTimeout(r, 2500)); // the orphaned CLI finishes into a closed pipe
+  await advance(EXTERNAL_LIMITS.claimTtlMs + 60_000);
+  child = runner(a.token);
+  await until(async () => calls().length >= 2 || (await agentTexts(s, a.agent.dmId)).length > 0, 20_000).catch(() => {});
+  await until(async () => (await agentTexts(s, a.agent.dmId)).length > 0, 10_000).catch(() => {});
+  return { runs: calls().filter((c) => c.includes("slow")).length, replies: await agentTexts(s, a.agent.dmId) };
+}
+
+describe("#1631 acceptance audit", () => {
+  it.fails("1. GAP: --session continues a CC session from a DM and a room, but the shipped claude.json has no sessionBusy, so a session held by another CLI is never reported", () => {
+    const tool = src("tools/orcie-external.mjs");
+    expect(tool).toContain("--session");
+    expect(tool).toContain("the session is held by another program");
+    const tests = src("tools/orcie-external.test.mjs");
+    expect(tests).toContain('test("1. --session S binds a DM and a room');
+    expect(tests).toContain('test("6. a held session waits (waiting_session)');
+    expect(JSON.parse(src("tools/adapters/claude.json")).sessionBusy?.length).toBeGreaterThan(0);
+  });
+
+  it.fails("2. GAP: kill mid-turn and restart runs the batch again: the answer is saved only after the CLI finishes, so the lapsed claim reruns it", async () => {
+    const r = await killMidTurn();
+    expect(r.replies).toEqual(["echo: slow"]);
+    expect(r.runs).toBe(1);
+  });
+
+  it.fails("3. GAP: no Codex desktop handoff: codex.json has no sessionBusy, so the connector cannot wait for the desktop app to let go", () => {
+    expect(JSON.parse(src("tools/adapters/codex.json")).sessionBusy?.length).toBeGreaterThan(0);
+  });
+
+  it("4. ten messages sent while the agent is busy arrive in order, none lost, none twice", async () => {
+    const s = await login();
+    const a = await hire(s);
+    child = runner(a.token);
+    await say(s, a.agent.dmId, "slow");
+    await until(async () => calls().length === 1);
+    for (let i = 1; i <= 10; i++) await say(s, a.agent.dmId, `m${i}`);
+    await until(async () => (await agentTexts(s, a.agent.dmId)).includes("echo: m10"));
+    expect(calls().slice(1).flat()).toEqual(Array.from({ length: 10 }, (_, i) => `m${i + 1}`));
+    expect((await agentTexts(s, a.agent.dmId))[0]).toBe("echo: slow");
+  });
+
+  it.fails("5. GAP: the conversation state has working, queued N and waiting-for-session only: no waiting-for-owner, no offline/reconnecting", () => {
+    const events = src("packages/contract/src/events.ts");
+    const typing = events.slice(events.indexOf('readonly waiting?: "session"') - 400, events.indexOf("readonly stalled?: true") + 40);
+    expect(typing).toContain("queued");
+    expect(typing).toMatch(/owner|ask/);
+    expect(typing).toMatch(/offline|reconnect/);
+  });
+
+  it.fails("6. GAP: the live card has no state, progress notes, disconnected/blocked or fold, and a secret in a step is stored as sent", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const dm = a.agent.dmId;
+    await say(s, dm, "hello");
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: dm }));
+    const secret = "ghp_" + "a".repeat(36); // a fake key
+    expect((await x(a.token, "POST", "/x/v1/progress", { conversationId: dm, claimId: c.claimId, step: `push with ${secret}`, status: "done", ms: 10 })).status).toBe(200);
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: dm, claimId: c.claimId, text: "pushed" })).status).toBe(200);
+    const posted = (await msgs(s, dm)).find((m) => m.senderRole === "agent");
+    expect(JSON.stringify(posted.steps ?? [])).not.toContain(secret);
+    const card = src("apps/web/src/ExternalCard.tsx");
+    for (const word of ["publicNote", "offline", "blocked"]) expect(card).toContain(word);
+  });
+
+  it("7. the room shows each published step with its duration; a release or NO_REPLY publishes nothing", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const dm = a.agent.dmId;
+    await say(s, dm, "hello");
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: dm }));
+    expect((await x(a.token, "POST", "/x/v1/progress", { conversationId: dm, claimId: c.claimId, step: "reading", status: "done", ms: 1200 })).status).toBe(200);
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: dm, claimId: c.claimId, text: "read it" })).status).toBe(200);
+    const posted = (await msgs(s, dm)).find((m) => m.senderRole === "agent");
+    expect(posted.steps).toEqual([expect.objectContaining({ step: "reading", status: "done", ms: 1200 })]);
+    // A NO_REPLY turn's step goes nowhere.
+    await say(s, dm, "nothing");
+    const q = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: dm }));
+    await x(a.token, "POST", "/x/v1/progress", { conversationId: dm, claimId: q.claimId, step: "hidden", status: "done", ms: 5 });
+    expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: dm, claimId: q.claimId, text: "NO_REPLY" })).status).toBe(200);
+    expect(JSON.stringify(await msgs(s, dm))).not.toContain("hidden");
+  });
+
+  it("8. an external ask_owner reaches the task creator; the answer resumes the agent in the conversation it asked from", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const room = await j(await send(s, "POST", "/api/rooms", { title: "Ops", agentIds: [a.agent.id] }));
+    expect((await ctl("/api/test/task", { agentId: a.agent.id, createdBy: s.id, title: "Look into it", text: "please" })).status).toBe(201);
+    const r = await j(await x(a.token, "POST", "/x/v1/ask", { conversationId: room.id, kind: "decision", title: "Ship it?", options: ["Yes", "No"] }));
+    await until(async () => sent.length > 0, 5000);
+    expect(sent.map((e) => e.personId)).toEqual([s.id]);
+    expect((await send(s, "POST", `/api/requests/${r.requestId}/answer`, { option: 0 })).status).toBe(200);
+    await srv.idle();
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: room.id }));
+    expect((c.messages as any[]).some((m) => String(m.text).startsWith(`[Answer to request #${r.requestId}`) && String(m.text).includes("option 1"))).toBe(true);
+  });
+
+  it("9. a room sets who may assign and maxRounds; round N+1 is held for a person", () => {
+    const policy = src("packages/server/src/domain/room-policy.ts");
+    expect(policy).toContain('"assign", "reportsTo", "maxRounds"');
+    expect(policy).toContain('export const HELD_PREFIX = "The room is waiting for a person:"');
+    const tests = src("packages/server/test/rooms/room-policy.test.ts");
+    expect(tests).toContain("a post from someone assign does not allow reaches the inbox with wakes:false");
+    expect(tests).toContain("an agent's post in a run that holds reaches the inbox with wakes:false");
+  });
+
+  it("10. a cross-instance reply wakes the agent on the other side; consent is per room and agent on both sides; discuss is not execute", () => {
+    const guest = src("packages/server/test/rooms/room-guest.test.ts");
+    expect(guest).toContain("C4 guest turns: an added agent's post goes back as a room.reply");
+    expect(guest).toContain("an external add is an ask: a member only on the host's accept");
+    const byo = src("packages/server/test/rooms/c4-byo-rooms.test.ts");
+    expect(byo).toContain("offered only after the owner's opt-in; joins only on the host's accept; the inbox says discuss");
+    expect(byo).toContain("allowing tools (execute) needs the owner's second step on the server; discuss does not");
+  });
+
+  it("11. an external agent in a C4 room gets @mentions and replies, runs no local tools without execute, and two agents stop at the loop guard", () => {
+    const guestSrc = src("packages/server/src/domain/room-guest.ts");
+    expect(guestSrc).toMatch(/hop >= EXTERNAL_LIMITS\.c4HopMax\) \{ refuse\(f\.peerId, "room\.msg", "hop_limit"\)/);
+    expect(guestSrc).toContain('refuse(f.peerId, "room.msg", "pair_rate")');
+    const guest = src("packages/server/test/rooms/room-guest.test.ts");
+    expect(guest).toContain("is not woken by a message at hop ${");
+    expect(guest).toContain("stops after ${");
+    expect(src("packages/server/test/rooms/c4-byo-rooms.test.ts")).toContain("execute");
+  });
+
+  it.fails("12. GAP: never run twice: a result is found by its task id after a restart, but a runner killed mid-turn reruns the batch", async () => {
+    const r = await killMidTurn();
+    expect(r.runs).toBe(1);
+  });
+
+  it("13. the worker's report wakes the assigner; the round limit and the no-progress guard apply; no built-in org role", () => {
+    const tests = src("packages/server/test/rooms/room-policy.test.ts");
+    expect(tests).toContain("a worker's un-named reply on the assigner's claim wakes it");
+    expect(tests).toContain("the wake counts toward maxRounds");
+    expect(tests).toContain("marks a claim with no progress once");
+    expect(src("packages/server/src/domain/room-policy.ts")).not.toMatch(/\b(lead|manager|worker)Role\b/);
+  });
+
+  it.fails("14. GAP: one protocol and adapter format for Codex, DeepSeek and Claude, but no test that an agent connects from the docs alone", () => {
+    for (const v of ["claude", "codex", "deepseek"]) expect(JSON.parse(src(`tools/adapters/${v}.json`)).version).toBe(1);
+    expect(existsSync(join(ROOT, "tools/check-no-vendor.mjs"))).toBe(true);
+    const ci = src("tools/local-ci.sh");
+    expect(ci).toMatch(/docs-alone|connect-from-docs|self-connect/);
+  });
+
+  it("15. /x/v1 changes are tested and the protocol docs exist in English and zh-CN, checked in CI", () => {
+    const en = src("docs/ops/external-agents-protocol.md");
+    const zh = src("docs/ops/external-agents-protocol.zh-CN.md");
+    for (const route of ["/x/v1/claim", "/x/v1/progress", "/x/v1/reply", "/x/v1/ask"]) { expect(en).toContain(route); expect(zh).toContain(route); }
+    expect(src("tools/local-ci.sh")).toContain("check-protocol-docs");
+  });
+});
