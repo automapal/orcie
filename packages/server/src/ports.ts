@@ -174,8 +174,8 @@ export interface Store {
   lastReplyAt(agentId: string): string | undefined;
   /** #393: messages each agent posted at or after `sinceIso`, per agent (retired agents included). */
   agentPostCounts(sinceIso: string): Map<string, number>;
-  /** #393: the text of agents' posts at or after `sinceIso` that contain `needle`. */
-  agentPostsContaining(sinceIso: string, needle: string): Array<{ agentId: string; text: string }>;
+  /** #393: the text of agents' posts at or after `sinceIso` that contain `needle`, oldest first (Q119: so the first poster is known). */
+  agentPostsContaining(sinceIso: string, needle: string): Array<{ agentId: string; text: string; createdAt: string }>;
   /** #1659 slice 3: `createdBy` is the creating person's id (default "owner", as for rooms made before the column). */
   createRoom(input: { title: string; agentIds: readonly string[]; replyMode?: ReplyMode; createdBy?: string }): ConversationView | "no-agent";
   /** The one agent-pair conversation of two agents (spec 01: agents message each other), created on first use. */
