@@ -170,17 +170,31 @@ describe("#359 acceptance audit [automapal-orcie-be-2]", () => {
     expect(await L.remote()).not.toHaveProperty("tool");
   });
 
-  // Gap: the server feeds ownActivity only `typing` and `activity` events (server.ts, the store.onEvent next to
-  // createOwnActivity). The browser opening or closing (`noteBrowserState` -> the `browser` and `agent` browserStatus events)
-  // reaches no room: `browsing` comes only from a browser/web tool call's start, so an agent whose browser is open between
-  // tool calls, or opened by the owner, shows `working` to the other Orcie.
-  it.fails("3b. the guest publishes browsing when its agent's browser opens, and drops it when the browser closes — gap: no browser open/close event feeds ownActivity", async () => {
+  // Was a gap (Q134, closed by automapal-orcie-be-2): the server now also feeds ownActivity the `browser` event noteBrowserState
+  // publishes, so an agent whose browser is active between tool calls, or held by the owner, shows `browsing` to the other Orcie.
+  it("3b. the guest publishes browsing when its agent's browser opens, and drops it when the browser closes", async () => {
     const L = await linked();
+    const browser = (active: boolean, session: number) => L.b.srv.store.publishEvent({ type: "browser", agentId: L.bag.id, state: { active, holder: "agent", since: new Date(now).toISOString(), helpPending: false, session } });
     L.b.srv.store.publishEvent({ type: "typing", conversationId: L.mirror.id, agentId: L.bag.id, on: true });
     await until(async () => (await L.remote())?.state === "working");
     L.b.srv.store.publishEvent({ type: "agent", agentId: L.bag.id, status: "working", workingIn: [L.mirror.id], browserStatus: "running" });
-    L.b.srv.store.publishEvent({ type: "browser", agentId: L.bag.id, state: { active: true, holder: "agent", since: new Date(now).toISOString(), helpPending: false, session: 1 } });
+    browser(true, 1);
     await until(async () => (await L.remote())?.state === "browsing", 1500);
+    expect(await L.remote()).not.toHaveProperty("tool");
+    browser(false, 1);
+    await until(async () => (await L.remote())?.state === "working", 1500);
+    // Domain: an open browser makes every conversation the agent works in browsing, keeps the tool label, never lifts idle.
+    const sent: string[] = [];
+    const own = createOwnActivity({ targets: (c) => [{ peerId: "p", roomId: c }], send: (_p, r) => sent.push(`${r.roomId}:${r.state}:${r.tool ?? ""}`) });
+    own.browser("ag", true); // not working anywhere: nothing to tell
+    own.typing("c1", "ag", true); own.typing("c2", "ag", true);
+    own.toolStarted("c1", "ag", "i1", "Bash", false);
+    own.browser("ag", true); // unchanged: nothing sent
+    own.browser("other", false);
+    own.browser("ag", false);
+    own.typing("c1", "ag", false);
+    own.browser("ag", true);
+    expect(sent).toEqual(["c1:browsing:", "c2:browsing:", "c1:browsing:Bash", "c1:working:Bash", "c2:working:", "c1:idle:", "c2:browsing:"]);
   });
 
   it("4. the host publishes its agents' state to each guest, and the owner's room view exposes the remote state", async () => {
