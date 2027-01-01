@@ -175,8 +175,11 @@ export interface ReachFacts {
   probed: number;
   /** Containers left in Created that use Orcie's images but belong to no agent. */
   strays: Array<{ name: string; image: string }>;
-  /** #1469: stopped containers of ours still holding an agent's host-block volume; that agent's every start fails "volume is in use". */
-  orphans?: Array<{ name: string; image: string; volume: string }>;
+  /**
+   * #1469: containers of ours still holding an agent's host-block volume; that agent's every start fails "volume is in use".
+   * `running` ones the start never removes (it fails closed), so they get their own row [automapal-orcie-be-4].
+   */
+  orphans?: Array<{ name: string; image: string; volume: string; running?: true }>;
 }
 
 export function reachChecks(r: ReachFacts): DoctorCheck[] {
@@ -189,9 +192,10 @@ export function reachChecks(r: ReachFacts): DoctorCheck[] {
   } else {
     out.push({ id: "agents-reach", name: "Agents reachable", level: "ok", detail: r.probed === 0 ? "no agent container running to reach" : `${r.probed} running agent${r.probed === 1 ? "" : "s"} answered the server` });
   }
-  const orphans = r.orphans ?? [];
+  const busy = (r.orphans ?? []).filter((o) => o.running);
+  const orphans = (r.orphans ?? []).filter((o) => !o.running);
   // One row per container: an orphan is reported (and fixed) under its own row, not also as a stray.
-  const strays = r.strays.filter((s) => !orphans.some((o) => o.name === s.name));
+  const strays = r.strays.filter((s) => !orphans.some((o) => o.name === s.name) && !busy.some((o) => o.name === s.name));
   if (strays.length > 0) {
     out.push({ id: "containers-stray", name: "Stray containers", level: "warn",
       detail: `${strays.length} container${strays.length === 1 ? " is" : "s are"} stuck in Created and no agent owns ${strays.length === 1 ? "it" : "them"}: ${list(strays.map((s) => s.name))}`,
@@ -202,6 +206,14 @@ export function reachChecks(r: ReachFacts): DoctorCheck[] {
     out.push({ id: "containers-hostblock-orphan", name: "Orphan containers", level: "warn",
       detail: `${orphans.length} stopped container${orphans.length === 1 ? " holds" : "s hold"} an agent's host-block volume (${list(vols)}), so that agent's next start fails with "volume is in use": ${list(orphans.map((o) => o.name))}`,
       fix: `Remove ${orphans.length === 1 ? "it" : "them"} with \`docker rm ${orphans.map((o) => o.name).join(" ")}\`. The next start of the agent also removes ${orphans.length === 1 ? "it" : "them"}.` });
+  }
+  if (busy.length > 0) {
+    const vols = [...new Set(busy.map((o) => o.volume))];
+    const one = busy.length === 1;
+    // #1469 (3) [automapal-orcie-be-4]: a running holder is never removed by a start, so until someone stops it every start fails.
+    out.push({ id: "containers-hostblock-busy", name: "Running containers holding an agent's volume", level: "warn",
+      detail: `${busy.length} running container${one ? " holds" : "s hold"} an agent's host-block volume (${list(vols)}), so that agent's every start fails with "volume is in use" until ${one ? "it stops" : "they stop"}: ${list(busy.map((o) => o.name))}`,
+      fix: `Orcie never removes a running container. If nothing needs ${one ? "it" : "them"}, stop and remove ${one ? "it" : "them"} with \`docker rm --force ${busy.map((o) => o.name).join(" ")}\`, then start the agent again.` });
   }
   return out;
 }
