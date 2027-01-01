@@ -13,7 +13,7 @@ import { DATA_CHUNK, Decoder, encode, FRAME, json, type Frame } from "./frames.j
 import { signWith, tunnelMessage } from "./proof.js";
 import { hashedAsset } from "./cap.js";
 import { hostCount, originForm } from "./host.js";
-import { OFF_TEXT_EN, offlineHeaders, offlinePage, pickLang } from "./offline-page.js";
+import { OFF_MARK, OFF_MARK_VALUE, OFF_TEXT_EN, OFF_UPGRADE_RESPONSE, offlineHeaders, offlinePage, pickLang } from "./offline-page.js";
 import { PRE_SESSION_BODY, PRE_SESSION_UPGRADE, PRE_SESSION_WAIT_MS, type InstanceLimits } from "./instance-limits.js";
 
 export interface TunnelClientOptions {
@@ -112,7 +112,8 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     if (!path || !METHOD.test(method)) return send(FRAME.RESET, id);
     if (o.enabled && !o.enabled()) {
       const p = notConnected(acceptOf(h?.["headers"]));
-      send(FRAME.RESPONSE, id, { status: 503, headers: p.headers });
+      // #388: marked, so the relay doesn't count it against its allowance for traffic without a session (it sends its own copy).
+      send(FRAME.RESPONSE, id, { status: 503, headers: { ...p.headers, [OFF_MARK]: OFF_MARK_VALUE } });
       if (method !== "HEAD") data(id, Buffer.from(p.body));
       send(FRAME.END, id);
       return;
@@ -145,7 +146,11 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     const path = safePath(h?.["path"]);
     const method = String(h?.["method"] ?? "");
     if (!path || !METHOD.test(method)) return send(FRAME.RESET, id);
-    if (o.enabled && !o.enabled()) return send(FRAME.RESET, id);
+    // #388: the same 503 as on the raw-TLS path, marked for the relay (it strips the mark), not a cut.
+    if (o.enabled && !o.enabled()) {
+      data(id, Buffer.from(OFF_UPGRADE_RESPONSE.replace("\r\n\r\n", `\r\n${OFF_MARK}: ${OFF_MARK_VALUE}\r\n\r\n`)));
+      return send(FRAME.END, id);
+    }
     const sock = connect(o.target.port, o.target.host);
     streams.set(id, { sock });
     const up: Record<string, unknown> = { ...(h?.["headers"] ?? {}) as Record<string, unknown> };
@@ -221,7 +226,7 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
   const local = httpServer(served);
   local.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => {
     if (!rightName(req)) { sock.end("HTTP/1.1 421 Misdirected Request\r\nconnection: close\r\n\r\n"); return; }
-    if (o.enabled && !o.enabled()) { sock.end("HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\n\r\n"); return; }
+    if (o.enabled && !o.enabled()) { sock.end(OFF_UPGRADE_RESPONSE); return; }
     const ip = visitorIps.get(req.socket);
     // Before the listener's 101 nobody is known to be signed in: every upgrade counts against the address's allowance, as at the relay.
     if (o.limits && !o.limits.allowRequest(ip ?? "", "api")) { sock.end("HTTP/1.1 429 Too Many Requests\r\nretry-after: 60\r\nconnection: close\r\n\r\n"); return; }

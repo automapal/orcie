@@ -72,12 +72,12 @@ async function setup() {
 describe("#1444 a notification channel registered through the port", () => {
   it("lists the built-in and the registered channel for each person, and turns one off for that person only", async () => {
     const { owner, mia, audit } = await setup();
-    expect((await json(await call(mia, "GET", "/api/me/notifications"))).channels).toEqual([{ id: "inbox", label: "In Orcie", on: true }, { id: "test-chat", label: "Test chat", on: false }]);
+    expect((await json(await call(mia, "GET", "/api/me/notifications"))).channels).toEqual([{ id: "inbox", label: "In Orcie", on: true }, { id: "web-push", label: "Browser notifications", on: false }, { id: "test-chat", label: "Test chat", on: false }]);
     const r = await call(mia, "PUT", "/api/me/notifications/test-chat", { on: true });
     expect(r.status).toBe(200);
     expect(await json(r)).toEqual({ id: "test-chat", on: true });
-    expect((await json(await call(mia, "GET", "/api/me/notifications"))).channels.map((c: { on: boolean }) => c.on)).toEqual([true, true]);
-    expect((await json(await call(owner, "GET", "/api/me/notifications"))).channels.map((c: { on: boolean }) => c.on)).toEqual([true, false]);
+    expect((await json(await call(mia, "GET", "/api/me/notifications"))).channels.map((c: { on: boolean }) => c.on)).toEqual([true, false, true]);
+    expect((await json(await call(owner, "GET", "/api/me/notifications"))).channels.map((c: { on: boolean }) => c.on)).toEqual([true, false, false]);
     expect(await audit("notify.pref")).toContain(`test-chat ${mia.id} on`);
     for (const body of [{}, { on: "yes" }, { on: true, extra: 1 }, [true], null]) expect((await call(mia, "PUT", "/api/me/notifications/test-chat", body)).status).toBe(400);
     expect((await call(mia, "PUT", "/api/me/notifications/nope", { on: true })).status).toBe(404);

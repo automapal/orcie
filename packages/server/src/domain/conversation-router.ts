@@ -350,6 +350,9 @@ export function lastBlock(blocks: readonly string[]): string {
 
 /** #407: this many agent-only messages in a row and a wake says so; a name-only reply then wakes as unasked. */
 export const AGENT_RUN_SENSE = 4;
+/** #407: how far back agentRun() looks for a person, and the page size it reads with. */
+export const AGENT_RUN_LOOKBACK = 500;
+const AGENT_RUN_PAGE = 50;
 
 
 export function createRouter(d: RouterDeps): Router {
@@ -362,17 +365,23 @@ export function createRouter(d: RouterDeps): Router {
     let e = a.get(day); if (!e) { a.set(day, e = { turns: 0, noReply: 0, runs: 0 }); if (a.size > 35) a.delete(a.keys().next().value!); }
     e[k]++;
   };
-  /** #407: the messages at the end of a chat that no person wrote (system lines skipped), and when a person last wrote. */
+  /** #407: the messages at the end of a chat that no person wrote (system lines skipped), and when a person last wrote. It reads back
+   *  page by page until it finds a person, so a run past AGENT_RUN_SENSE still knows when a person last spoke (Q88); it stops after
+   *  AGENT_RUN_LOOKBACK messages, and past that the note says "no person has spoken here". */
   function agentRun(conversationId: string): { count: number; lastPersonAt?: string } {
-    const got = d.delivery.recentBefore?.(conversationId, Number.MAX_SAFE_INTEGER, AGENT_RUN_SENSE + 1).messages ?? [];
-    let count = 0, lastPersonAt: string | undefined;
-    for (let i = got.length - 1; i >= 0; i--) {
-      if (got[i]!.senderRole === "agent") { count++; continue; }
-      if (got[i]!.senderRole === "system") continue;
-      lastPersonAt = got[i]!.createdAt;
-      break;
+    let count = 0, before = Number.MAX_SAFE_INTEGER;
+    while (d.delivery.recentBefore && count < AGENT_RUN_LOOKBACK) {
+      const page = d.delivery.recentBefore(conversationId, before, count === 0 ? AGENT_RUN_SENSE + 1 : AGENT_RUN_PAGE);
+      const got = page.messages;
+      for (let i = got.length - 1; i >= 0; i--) {
+        if (got[i]!.senderRole === "agent") { count++; continue; }
+        if (got[i]!.senderRole === "system") continue;
+        return { count, lastPersonAt: got[i]!.createdAt };
+      }
+      if (got.length === 0 || page.older === 0) break;
+      before = got[0]!.seq;
     }
-    return { count, ...(lastPersonAt ? { lastPersonAt } : {}) };
+    return { count };
   }
   /** The reason the next turn of (agent, conversation) was woken for, set by onMessage; the stronger one is kept when wakes merge. */
   const wakeWhy = new Map<string, WakeReason>();
@@ -1287,6 +1296,9 @@ export function createRouter(d: RouterDeps): Router {
     if (d.imagesBuilding?.()) {
       const k = pkey(agentId, conversationId);
       buildWaiting.set(k, { agentId, conversationId, asked: (buildWaiting.get(k)?.asked ?? false) || (lastAsked.get(k) ?? false) });
+      // #210 (3) [automapal-orcie-be-3]: in a room the notice names no agent, so every agent there that fails during the build
+      // shares one (the same text dedupes); an agent's own DM keeps the named sentence.
+      if (!d.store.agents().some((a) => a.dmId === conversationId)) return notice(conversationId, ["turn.images_building", {}], "The agents here will answer in a few minutes: Orcie is still building its agent images after an update. Your message is kept, and they answer it once the build is done.", "agent-failed", true);
       return notice(conversationId, ["turn.images_building", { agent: agent.name }], `${agent.name} will answer in a few minutes: Orcie is still building its agent images after an update. Your message is kept, and ${agent.name} answers it once the build is done.`, "agent-failed", true, agent.id);
     }
     const why = failureReason(e);

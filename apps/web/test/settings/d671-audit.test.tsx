@@ -102,8 +102,8 @@ describe("#671 box 2: owner-power catch lines", () => {
   });
 
   const session = json({ personId: "owner", displayName: "O", role: "owner", secondFactorPassed: true, csrfToken: "tok" });
-  // GAP: POST /api/plugins/:id/enable is owner power; the switch's note says "{name} couldn't be turned on … Try again."
-  it.fails("Plugin on switch", async () => {
+  // POST /api/plugins/:id/enable is owner power. Closed by Q104 [automapal-orcie-frontend]: the switch's note says why and where.
+  it("Plugin on switch", async () => {
     const api = new Api({ fetch: (async (url: string | URL | Request, init?: RequestInit) => {
       const u = String(url), m = init?.method ?? "GET";
       if (u === "/api/session") return session.clone();
@@ -119,8 +119,8 @@ describe("#671 box 2: owner-power catch lines", () => {
     saysWhyAndWhere(await screen.findByTestId("plugins-note"));
   });
 
-  // GAP: PUT /api/agents/:id/mcp-connectors is owner power; the connectors save says "That didn't work. Try again."
-  it.fails("Agent connectors save", async () => {
+  // PUT /api/agents/:id/mcp-connectors is owner power. Closed by Q104 [automapal-orcie-frontend]: the save error says why and where.
+  it("Agent connectors save", async () => {
     const api = new Api({ fetch: (async (url: string | URL | Request, init?: RequestInit) => {
       const u = String(url), m = init?.method ?? "GET";
       if (u === "/api/session") return session.clone();

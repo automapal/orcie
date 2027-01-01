@@ -650,7 +650,7 @@ export const DRAIN_TIMEOUT_MS = 10 * 60_000;
  * waits until the running ones finish, or `timeoutMs`. Returns how many turns were still running when it gave up (0: all finished).
  * A server that doesn't know the route (an older build) or a failed call waits for nothing: the restart goes on as before.
  */
-export async function drainServer(d: Deps, timeoutMs = DRAIN_TIMEOUT_MS): Promise<number> {
+export async function drainServer(d: Deps, timeoutMs = DRAIN_TIMEOUT_MS, took?: { drained?: boolean }): Promise<number> {
   const s = readSettings(d);
   if (!s) return 0;
   const token = (() => { try { return readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return ""; } })();
@@ -662,6 +662,7 @@ export async function drainServer(d: Deps, timeoutMs = DRAIN_TIMEOUT_MS): Promis
   const ttlMs = timeoutMs + 60_000; // the server ends the drain by itself if this command dies (Ctrl-C) before it can
   let st = left(await d.post(api, h, { json: { on: true, ttlMs } }).catch(() => undefined));
   if (!st) return 0;
+  if (took) took.drained = st.draining === true; // #453 Q118: `orcie restart` falls back to polling the fleet when not [automapal-orcie-fe-3]
   let waited = 0, said = -1;
   while ((st.running?.length ?? 0) > 0 && waited < timeoutMs && !st.skip) {
     const n = st.running!.length;

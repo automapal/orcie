@@ -3,8 +3,7 @@
 // Gaps (it.fails):
 // - 1c (closed by Q113 [automapal-orcie-fe-3]: the views now pass VIEW_SECRET_SHORT_FLAGS): short flags are hidden only through the opt-in list `secretShortFlags`, and no view passed one (the server's found and
 //   installed connector views, the web's command line), so `-p hunter2` and `-k sk-live-xxx` showed where args are shown.
-// - 2f: a bare token with no well-known prefix (a random 28-character string) still shows; only ghp_, sk-, xox?-, AKIA, a JWT
-//   and the like are hidden on their own.
+// - 2f: fixed in Q114 [automapal-orcie-fe], base 36a966623: a whole arg of 24+ letters and digits, with both, is hidden too.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -64,8 +63,13 @@ describe("#885 audit: hideArgSecrets", () => {
       .toEqual(["https://shop.example/bottles/list", "https://x.example/api/botV2/run", "https://x.example/services/team/build/log", "https://x.example/services/v1/B2/log"]);
   });
 
-  it.fails("2f. gap: a bare token with no well-known prefix still shows", () => {
+  // Was a gap: fixed in Q114 [automapal-orcie-fe], base 36a966623 (BARE_TOKEN in agents.ts).
+  it("2f. a bare token with no well-known prefix is hidden; names, paths, short or one-kind strings stay", () => {
     expect(hideArgSecrets(["abcd1234efgh5678ijkl9012mnop"])).toEqual([H]);
+    expect(argSecretValues(["abcd1234efgh5678ijkl9012mnop"])).toEqual(["abcd1234efgh5678ijkl9012mnop"]);
+    const keep = ["mcp-server-github", "@modelcontextprotocol/server-filesystem", "/home/me/projects2024/notes", "abcd1234efgh5678ijkl", // 20: short
+      "abcdefghijklmnopqrstuvwxyzab", "123456789012345678901234", "server_postgres_2024_edition_v2"];
+    expect(hideArgSecrets(keep)).toEqual(keep);
   });
 
   it("3. --api-key -abc123 hides the value; what reads as the next flag (--verbose, -v, --port=1) stays", () => {

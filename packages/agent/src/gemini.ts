@@ -163,11 +163,15 @@ export function parseGeminiLine(line: string): TurnLine[] {
     const out: TurnLine[] = [];
     if (j["status"] === "error") out.push({ type: "error", message: isObj(j["error"]) && typeof j["error"]["message"] === "string" ? j["error"]["message"].slice(0, 500) : "turn failed" });
     if (isObj(j["stats"])) {
-      // #374: Gemini CLI stats carry input/output; read any cache fields it may add, else 0 (unsupported).
+      // #374: the CLI's stream-json stats (convertToStreamStats) send input_tokens = the whole prompt including cached tokens,
+      // `cached` = the cached part and `input` = prompt minus cached. With `cached` present, cache read is `cached` and the
+      // uncached input is `input` (or input_tokens - cached, never negative); else fall back to other cache field names, else 0.
       const st = j["stats"];
       const cacheWrite = num(st["cache_creation_input_tokens"]) || num(st["cache_write_tokens"]);
-      const cacheRead = num(st["cached_tokens"]) || num(st["cache_read_input_tokens"]) || num(st["cached_content_token_count"]);
-      out.push({ type: "usage", inputTokens: num(st["input_tokens"]), cacheWriteTokens: cacheWrite, cacheReadTokens: cacheRead, outputTokens: num(st["output_tokens"]) });
+      const cached = num(st["cached"]);
+      const cacheRead = cached || num(st["cached_tokens"]) || num(st["cache_read_input_tokens"]) || num(st["cached_content_token_count"]);
+      const inputTokens = cached > 0 ? (typeof st["input"] === "number" ? num(st["input"]) : Math.max(0, num(st["input_tokens"]) - cached)) : num(st["input_tokens"]);
+      out.push({ type: "usage", inputTokens, cacheWriteTokens: cacheWrite, cacheReadTokens: cacheRead, outputTokens: num(st["output_tokens"]) });
     }
     return out;
   }

@@ -55,9 +55,8 @@ describe("#393 acceptance audit, server [automapal-orcie-fe-4]", () => {
     expect((await r.row(a.id, "today")).prsLinked).toBe(1);
   });
 
-  // Gap: the issue counts PRs *opened*, but the server counts every pull-request URL in the agent's posts and task evidence
-  // (server.ts, the `/pull/` scan), so a PR the agent only reviewed (or quoted) counts as one it opened.
-  it.fails("3. a PR another agent opened and this one only reviewed is not counted as opened by the reviewer", async () => {
+  // Closed by Q119 [automapal-orcie-fe-3]
+  it("3. a PR another agent opened and this one only reviewed is not counted as opened by the reviewer", async () => {
     const r = await rig();
     await r.link("Coder-");
     const author = await r.hire("Coder-1"), reviewer = await r.hire("Coder-2");

@@ -32,14 +32,16 @@ describe("#374 audit: runners report the four buckets", () => {
       .toEqual([{ type: "usage", inputTokens: 5, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 3 }]);
   });
 
-  // GAP: the Gemini CLI's stream-json result (gemini-cli-core 0.73.0 and 0.74.1, convertToStreamStats) sends
+  // Met (Q93): the Gemini CLI's stream-json result (gemini-cli-core 0.73.0 and 0.74.1, convertToStreamStats) sends
   // input_tokens = the whole prompt INCLUDING cached tokens, `cached` = the cached part and `input` = prompt - cached.
-  // The runner reads input_tokens as the uncached bucket and looks for cached_tokens / cache_read_input_tokens /
-  // cached_content_token_count, never `cached`, so on a real CLI cacheReadTokens is always 0 and cached tokens are priced as
-  // uncached input (pricedTokens and legacyTokens too high).
-  it.fails("(1) Gemini: the CLI's `cached` is the cache-read bucket and `input` (prompt minus cached) the uncached input", () => {
+  it("(1) Gemini: the CLI's `cached` is the cache-read bucket and `input` (prompt minus cached) the uncached input", () => {
     const l = parseGeminiLine(JSON.stringify({ type: "result", status: "success", stats: { total_tokens: 103, input_tokens: 100, output_tokens: 3, cached: 40, input: 60 } }));
     expect(usage(l)).toEqual([{ type: "usage", inputTokens: 60, cacheWriteTokens: 0, cacheReadTokens: 40, outputTokens: 3 }]);
+    // Without `input`, the uncached part is input_tokens - cached, never negative.
+    expect(usage(parseGeminiLine(JSON.stringify({ type: "result", status: "success", stats: { input_tokens: 100, output_tokens: 3, cached: 40 } })))[0])
+      .toMatchObject({ inputTokens: 60, cacheReadTokens: 40 });
+    expect(usage(parseGeminiLine(JSON.stringify({ type: "result", status: "success", stats: { input_tokens: 5, output_tokens: 1, cached: 8 } })))[0])
+      .toMatchObject({ inputTokens: 0, cacheReadTokens: 8 });
   });
 
   it("(1) a runner never folds cache tokens into inputTokens or sets the estimated flag itself (the server marks estimates)", () => {

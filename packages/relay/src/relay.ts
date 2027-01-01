@@ -11,7 +11,7 @@ import { Duplex } from "node:stream";
 import { checkName, NAME_DOMAIN } from "@orcie/contract";
 import { DATA_CHUNK, Decoder, encode, FRAME, json, type Frame } from "./frames.js";
 import { errorPage, hostCount, nameOfHost, originForm, RELAY_ERRORS, type RelayError } from "./host.js";
-import { offlineHeaders, offlinePage, pickLang } from "./offline-page.js";
+import { OFF_MARK, OFF_MARK_VALUE, OFF_UPGRADE_RESPONSE, offlineHeaders, offlinePage, pickLang } from "./offline-page.js";
 import { hashedAsset, type TrafficCap } from "./cap.js";
 import type { Lookups, NameRecord } from "./lookup.js";
 
@@ -53,7 +53,7 @@ export const PASSTHROUGH_PER_MINUTE = 60;
 export const PASSTHROUGH_OPEN_PER_IP = 20;
 
 /** Hop-by-hop headers (RFC 9110 7.6.1) and the relay's own: never passed on either way. */
-const HOP = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "expect", "orcie-auth", "orcie-client-ip"]);
+const HOP = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "expect", "orcie-auth", "orcie-client-ip", OFF_MARK]);
 const pass = (h: IncomingHttpHeaders | Record<string, unknown>): Record<string, string | string[]> => {
   const out: Record<string, string | string[]> = {};
   for (const [k, v] of Object.entries(h)) {
@@ -89,8 +89,8 @@ export const apiHostOf = (host: unknown): string | undefined => {
   return host.toLowerCase().replace(/:\d{1,5}$/, "").replace(/\.$/, "");
 };
 
-type HttpStream = { kind: "http"; res: ServerResponse; ip: string; path: string; page: boolean; session?: boolean; bodyOk: boolean; answered: boolean; pre: number; preMax: number; charged: boolean; sent: number; limit: number; stop?: () => void; release?: () => void };
-type UpStream = { kind: "up"; sock: Duplex; head: Buffer | undefined; pending: Buffer[]; pendingBytes: number };
+type HttpStream = { kind: "http"; res: ServerResponse; ip: string; path: string; page: boolean; lang: unknown; head: boolean; session?: boolean; bodyOk: boolean; answered: boolean; pre: number; preMax: number; charged: boolean; sent: number; limit: number; stop?: () => void; release?: () => void };
+type UpStream = { kind: "up"; sock: Duplex; ip: string; charged: boolean; settle: () => void; head: Buffer | undefined; pending: Buffer[]; pendingBytes: number };
 /** Bytes of a visitor's body (or, for an upgrade, of what it sends before the 101) let through before the instance says it is a session's. */
 export const PRE_SESSION_BODY = 256 * 1024;
 export const PRE_SESSION_UPGRADE = 16 * 1024;
@@ -106,7 +106,9 @@ type Stream = HttpStream | UpStream | TlsStream;
 class Tunnel {
   readonly streams = new Map<number, Stream>();
   private next = 1;
-  name = ""; instanceId = ""; key = ""; ready = false; passthrough = false; ip = ""; shaken: () => void = () => {};
+  name = ""; instanceId = ""; key = ""; ready = false; passthrough = false; ip = "";
+  /** #388: the instance's last answer here was its off page (cloud access off); any other answer clears it. */
+  off = false; shaken: () => void = () => {};
   constructor(readonly sock: Duplex, readonly challenge: string) {}
   send(type: number, stream: number, payload?: Buffer | string | object) { if (!this.sock.destroyed) this.sock.write(encode(type, stream, payload)); }
   data(stream: number, b: Buffer) { for (let i = 0; i < b.length; i += DATA_CHUNK) this.send(FRAME.DATA, stream, b.subarray(i, i + DATA_CHUNK)); }
@@ -139,6 +141,12 @@ export function createRelay(o: RelayOptions): Relay {
   const offline = (res: ServerResponse, rec: NameRecord, acceptLanguage: unknown, head: boolean) => {
     const body = offlinePage(rec.tunnelSeenMs === undefined ? "never" : "offline", pickLang(acceptLanguage), rec.tunnelSeenMs);
     if (!res.headersSent) res.writeHead(RELAY_ERRORS.instance_offline.status, { ...offlineHeaders(body), "x-orcie-relay-error": "instance_offline" });
+    res.end(head ? undefined : body);
+  };
+  // #388: the off page, the relay's own copy (never the instance's bytes): a 503, not counted against any allowance.
+  const offPage = (res: ServerResponse, acceptLanguage: unknown, head: boolean) => {
+    const body = offlinePage("off", pickLang(acceptLanguage));
+    if (!res.headersSent) res.writeHead(503, { ...offlineHeaders(body), connection: "close" });
     res.end(head ? undefined : body);
   };
   const page = (res: ServerResponse, code: RelayError) => { const p = errorPage(code); if (!res.headersSent) res.writeHead(p.status, p.headers); res.end(p.body); };
@@ -264,7 +272,7 @@ export function createRelay(o: RelayOptions): Relay {
     const settle = () => { if (pending) { pending = false; drop(preOpen, ip); } };
     // A page load (the app shell, its assets, the icon) is counted apart from the API (0.0.102): GET or HEAD, outside /api.
     const isPage = (req.method === "GET" || req.method === "HEAD") && path !== "/api" && !path.startsWith("/api/") && !path.startsWith("/api?");
-    const s: HttpStream = { kind: "http", res, ip, path, page: isPage, bodyOk: false, answered: false, pre: 0, preMax: PRE_SESSION_BODY, charged: false, sent: 0, limit: Infinity };
+    const s: HttpStream = { kind: "http", res, ip, path, page: isPage, lang: req.headers["accept-language"], head: req.method === "HEAD", bodyOk: false, answered: false, pre: 0, preMax: PRE_SESSION_BODY, charged: false, sent: 0, limit: Infinity };
     const id = t.open(s);
     // The visitor's address goes in the frame, never as a header the visitor could have set (pass() drops orcie-client-ip).
     t.send(FRAME.REQUEST, id, { method: req.method, path, headers: pass(req.headers), ip: s.ip });
@@ -326,6 +334,9 @@ export function createRelay(o: RelayOptions): Relay {
       const status = Number(h?.["status"]);
       if (!h || !Number.isInteger(status) || status < 200 || status > 599) { t.streams.delete(f.stream); t.send(FRAME.RESET, f.stream); return page(res, "instance_offline"); }
       const headers = (typeof h["headers"] === "object" && h["headers"] !== null ? h["headers"] : {}) as Record<string, unknown>;
+      // #388: the instance's off page isn't counted: the visitor gets the relay's own copy, a 503 however often it is reloaded.
+      t.off = status === 503 && headers[OFF_MARK] === OFF_MARK_VALUE;
+      if (t.off) { t.streams.delete(f.stream); t.send(FRAME.RESET, f.stream); s.answered = true; s.stop?.(); return offPage(res, s.lang, s.head); }
       // The instance marks a signed-in session's responses; the relay limits every response without it, and strips the mark.
       s.session = headers["orcie-auth"] === "session";
       s.answered = true;
@@ -359,14 +370,21 @@ export function createRelay(o: RelayOptions): Relay {
     sock.on("error", () => {});
     const ip = visitorIp(req.socket);
     if (!ip && o.sni) { log({ ev: "ip_unknown" }); return rawPage(sock, "instance_offline"); }
-    // Before the instance's 101 nobody is known to be signed in: the per-address limit for traffic without a session applies.
-    if (!o.cap.allowUnauthRequest(ip)) return rawPage(sock, "rate_limited");
     if (!originForm(req.url)) return rawPage(sock, "bad_host");
     const r = await route(req.headers.host, req.rawHeaders, ip);
     if (typeof r === "string") return rawPage(sock, r);
     const { t } = r;
+    // Before the instance's 101 nobody is known to be signed in: the per-address limit for traffic without a session applies.
+    // #388: except while the instance's last answer was its off page. The charge then waits for its answer (only if that isn't
+    // the off page again), and only a few such upgrades from one address may be open at once.
+    const charged = !t.off;
+    if (charged && !o.cap.allowUnauthRequest(ip)) return rawPage(sock, "rate_limited");
+    if (!charged && (preOpen.get(ip) ?? 0) >= PRE_SESSION_STREAMS_PER_IP) return rawPage(sock, "rate_limited");
     if (!o.cap.openUnauth(t.name)) return rawPage(sock, "cap_reached");
-    const s: UpStream = { kind: "up", sock, head: Buffer.alloc(0), pending: [], pendingBytes: 0 };
+    let pending = !charged;
+    if (pending) bump(preOpen, ip);
+    const settle = () => { if (pending) { pending = false; drop(preOpen, ip); } };
+    const s: UpStream = { kind: "up", sock, ip, charged, settle, head: Buffer.alloc(0), pending: [], pendingBytes: 0 };
     const id = t.open(s);
     // The whole request goes down as it came (an upgrade needs its Connection and Upgrade headers), minus the relay's own mark.
     const headers: Record<string, string | string[]> = {};
@@ -389,7 +407,7 @@ export function createRelay(o: RelayOptions): Relay {
     // This server keeps sockets half-open, so a visitor that ends its side gives "end", never "close": pass the end down (the
     // instance's side ends too) and end ours. Without this an upgraded stream stayed open at the instance until it timed out.
     sock.on("end", () => { if (t.streams.delete(id)) t.send(FRAME.END, id); sock.end(); });
-    sock.on("close", () => { if (t.streams.delete(id)) t.send(FRAME.RESET, id); });
+    sock.on("close", () => { settle(); if (t.streams.delete(id)) t.send(FRAME.RESET, id); });
   }
 
   function onUpFrame(t: Tunnel, f: Frame, s: UpStream) {
@@ -403,6 +421,11 @@ export function createRelay(o: RelayOptions): Relay {
       const lines = s.head.subarray(0, end).toString("latin1").split("\r\n");
       const rest = s.head.subarray(end + 4);
       const session = lines.some((l) => /^orcie-auth:\s*session\s*$/i.test(l));
+      s.settle();
+      // #388: the instance's off answer: the same 503 as the raw-TLS path, the mark stripped, and not counted.
+      t.off = /^HTTP\/1\.1 503 /.test(lines[0] ?? "") && lines.some((l) => new RegExp(`^${OFF_MARK}:\\s*${OFF_MARK_VALUE}\\s*$`, "i").test(l));
+      if (t.off) { t.streams.delete(f.stream); t.send(FRAME.RESET, f.stream); s.sock.end(OFF_UPGRADE_RESPONSE); return; }
+      if (!s.charged) { s.charged = true; if (!o.cap.allowUnauthRequest(s.ip)) { t.streams.delete(f.stream); t.send(FRAME.RESET, f.stream); return rawPage(s.sock, "rate_limited"); } }
       if (!/^HTTP\/1\.1 101 /.test(lines[0] ?? "") || !session) {
         if (!/^HTTP\/1\.1 101 /.test(lines[0] ?? "")) s.sock.write(s.head); // a refusal from the instance goes back as it is
         t.streams.delete(f.stream); t.send(FRAME.RESET, f.stream); s.sock.end(); return;

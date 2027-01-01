@@ -66,13 +66,22 @@ describe("orcie restart", () => {
     expect(w.signals).toEqual(["SIGTERM 7"]);
     expect(w.spawned).toBe(1);
   });
-  it("gives up after the wait, names who is still working, and restarts nothing", async () => {
+  // #453 Q118 [automapal-orcie-fe-3]: at the cap it restarts anyway (recover() retries the cut turns), as `orcie up` does.
+  it("after the wait, names who is still working and restarts anyway", async () => {
     settings();
     const w = world({ statuses: [["working", "queued"]] });
-    expect(await restart(w.deps, { waitMs: 3000, pollMs: 1000 })).toBe(1);
-    expect(w.out.join("\n")).toMatch(/Still working after 3 s: Agent0, Agent1\. Nothing was restarted\. Run `orcie restart --now`/);
-    expect(w.signals).toEqual([]);
-    expect(w.spawned).toBe(0);
+    expect(await restart(w.deps, { waitMs: 3000, pollMs: 1000 })).toBe(0);
+    expect(w.out.join("\n")).toMatch(/Still working after 3 s: Agent0, Agent1\. Restarting anyway; each cut turn is retried once after the restart\./);
+    expect(w.signals).toEqual(["SIGTERM 7"]);
+    expect(w.spawned).toBe(1);
+  });
+  it("asks the server to drain first; a server that takes it is waited on through the drain, not the fleet", async () => {
+    settings();
+    const w = world({ statuses: [["working"]], recreateAnswer: { status: 200, body: { draining: true, running: [] } } });
+    expect(await restart(w.deps, { waitMs: 3000, pollMs: 1000 })).toBe(0);
+    expect(w.posts[0]).toMatchObject({ url: "http://127.0.0.1:8090/api/local/drain", json: { on: true }, auth: "Bearer tok" });
+    expect(w.fleetCalls).toBe(0);
+    expect(w.spawned).toBe(1);
   });
   it("--now does not ask or wait", async () => {
     settings();

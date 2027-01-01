@@ -598,6 +598,9 @@ export interface McpConnectorView {
  * - a JSON arg's string value under a key with a secret word or "cookie" (`{"apiKey":"v"}`), the rest as written;
  * - a well-known token on its own or after `NAME=` (`ghp_…`, `github_pat_…`, `xox?-…`, `sk-…`, `sk_live_…`, `glpat-…`, `AKIA…`,
  *   `AIza…`, a JWT). Other bare strings stay: there is no telling a random-looking token from a random-looking name.
+ *   #885 2f [automapal-orcie-fe]: except a whole arg of 24 or more letters and digits only, with at least one of each
+ *   (`abcd1234efgh5678ijkl9012mnop`, a hex or base62 key), which no name, package or path looks like; a word with "-", "_",
+ *   "." or "/" in it (`mcp-server-github`, `@acme/mcp@1`) stays, and so does a shorter one.
  * QA-1 on #191 [automapal-orcie-be]: a well-known token is hidden anywhere in an arg too, `NAME=` may start with the secret word
  * (`PASSWORD=x`) or follow a flag (`--env=PASSWORD=x`), and a scheme-less login's password may contain "@".
  * QA-2 on #191 [automapal-orcie-be]: also hidden are
@@ -667,6 +670,8 @@ const JSON_SECRET_BARE = new RegExp(`("[^"]*(?:${SECRET_WORD}|cookie)[^"]*"\\s*:
 const KNOWN_TOKEN = /^(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abposr]-[\w-]{10,}|xapp-[\w-]{10,}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|sk-[\w-]{16,}|[sr]k_(?:live|test)_\w{10,}|glpat-[\w-]{20,}|A[KS]IA[0-9A-Z]{16}|AIza[\w-]{35}|eyJ[\w-]+\.[\w-]+\.[\w-]+)$/;
 // QA-1 on #191: the same tokens inside an arg (`X-Custom: ghp_…`, `--x=Bearer sk-…`, a JSON value under any key), as a whole
 // word: not after a letter, digit, "_", "-", "." or "/", so a path or name that merely contains "sk-" stays.
+// #885 2f [automapal-orcie-fe]: a bare token with no known prefix, as the doc above says; only a whole arg, never inside one.
+const BARE_TOKEN = /^(?=[A-Za-z]*[0-9])(?=[0-9]*[A-Za-z])[A-Za-z0-9]{24,}$/;
 const KNOWN_TOKEN_IN = new RegExp(`(?<![\\w./-])${KNOWN_TOKEN.source.slice(1, -1)}(?![\\w-])`, "g");
 // #191: the value may span lines (`--env=PASSWORD=a\nb`), as in SECRET_FLAG_EQ.
 const ASSIGN = /^([A-Za-z_][A-Za-z0-9_.-]*=|-{1,2}[A-Za-z0-9_.-]+=)([\s\S]+)$/;
@@ -681,7 +686,7 @@ export function hideArgSecrets(args: readonly string[], opts: HideArgSecretsOpti
     if (eq) return `${eq[1]}${ARG_HIDDEN}`;
     const kv = ASSIGN.exec(a);
     if (kv && short.has(kv[1]!.slice(0, -1))) return `${kv[1]}${ARG_HIDDEN}`; // `-k=v`
-    if (KNOWN_TOKEN.test(a)) return ARG_HIDDEN;
+    if (KNOWN_TOKEN.test(a) || BARE_TOKEN.test(a)) return ARG_HIDDEN;
     if (kv && KNOWN_TOKEN.test(kv[2]!)) return `${kv[1]}${ARG_HIDDEN}`;
     const inner = kv && kv[1]!.startsWith("-") ? SECRET_ASSIGN.exec(kv[2]!) : null; // QA-1 on #191: `--env=PASSWORD=x`
     if (inner) return `${kv![1]}${inner[1]}${ARG_HIDDEN}`;
@@ -718,7 +723,7 @@ export function argSecretValues(args: readonly string[], opts: HideArgSecretsOpt
     if (eq) return add(a.slice(eq[1]!.length));
     const kv = ASSIGN.exec(a);
     if (kv && short.has(kv[1]!.slice(0, -1))) return add(kv[2]!);
-    if (KNOWN_TOKEN.test(a)) return add(a);
+    if (KNOWN_TOKEN.test(a) || BARE_TOKEN.test(a)) return add(a);
     if (kv && KNOWN_TOKEN.test(kv[2]!)) return add(kv[2]!);
     const inner = kv && kv[1]!.startsWith("-") ? SECRET_ASSIGN.exec(kv[2]!) : null;
     if (inner) return add(kv![2]!.slice(inner[1]!.length));

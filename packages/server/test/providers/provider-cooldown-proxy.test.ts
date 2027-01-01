@@ -146,7 +146,19 @@ describe("#1007 collapsingAudit and the audit log", () => {
     } finally { log.close(); }
   });
 
-  it("keeps a long first detail within 300 characters with its count", () => {
+  it("Q111 [automapal-orcie-fe-3]: one repeat key from two agents is two rows, each with its own count", () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-1007-audit-"));
+    const log = openSqliteAudit(dir, "w");
+    try {
+      const sink = collapsingAudit(log);
+      const as = (agentId: string): AuditEvent => ({ kind: "model.call", agentId, detail: "POST /v1/messages 429 10ms" });
+      sink(as("a1"), "429:1"); sink(as("a2"), "429:1"); sink(as("a1"), "429:1"); sink(as("a2"), "429:1"); sink(as("a2"), "429:1");
+      const rows = log.page({ limit: 10 }).map((r) => [r.agentId, r.detail]);
+      expect(rows).toEqual([["a2", "POST /v1/messages 429 10ms (+2 more)"], ["a1", "POST /v1/messages 429 10ms (+1 more)"]]);
+    } finally { log.close(); }
+  });
+
+    it("keeps a long first detail within 300 characters with its count", () => {
     const rows = new Map<number, string>(); let n = 0;
     const log = { record: (e: AuditEvent) => { rows.set(++n, e.detail); return n; }, bump: (id: number, d: string) => { rows.set(id, d); }, recent: () => [], page: () => [] } as unknown as AuditLog;
     const sink = collapsingAudit(log);
