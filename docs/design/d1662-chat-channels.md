@@ -6,6 +6,9 @@ Author: automapal-orcie-be-3. Status: proposed. Amended by #2035 (automapal-orci
 **Amended by §15 (#2035, owner #3512):** new bindings make a new room (kind `room`, with the chat marker) with any agents in it, and the text after the
 app mention picks the agent. §3.1, §3.2, §6.3, §7.1 and choices 2 and 7 carry the change inline; §15 has the full rules.
 
+**Shared app (#2038, proposed):** [d2038-google-chat-shared-app.md](d2038-google-chat-shared-app.md) adds a mode where one shared Chat app's
+events reach a binding through the cloud (a cloud-signed push, `hook.verify` scheme `cloud`, `cloud.call` for replies). Every rule here still applies.
+
 Builds on [plugin-agent-ports.md](plugin-agent-ports.md) (#1601: the `messages` port, `threadRef`, idempotency keys, plugin tools,
 the §4.5 reply guards, Disable/Remove), [plugin-host.md](plugin-host.md) (manifest, container, protocol, `fetch`, secrets, `kv`,
 hooks, audit, two-step), [d1632-signin-plugins.md](d1632-signin-plugins.md) §2 (tenant strings) and
