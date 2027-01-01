@@ -97,6 +97,32 @@ describe("#2036 gap 5: an external agent shared with a peer [automapal-orcie-fe-
     expect((await x("POST", `/conversations/${cid}/messages`, { text: "one more thing" })).status).toBe(200);
   });
 
+  // Q154 [automapal-orcie-be-3]: /ask and /todos are side channels like send_message, so the same peerDm guard holds them.
+  it("an /ask is refused while the DM waits, and allowed once it is answered [automapal-orcie-be-3]", async () => {
+    const { dm, waitDm, x, claim } = await setup();
+    dm("ask nobody yet");
+    const cid = (await waitDm("ask nobody yet")).conversationId as string;
+    const c1 = await claim(cid);
+    const ask = await x("POST", "/ask", { conversationId: cid, claimId: c1, kind: "fyi", title: "a side question" });
+    expect(ask.status).toBe(403);
+    expect((await j(ask)).code).toBe("tainted");
+    expect((await x("POST", "/reply", { conversationId: cid, text: "answered", claimId: c1 })).status).toBe(200);
+    const after = await x("POST", "/ask", { conversationId: cid, kind: "fyi", title: "a side question" });
+    expect((await j(after)).code).not.toBe("tainted");
+  });
+
+  it("a /todos assign is refused while the DM waits [automapal-orcie-be-3]", async () => {
+    const { dm, waitDm, x } = await setup();
+    dm("no to-dos yet");
+    const cid = (await waitDm("no to-dos yet")).conversationId as string;
+    const r = await x("POST", "/todos", { conversationId: cid, recipientId: "p_someone", title: "a side task" });
+    expect(r.status).toBe(403);
+    expect((await j(r)).code).toBe("tainted");
+    const w = await x("POST", "/todos/td_nothing/withdraw", {});
+    expect(w.status).toBe(403);
+    expect((await j(w)).code).toBe("tainted");
+  });
+
   it("a /reply ends the turn: a queued second DM then reaches the inbox and gets its own answer", async () => {
     const { dm, waitDm, x, claim, answer } = await setup();
     const first = dm("first"), second = dm("second");
