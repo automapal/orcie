@@ -49,15 +49,16 @@ async function seedAgent(page: import("@playwright/test").Page, label: string) {
 test("Agents overview: Work done shows the counts and a dash for a null PR count", async ({ page }) => {
   await signInAsOwner(page.request);
   const agent = await seedAgent(page, "OvWork");
-  let asked = "";
-  await page.route("**/api/agents/activity*", (route) => { asked = route.request().url(); return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ agents: [{ agentId: agent.id, name: "x", retired: false, messages: 12, turns: 1, actions: 9, tasksDone: 3, prsLinked: null }] }) }); });
+  const asked: string[] = [];
+  await page.route("**/api/agents/activity*", (route) => { asked.push(route.request().url()); return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ agents: [{ agentId: agent.id, name: "x", retired: false, messages: 12, turns: 1, actions: 9, tasksDone: 3, prsLinked: null }] }) }); });
   await page.goto("/agents");
   await expect(page.getByTestId(`overview-work-text-${agent.id}`)).toHaveText("Last 7 days: Messages 12 · Turns 1 · Actions 9 · Tasks done 3 · PRs linked —");
   const counts = page.getByTestId(`overview-work-text-${agent.id}`).locator(".ov-count");
   await expect(counts).toHaveText(["Messages 12", "Turns 1", "Actions 9", "Tasks done 3", "PRs linked —"]);
   expect(await counts.first().evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("nowrap");
   await expect(page.getByTestId(`overview-sense-${agent.id}`)).toHaveText("Quiet when it should be NO_REPLY — · Agent-only runs 0 · since the server started");
-  expect(asked).toContain("range=7d");
+  // Since #1998 Work done asks for today, 7d and 30d; the row shows the 7-day counts.
+  expect(asked.some((u) => u.includes("range=7d")), asked.join(" ")).toBe(true);
 });
 
 test("Agents overview: Work done says Not available yet when the endpoint returns 404", async ({ page }) => {
