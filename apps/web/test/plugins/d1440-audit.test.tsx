@@ -2,8 +2,8 @@
 // against main as it is, in en and zh-CN. A plain `it` is a criterion main meets; an `it.fails` marks a gap, with the reason on the
 // line above it. The criteria: the install screen lists every permission the plugin asks for; a plugin can be turned off and
 // uninstalled in Settings → Plugins; "write your first plugin" guides exist in en and zh-CN and are linked.
-// Gaps: the guides are linked only from other guides; Settings → Plugins (apps/web/src) has no link to them.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+// Gaps: none (Q152 [automapal-orcie-fe-3] linked the guide from Settings → Plugins).
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -49,9 +49,6 @@ const rowEl = () => screen.queryAllByTestId("plugins-row").find((r) => r.getAttr
 const ROOT = resolve(__dirname, "../../../..");
 const GUIDE = { en: "docs/guide/first-plugin.md", "zh-CN": "docs/guide/first-plugin.zh-CN.md" } as const;
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
-function sources(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? sources(join(dir, d.name)) : /\.tsx?$/.test(d.name) ? [join(dir, d.name)] : []));
-}
 
 afterEach(() => { act(() => setLocale("en")); });
 
@@ -117,10 +114,16 @@ describe.each(["en", "zh-CN"] as const)("#1440 audit, web half (%s)", (lang) => 
     for (const g of ["install-plugin", "publish-plugin"]) expect(read(`docs/guide/${g}${suffix}`)).toContain(`](${GUIDE[lang].split("/").pop()})`);
   });
 
-  // Gap: nothing in the web app links the guide; Settings → Plugins has no "write your first plugin" link (no first-plugin in
-  // apps/web/src), so an owner in the app never meets it.
-  it.fails("#1440: Settings → Plugins links the \"write your first plugin\" guide", () => {
-    const hits = sources(resolve(__dirname, "../../src")).filter((f) => read(f.slice(ROOT.length + 1)).includes("first-plugin"));
-    expect(hits.length).toBeGreaterThan(0);
+  // Closed by Q152 [automapal-orcie-fe-3]: Install a plugin links the guide in the reader's language, opening in a new tab.
+  it("#1440: Settings → Plugins links the \"write your first plugin\" guide", async () => {
+    act(() => setLocale(lang));
+    const { api } = await setup();
+    render(<PluginInstall api={api} onSignedOut={vi.fn()} />);
+    const link = await screen.findByTestId("plugins-guide-link") as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe(`https://github.com/automapal/orcie/blob/main/${GUIDE[lang]}`);
+    expect(existsSync(join(ROOT, GUIDE[lang]))).toBe(true);
+    expect([link.target, link.rel]).toEqual(["_blank", "noopener noreferrer"]);
+    expect(link.textContent).toBe(`${t("plugins.guide.link")} ${t("plugins.guide.newTab")}`);
+    expect(t("plugins.guide.link")).toBe(lang === "en" ? "Write your first plugin" : "编写你的第一个插件"); // the guide's own title
   });
 });
