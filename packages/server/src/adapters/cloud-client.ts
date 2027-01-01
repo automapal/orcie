@@ -60,11 +60,14 @@ export interface CloudSignIn {
   orderCert(name: string, csrPem: string, opts?: { readonly lan?: boolean }): Promise<CertOrderAnswer>;
   /** D144: tells the cloud this server's private home-network addresses (signed); it writes the A records of `<name>.lan.…` when they changed. */
   reportLanAddresses(name: string, addresses: readonly string[]): Promise<LanReportAnswer>;
+  /** #3242: tells the cloud the full set of members' pairwise cloud subs (signed), so their cloud home lists this space. */
+  reportMembers(subs: readonly string[]): Promise<MemberReportAnswer>;
   /** D97(a) slice 3: how an order is going (signed GET). */
   pollCert(orderId: string): Promise<CertPollAnswer>;
   completeName(requestId: string): Promise<{ kind: "waiting" } | { kind: "approved"; name: string; changed: boolean } | { kind: "refused"; code: string } | { kind: "cloud_unreachable" }>;
 }
 export type LanReportAnswer = { kind: "ok" } | { kind: "rate_limited"; retryAfterS: number } | { kind: "refused"; code: string } | { kind: "cloud_unreachable" };
+export type MemberReportAnswer = LanReportAnswer;
 export type CertOrderAnswer = { kind: "accepted"; orderId: string; /** D144: past the week's cap the cloud queues the order; when it expects to start it (epoch seconds). */ readyBy?: number } | { kind: "busy" } | { kind: "rate_limited"; retryAfterS: number } | { kind: "refused"; code: string } | { kind: "cloud_unreachable" };
 export type CertPollAnswer = { kind: "pending" } | { kind: "queued"; readyBy: number } | { kind: "done"; chainPem: string } | { kind: "failed"; code: "acme_failed" | "acme_timeout" } | { kind: "unknown" } | { kind: "cloud_unreachable" };
 export type DisconnectReason = "cloud_unreachable" | "request_expired" | "cloud_not_updated" | "cloud_refused";
@@ -97,6 +100,7 @@ export const SIGN_CERT = "orcie-c1-cert\n";
 export const SIGN_CERT_GET = "orcie-c1-cert-get\n";
 export const SIGN_LAN_ADDRESS = "orcie-d144-lan-address\n";
 export const SIGN_D84_REGISTER = "orcie-d84-register\n";
+export const SIGN_MEMBERS = "orcie-3242-members\n";
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes, base64url
 
@@ -277,6 +281,15 @@ export function createCloudSignIn(o: {
       const instanceId = api.instanceId();
       if (!instanceId) return { kind: "refused", code: "not_registered" };
       const r = await signedPost("/api/v1/names/lan-address", { instance_id: instanceId, name, addresses: [...addresses], nonce: randomBytes(18).toString("base64url"), iat: o.nowS() }, SIGN_LAN_ADDRESS);
+      if (r.status === 0 || r.status >= 500) return { kind: "cloud_unreachable" };
+      if (r.status === 200) return { kind: "ok" };
+      if (r.status === 429) { const ra = Number(r.json?.["retry_after"]); return { kind: "rate_limited", retryAfterS: Number.isFinite(ra) && ra > 0 ? Math.min(ra, 86_400) : 600 }; }
+      return { kind: "refused", code: typeof r.json?.["error"] === "string" ? String(r.json["error"]).slice(0, 40) : `http_${r.status}` };
+    },
+    async reportMembers(subs) {
+      const instanceId = api.instanceId();
+      if (!instanceId) return { kind: "refused", code: "not_registered" };
+      const r = await signedPost("/api/v1/instances/members", { instance_id: instanceId, subs: [...subs], nonce: randomBytes(18).toString("base64url"), iat: o.nowS() }, SIGN_MEMBERS);
       if (r.status === 0 || r.status >= 500) return { kind: "cloud_unreachable" };
       if (r.status === 200) return { kind: "ok" };
       if (r.status === 429) { const ra = Number(r.json?.["retry_after"]); return { kind: "rate_limited", retryAfterS: Number.isFinite(ra) && ra > 0 ? Math.min(ra, 86_400) : 600 }; }
