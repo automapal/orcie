@@ -2,10 +2,9 @@
 // that holds is a plain test; one that doesn't is it.fails with the reason in its title, so the file passes today and turns red
 // (the it.fails "passes") the day the gap is closed: flip it to it() then.
 //
-// Gaps found:
+// Gaps found (7, search, paging and bulk roles, is closed):
 //   6. No company admin role: the people/settings/vault permissions are owner-only ceilings, so no policy can let a non-owner
 //      manage members or roles (POST /api/policies answers 400 outside_ceiling).
-//   7. GET /api/people has no search or paging (every person comes back), and there is no bulk role assignment route.
 //   9. Both guides (docs/guide/roles.md and roles.zh-CN.md) still send owners to a "Settings → People → Roles" key editor
 //      that #1783 removed from the web (RolesSection.tsx is gone; only Roles & policies is left).
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -165,7 +164,7 @@ describe("#1633 acceptance audit [automapal-orcie-be-2]", () => {
     expect(r.status).toBe(201);
   });
 
-  it.fails("7. GAP: with 100+ members GET /api/people has no search or paging, and no bulk role assignment route", async () => {
+  it("7. with 100+ members GET /api/people searches and pages, and PUT /api/people/access sets one role for many", async () => {
     const w = await world("member");
     for (let i = 0; i < 100; i++) await login({ as: "person", email: `p${String(i).padStart(3, "0")}@example.com` });
     const all = (await json(await call(w.owner, "GET", "/api/people"))).people as any[];
@@ -173,8 +172,9 @@ describe("#1633 acceptance audit [automapal-orcie-be-2]", () => {
     const page = (await json(await call(w.owner, "GET", "/api/people?q=p04&limit=5"))).people as any[];
     expect(page.length).toBeLessThanOrEqual(5);
     expect(page.every((p) => String(p.email).startsWith("p04"))).toBe(true);
-    const bulk = await call(w.owner, "PUT", "/api/people/access", { ids: all.slice(0, 3).map((p) => p.id), role: "viewer" });
+    const bulk = await call(w.owner, "PUT", "/api/people/access", { ids: all.filter((p) => p.role !== "owner").slice(0, 3).map((p) => p.id), role: "viewer" });
     expect(bulk.status).toBe(200);
+    expect(((await json(bulk)).people as any[]).map((p) => p.role)).toEqual(["viewer", "viewer", "viewer"]);
   });
 
   it("8. one permission drives the menu and the API; revoking makes the next request 403 and reaches open pages within 5 s", async () => {
