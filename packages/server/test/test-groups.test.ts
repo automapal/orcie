@@ -43,6 +43,7 @@ describe("server test groups", () => {
     expect(groups.external).toContain("test/external/external-adapters-shipped.test.ts");
     expect(groups.external).toContain("test/external/d1661-external-devices.test.ts");
     expect(groups.plugins).toContain("test/plugins/d1662-audit.test.ts"); // #1662 acceptance audit [automapal-orcie-be-2]
+    expect(groups.plugins).toContain("test/plugins/d1795-audit.test.ts"); // #1795 acceptance audit [automapal-orcie-frontend]
     expect(groups.plugins).toContain("test/plugins/d1538-audit.test.ts"); // #1538 acceptance audit [automapal-orcie-frontend]
     expect(groups.codehost).toContain("test/codehost/d1017-audit.test.ts"); // #1017 acceptance audit [automapal-orcie-frontend]
     expect(groups.external).toContain("test/external/d1661-audit.test.ts");
@@ -87,11 +88,11 @@ describe("server test groups", () => {
     expect(groups.units.some((f) => /^test\/(d229-|d144-|pairing\.test)/.test(f))).toBe(false);
     // Slice 12 [automapal-orcie-be-4]: the model provider tests (claude, openai, openrouter, gemini, deepseek, hr, provider-*) are in
     // test/providers/ and none is left flat.
-    expect(groups.providers).toHaveLength(37); // 17 + 15 from slice 24, + 2 for #1007 [automapal-orcie-be-2], + i1001-openai-only (#1001) [automapal-orcie-be-4], + beta-drops (D46) [automapal-orcie-be-3], + d562-audit (#562) [automapal-orcie-be-3]
+    expect(groups.providers).toHaveLength(38); // 17 + 15 from slice 24, + 2 for #1007 [automapal-orcie-be-2], + i1001-openai-only (#1001) [automapal-orcie-be-4], + beta-drops (D46) [automapal-orcie-be-3], + d1007-audit (#1007 audit) [automapal-orcie-be], + d562-audit (#562) [automapal-orcie-be-3]
     expect(groups.providers).toEqual(expect.arrayContaining(["test/providers/providers.test.ts", "test/providers/claude-provider.test.ts", "test/providers/d103-gemini.test.ts"]));
     expect(groups.units.some((f) => /^test\/(providers?[-.]|(claude|openai|deepseek|hr)-provider|openai-rules|openrouter-|gemini-|d103-|d112-|d138b-)/.test(f))).toBe(false);
     // Slice 13 [automapal-orcie-be-4]: docker-*, vm-* and resources* are in test/runtime/ and none is left flat.
-    expect(groups.runtime).toHaveLength(15); // 7 + 6 from slice 24, + d152-ro-volume-gc (#405) [automapal-orcie-be-2], + disk-cleanup-server (#1470) [automapal-orcie-be-2]
+    expect(groups.runtime).toHaveLength(16); // 7 + 6 from slice 24, + d152-ro-volume-gc (#405) [automapal-orcie-be-2], + disk-cleanup-server (#1470) [automapal-orcie-be-2], + d455-audit (#455 audit) [automapal-orcie-be-4]
     expect(groups.runtime).toEqual(expect.arrayContaining(["test/runtime/docker-runtime.test.ts", "test/runtime/vm-wiring.test.ts", "test/runtime/resources.test.ts"]));
     expect(groups.units.some((f) => /^test\/(docker-|vm-|resources[-.])/.test(f))).toBe(false);
     // Slice 14 [automapal-orcie-be-4]: d97a-* (instance key, cert, order) and d107-* (CLI, listener, tailscale) are in test/instance/.
@@ -154,6 +155,7 @@ describe("server test groups", () => {
     expect(groups.connectors).toContain("test/connectors/connected-agents.test.ts");
     expect(groups.external).toContain("test/external/d203-scenario43.test.ts");
     expect(groups.host).toContain("test/host/d195-tmux-link.test.ts");
+    expect(groups.host).toContain("test/host/d194-audit.test.ts"); // #194 acceptance audit [automapal-orcie-be-3]
     expect(groups.units.some((f) => /^test\/(archived-rooms|d105-|d106-|d119-|d85-room|d91-|new-agent-room|trust-room|c2-lan|connected-agents|d203-|d195-|sqlite-setup)/.test(f))).toBe(false);
     // Slice 24 [automapal-orcie-be-2]: the leftovers (docs/walks/680-leftovers.md) for providers/ (sign-in, switch, images, model proxy),
     // runtime/ (engine, Colima VM, disk, sudo) and instance/ (listeners the owner switches) are in those folders.
