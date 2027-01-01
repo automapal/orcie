@@ -75,6 +75,7 @@ describe("server test groups", () => {
     expect(groups.agent.filter((f) => /^test\/agent\/agent-/.test(f))).toHaveLength(10);
     expect(groups.agent).toContain("test/agent/d1717-audit.test.ts"); // #1717 acceptance audit [automapal-orcie-be-3]
     expect(groups.agent).toContain("test/agent/d393-audit.test.ts"); // #393 acceptance audit [automapal-orcie-fe-4]
+    expect(groups.agent).toContain("test/agent/d199-audit.test.ts"); // #199 acceptance audit [automapal-orcie-be-4]
     expect(groups.agent).toContain("test/agent/d576-audit.test.ts"); // #576 acceptance audit [automapal-orcie-be]
     expect(groups.agent).toContain("test/agent/d2036-external-parity.test.ts"); // #2036 external-agent parity audit [automapal-orcie-be]
     expect(groups.units.some((f) => /^test\/agent-/.test(f))).toBe(false);
