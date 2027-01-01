@@ -12,7 +12,7 @@ import { startServer, type RunningServer } from "../../src/adapters/http/server.
 import { ownerSession } from "../../test-support/browser-auth.js";
 import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
 import { createHiring } from "../../src/domain/hiring.js";
-import { TOOLS } from "../../../agent/src/tools.js";
+import { TOOLS } from "@orcie/agent/tools";
 import type { ToolContext } from "../../src/ports.js";
 
 const repo = resolve(import.meta.dirname, "../../../..");

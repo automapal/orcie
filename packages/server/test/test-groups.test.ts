@@ -59,7 +59,7 @@ describe("server test groups", () => {
     expect(groups.units.some((f) => /^test\/(peers?[-.]|peer-|d116-|d88a-)/.test(f))).toBe(false);
     expect(groups.units.some((f) => /^test\/(server\.e2e|c1-instance|turn-retry|external-|members?-)/.test(f))).toBe(false);
     // Slice 4 [automapal-orcie-be]: the room-* files are in test/rooms/ and nowhere in the flat test/.
-    expect(groups.rooms).toHaveLength(29); // 18 after slice 25, plus room-link-answer (#198 C4) [automapal-orcie-be-2], plus 1639-pins (#1639) [automapal-orcie-be-4], plus d1669-todos and d1669-todo-close (#1669) [automapal-orcie-be], plus c4-byo-rooms (§9.6) [automapal-orcie-be-2], plus d1669-s3-todo-tools (#1669 slice 3) [automapal-orcie-be-4], plus room-policy (byo §9.5) [automapal-orcie-be-4], plus d1669-audit (#1669 audit) [automapal-orcie-be-2], plus d1639-audit (#1639 audit) [automapal-orcie-be], plus d1702-audit (#1702 audit) [automapal-orcie-be], plus d505-audit (#505 audit) [automapal-orcie-be-3]
+    expect(groups.rooms).toHaveLength(31); // 18 after slice 25, plus room-link-answer (#198 C4) [automapal-orcie-be-2], plus 1639-pins (#1639) [automapal-orcie-be-4], plus d1669-todos and d1669-todo-close (#1669) [automapal-orcie-be], plus c4-byo-rooms (§9.6) [automapal-orcie-be-2], plus d1669-s3-todo-tools (#1669 slice 3) [automapal-orcie-be-4], plus room-policy (byo §9.5) [automapal-orcie-be-4], plus d1669-audit (#1669 audit) [automapal-orcie-be-2], plus d1639-audit (#1639 audit) [automapal-orcie-be], plus d1702-audit (#1702 audit) [automapal-orcie-be], plus d505-audit (#505 audit) [automapal-orcie-be-3], plus d484-audit (#484 audit) [automapal-orcie-be-3], plus d208-audit (#208 audit) [automapal-orcie-fe]
     expect(groups.rooms).toContain("test/rooms/d1669-audit.test.ts");
     expect(groups.units.some((f) => /^test\/room-/.test(f))).toBe(false);
     // Slice 5 [automapal-orcie-be]: browser-* and vault-* are in test/browser/ and nowhere in the flat test/.
@@ -72,6 +72,7 @@ describe("server test groups", () => {
     // Slice 7 [automapal-orcie-be]: the 10 agent-* files are in test/agent/ and nowhere in the flat test/.
     expect(groups.agent.filter((f) => /^test\/agent\/agent-/.test(f))).toHaveLength(10);
     expect(groups.agent).toContain("test/agent/d1717-audit.test.ts"); // #1717 acceptance audit [automapal-orcie-be-3]
+    expect(groups.agent).toContain("test/agent/d393-audit.test.ts"); // #393 acceptance audit [automapal-orcie-fe-4]
     expect(groups.units.some((f) => /^test\/agent-/.test(f))).toBe(false);
     // Slice 8 [automapal-orcie-be]: the 8 d114-* (host agent) files are in test/host/ and nowhere in the flat test/.
     expect(groups.host.filter((f) => /^test\/host\/d114-/.test(f))).toHaveLength(8);
@@ -90,7 +91,7 @@ describe("server test groups", () => {
     expect(groups.units.some((f) => /^test\/(d229-|d144-|pairing\.test)/.test(f))).toBe(false);
     // Slice 12 [automapal-orcie-be-4]: the model provider tests (claude, openai, openrouter, gemini, deepseek, hr, provider-*) are in
     // test/providers/ and none is left flat.
-    expect(groups.providers).toHaveLength(39); // 17 + 15 from slice 24, + 2 for #1007 [automapal-orcie-be-2], + i1001-openai-only (#1001) [automapal-orcie-be-4], + beta-drops (D46) [automapal-orcie-be-3], + d1007-audit (#1007 audit) [automapal-orcie-be], + d562-audit (#562) [automapal-orcie-be-3], + d210-audit (#210 audit) [automapal-orcie-be]
+    expect(groups.providers).toHaveLength(40); // 17 + 15 from slice 24, + 2 for #1007 [automapal-orcie-be-2], + i1001-openai-only (#1001) [automapal-orcie-be-4], + beta-drops (D46) [automapal-orcie-be-3], + d1007-audit (#1007 audit) [automapal-orcie-be], + d562-audit (#562) [automapal-orcie-be-3], + d210-audit (#210 audit) [automapal-orcie-be], + d474-audit (#474 audit) [automapal-orcie-be-3]
     expect(groups.providers).toEqual(expect.arrayContaining(["test/providers/providers.test.ts", "test/providers/claude-provider.test.ts", "test/providers/d103-gemini.test.ts"]));
     expect(groups.units.some((f) => /^test\/(providers?[-.]|(claude|openai|deepseek|hr)-provider|openai-rules|openrouter-|gemini-|d103-|d112-|d138b-)/.test(f))).toBe(false);
     // Slice 13 [automapal-orcie-be-4]: docker-*, vm-* and resources* are in test/runtime/ and none is left flat.
@@ -108,15 +109,16 @@ describe("server test groups", () => {
     expect(groups.skills.filter((f) => /^test\/skills\/642-/.test(f))).toHaveLength(9);
     expect(groups.units.some((f) => /^test\/642-/.test(f))).toBe(false);
     // Slice 14 [automapal-orcie-be]: the 16 security files (taint, relaxed mode, gates, redaction, secrets in chat, audit) are in test/security/.
-    expect(groups.security).toHaveLength(23); // 16, plus d211-audit (#211) [automapal-orcie-be-4], plus d211-q47-constant-time (Q47) [automapal-orcie-be-4], plus audit-exclude (#1007) [automapal-orcie-be-2], gitlab-token-check, code-host-gitlab (#1017) [automapal-orcie-be-3], code-host-paths (#1704) [automapal-orcie-be-4], code-host-paths-qa2 (#1704) [automapal-orcie-be-2]
+    expect(groups.security).toHaveLength(24); // 16, plus d224-audit (#224 audit) [automapal-orcie-be], plus d211-audit (#211) [automapal-orcie-be-4], plus d211-q47-constant-time (Q47) [automapal-orcie-be-4], plus audit-exclude (#1007) [automapal-orcie-be-2], gitlab-token-check, code-host-gitlab (#1017) [automapal-orcie-be-3], code-host-paths (#1704) [automapal-orcie-be-4], code-host-paths-qa2 (#1704) [automapal-orcie-be-2]
     expect(groups.security).toEqual(expect.arrayContaining(["test/security/tool-gate.test.ts", "test/security/redact.test.ts", "test/security/d102-relaxed.test.ts"]));
     expect(groups.units.some((f) => /^test\/(audit-gaps|code-host|credentials|cross-turn-token|d102-|d108-host-relaxed|d145-|d207-|d211-|d224-|d34-|egress-recheck|redact|tool-detail-redact|tool-gate)/.test(f))).toBe(false);
     // Slice 15 [automapal-orcie-be]: the 13 agent tool files (activity, requests, tasks, report, memory, search, self-edit, profile) are in test/tools/.
-    expect(groups.tools).toHaveLength(13);
+    expect(groups.tools).toHaveLength(15); // 13, plus d645-audit (#645) [automapal-orcie-fe], plus d372-audit (#372) [automapal-orcie-frontend]
+    expect(groups.tools).toContain("test/tools/d372-audit.test.ts"); // #372 acceptance audit [automapal-orcie-frontend]
     expect(groups.tools).toEqual(expect.arrayContaining(["test/tools/memory.test.ts", "test/tools/self-edit-flow.test.ts", "test/tools/sqlite-activity.test.ts"]));
     expect(groups.units.some((f) => /^test\/(activity-|d124-|gpt-dm-ids|memory|profile|requests|search|self-edit|sqlite-activity|tasks)/.test(f))).toBe(false);
     // Slice 16 [automapal-orcie-be]: the 12 conversation router files (routing, wake cap, D87, D140, notices, reply last block, recall) are in test/router/.
-    expect(groups.router).toHaveLength(13); // + 1662-guest-wake (#1662 s2) [automapal-orcie-be-2]
+    expect(groups.router).toHaveLength(14); // + 1662-guest-wake (#1662 s2) [automapal-orcie-be-2], + d407-audit (#407 acceptance audit) [automapal-orcie-fe-4]
     expect(groups.router).toEqual(expect.arrayContaining(["test/router/routing.test.ts", "test/router/wake-cap.test.ts", "test/router/d87-claim.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d140-locale|d140d-language|d87-claim|d87-history|fake-echo-no-mention|notice-codes|notice-gate|notice-reasons|recall-full-history|reply-last-block|routing|wake-cap)\.test\.ts$/.test(f))).toBe(false);
     // Slice 20 [automapal-orcie-be-4]: the 20 install files (install.sh, launcher, server install, update, #643 SEA CLI, #643's release binaries, #213 launcher PATH [automapal-orcie-be-2]) are in test/install/.
@@ -134,8 +136,10 @@ describe("server test groups", () => {
     // Slice 21 [automapal-orcie-be-4]: the 11 ops files (fleet, doctor, drain, data dir, second stack, export/import) are in test/ops/;
     // #200 [automapal-orcie-be-2] adds the walk-200 script test (12);
     // #1470 [automapal-orcie-be-3] adds the disk-cleanup switch test (13);
-    // #386 [automapal-orcie-be] adds the reset name-release audit (14).
-    expect(groups.ops).toHaveLength(14);
+    // #386 [automapal-orcie-be] adds the reset name-release audit (14);
+    // #453 audit [automapal-orcie-be] adds the Q58 audit (15).
+    // Q65 [automapal-orcie-be-4]: + d641-audit (#641 acceptance audit), so 16.
+    expect(groups.ops).toHaveLength(16);
     expect(groups.ops).toEqual(expect.arrayContaining(["test/ops/ops.test.ts", "test/ops/fleet-cli.test.ts", "test/ops/d131-export.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d131-|data-dir-lock|doctor-route|drain-|fleet-|ops\.|stack\.)/.test(f))).toBe(false);
     // Slice 22 [automapal-orcie-be-4]: the 7 http files (route table, static files, keep-alive, test switches) are in test/http/.
@@ -150,8 +154,8 @@ describe("server test groups", () => {
     expect(groups.hiring).toEqual(expect.arrayContaining(["test/hiring/hiring.test.ts", "test/hiring/hire-plan.test.ts", "test/hiring/d206-hr-org.test.ts", "test/hiring/d125-manager-limits.test.ts", "test/hiring/d125-manager-self-edit.test.ts", "test/hiring/d125-manager-requests.test.ts", "test/hiring/d125-manager-readonly.test.ts", "test/hiring/d206-audit.test.ts"]));
     expect(groups.files).toHaveLength(3);
     expect(groups.files).toEqual(expect.arrayContaining(["test/files/files.test.ts", "test/files/file-tools.test.ts", "test/files/d85-orphan-file-bytes.test.ts"]));
-    expect(groups.usage).toHaveLength(4);
-    expect(groups.usage).toEqual(expect.arrayContaining(["test/usage/d120-usage.test.ts", "test/usage/d374-usage-buckets.test.ts", "test/usage/d454-by-model.test.ts"]));
+    expect(groups.usage).toHaveLength(5);
+    expect(groups.usage).toEqual(expect.arrayContaining(["test/usage/d120-usage.test.ts", "test/usage/d374-usage-buckets.test.ts", "test/usage/d454-by-model.test.ts", "test/usage/d454-audit.test.ts"]));
     expect(groups.support).toHaveLength(3);
     expect(groups.support).toEqual(expect.arrayContaining(["test/support/test-rsa.test.ts", "test/support/fake-provider-turns-cap.test.ts", "test/support/fake-provider-script-for-agent.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d125-managers|d206-hr-org|hire-plan|hiring|d85-orphan|file-tools|files|d120-usage|d374-usage|d454-by-model|fake-provider-|test-rsa)[.-]/.test(f))).toBe(false);
@@ -175,7 +179,7 @@ describe("server test groups", () => {
     expect(groups.peers).toEqual(expect.arrayContaining(["test/peers/sqlite-pairing.test.ts", "test/peers/restricted-turn.test.ts", "test/peers/c198-remove-orcie.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d108-relaxed|d113-invite-links|d115-approvals|d115-dm-privacy|d115-names|d115-router|display-name|invites|invites-routes|stream-filter|c198-invites-expire|c198-remove-orcie|d111-dup-names|d111-wired|d128-delivery-store|d98-owner-api|guest-restricted-wired|invite-client|name-statement|net-pending|paired-peer|restricted-gate|restricted-turn|sqlite-pairing)\.test\.ts$/.test(f))).toBe(false);
     // Slice 18 [automapal-orcie-be]: 10 browser-sidecar, vault-request and fill-guard files joined browser/; 5 2FA and IdP files joined signin/; 3 D143/D92 files joined cloud/.
-    expect(groups.browser).toHaveLength(34); // 22, plus 10 in slice 18, plus profile-seed (#635) [automapal-orcie-be-3], plus d633-audit (#633 audit) [automapal-orcie-be]
+    expect(groups.browser).toHaveLength(37); // 22, plus 10 in slice 18, plus profile-seed (#635) [automapal-orcie-be-3], plus d633-audit (#633 audit) [automapal-orcie-be], plus d596-audit (#596 audit) [automapal-orcie-fe-3], plus d568-audit (#568 audit) [automapal-orcie-be], plus d636-audit (#636 audit) [automapal-orcie-fe-2]
     expect(groups.signin).toHaveLength(25); // 8, plus 5 in slice 18, plus password-hash (flaky-load-waits r4) [automapal-orcie-be-2], plus 1632-identity-links (#1632) [automapal-orcie-be]; plus 1632-signin-sources (#1632 slice 2) [automapal-orcie-be-4]; plus 1632-group-roles (#1632 slice 4) [automapal-orcie-be-4]; plus 1660-session-policy (#1660 slice 2) [automapal-orcie-be-4]; plus 1660-signout (#1660 slice 4) [automapal-orcie-be-4]; plus 1660-devices (#1660 slice 3) [automapal-orcie-be-4]; plus 1632-google-join (#1632 slice 3) [automapal-orcie-be-4]; plus 1672-signin-groups (#1672 criterion 5) [automapal-orcie-be-4]; plus 1672-group-loss (#1672 criterion 9) [automapal-orcie-be-2]; plus 1660-acceptance (#1660 audit) [automapal-orcie-be-3]; plus d1632-audit (#1632 audit) [automapal-orcie-be-3]
     expect(groups.cloud).toHaveLength(13); // 7, plus 3 in slice 18, plus d84-link-notice (GAPS 163), plus d388-audit (#388 audit) [automapal-orcie-be], plus d201-audit (#201 audit) [automapal-orcie-fe-3]
     expect(groups.browser).toEqual(expect.arrayContaining(["test/browser/apparmor-profile.test.ts", "test/browser/d67-fill-guard.test.ts", "test/browser/release-live-host.test.ts"]));

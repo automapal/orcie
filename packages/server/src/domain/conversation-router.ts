@@ -415,7 +415,7 @@ export function createRouter(d: RouterDeps): Router {
   const review: Review | undefined = d.review ?? (d.delivery.review ? createReview({
     src: d.delivery.review, agentName: (id) => d.store.agent(id)?.name, members: (c) => d.delivery.members(c), isMirror: () => false, trusted: (c) => d.delivery.trusted(c), peerLabel: () => undefined,
   }) : undefined);
-  /** #454: agent and UTC day pairs whose model mismatch was already audited (in memory). */
+  /** #454: agent and UTC day pairs whose model mismatch was already audited (a cache of the audit log, which outlives a restart). */
   const mismatchAudited = new Set<string>();
   const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, isPlugin: (sv) => d.connectors?.isPlugin?.(sv) === true, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   /** `perTurn`: said again once anything but a notice was posted since (a failure answers each message); else once per condition. */
@@ -1138,9 +1138,12 @@ export function createRouter(d: RouterDeps): Router {
         const foreign = agent.providerId === "local" ? undefined : [...ranIds].find((m) => !usageSameModel({ providerId: agent.providerId, model: m }, agent));
         if (foreign !== undefined && d.usage) {
           const dayKey = `${agentId}|${day}`;
-          if (!mismatchAudited.has(dayKey)) {
-            mismatchAudited.add(dayKey);
-            if (mismatchAudited.size > 5000) mismatchAudited.clear();
+          // The set is a cache; the audit log is the record, so a restart the same day does not audit it again.
+          const seen = mismatchAudited.has(dayKey)
+            || d.audit.page({ limit: 1, kind: "turn.model_mismatch", agentIds: [agentId] }).some((e) => e.at.slice(0, 10) === day);
+          if (mismatchAudited.size > 5000) mismatchAudited.clear();
+          mismatchAudited.add(dayKey);
+          if (!seen) {
             d.audit.record({ kind: "turn.model_mismatch", agentId, conversationId, detail: JSON.stringify({ set: agent.model, ran: foreign.slice(0, 120) }) }, d.clock.now());
           }
         }
