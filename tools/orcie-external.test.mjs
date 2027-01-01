@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { renewMs, taskOf, validateAdapter } from "./orcie-external.mjs";
+import { renewMs, sessionHeld, taskOf, validateAdapter } from "./orcie-external.mjs";
 
 const TOOL = fileURLToPath(new URL("./orcie-external.mjs", import.meta.url));
 const TOKEN = "fake-test-token-0123456789abcdef";
@@ -426,3 +426,51 @@ test("14. a state file that exists but cannot be read (here a directory: EISDIR)
     assert.equal(await exited(ls), 2, ls.err);
   } finally { await srv.close(); }
 });
+
+// GOAL #1631 gap 3 [automapal-orcie-frontend]: the shipped codex adapter names the text Codex prints when another program
+// (the desktop app, another codex) holds the thread, so a held session waits instead of failing.
+// The text is the one in the real program (Codex 0.180.0); the fake prints it and exits 1.
+// Read from the binary's strings, not a live run. Claude Code is left out (gap 1 stays open): on a held session it notes that it
+// "started a copy" and succeeds, so a sessionBusy check on failed turns would never fire for it.
+const HELD = {
+  codex: "Error: timed out waiting for the thread writer coordination lock; another Codex process may be suspended on this or another host",
+};
+/** A fake of the shipped CLI `name`, taking that adapter's own args: it resumes after `--resume` (claude) or `resume` (codex). */
+function shippedCli(dir, name) {
+  const f = join(dir, `fake-${name}.mjs`);
+  writeFileSync(f, `#!/usr/bin/env node
+import { appendFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+const dir = ${JSON.stringify(dir)}, name = ${JSON.stringify(name)};
+for await (const _ of process.stdin);
+const argv = process.argv.slice(2), i = argv.indexOf(name === "claude" ? "--resume" : "resume"), session = i >= 0 ? argv[i + 1] : undefined;
+const held = Boolean(session) && existsSync(join(dir, "held.txt"));
+appendFileSync(join(dir, "runs.jsonl"), JSON.stringify({ argv, session, held }) + "\\n");
+if (held) { process.stderr.write(${JSON.stringify(HELD[name])} + "\\n"); process.exit(1); }
+if (name === "claude") console.log(JSON.stringify({ result: "answer", session_id: session }));
+else { console.log(JSON.stringify({ type: "thread.started", thread_id: session })); console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "answer" } })); }
+`);
+  chmodSync(f, 0o755);
+  return f;
+}
+for (const name of ["codex"]) {
+  test(`15. the shipped ${name} adapter waits (waiting_session) while the Codex desktop app holds the session`, async () => {
+    const shipped = JSON.parse(readFileSync(new URL(`./adapters/${name}.json`, import.meta.url), "utf8"));
+    validateAdapter(shipped);
+    assert.ok(sessionHeld(shipped.sessionBusy, HELD[name]), `${name}.json sessionBusy does not match ${name}'s held-session text`);
+    const t = setup(), srv = await fakeServer();
+    writeFileSync(join(t.dir, "held.txt"), "");
+    srv.post("dm1", "hi");
+    const p = start(t, srv, ["run", "--cli", name, "--session", "S8"], { ORCIE_AGENT_CMD: shippedCli(t.dir, name) });
+    try {
+      await until(() => t.runs().filter((r) => r.held).length >= 2);
+      assert.equal(JSON.parse(readFileSync(t.file, "utf8")).pending.dm1.state, "waiting_session", p.err);
+      rmSync(join(t.dir, "held.txt"));
+      await until(() => srv.replies.length === 1);
+    } finally { await p.stop(); await srv.close(); }
+    assert.equal(srv.created.length, 1, "one claim from start to reply");
+    assert.equal(srv.replies[0].claimId, srv.created[0]);
+    assert.ok(t.runs().every((r) => r.session === "S8"), "every try resumed S8");
+    assert.ok(srv.working.some((w) => w.waiting === "session"), "the wait was sent as waiting:\"session\"");
+  });
+}

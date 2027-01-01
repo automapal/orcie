@@ -5,5 +5,6 @@
   "system": "prompt",
   "args": ["exec", "--json", "--skip-git-repo-check", "{extra}", "-"],
   "resumeArgs": ["exec", "--json", "--skip-git-repo-check", "{extra}", "resume", "{session}", "-"],
-  "noTools": ["--sandbox", "read-only"]
+  "noTools": ["--sandbox", "read-only"],
+  "sessionBusy": ["failed to acquire thread writer lock", "timed out waiting for the thread writer coordination lock", "another Codex process is using its local data"]
 }
