@@ -54,7 +54,7 @@ describe("server test groups", () => {
     expect(groups.units.some((f) => /^test\/(peers?[-.]|peer-|d116-|d88a-)/.test(f))).toBe(false);
     expect(groups.units.some((f) => /^test\/(server\.e2e|c1-instance|turn-retry|external-|members?-)/.test(f))).toBe(false);
     // Slice 4 [automapal-orcie-be]: the room-* files are in test/rooms/ and nowhere in the flat test/.
-    expect(groups.rooms).toHaveLength(27); // 18 after slice 25, plus room-link-answer (#198 C4) [automapal-orcie-be-2], plus 1639-pins (#1639) [automapal-orcie-be-4], plus d1669-todos and d1669-todo-close (#1669) [automapal-orcie-be], plus c4-byo-rooms (§9.6) [automapal-orcie-be-2], plus d1669-s3-todo-tools (#1669 slice 3) [automapal-orcie-be-4], plus room-policy (byo §9.5) [automapal-orcie-be-4], plus d1669-audit (#1669 audit) [automapal-orcie-be-2], plus d1639-audit (#1639 audit) [automapal-orcie-be]
+    expect(groups.rooms).toHaveLength(28); // 18 after slice 25, plus room-link-answer (#198 C4) [automapal-orcie-be-2], plus 1639-pins (#1639) [automapal-orcie-be-4], plus d1669-todos and d1669-todo-close (#1669) [automapal-orcie-be], plus c4-byo-rooms (§9.6) [automapal-orcie-be-2], plus d1669-s3-todo-tools (#1669 slice 3) [automapal-orcie-be-4], plus room-policy (byo §9.5) [automapal-orcie-be-4], plus d1669-audit (#1669 audit) [automapal-orcie-be-2], plus d1639-audit (#1639 audit) [automapal-orcie-be], plus d1702-audit (#1702 audit) [automapal-orcie-be]
     expect(groups.rooms).toContain("test/rooms/d1669-audit.test.ts");
     expect(groups.units.some((f) => /^test\/room-/.test(f))).toBe(false);
     // Slice 5 [automapal-orcie-be]: browser-* and vault-* are in test/browser/ and nowhere in the flat test/.
