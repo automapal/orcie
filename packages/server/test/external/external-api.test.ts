@@ -360,8 +360,12 @@ describe("progress steps (byo-agents §9.3)", () => {
     const live = await step(a, id, { step: "leak", status: "done", publicNote: `see ${a.token}` });
     expect(live.status).toBe(400);
     expect((await j(live)).code).toBe("contains_token");
+    // #1631 gap 6 [automapal-orcie-fe-3]: any other key in a note is stored redacted.
+    expect((await step(a, id, { step: "note", status: "done", publicNote: `used sk-ant-${"b".repeat(24)} here` })).status).toBe(200);
     expect((await x(a.token, "POST", "/x/v1/reply", { conversationId: a.agent.dmId, claimId: id, text: "done" })).status).toBe(200);
-    expect(((await lastAgent(s, a.agent.dmId)).steps as any[]).map((x) => x.step)).toEqual(["ok"]);
+    const stored = (await lastAgent(s, a.agent.dmId)).steps as any[];
+    expect(stored.map((x) => x.step)).toEqual(["ok", "note"]);
+    expect(stored[1].publicNote).toBe("used [token:anthropic] here");
   });
 
   it("5. at most 60 progress calls a minute per agent, inside the 120; the typing line carries the latest step", async () => {

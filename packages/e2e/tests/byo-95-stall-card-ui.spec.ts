@@ -62,11 +62,25 @@ test("the status card says no progress for N min past stallMinutes, and a step c
   // (the component test pins the number).
   await expect(stalled).toHaveText(/^no progress for \d+ min$/, { timeout: 15_000 });
 
-  // A step clears it; the reply drops the card.
-  expect((await x(port, "/x/v1/progress", a.token, { conversationId: room, claimId, step: "reading", status: "running" })).status).toBe(200);
+  // A step clears it. #1631 gap 6 [automapal-orcie-fe-3]: the reply folds the card to done; its disclosure shows the step and
+  // its publicNote, with the key in it redacted by the server.
+  const key = "ghp_" + "b".repeat(36); // a fake key
+  expect((await x(port, "/x/v1/progress", a.token, { conversationId: room, claimId, step: "reading", status: "done", ms: 1500, publicNote: `used ${key}` })).status).toBe(200);
   await expect(stalled).toHaveCount(0, { timeout: 15_000 });
   await expect(card).toBeVisible();
   const reply = await x(port, "/x/v1/reply", a.token, { conversationId: room, text: "done", claimId });
   expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+  await expect(card).toHaveAttribute("data-state", "done", { timeout: 15_000 });
+  await expect(page.getByTestId("room-external-card-state")).toHaveText("done");
+  const fold = page.getByTestId("room-external-card-fold");
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("room-external-card-steps")).toBeHidden();
+  await fold.click();
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("room-external-card-note")).toHaveText("used [token:github]");
+  await expect(page.getByTestId("room-external-cards")).not.toContainText(key);
+  if (process.env.ORCIE_E2E_SHOTS) await page.screenshot({ path: `${process.env.ORCIE_E2E_SHOTS}/card-done.png` });
+  // The next message drops the done card.
+  expect((await r.post(`/api/conversations/${room}/messages`, { data: { text: "thanks", clientMessageId: `s-${letters()}` }, headers: { [CSRF]: csrf } })).status()).toBeLessThan(300);
   await expect(card).toHaveCount(0, { timeout: 15_000 });
 });
