@@ -113,7 +113,8 @@ describe("#1007 audit: 1 provider-wide cooldown", () => {
     expect(notes[0]).toContain("10:05 UTC");
   });
 
-  it.fails("1c gap: the notice says \"The AI provider's usage limit\", not the provider's name (\"Claude usage limit reached\")", async () => {
+  // Was a gap; fixed by Q80 [automapal-orcie-be-3].
+  it("1c the notice names the provider (\"Claude usage limit reached\"), not \"The AI provider's usage limit\"", async () => {
     // A Claude agent (a fake registered as "claude"); that one notice is posted at all is the plain 1c test above.
     const a = store.createAgent({ name: "Ada", providerId: "claude", model: "m" });
     claude.script([{ fail: "provider_limit", resumeAt: RESET }], a.id);
@@ -121,6 +122,19 @@ describe("#1007 audit: 1 provider-wide cooldown", () => {
     expect(claude.turns).toHaveLength(1);
     expect(limitNotices(a.dmId)).toHaveLength(1);
     expect(limitNotices(a.dmId)[0]).toMatch(/Claude usage limit/);
+  });
+  // Q80 [automapal-orcie-be-3]: the web's words get the provider id too; a limit without a reset time names the provider as well.
+  it("1c the notice carries the provider id in noticeParams, with or without a reset time", async () => {
+    const a = store.createAgent({ name: "Ada", providerId: "claude", model: "m" });
+    claude.script([{ fail: "provider_limit", resumeAt: RESET }], a.id);
+    await ownerSays(a.dmId, "hi");
+    const b = store.createAgent({ name: "Bo", providerId: "claude", model: "m" });
+    claude.script([{ fail: "provider_limit" }], b.id);
+    await ownerSays(b.dmId, "hi");
+    const limits = (cid: string) => store.messages(cid, {})!.filter((m) => m.noticeReason?.startsWith("turn.provider_limit")).map((m) => [m.noticeReason, m.noticeParams?.["provider"]]);
+    expect(limits(a.dmId)).toEqual([["turn.provider_limit_until", "claude"]]);
+    expect(limits(b.dmId)).toEqual([["turn.provider_limit", "claude"]]);
+    expect(limitNotices(b.dmId)).toEqual(["Bo could not answer: its Claude usage limit was reached. Try again later."]);
   });
 
   it("1d the queued turn is woken at the reset, once, and answers what was sent", async () => {
