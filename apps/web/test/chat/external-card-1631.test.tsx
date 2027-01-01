@@ -3,8 +3,8 @@
 // disclosure that shows the published steps and their publicNote as plain text. In English and zh-CN.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ExternalCards, cardState, visibleCards, type CardAgent } from "../../src/ExternalCard";
-import { applyEvent, initialState, type ExternalCardView } from "../../src/stream-state";
+import { ExternalCards, cardState, lapsedOffCards, visibleCards, type CardAgent } from "../../src/ExternalCard";
+import { applyEvent, dropOffCards, initialState, type ExternalCardView, type StreamState } from "../../src/stream-state";
 import { setLocale } from "../../src/i18n";
 
 afterEach(() => { cleanup(); vi.useRealTimers(); act(() => setLocale("en")); });
@@ -64,7 +64,9 @@ describe("visibleCards", () => {
     expect(visibleCards({ a1: off }, [ext({ overLimit: "actions" })], false, [], now).cards).toEqual({ a1: off });
   });
   it("offline: the line is gone and nothing heard for a minute; a live line or a fresh sighting is not offline", () => {
-    expect(visibleCards({ a1: off }, [ext({ lastSeenAt: iso(now - 61_000) })], false, [], now).holds).toEqual({ a1: { kind: "offline" } });
+    expect(visibleCards({ a1: card }, [ext({ lastSeenAt: iso(now - 61_000) })], false, [], now).holds).toEqual({ a1: { kind: "offline" } });
+    // An off card is never offline: the off came from the agent's own call, so it lapsed rather than went away (#8498).
+    expect(visibleCards({ a1: off }, [ext({ lastSeenAt: iso(now - 61_000) })], false, [], now)).toEqual({ cards: {}, holds: {} });
     expect(visibleCards({ a1: card }, [ext()], false, [], now).holds).toEqual({ a1: { kind: "offline" } }); // the line timed out, never seen
     expect(visibleCards({ a1: card }, [ext()], false, ["a1"], now).holds).toEqual({});
     // A release or NO_REPLY: the line went off, but the agent is still connected. Nothing shows.
@@ -89,12 +91,45 @@ describe("visibleCards", () => {
   });
 });
 
+describe("an off card lapses (#8498)", () => {
+  const ext = (extra: Partial<CardAgent> = {}): CardAgent => ({ id: "a1", kind: "external", ...extra });
+  const now = T + 10 * 60_000;
+  // What App does on each change of the cards, the agents or Pause all: drop the off cards whose agent is not blocked.
+  const lapse = (s: StreamState, agents: readonly CardAgent[], pauseAll: boolean) => dropOffCards(s, lapsedOffCards(s.externalCards, agents, pauseAll));
+  const released = () => applyEvent(applyEvent(initialState(), typing("a1", { on: true, claimId })), typing("a1", { on: false }));
+
+  it("NO_REPLY or a release, then Pause all later: the card does not come back as blocked", () => {
+    let s = lapse(released(), [ext({ lastSeenAt: iso(now - 2_000) })], false);
+    expect(s.externalCards?.c1?.a1).toBeUndefined();
+    s = lapse(s, [ext()], true);
+    expect(visibleCards(s.externalCards?.c1 ?? {}, [ext()], true, [], now)).toEqual({ cards: {}, holds: {} });
+  });
+  it("a release, then a disconnect later: the card does not come back as offline", () => {
+    const s = lapse(released(), [ext({ lastSeenAt: iso(now - 2_000) })], false);
+    expect(visibleCards(s.externalCards?.c1 ?? {}, [ext({ lastSeenAt: iso(now - 5 * 60_000) })], false, [], now + 5 * 60_000)).toEqual({ cards: {}, holds: {} });
+  });
+  it("blocked at the off: the card stays and shows blocked, then lapses once the block lifts", () => {
+    let s = lapse(released(), [ext({ paused: true })], false);
+    expect(visibleCards(s.externalCards?.c1 ?? {}, [ext({ paused: true })], false, [], now).holds).toEqual({ a1: { kind: "blocked", why: "paused" } });
+    s = lapse(s, [ext()], false);
+    expect(s.externalCards?.c1?.a1).toBeUndefined();
+    s = lapse(s, [ext()], true);
+    expect(visibleCards(s.externalCards?.c1 ?? {}, [ext()], true, [], now).cards).toEqual({});
+  });
+  it("a live or done card never lapses, and nothing to drop keeps the same state", () => {
+    const live = applyEvent(initialState(), typing("a1", { on: true, claimId }));
+    expect(lapse(live, [ext()], false)).toBe(live);
+    const done = applyEvent(live, message("a1"));
+    expect(lapse(done, [ext()], false)).toBe(done);
+  });
+});
+
 describe("the card", () => {
   const names = { a1: "Far", a2: "Near", a3: "Away", a4: "Slow", a5: "Queue" };
   const cards: Record<string, ExternalCardView> = {
     a1: { claimId, claimAt: iso(T), done: { steps, at: iso(T + 125_000) } },
     a2: { claimId, claimAt: iso(T), step: "push" },
-    a3: { claimId, claimAt: iso(T), off: true },
+    a3: { claimId, claimAt: iso(T) },
     a4: { claimId, claimAt: iso(T), progressAt: iso(T), stalled: true },
     a5: { claimId, claimAt: iso(T), waiting: { queued: 2 } },
   };

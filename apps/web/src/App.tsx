@@ -86,9 +86,9 @@ import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
 import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
-import { ExternalCards, visibleCards } from "./ExternalCard";
+import { ExternalCards, lapsedOffCards, visibleCards } from "./ExternalCard";
 import { unsentReason } from "./unsent";
-import { applyEvent, clearLive, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
+import { applyEvent, clearLive, dropOffCards, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
 import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent, BrowserView, HirePlanView, RoomRosterEntry } from "./contract";
 import { FullOwnerCard } from "./FullOwnerCard"; // board 232 [automapal-orcie-fe-4]
@@ -122,6 +122,7 @@ export interface AppProps {
 }
 
 type Action = { type: "clear-live" } | { type: "read"; id: string } | { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "remove"; id: string; seq: number } | { type: "resync-done" } | { type: "reset" }
+  | { type: "cards-lapse"; which: readonly { conversationId: string; agentId: string }[] }
   | { type: "browser-seed"; agentId: string; state: BrowserView } | { type: "browser-set"; agentId: string; state: BrowserView };
 
 function reducer(s: StreamState, a: Action): StreamState {
@@ -129,6 +130,7 @@ function reducer(s: StreamState, a: Action): StreamState {
     case "event": return applyEvent(s, a.ev);
     case "resync-done": return resyncDone(s);
     case "clear-live": return clearLive(s);
+    case "cards-lapse": return dropOffCards(s, a.which);
     case "read": return { ...s, unread: { ...s.unread, [a.id]: 0 } };
     case "reset": return initialState();
     // A browser state read at load counts only until the stream says something newer.
@@ -880,6 +882,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const typingNow = liveTyping(typingHere, typingSeen, now, typingTimeoutMs);
   // §9.7 [automapal-orcie-fe-3]: the status cards of external agents working here (a stale one drops with its typing line).
   // #1631 gap 6: also a done card, and one whose agent is blocked or offline, with the reason (visibleCards).
+  // #1631 gap 6: an off card stays only while its agent is blocked. Once it is not (or was not at the off), the claim has
+  // lapsed: drop the card, so a Pause all or a disconnect later cannot bring back its old task and clock.
+  useEffect(() => {
+    const which = lapsedOffCards(state.externalCards, allAgents, pause.paused);
+    if (which.length) dispatch({ type: "cards-lapse", which });
+  }, [state.externalCards, allAgents, pause.paused]);
   const cardsHere = useMemo(() => visibleCards(selectedId ? state.externalCards?.[selectedId] ?? {} : {}, allAgents, pause.paused, typingNow, Date.now()),
     [selectedId, state.externalCards, typingNow.join("|"), allAgents, pause.paused, now]); // eslint-disable-line react-hooks/exhaustive-deps
   // An invited person has no agent list: the agents of their rooms, by name, are the @names shown as chips.

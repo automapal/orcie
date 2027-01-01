@@ -115,7 +115,7 @@ export interface ExternalCardView {
    * published (their publicNote too), until the next claim or another message in the conversation. `at` is the message's time.
    */
   readonly done?: { readonly steps: readonly MessageStep[]; readonly at: string };
-  /** The typing line went off without a message: the server paused the agent, or it went away. Shown only while it is blocked or offline. */
+  /** The typing line went off without a message: the server paused the agent, or it went away. Shown only while the agent is blocked; dropped once it is not (dropOffCards). */
   readonly off?: true;
 }
 
@@ -158,6 +158,18 @@ function cardsAfterMessage(state: StreamState, m: MessageView): StreamState["ext
     else if (!c.done && !c.off) here[id] = c;
   }
   return { ...all, [m.conversationId]: here };
+}
+
+/** #1631 gap 6 [automapal-orcie-fe-3]: drops these off cards (lapsedOffCards: their agent is not blocked). A live or done card stays. */
+export function dropOffCards(state: StreamState, which: readonly { conversationId: string; agentId: string }[]): StreamState {
+  let all = state.externalCards;
+  for (const { conversationId, agentId } of which) {
+    const here = all?.[conversationId];
+    if (!here?.[agentId]?.off || here[agentId]!.done) continue;
+    const { [agentId]: _gone, ...rest } = here;
+    all = { ...all, [conversationId]: rest };
+  }
+  return all === state.externalCards ? state : { ...state, externalCards: all };
 }
 
 /** Live state is not replayed, so after a reconnect it is dropped and rebuilt from fresh events. */

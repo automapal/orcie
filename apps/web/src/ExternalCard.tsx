@@ -50,11 +50,19 @@ export function stalledMinutes(c: ExternalCardView, now: number): number {
 /** What the app knows of an agent for its card: external agents carry `lastSeenAt`; the owner sees `paused` and `overLimit`. */
 export interface CardAgent { readonly id: string; readonly kind?: string; readonly lastSeenAt?: string; readonly paused?: true; readonly overLimit?: "tokens" | "actions" }
 
+/** Why the owner or a limit blocks this agent now (Pause all, paused, over a limit), if anything does. */
+export function cardBlock(agents: readonly CardAgent[], pauseAll: boolean, id: string): "pause" | "paused" | "tokens" | "actions" | undefined {
+  const a = agents.find((x) => x.id === id);
+  return pauseAll ? "pause" : a?.paused ? "paused" : a?.overLimit;
+}
+
 /**
  * #1631 gap 6: the cards a conversation shows and why any is held. A card shows while its agent's typing line is live, once it
- * is done, and while the agent is blocked (Pause all, paused, over a limit: the server turns its typing line off) or offline:
- * its typing line is gone and neither the agent list nor the card has heard from it for EXTERNAL_CONNECTED_MS. A card whose line
- * went off for another reason (a release, NO_REPLY) shows nothing.
+ * is done, and while the agent is blocked (Pause all, paused, over a limit) or offline. Offline is a live card whose typing line
+ * timed out, with nothing heard from the agent for EXTERNAL_CONNECTED_MS. A card whose line the server turned off (`off`) shows
+ * only while the agent is blocked: the off came from the agent's own call (a release, NO_REPLY, a renewal refused because it is
+ * blocked), so it was connected then. An off card that is not blocked has lapsed, and the app drops it (lapsedOffCards), so a
+ * Pause all or a disconnect later does not bring it back.
  */
 export function visibleCards(all: Readonly<Record<string, ExternalCardView>>, agents: readonly CardAgent[], pauseAll: boolean, typing: readonly string[], now: number): { cards: Record<string, ExternalCardView>; holds: Record<string, ExternalCardHold> } {
   const cards: Record<string, ExternalCardView> = {}, holds: Record<string, ExternalCardHold> = {};
@@ -62,9 +70,9 @@ export function visibleCards(all: Readonly<Record<string, ExternalCardView>>, ag
     const live = typing.includes(id) && !c.off;
     if (c.done) { cards[id] = c; continue; }
     const a = agents.find((x) => x.id === id);
-    const why = pauseAll ? "pause" : a?.paused ? "paused" : a?.overLimit;
+    const why = cardBlock(agents, pauseAll, id);
     let hold: ExternalCardHold | undefined = why ? { kind: "blocked", why } : undefined;
-    if (!hold && !live && a?.kind === "external") {
+    if (!hold && !live && !c.off && a?.kind === "external") {
       const seen = Math.max(...[a.lastSeenAt, c.progressAt, c.stepAt, c.claimAt].map((v) => (v ? Date.parse(v) : NaN)).filter(Number.isFinite), -Infinity);
       if (!(now - seen <= EXTERNAL_CONNECTED_MS)) hold = { kind: "offline" };
     }
@@ -72,6 +80,14 @@ export function visibleCards(all: Readonly<Record<string, ExternalCardView>>, ag
     if (live || hold) cards[id] = c;
   }
   return { cards, holds };
+}
+
+/** #1631 gap 6: the off cards, in every conversation, whose agent is not blocked now: their claim has lapsed. */
+export function lapsedOffCards(all: Readonly<Record<string, Readonly<Record<string, ExternalCardView>>>> | undefined, agents: readonly CardAgent[], pauseAll: boolean): { conversationId: string; agentId: string }[] {
+  const out: { conversationId: string; agentId: string }[] = [];
+  for (const [conversationId, here] of Object.entries(all ?? {}))
+    for (const [agentId, c] of Object.entries(here)) if (c.off && !c.done && !cardBlock(agents, pauseAll, agentId)) out.push({ conversationId, agentId });
+  return out;
 }
 
 export function ExternalCards({ cards, names, holds = {} }: { cards: Readonly<Record<string, ExternalCardView>>; names: Readonly<Record<string, string>>; holds?: Readonly<Record<string, ExternalCardHold>> }) {
