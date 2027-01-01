@@ -109,7 +109,7 @@ import { checkLocalAddress } from "../local-address.js";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { Readable } from "node:stream";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
-import { openSqliteExternal, type ExternalStore } from "../sqlite-external.js";
+import { openSqliteExternal, type Claim, type ExternalStore } from "../sqlite-external.js";
 import { openSqliteConnectors } from "../sqlite-connectors.js";
 import { CONNECTED_PROVIDER, CONNECTOR_RATE, createConnectedProvider, createRateWindow } from "../connected-provider.js";
 import { connectorMemoryBlock } from "../../domain/connector-memory.js";
@@ -175,7 +175,7 @@ import { agentShareable } from "../../domain/shareable.js";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { agentPairResolver, createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, MANAGER_HIRE_CAP, type HireCaps } from "../../domain/hiring.js";
-import { BROWSER_CALLS_MS, createRouter, EXTERNAL_PROVIDER, type PluginToolTurn } from "../../domain/conversation-router.js";
+import { BROWSER_CALLS_MS, createRouter, EXTERNAL_PROVIDER, type PluginToolTurn, type TypingCard } from "../../domain/conversation-router.js";
 import { auditActor, openSqliteAudit } from "../sqlite-audit.js";
 import { openSecret, openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { openSqliteChannels } from "../sqlite-channels.js";
@@ -1753,7 +1753,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, taskOf: externalTaskOf, startedBy: externalStartedBy, assignerCap: externalAssignerCap, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, taskOf: externalTaskOf, startedBy: externalStartedBy, cardFlags: (aid, cid) => externalCardFlags(aid, cid), assignerCap: externalAssignerCap, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -2765,7 +2765,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // Requests for input and approvals (spec 05, G1). Every change is an owner-only `request` event with the open count; audit rows
   // carry ids, kind and agent, never title or body (05.6). Expiry and snooze wake-up run on the 5 s tick and before every read
   // or change, so a late timer never lets an expired approval be answered (05.7).
-  const publishRequest = (r: RequestView) => store.publishEvent({ type: "request", request: r, openCount: requests.openCount() });
+  /** #1631 gap 5 [automapal-orcie-fe-2]: set once the router exists (below); republishes an external agent's card when its ask changes. */
+  let externalAskChanged: ((agentId: string, conversationId: string) => void) | undefined;
+  const publishRequest = (r: RequestView) => { store.publishEvent({ type: "request", request: r, openCount: requests.openCount() }); externalAskChanged?.(r.agentId, r.conversationId); };
   /**
    * #1444: who is told about a new request: the approved people who see it in Needs you (GET /api/requests): every full
    * owner, a scoped owner for an in-scope agent (D153), a member for an agent they manage (#1317). A server notice ("platform")
@@ -3339,9 +3341,41 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * (or the conversation itself) and the card republished with `stalled`. The claim is not ended; a step or the reply clears it.
    * A blocked agent (paused, out of budget) is not stalled: it was stopped. DMs use the default minutes.
    */
+  /**
+   * #1631 gap 5 [automapal-orcie-fe-2]: the card's other two states, worked out from what the server already stores. "waiting for the
+   * owner" while the agent has an open (or snoozed) decision or input ask in the conversation; "offline, reconnecting" while it has
+   * devices and none is online (heartbeat past onlineMs, or a goodbye). An agent with no registered device (a bare /x/v1 client) is
+   * never offline: it has no heartbeat to lose.
+   */
+  const externalCardFlags = (agentId: string, conversationId: string, now = clock.now()): Pick<TypingCard, "owner" | "offline"> => {
+    const asks = [...requests.list("open", agentId), ...requests.list("snoozed", agentId)];
+    // A guard only: fyi asks are stored with state 'fyi' (sqlite-requests.ts), so the open/snoozed lists never hold one today.
+    const owner = asks.some((r) => r.conversationId === conversationId && r.kind !== "fyi");
+    const devices = external.registry(agentId, now).devices;
+    const offline = devices.length > 0 && devices.every((x) => x.state === "offline");
+    return { ...(owner ? { owner: true as const } : {}), ...(offline ? { offline: true as const } : {}) };
+  };
+  /** §9.7: a republished card keeps the claim's stored "waiting for the session" and the queue behind it (as /working sends it). */
+  const sessionWait = (cl: Claim): Pick<TypingCard, "waiting" | "queued"> => cl.waiting
+    ? { waiting: "session", queued: routerDelivery.unseen(cl.agentId, cl.conversationId, 10_000).filter((x) => x.seq > cl.upto).length } : {};
+  /** What each open claim's card last said about owner/offline, so the sweep republishes only on a change. */
+  const cardFlagsSent = new Map<string, string>();
+  const republishCard = (cl: Claim, now: Date) => {
+    const flags = externalCardFlags(cl.agentId, cl.conversationId, now), key = `${flags.owner ? 1 : 0}|${flags.offline ? 1 : 0}`;
+    if ((cardFlagsSent.get(cl.claimId) ?? "0|0") === key) return;
+    cardFlagsSent.set(cl.claimId, key);
+    if (router.blocked(cl.agentId) === undefined) router.externalWorking(cl.agentId, cl.conversationId, true, { ...claimCard(cl), ...sessionWait(cl), ...flags });
+  };
+  externalAskChanged = (agentId, conversationId) => {
+    const now = clock.now();
+    for (const cl of external.liveOpenClaims(now)) if (cl.agentId === agentId && cl.conversationId === conversationId) republishCard(cl, now);
+  };
   const externalStallSweep = () => {
     const now = clock.now();
-    for (const cl of external.liveOpenClaims(now)) {
+    const open = external.liveOpenClaims(now);
+    for (const id of cardFlagsSent.keys()) if (!open.some((cl) => cl.claimId === id)) cardFlagsSent.delete(id);
+    for (const cl of open) republishCard(cl, now);
+    for (const cl of open) {
       if (router.blocked(cl.agentId) !== undefined) continue;
       const room = store.conversation(cl.conversationId);
       if (!room) continue;
@@ -3354,7 +3388,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       store.append({ conversationId: target, senderId: "system", senderName: "System", senderRole: "system", text: `${who} has made no progress for ${minutes} min in ${room.title}`,
         ...reasonFields(["claim.stalled", { name: who, minutes, room: room.title }]) });
       const after = external.getClaim(cl.claimId);
-      if (after) router.externalWorking(cl.agentId, cl.conversationId, true, claimCard(after));
+      if (after) router.externalWorking(cl.agentId, cl.conversationId, true, { ...claimCard(after), ...sessionWait(after), ...externalCardFlags(cl.agentId, cl.conversationId, now) });
     }
   };
   const fireDue = () => { if (control.paused()) return; try { externalStallSweep(); } catch (e) { console.error("stall sweep failed:", e instanceof Error ? e.message : "unknown error"); } try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } try { todoService?.sweep(); } catch (e) { console.error("to-do sweep failed:", e instanceof Error ? e.message : "unknown error"); } }; // #1669 [automapal-orcie-be]: the expiry sweep rides the reminder tick
