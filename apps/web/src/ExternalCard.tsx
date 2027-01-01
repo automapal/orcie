@@ -3,9 +3,27 @@
 // session" with the queue behind it. Both start times are the server's (the claim and its step, kept across a restart); the
 // card only counts from them, so a reloaded page shows the same times. It is not a live region: the times tick every second,
 // and the typing line's polite status already says who is working.
-import { useEffect, useState } from "react";
+// #1631 gap 6 [automapal-orcie-fe-3]: the card names its state (working, waiting, stalled, offline, blocked, done). While the
+// agent is blocked (Pause all, paused, over a limit) or offline (its program not connected) the card stays and says why; the
+// one sr-only status line announces only those two. When the agent answers, the card folds to "done": a disclosure button shows
+// the steps it published, each with its status, time and publicNote (plain text, already redacted by the server).
+import { useEffect, useId, useState } from "react";
 import { t, useT } from "./i18n";
 import type { ExternalCardView } from "./stream-state";
+import { EXTERNAL_CONNECTED_MS } from "./status";
+
+/** Why an agent's card is held: blocked by the owner or a limit, or offline. */
+export type ExternalCardHold = { readonly kind: "blocked"; readonly why: "pause" | "paused" | "tokens" | "actions" } | { readonly kind: "offline" };
+export type ExternalCardState = "working" | "waiting" | "stalled" | "offline" | "blocked" | "done";
+
+/** The state the card names, most telling first: done > blocked > offline > stalled > waiting > working. */
+export function cardState(c: ExternalCardView, hold: ExternalCardHold | undefined): ExternalCardState {
+  if (c.done) return "done";
+  if (hold) return hold.kind;
+  if (c.stalled) return "stalled";
+  if (c.waiting) return "waiting";
+  return "working";
+}
 
 /** "12 s", "3 min", "2 h 5 min" from `fromIso` to `now`; empty without a time. A server clock ahead of this one counts as 0. */
 export function cardTime(fromIso: string | undefined, now: number): string {
@@ -29,36 +47,99 @@ export function stalledMinutes(c: ExternalCardView, now: number): number {
   return Math.max(1, Number.isFinite(at) ? Math.floor((now - at) / 60_000) : 1);
 }
 
-export function ExternalCards({ cards, names }: { cards: Readonly<Record<string, ExternalCardView>>; names: Readonly<Record<string, string>> }) {
+/** What the app knows of an agent for its card: external agents carry `lastSeenAt`; the owner sees `paused` and `overLimit`. */
+export interface CardAgent { readonly id: string; readonly kind?: string; readonly lastSeenAt?: string; readonly paused?: true; readonly overLimit?: "tokens" | "actions" }
+
+/**
+ * #1631 gap 6: the cards a conversation shows and why any is held. A card shows while its agent's typing line is live, once it
+ * is done, and while the agent is blocked (Pause all, paused, over a limit: the server turns its typing line off) or offline:
+ * its typing line is gone and neither the agent list nor the card has heard from it for EXTERNAL_CONNECTED_MS. A card whose line
+ * went off for another reason (a release, NO_REPLY) shows nothing.
+ */
+export function visibleCards(all: Readonly<Record<string, ExternalCardView>>, agents: readonly CardAgent[], pauseAll: boolean, typing: readonly string[], now: number): { cards: Record<string, ExternalCardView>; holds: Record<string, ExternalCardHold> } {
+  const cards: Record<string, ExternalCardView> = {}, holds: Record<string, ExternalCardHold> = {};
+  for (const [id, c] of Object.entries(all)) {
+    const live = typing.includes(id) && !c.off;
+    if (c.done) { cards[id] = c; continue; }
+    const a = agents.find((x) => x.id === id);
+    const why = pauseAll ? "pause" : a?.paused ? "paused" : a?.overLimit;
+    let hold: ExternalCardHold | undefined = why ? { kind: "blocked", why } : undefined;
+    if (!hold && !live && a?.kind === "external") {
+      const seen = Math.max(...[a.lastSeenAt, c.progressAt, c.stepAt, c.claimAt].map((v) => (v ? Date.parse(v) : NaN)).filter(Number.isFinite), -Infinity);
+      if (!(now - seen <= EXTERNAL_CONNECTED_MS)) hold = { kind: "offline" };
+    }
+    if (hold) holds[id] = hold;
+    if (live || hold) cards[id] = c;
+  }
+  return { cards, holds };
+}
+
+export function ExternalCards({ cards, names, holds = {} }: { cards: Readonly<Record<string, ExternalCardView>>; names: Readonly<Record<string, string>>; holds?: Readonly<Record<string, ExternalCardHold>> }) {
   const tr = useT();
   const ids = Object.keys(cards).sort((a, b) => (names[a] ?? a).localeCompare(names[b] ?? b));
   const [now, setNow] = useState(() => Date.now());
+  const ticking = ids.some((id) => !cards[id]!.done);
   useEffect(() => {
-    if (ids.length === 0) return;
+    if (!ticking) return;
     setNow(Date.now());
     const tick = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(tick);
-  }, [ids.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ticking]);
   if (ids.length === 0) return null;
+  const held = ids.filter((id) => !cards[id]!.done && holds[id]);
   return (
-    <ul className="external-cards" data-testid="room-external-cards">
-      {ids.map((id) => {
-        const c = cards[id]!;
-        const name = names[id] ?? id; // plain text
-        const total = cardTime(c.claimAt, now), onStep = cardTime(c.stepAt, now);
-        return (
-          <li key={id} className="external-card" data-testid="room-external-card" data-agent={id} data-claim={c.claimId}>
-            <span className="external-card-name">{name}</span>{" "}
-            <span data-testid="room-external-card-task">{tr("externalCard.task", { id: c.claimId.slice(0, 8) })}</span>
-            {total ? <> · <span data-testid="room-external-card-total">{tr("externalCard.total", { time: total })}</span></> : null}
-            {c.step ? <> · <span data-testid="room-external-card-step">{c.step}</span>
-              {onStep ? <> <span data-testid="room-external-card-step-time">{tr("externalCard.stepTime", { time: onStep })}</span></> : null}</> : null}
-            {c.waiting ? <> · <span data-testid="room-external-card-waiting">{tr("externalCard.waiting")}</span>
-              {c.waiting.queued > 0 ? <> <span data-testid="room-external-card-queued">{tr("externalCard.queued", { count: c.waiting.queued })}</span></> : null}</> : null}
-            {c.stalled ? <> · <span className="external-card-stalled" data-testid="room-external-card-stalled">{tr("externalCard.stalled", { n: stalledMinutes(c, now) })}</span></> : null}
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      <ul className="external-cards" data-testid="room-external-cards">
+        {ids.map((id) => <Card key={id} id={id} c={cards[id]!} name={names[id] ?? id} hold={holds[id]} now={now} />)}
+      </ul>
+      <p className="sr-only" role="status" data-testid="room-external-card-announce">
+        {held.map((id) => tr("externalCard.announce", { name: names[id] ?? id, state: tr(`externalCard.state.${holds[id]!.kind}`) })).join(". ")}
+      </p>
+    </>
+  );
+}
+
+function Card({ id, c, name, hold, now }: { id: string; c: ExternalCardView; name: string; hold: ExternalCardHold | undefined; now: number }) {
+  const tr = useT();
+  const [open, setOpen] = useState(false);
+  const stepsId = `${useId()}-steps`;
+  const state = cardState(c, hold);
+  const label = <span className={`external-card-state external-card-state-${state}`} data-testid="room-external-card-state">{tr(`externalCard.state.${state}`)}</span>;
+  if (c.done) {
+    const took = cardTime(c.claimAt, Date.parse(c.done.at));
+    const n = c.done.steps.length;
+    return (
+      <li className="external-card" data-testid="room-external-card" data-agent={id} data-claim={c.claimId} data-state={state}>
+        <span className="external-card-name">{name}</span> {label}
+        {took ? <> <span data-testid="room-external-card-total">{tr("externalCard.doneIn", { time: took })}</span></> : null}
+        {n > 0 ? <>{" "}
+          <button type="button" className="external-card-fold" data-testid="room-external-card-fold" aria-expanded={open} aria-controls={stepsId} onClick={() => setOpen((v) => !v)}>
+            {tr(open ? "externalCard.fold.hide" : "externalCard.fold.show", { count: String(n) })}
+          </button>
+          <ol id={stepsId} className="external-card-steps" data-testid="room-external-card-steps" hidden={!open}>
+            {c.done.steps.map((s, i) => (
+              <li key={i} data-status={s.status}>
+                {s.step} · {tr(`msg.step.${s.status}`)}{s.ms !== undefined ? ` · ${Math.round(s.ms / 100) / 10} s` : ""}
+                {s.publicNote ? <> — <span data-testid="room-external-card-note">{s.publicNote}</span></> : null}
+              </li>
+            ))}
+          </ol></> : null}
+      </li>
+    );
+  }
+  const total = cardTime(c.claimAt, now), onStep = cardTime(c.stepAt, now);
+  return (
+    <li className="external-card" data-testid="room-external-card" data-agent={id} data-claim={c.claimId} data-state={state}>
+      <span className="external-card-name">{name}</span> {label}{" "}
+      <span data-testid="room-external-card-task">{tr("externalCard.task", { id: c.claimId.slice(0, 8) })}</span>
+      {total ? <> · <span data-testid="room-external-card-total">{tr("externalCard.total", { time: total })}</span></> : null}
+      {c.step ? <> · <span data-testid="room-external-card-step">{c.step}</span>
+        {onStep ? <> <span data-testid="room-external-card-step-time">{tr("externalCard.stepTime", { time: onStep })}</span></> : null}</> : null}
+      {c.waiting ? <> · <span data-testid="room-external-card-waiting">{tr("externalCard.waiting")}</span>
+        {c.waiting.queued > 0 ? <> <span data-testid="room-external-card-queued">{tr("externalCard.queued", { count: c.waiting.queued })}</span></> : null}</> : null}
+      {c.stalled ? <> · <span className="external-card-stalled" data-testid="room-external-card-stalled">{tr("externalCard.stalled", { n: stalledMinutes(c, now) })}</span></> : null}
+      {hold?.kind === "blocked" ? <> · <span className="external-card-hold" data-testid="room-external-card-blocked">{tr(`externalCard.blocked.${hold.why}`)}</span></> : null}
+      {hold?.kind === "offline" ? <> · <span className="external-card-hold" data-testid="room-external-card-offline">{tr("externalCard.offline")}</span></> : null}
+    </li>
   );
 }
