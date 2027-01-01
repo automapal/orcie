@@ -52,8 +52,11 @@ test("a session ends after 14 idle days, and use resets the idle timer", async (
   await advance(15 * DAY);
   const gone = await raw("GET", "/api/session", { cookie: await cookie() });
   expect(gone.status, "idle 15 days").toBe(401);
+  // #1660 §6 (#1875): an expired session now says so (401 session_expired); an unknown one stays a bare 401. [automapal-commander]
+  expect(JSON.parse(gone.body), "expired session code").toMatchObject({ code: "session_expired" });
   const unknown = await raw("GET", "/api/session", { cookie: "sid=not-a-real-session" });
-  expect(gone.body, "an expired session looks like an unknown one").toBe(unknown.body);
+  expect(unknown.status, "unknown session").toBe(401);
+  expect(unknown.body, "an unknown session names no reason").not.toContain("session_expired");
 });
 
 test("a session ends 30 days after sign-in however often it is used", async ({ request }) => {
