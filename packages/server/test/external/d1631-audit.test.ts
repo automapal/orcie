@@ -5,7 +5,7 @@
 // 6 is met [automapal-orcie-fe-3]: the card has a state, notes, offline/blocked and a fold, and a step's secret is redacted.
 // [automapal-orcie-fe-3] 2 and 12 closed (lead #669): the CLI writes into the claim's turn folder, so a restarted runner replies from it once;
 // 2b-2d (lead #8513): a restart while the CLI still runs waits for it; a reused pid or a wrapper past the wait limit is not waited on;
-// 2e (#8517): a new claim drops the old claim's turn folder.
+// 2e (#8517): a new claim drops the old claim's turn folder; 2f (#8540): a Ctrl-C to the runner's process group leaves the CLI running.
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -77,22 +77,24 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: "echo: " +
   return f;
 }
 const calls = () => (existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]) : []);
-const runner = (token: string, extra: Record<string, string> = {}) => spawn(process.execPath, [TOOL, "run"], { env: { ...process.env, ORCIE_URL: srv.externalUrl!, ORCIE_TOKEN: token, ORCIE_AGENT_CMD: fakeCli(), ORCIE_EXTERNAL_STATE: join(dir, "state"), ...extra }, stdio: "ignore" });
+const runner = (token: string, extra: Record<string, string> = {}, detached = false) => spawn(process.execPath, [TOOL, "run"], { env: { ...process.env, ORCIE_URL: srv.externalUrl!, ORCIE_TOKEN: token, ORCIE_AGENT_CMD: fakeCli(), ORCIE_EXTERNAL_STATE: join(dir, "state"), ...extra }, stdio: "ignore", detached });
 async function stop(p: ChildProcess, signal: NodeJS.Signals = "SIGTERM") { if (p.exitCode !== null || p.signalCode !== null) return; const done = new Promise((r) => p.once("exit", r)); p.kill(signal); await done; }
 
 /** A runner killed while the CLI works on `text`, then started again once the claim has lapsed: how often did it run, and was the
- * orphaned turn still unfinished when the new runner started? `settleMs` waits before the restart; `tamper` edits the turn folder first. */
-async function killMidTurn(o: { text?: string; settleMs?: number; tamper?: (turn: string) => void | Promise<void>; env?: Record<string, string> } = {}) {
+ * orphaned turn still unfinished when the new runner started? `settleMs` waits before the restart; `tamper` edits the turn folder first.
+ * `ctrlC` stops the runner as a terminal's Ctrl-C does, with SIGINT to its whole process group, instead of SIGKILL to the runner alone. */
+async function killMidTurn(o: { text?: string; settleMs?: number; tamper?: (turn: string) => void | Promise<void>; env?: Record<string, string>; ctrlC?: boolean } = {}) {
   const text = o.text ?? "slow";
   const s = await login();
   const a = await hire(s);
-  child = runner(a.token);
+  child = runner(a.token, {}, o.ctrlC); // detached: the runner leads its own process group, as in a terminal
   await say(s, a.agent.dmId, text);
   await until(async () => calls().length === 1);
   const turns = join(dir, "state", "turns", a.agent.id);
   await until(async () => existsSync(turns) && readdirSync(turns).some((t) => existsSync(join(turns, t, "pid"))), 5000);
   const turn = join(turns, readdirSync(turns)[0]!);
-  await stop(child, "SIGKILL");
+  if (o.ctrlC) { const c = child; const done = new Promise((r) => c.once("exit", r)); process.kill(-c.pid!, "SIGINT"); await done; }
+  else await stop(child, "SIGKILL");
   await new Promise((r) => setTimeout(r, o.settleMs ?? 2500)); // by default the orphaned CLI finishes into a closed pipe
   await o.tamper?.(turn);
   await advance(EXTERNAL_LIMITS.claimTtlMs + 60_000);
@@ -123,6 +125,13 @@ describe("#1631 acceptance audit", () => {
 
   it("2b. restarted while the orphaned CLI still runs: the new runner waits for that turn's answer instead of running the batch again", async () => {
     const r = await killMidTurn({ text: "slower", settleMs: 0 });
+    expect(r.leftRunning).toBe(true);
+    expect(r.replies).toEqual(["echo: slower"]);
+    expect(r.runs).toBe(1);
+  });
+
+  it("2f. Ctrl-C (SIGINT to the runner's process group) mid-turn leaves the CLI running to its end; the restarted runner replies once", async () => {
+    const r = await killMidTurn({ text: "slower", ctrlC: true, settleMs: 0 });
     expect(r.leftRunning).toBe(true);
     expect(r.replies).toEqual(["echo: slower"]);
     expect(r.runs).toBe(1);
