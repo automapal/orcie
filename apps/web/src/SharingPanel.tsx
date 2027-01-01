@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { useT, type TKey } from "./i18n";
+import { isLanPower, lanPowerText } from "./notEncrypted";
 import type { AgentSharing, AgentSharingUpdate, Grants, SharingRow } from "./contract";
 
 type Cell = keyof Grants;
@@ -38,6 +39,8 @@ export function updateOf(d: Draft): AgentSharingUpdate {
   };
 }
 
+const LAN_POWER = "lan_owner_power" as const;
+
 export function SharingPanel({ api, agentId, name, external, people, rooms, onSignedOut, onSetUpTwoFactor }: {
   api: Api; agentId: string; name: string;
   /** Execute is for external agents only in v1 (§13.3): a built-in agent shows see and talk. */
@@ -52,7 +55,9 @@ export function SharingPanel({ api, agentId, name, external, people, rooms, onSi
   const [draft, setDraft] = useState<Draft | undefined>();
   const [unserved, setUnserved] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<TKey | undefined>();
+  // #671 Q101 [automapal-orcie-fe-3]: LAN_POWER marks the home-network listener's owner-power refusal, said as why + where.
+  const [error, setError] = useState<TKey | typeof LAN_POWER | undefined>();
+  const errText = (k: TKey | typeof LAN_POWER) => k === LAN_POWER ? lanPowerText({ status: 403, code: "lan_owner_power" }) : tr(k);
   const [needs2fa, setNeeds2fa] = useState(false);
   const [done, setDone] = useState(false);
   const signedOut = useRef(onSignedOut); signedOut.current = onSignedOut;
@@ -62,6 +67,7 @@ export function SharingPanel({ api, agentId, name, external, people, rooms, onSi
     if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) { signedOut.current?.(); return; }
     if (reading && e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 501)) { setUnserved(true); return; }
     if (e instanceof ApiError && (e.code === "2fa_setup_required" || e.code === "not_enrolled")) { setNeeds2fa(true); return; }
+    if (isLanPower(e)) { setError(LAN_POWER); return; }
     if (e instanceof ApiError && e.status === 404) { setError("sharing.err.gone"); return; }
     if (e instanceof ApiError && e.status === 403) { setError("sharing.notSharer"); return; }
     setError(reading ? "sharing.err.load" : "sharing.err.save");
@@ -76,7 +82,7 @@ export function SharingPanel({ api, agentId, name, external, people, rooms, onSi
   const head = <h2 className="form-section" id={titleId} data-testid="sharing-title">{tr("sharing.title")}</h2>;
   if (!saved || !draft) {
     return <section className="profile-sharing" data-testid="sharing" aria-labelledby={titleId}>{head}
-      {error ? <p className="error" role="alert" data-testid="sharing-error">{tr(error)}</p> : <p className="hint" data-testid="sharing-loading">{tr("common.loading")}</p>}
+      {error ? <p className="error" role="alert" data-testid="sharing-error">{errText(error)}</p> : <p className="hint" data-testid="sharing-loading">{tr("common.loading")}</p>}
     </section>;
   }
 
@@ -177,7 +183,7 @@ export function SharingPanel({ api, agentId, name, external, people, rooms, onSi
       ) : null}
       {needs2fa ? <p className="hint" role="note" data-testid="sharing-needs2fa">{tr("sharing.needs2fa")}
         {onSetUpTwoFactor ? <> <button type="button" data-testid="sharing-setup-2fa" onClick={onSetUpTwoFactor}>{tr("settings.export.setUp2fa")}</button></> : null}</p> : null}
-      {error ? <p className="error" role="alert" data-testid="sharing-error">{tr(error)}</p> : null}
+      {error ? <p className="error" role="alert" data-testid="sharing-error">{errText(error)}</p> : null}
       {done ? <p className="hint" role="status" data-testid="sharing-saved">{tr("sharing.saved")}</p> : null}
       {saved.canEdit ? <button type="button" data-testid="sharing-save" aria-disabled={!changed || busy} onClick={() => void save()}>{busy ? tr("sharing.saving") : tr("sharing.save")}</button> : null}
     </section>
