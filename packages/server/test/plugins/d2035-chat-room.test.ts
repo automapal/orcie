@@ -431,6 +431,45 @@ describe("#2035 §15 a chat-room binding with a fake vendor", () => {
     expect(w.vendor.in("G1")[1]!.text).toContain("这个聊天室里的智能体：Ann（默认）、Bo");
   });
 
+  it("the name in front of a reply is cut to 40 characters", async () => {
+    // [automapal-orcie-be] #9246 b): the store takes a longer name than the hire route does; the reply prefix is still 40.
+    const long = `Ann${"x".repeat(42)}`;
+    const a = w.store.createAgent({ name: long, providerId: "claude", model: "m" });
+    w.host.add(w.installed);
+    await until(() => w.host.status?.(PID) === "running");
+    w.ch.setTenants(PID, ["T1"], "owner");
+    const p = await paired([a.id]);
+    w.claude.script([{ text: "Hi." }], a.id);
+    await say(p.key, "G1", "hello");
+    await until(() => w.vendor.in("G1").length === 1);
+    expect(w.vendor.in("G1")[0]!.text).toBe(`${long.slice(0, 40)}: Hi.`);
+  });
+
+  it("the roster counts toward the §7.3 per-thread limit and is held by it", async () => {
+    // [automapal-orcie-be] #9246 b): 10 replies a thread in 10 minutes; the roster is one of them.
+    const { ann } = await start();
+    const p = await paired([ann]);
+    const first = await say(p.key, "G1", "@Zed hi");
+    await until(() => w.vendor.in("G1").length === 1);
+    const threadSeq = guestLines(p.roomId)[0]!.seq;
+    // The agent answers in the thread 10 times (a guest can wake it only so often, so it posts on its own).
+    const ada = w.store.agent(ann)!;
+    for (let i = 1; i <= 10; i++) {
+      const r = w.store.append({ conversationId: p.roomId, senderId: ann, senderName: ada.name, senderRole: "agent", text: `r${i}`, parentSeq: threadSeq });
+      expect(r.status).toBe("created");
+      await new Promise((res) => setTimeout(res, 1));
+    }
+    await until(() => auditOf("channel.reply").some((d) => d.endsWith(" limited")));
+    // The roster and 9 replies go; the 10th reply is limited.
+    expect(w.vendor.in("G1").map((m) => m.text).slice(1)).toEqual(Array.from({ length: 9 }, (_v, i) => `Ann: r${i + 1}`));
+    expect(auditOf("channel.reply").filter((d) => d.endsWith(" limited"))).toHaveLength(1);
+    // A roster past the limit is not sent either.
+    skip(61_000);
+    await say(p.key, "G1", "@Zed again", { thread: first.ev.id });
+    await until(() => auditOf("channel.reply").includes(`${PID} ${p.bindingId} ${p.roomId} ${threadSeq} roster limited`));
+    expect(w.vendor.in("G1")).toHaveLength(10);
+  });
+
   it("the guest turn is tainted and the plugin's write tool is off under discuss", async () => {
     const { ann, bo } = await start();
     const p = await paired([ann, bo]);
