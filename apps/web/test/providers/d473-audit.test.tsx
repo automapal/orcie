@@ -2,6 +2,7 @@
 // done in PR 492). One test per point of the issue. Two gaps, marked it.fails:
 //  - 4b: the sign-in status is coloured text (.provider-state), not a chip (no padding, border, background or rounded edge);
 //  - 8: the new test id provider-icon-<id> is not listed in docs/spec/08 §1.2.
+// Both closed by Q105 [automapal-orcie-fe-3]: .provider-state is now a rounded, padded chip; spec 08 §1.2 lists provider-icon-<id>.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, render, screen } from "@testing-library/react";
@@ -68,7 +69,8 @@ describe("#473 audit: provider cards with icons", () => {
     expect(screen.getByTestId("provider-openai")).toContainElement(screen.getByTestId("provider-signin-openai"));
   });
 
-  it.fails("4b. gap: the sign-in status is shown as a chip", () => {
+  // Closed by Q105 [automapal-orcie-fe-3]
+  it("4b. gap: the sign-in status is shown as a chip", () => {
     // .provider-state only sets a font size and a colour: it reads as plain text, not a chip.
     expect(rule(".provider-state")).toMatch(/border-radius/);
     expect(rule(".provider-state")).toMatch(/padding/);
@@ -98,7 +100,8 @@ describe("#473 audit: provider cards with icons", () => {
     expect(e2e).toMatch(/page\.screenshot\(/);
   });
 
-  it.fails("8. gap: the new test id provider-icon-<id> is listed in docs/spec/08 §1.2", () => {
+  // Closed by Q105 [automapal-orcie-fe-3]
+  it("8. gap: the new test id provider-icon-<id> is listed in docs/spec/08 §1.2", () => {
     expect(src("docs/spec/08-clients-web-and-mobile.md")).toMatch(/provider-icon-/);
   });
 });
