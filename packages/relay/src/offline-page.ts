@@ -20,7 +20,8 @@ const T = {
     // #665: the real switch, word for word: Settings > Connections > Automapal cloud (Q82: Settings opens on one section, and the
     // cloud section is under Connections), the button apps/web/src/i18n/*.json call settings.cloud.access.expose.
     step1: "On your own network, open Orcie, go to Settings > Connections > Automapal cloud, and click \u201cExpose it to the cloud\u201d.",
-    step2: (cmd: string) => `Not linked yet? On the machine Orcie runs on, run ${cmd} and open the cloud link it prints.`,
+    // Q120: a Mac refuses `setup --server` (server-install.ts) and links with `orcie connect` (ops.ts setupCloudNext, connect-core).
+    step2: (cmd: string, mac: string) => `Not linked yet? On the machine Orcie runs on, run ${cmd} (on a Mac, ${mac}) and open the cloud link it prints.`,
   },
   "zh-CN": {
     title: "Orcie 未连接",
@@ -30,7 +31,7 @@ const T = {
     seen: (d: string) => `最近一次在线：${d}。`,
     owner: "如果这是你的 Orcie，按以下步骤连接：",
     step1: "在你自己的网络中打开 Orcie，进入“设置”>“连接”>“Automapal 云”，点击“向云端公开”。",
-    step2: (cmd: string) => `还没有关联？在运行 Orcie 的机器上运行 ${cmd}，然后打开它显示的云端链接。`,
+    step2: (cmd: string, mac: string) => `还没有关联？在运行 Orcie 的机器上运行 ${cmd}（Mac 上运行 ${mac}），然后打开它显示的云端链接。`,
   },
 } as const;
 
@@ -70,9 +71,10 @@ const CSS = "body{font-family:system-ui,sans-serif;line-height:1.5;max-width:34r
 export function offlinePage(kind: OfflineKind, lang: OfflineLang, lastSeen?: number): string {
   const t = T[lang];
   const cmd = "<code>sudo orcie setup --server</code>";
+  const mac = "<code>orcie connect</code>";
   const seen = kind === "offline" && lastSeen !== undefined && Number.isFinite(lastSeen) && lastSeen > 0
     ? `<p class="seen">${esc(t.seen(seenDay(lastSeen, lang)))}</p>` : "";
-  const steps = kind === "off" ? `<li>${esc(t.step1)}</li>` : `<li>${esc(t.step1)}</li><li>${esc(t.step2("\0")).replace("\0", cmd)}</li>`;
+  const steps = kind === "off" ? `<li>${esc(t.step1)}</li>` : `<li>${esc(t.step1)}</li><li>${esc(t.step2("\0", "\x01")).replace("\0", cmd).replace("\x01", mac)}</li>`;
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
     + `<meta name="robots" content="noindex"><title>${esc(t.title)}</title><style>${CSS}</style></head>`
     + `<body><main><h1>${esc(t.title)}</h1><p>${esc(t[kind])}</p>${seen}<p>${esc(t.owner)}</p><ol>${steps}</ol></main></body></html>`;
@@ -82,3 +84,12 @@ export const OFFLINE_CSP = "default-src 'none'; style-src 'unsafe-inline'";
 export function offlineHeaders(body: string): Record<string, string> {
   return { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": OFFLINE_CSP, "x-content-type-options": "nosniff", "content-language": body.includes('lang="zh-CN"') ? "zh-CN" : "en", vary: "accept-language", "content-length": String(Buffer.byteLength(body)) };
 }
+/**
+ * #388: the instance's mark on its answers while cloud access is off (TLS ended at the relay). The relay then doesn't count the
+ * answer against its allowance for traffic without a session (the off page stays a 503, never the relay's 429); it sends its own
+ * copy of the off page, never the instance's bytes, and strips the mark. [automapal-orcie-fe-3]
+ */
+export const OFF_MARK = "orcie-state";
+export const OFF_MARK_VALUE = "off";
+/** A WebSocket upgrade while off: the same 503 on both paths (raw TLS to the instance, and TLS ended at the relay). */
+export const OFF_UPGRADE_RESPONSE = "HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\n\r\n";

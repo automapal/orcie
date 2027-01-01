@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openFileDisk } from "../../src/adapters/file-disk.js";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { openSqliteDelivery } from "../../src/adapters/sqlite-delivery.js";
+import { openSqliteMirrors } from "../../src/adapters/sqlite-mirrors.js";
 import { createFileTools } from "../../src/domain/file-tools.js";
 import { uploadBudget } from "../../src/domain/files.js";
 import type { FileIO } from "../../src/ports.js";
@@ -159,9 +160,10 @@ describe("#505 acceptance audit [automapal-orcie-be-3]", () => {
     expect(recall!.out).not.toContain("hello from alpha");
   });
 
-  /** A real mirrored post with a file, then Beta's file tools built with the isMember that server.ts wires, over Beta's real store,
-   * disk and delivery (the fake provider gives its tool calls no FileIO: "files are not available for this agent"). */
-  const mirroredFetch = async () => {
+  /** A real mirrored post with a file, then Beta's file tools built with the isMember and canRead that server.ts wires, over Beta's
+   * real store, disk, delivery and mirrors (the fake provider gives its tool calls no FileIO: "files are not available for this agent").
+   * `withCanRead: false` builds them as before the fix, room_members only. */
+  const mirroredFetch = async (withCanRead = true) => {
     const { a, b, rid, mirror, agent, add } = await shared();
     await add();
     const up = await a.upload(rid, Buffer.from("%PDF-1.4\nhello from alpha\n", "latin1"), "plan.pdf");
@@ -171,29 +173,34 @@ describe("#505 acceptance audit [automapal-orcie-be-3]", () => {
     const id = ((await att()).url as string).split("/").pop()!;
     expect(b.srv.store.file(id)).toMatchObject({ conversationId: mirror });
     const delivery = openSqliteDelivery(b.dir, "default");
+    const mirrors = openSqliteMirrors(b.dir, "default");
+    const inMirror = (agentId: string, cid: string) => mirrors.byConversation(cid)?.state === "active" && mirrors.hasAgent(cid, agentId);
     try {
       const tools = createFileTools({
         clock: { now: () => new Date() }, audit: { record: () => {}, recent: () => [] } as never, disk: openFileDisk(b.dir), store: b.srv.store as never,
         uploads: uploadBudget(5 * 1024 ** 3, () => 0), holdsSecret: () => false, post: () => true,
         isMember: (agentId, cid) => delivery.members(cid).some((x) => x.id === agentId), // as server.ts fileTools, pinned by 6a
+        ...(withCanRead ? { canRead: (agentId: string, cid: string) => inMirror(agentId, cid) } : {}),
       });
       const pushed: string[] = [];
       const io: FileIO = { async push(_id, name) { pushed.push(name); return `/data/files/${name}`; }, async pull() { throw new Error("unused"); } };
       const out = await tools.call({ agentId: agent.id, conversationId: `dm-${agent.id}`, tainted: false, taint: () => {} }, "fetch_file", { id }, io).then((o) => ({ ok: true, out: o }), (e: Error) => ({ ok: false, out: e.message }));
       return { ...out, pushed };
-    } finally { delivery.close(); }
+    } finally { delivery.close(); mirrors.close(); }
   };
 
-  // Not a criterion: pins the gap below to server.ts. 6 copies the server's isMember, so when a fix changes it this goes red and 6 must
-  // be updated to the new wiring (and then stop failing) instead of staying an expected fail.
-  it("6a. server.ts fetch_file membership is room_members only, and a mirrored file answers \"no such file\"", async () => {
+  // Not a criterion: pins 6 to server.ts. 6 copies the server's fileTools isMember and canRead (and server.ts's inMirror), so when
+  // the wiring changes this goes red and 6 must follow. Without canRead (membership is room_members only) the file stays out of reach.
+  it("6a. server.ts fetch_file wiring: room_members, or an active mirror the agent was added to", async () => {
     expect(src()).toContain("isMember: (agentId, cid) => delivery.members(cid).some((a) => a.id === agentId),");
-    expect(await mirroredFetch()).toMatchObject({ ok: false, out: "no such file", pushed: [] });
+    expect(src()).toContain("canRead: (agentId, cid) => inMirror(agentId, cid),");
+    expect(src()).toContain('const inMirror = (agentId: string, cid: string) => mirrors.byConversation(cid)?.state === "active" && mirrors.hasAgent(cid, agentId);');
+    expect(await mirroredFetch(false)).toMatchObject({ ok: false, out: "no such file", pushed: [] });
   });
 
-  // Gap: fetch_file checks membership with delivery.members (room_members rows), not the mirror's agents (server.ts fileTools isMember),
-  // so the #484 file on a mirrored post, which #505 says the agent should reach, answers "no such file".
-  it.fails("6. #484: a file on a mirrored post reaches the agent with fetch_file", async () => {
+  // Met (Q112): fetch_file also accepts the mirror's agents (server.ts fileTools canRead), so the #484 file on a mirrored post reaches
+  // the agent. share_file still needs room_members, so the mirror stays read-only (5).
+  it("6. #484: a file on a mirrored post reaches the agent with fetch_file", async () => {
     const got = await mirroredFetch();
     expect(got).toMatchObject({ ok: true, pushed: ["plan.pdf"] });
     expect(got.out).toContain("plan.pdf");

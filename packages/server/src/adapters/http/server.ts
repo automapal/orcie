@@ -27,7 +27,7 @@ import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { FILE_ID_PATTERN, ROOM_POLICY_LIMITS, type SessionEndedCode } from "@orcie/contract";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
-import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, PLUGIN_AGENT_LIMITS, PLUGIN_TOOL_ERROR_CODE, type PluginToolDecl, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
+import { ARG_HIDDEN, argSecretValues, VIEW_SECRET_SHORT_FLAGS, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, PLUGIN_AGENT_LIMITS, PLUGIN_TOOL_ERROR_CODE, type PluginToolDecl, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint, ROOM_NOTE_MAX, MAX_PINS } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
@@ -1220,7 +1220,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       return await fn(session);
     } catch (err) {
       // #191 [automapal-orcie-be-3]: a server that echoes its argv must not show a secret arg in the error either, not only env values.
-      throw new McpError(hideSecrets(err instanceof McpError ? err.message : "the plugin did not answer", [...e.secrets, ...argSecretValues(def.args)]), err instanceof McpError ? err.code : "no_answer");
+      throw new McpError(hideSecrets(err instanceof McpError ? err.message : "the plugin did not answer", [...e.secrets, ...argSecretValues(def.args, { secretShortFlags: VIEW_SECRET_SHORT_FLAGS })]), err instanceof McpError ? err.code : "no_answer");
     } finally { session?.close(); }
   };
   /** A stdio row is used only while its pin still matches what it holds and it would still pass the refusal rules. */
@@ -1293,7 +1293,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => { const labels = mcpStore.labels(r.name); return {
     name: r.name, host: r.stdio ? "" : new URL(r.url).hostname, headers: r.headers, refreshedAt: r.refreshedAt,
-    ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: hideArgSecrets(r.stdio.args), env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
+    ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: hideArgSecrets(r.stdio.args, { secretShortFlags: VIEW_SECRET_SHORT_FLAGS }), env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
     ...(r.source === "workspace" || r.source === "openapi" ? { source: r.source, ...(r.source === "workspace" ? { url: hideArgSecrets([r.url])[0]! } : {}), auth: { kind: r.auth?.kind ?? (Object.keys(r.headers).length ? "header" as const : "none" as const) } } : {}),
     tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}), ...mcpToolLabel(t.annotations, labels[t.name], opMethodOf(r, t.name)) })),
   }; };
@@ -2958,6 +2958,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const fileTools = createFileTools({
     clock, audit, disk: fileDisk, store, uploads,
     isMember: (agentId, cid) => delivery.members(cid).some((a) => a.id === agentId),
+    canRead: (agentId, cid) => inMirror(agentId, cid), // #505: a file on a mirrored post reaches the mirror's agents (read-only)
     holdsSecret: platformSecretCheck({ vaultSecrets: (a) => vault?.redactionSecrets(a) ?? [], containsLiveToken: (t) => external.containsLiveToken(t), agentToken: (a) => opts.containers?.token(a) }),
     post: (agentId, cid, text, tainted, fileId) => router.post(agentId, cid, text, tainted, [fileId]),
   });
@@ -9558,8 +9559,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           for (const u of usageStore.rows(from)) at(u.agentId).turns += u.turns;
           for (const id of known.keys()) for (const d of days) { const n = control.usage(id, d).actions; if (n > 0) at(id).actions += n; }
           const prUrl = /https?:\/\/[^\s)>\]"']+\/pull\/\d+/g;
-          for (const m of store.agentPostsContaining(sinceIso, "/pull/")) for (const u of m.text.match(prUrl) ?? []) at(m.agentId).prs.add(u);
+          // Q119 #393 gap 3 [automapal-orcie-fe-3]: a PR counts only for the agent that opened it, not for one that reviewed or quoted it.
+          // Its opener is the first agent to say it opened it ("opened <url>"), else the first agent to post it, over all time, not only the range.
+          const opener = new Map<string, string>(), claimed = new Set<string>();
+          for (const m of store.agentPostsContaining("", "/pull/")) {
+            for (const x of m.text.matchAll(prUrl)) {
+              const u = x[0], before = m.text.slice(Math.max(0, m.text.lastIndexOf("\n", x.index) + 1, x.index - 60), x.index);
+              if (!claimed.has(u) && /\b(?:opened|opening|created|raised)\b/i.test(before)) { opener.set(u, m.agentId); claimed.add(u); }
+              else if (!opener.has(u)) opener.set(u, m.agentId);
+              if (m.createdAt >= sinceIso) at(m.agentId).prs.add(u);
+            }
+          }
           for (const t of tasks.doneSince(sinceIso)) { const e = at(t.agentId); e.tasksDone++; for (const u of `${t.result}\n${t.evidence}`.match(prUrl) ?? []) e.prs.add(u); }
+          for (const [id, e] of sum) for (const u of e.prs) if (opener.has(u) && opener.get(u) !== id) e.prs.delete(u); // only the opener keeps it (a later claim moves it)
           const rs = router.replyStats(from);
           const links = vault?.list().filter((e) => e.kind === "code_host") ?? [];
           // #454: the newest model mismatch per agent in the last 24 hours (audited once per agent per UTC day), not the range.

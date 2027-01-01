@@ -132,14 +132,16 @@ describe.skipIf(!hasOpenssl)("#388 audit: the cloud address before cloud access 
     expect(w.hits()).toBe(0);
   });
 
-  it.fails("(6) GAP: TLS ended at the relay, the relay's own unauth allowance still counts the off page, so reloading it (or the shell's own requests) turns the 503 into the relay's 429 'Too many requests' page", async () => {
+  // Closed by Q115 [automapal-orcie-fe-3]
+  it("(6) TLS ended at the relay: the off page doesn't count against the relay's own unauth allowance, so reloading it (or the shell's own requests) stays a 503, never the relay's 429", async () => {
     const w = worlds.relay;
     const seen: number[] = [];
     for (let i = 0; i < 10; i++) seen.push((await get(w, i % 2 ? "/api/auth/state" : "/settings/two-factor")).status ?? 0);
     expect(seen).toEqual(Array(10).fill(503));
   });
 
-  it.fails("(7) GAP: TLS ended at the relay, a WebSocket upgrade while off is simply cut (the client RESETs it), and past the relay's allowance it is a 429, not the 503 the raw-TLS path gives", async () => {
+  // Closed by Q115 [automapal-orcie-fe-3]
+  it("(7) TLS ended at the relay: a WebSocket upgrade while off gets the same 503 the raw-TLS path gives, past the relay's allowance too, never cut and never a 429", async () => {
     const w = worlds.relay;
     const seen: number[] = [];
     for (let i = 0; i < 6; i++) seen.push(statusOf(await upgrade(w)));

@@ -511,8 +511,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     },
     agentPostsContaining(sinceIso, needle) {
       const like = `%${needle.replace(/[\\%_]/g, "\\$&")}%`;
-      return (q("SELECT sender_id, text FROM messages WHERE workspace_id=? AND sender_role='agent' AND created_at >= ? AND text LIKE ? ESCAPE '\\'").all(workspaceId, sinceIso, like) as Array<{ sender_id: string; text: string }>)
-        .map((r) => ({ agentId: r.sender_id, text: r.text }));
+      return (q("SELECT sender_id, text, created_at FROM messages WHERE workspace_id=? AND sender_role='agent' AND created_at >= ? AND text LIKE ? ESCAPE '\\' ORDER BY created_at, rowid").all(workspaceId, sinceIso, like) as Array<{ sender_id: string; text: string; created_at: string }>)
+        .map((r) => ({ agentId: r.sender_id, text: r.text, createdAt: r.created_at }));
     },
     agentsCreatedBetween(since, until) {
       return (q("SELECT COUNT(*) AS n FROM agents WHERE workspace_id=? AND created_at >= ? AND created_at <= ?").get(workspaceId, since.toISOString(), until.toISOString()) as { n: number }).n;

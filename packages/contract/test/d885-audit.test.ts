@@ -1,14 +1,13 @@
 // #885 acceptance audit [automapal-orcie-be-3]: hideArgSecrets' three gaps from QA of #191, as fixed by PR #887. One test per
 // case of the issue; each gap is an it.fails, so closing it turns the test red until it becomes a plain it.
 // Gaps (it.fails):
-// - 1c: short flags are hidden only through the opt-in list `secretShortFlags`, and no view passes one (the server's found and
-//   installed connector views, the web's command line), so `-p hunter2` and `-k sk-live-xxx` still show where args are shown.
-// - 2f: a bare token with no well-known prefix (a random 28-character string) still shows; only ghp_, sk-, xox?-, AKIA, a JWT
-//   and the like are hidden on their own.
+// - 1c (closed by Q113 [automapal-orcie-fe-3]: the views now pass VIEW_SECRET_SHORT_FLAGS): short flags are hidden only through the opt-in list `secretShortFlags`, and no view passed one (the server's found and
+//   installed connector views, the web's command line), so `-p hunter2` and `-k sk-live-xxx` showed where args are shown.
+// - 2f: fixed in Q114 [automapal-orcie-fe], base 36a966623: a whole arg of 24+ letters and digits, with both, is hidden too.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ARG_HIDDEN as H, argSecretValues, hideArgSecrets } from "../src/index.js";
+import { ARG_HIDDEN as H, argSecretValues, hideArgSecrets, VIEW_SECRET_SHORT_FLAGS } from "../src/index.js";
 
 const repo = join(import.meta.dirname, "../../..");
 const src = (p: string) => readFileSync(join(repo, p), "utf8");
@@ -27,10 +26,12 @@ describe("#885 audit: hideArgSecrets", () => {
     expect(argSecretValues(["-k", "sk-live-xxx", "-k=sk-live-yyy"], { secretShortFlags: ["-k"] })).toEqual(expect.arrayContaining(["sk-live-xxx", "sk-live-yyy"]));
   });
 
-  it.fails("1c. gap: no view passes a short-flag list, so -p hunter2 and -k sk-live-xxx still show", () => {
+  // Closed by Q113 [automapal-orcie-fe-3]
+  it("1c. every view passes a short-flag list, so -k sk-live-xxx is hidden and -p 5432 stays", () => {
     const all = VIEWS.flatMap(calls);
     expect(all.length).toBe(3);
     for (const l of all) expect(l).toMatch(/secretShortFlags|hideArgSecrets\([^)]*,\s*\w/);
+    expect(hideArgSecrets(["-p", "5432", "-k", "sk-live-xxx", "-k=sk-live-xxx"], { secretShortFlags: VIEW_SECRET_SHORT_FLAGS })).toEqual(["-p", "5432", "-k", H, `-k=${H}`]);
   });
 
   it("2a. a real-shaped token in a URL's path is hidden (Slack webhook, Telegram bot), short or all-letter segments stay", () => {
@@ -62,8 +63,13 @@ describe("#885 audit: hideArgSecrets", () => {
       .toEqual(["https://shop.example/bottles/list", "https://x.example/api/botV2/run", "https://x.example/services/team/build/log", "https://x.example/services/v1/B2/log"]);
   });
 
-  it.fails("2f. gap: a bare token with no well-known prefix still shows", () => {
+  // Was a gap: fixed in Q114 [automapal-orcie-fe], base 36a966623 (BARE_TOKEN in agents.ts).
+  it("2f. a bare token with no well-known prefix is hidden; names, paths, short or one-kind strings stay", () => {
     expect(hideArgSecrets(["abcd1234efgh5678ijkl9012mnop"])).toEqual([H]);
+    expect(argSecretValues(["abcd1234efgh5678ijkl9012mnop"])).toEqual(["abcd1234efgh5678ijkl9012mnop"]);
+    const keep = ["mcp-server-github", "@modelcontextprotocol/server-filesystem", "/home/me/projects2024/notes", "abcd1234efgh5678ijkl", // 20: short
+      "abcdefghijklmnopqrstuvwxyzab", "123456789012345678901234", "server_postgres_2024_edition_v2"];
+    expect(hideArgSecrets(keep)).toEqual(keep);
   });
 
   it("3. --api-key -abc123 hides the value; what reads as the next flag (--verbose, -v, --port=1) stays", () => {

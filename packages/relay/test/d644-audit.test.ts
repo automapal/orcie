@@ -112,10 +112,10 @@ describe("#644 audit: which case the page says", () => {
     expect(words((await get("ann")).body)).not.toMatch(/Last seen/);
   });
 
-  // Gap: after an Orcie drops cleanly (its server stopped: the tunnel socket gets a FIN), the relay keeps the dead tunnel listed,
-  // since relay.ts only drops a tunnel on "close" and has no "end" handler or idle/ping timeout of its own. The next visitor is
-  // forwarded into it and gets the bare errorPage (relay.ts ~443): no Content-Language, no two steps, no "last seen" day.
-  it.fails("C1 gap: the first visitor after an Orcie drops cleanly gets the bare error page, not the #644 offline page", async () => {
+  // After an Orcie drops cleanly (its server stopped: the tunnel socket gets a FIN), the relay drops the tunnel on "end", so the
+  // next visitor gets the #644 offline page, not the bare errorPage (no Content-Language, no two steps, no "last seen" day).
+  // Closed by Q117 [automapal-orcie-fe-3]
+  it("C1: the first visitor after an Orcie drops cleanly gets the #644 offline page, not the bare error page", async () => {
     c.cloud.set("ann", { tunnelSeen: Date.UTC(2026, 11, 21, 8) / 1000 });
     const t = tunnel("ann");
     await until(() => c.relay.tunnels().includes("ann"));
@@ -130,18 +130,17 @@ describe("#644 audit: which case the page says", () => {
     expect(utf8(r.body).match(/<li>/g)?.length).toBe(2);
   });
 
-  // Gap: the relay itself saw the tunnel, but the page still says "hasn't connected to the cloud yet". The cloud learns
-  // tunnel_seen only from the relay's seen report (main.ts: every 600_000 ms) and the relay keeps no record of its own, so an
-  // Orcie that connects and drops (Mac asleep, server stopped) before the next report, which is the owner's case in #639,
-  // is worded as never connected. (The first get only clears the dead tunnel left by the gap above.)
-  it.fails("C1 gap: an Orcie that connected through this relay and dropped before the next seen report is called 'never connected'", async () => {
+  // The cloud learns tunnel_seen only from the relay's seen report (main.ts: every 600_000 ms), so the relay keeps its own record
+  // of the tunnels it saw: an Orcie that connects and drops (Mac asleep, server stopped) before the next report, which is the
+  // owner's case in #639, is worded as offline, not as never connected.
+  // Closed by Q117 [automapal-orcie-fe-3]
+  it("C1: an Orcie that connected through this relay and dropped before the next seen report is not called 'never connected'", async () => {
     c.cloud.set("ann", { tunnelSeen: null });
     const t = tunnel("ann");
     await until(() => c.relay.tunnels().includes("ann"));
     expect((await get("ann")).body).toBe("the app");
     t.close();
     await new Promise((r) => setTimeout(r, 500));
-    await get("ann");
     expect(c.relay.tunnels()).not.toContain("ann");
     const r = await get("ann");
     expect(r.status).toBe(502);
@@ -162,8 +161,8 @@ describe("#644 audit: the two steps", () => {
     // Two steps (an ordered list of two) on the relay's pages; the "off" page needs only step 1.
     const html = (await get("ann")).body;
     expect(html.match(/<li>/g)?.length).toBe(2);
-    expect(pEn).toContain("Not linked yet? On the machine Orcie runs on, run sudo orcie setup --server and open the cloud link it prints.");
-    expect(pZh).toContain("还没有关联？在运行 Orcie 的机器上运行 sudo orcie setup --server，然后打开它显示的云端链接。");
+    expect(pEn).toContain("Not linked yet? On the machine Orcie runs on, run sudo orcie setup --server (on a Mac, orcie connect) and open the cloud link it prints.");
+    expect(pZh).toContain("还没有关联？在运行 Orcie 的机器上运行 sudo orcie setup --server（Mac 上运行 orcie connect），然后打开它显示的云端链接。");
     c.cloud.set("cid", { tunnelSeen: null }); c.enabled = false; tunnel("cid"); await until(() => c.relay.tunnels().includes("cid"));
     expect((await get("cid")).body.match(/<li>/g)?.length).toBe(1);
   });
@@ -173,17 +172,23 @@ describe("#644 audit: the two steps", () => {
     expect(src).toMatch(/connect.*--from-setup|--from-setup.*connect/);
   });
 
-  // Gap: step 2 is the only "how to link" step, and its command is refused on a Mac, where the #639 owner runs Orcie
-  // ("Mac asleep" in the issue). serverSetup() says "--server is for a Linux box. On a Mac, run `orcie setup`. Nothing changed."
-  // The page should name a command that works on the owner's machine (or both).
+  // Step 2 is the only "how to link" step, and `setup --server` is refused on a Mac, where the #639 owner runs Orcie ("Mac
+  // asleep" in the issue). serverSetup() says "--server is for a Linux box. On a Mac, run `orcie setup`. Nothing changed.", and
+  // plain `orcie setup` only hints `orcie connect` for the cloud link, so the page names both commands.
   it("C3 (source): `orcie setup --server` refuses on a Mac and points at plain `orcie setup`", () => {
     const src = readFileSync(join(ROOT, "packages/server/src/cli/server-install.ts"), "utf8");
     expect(src).toContain("if (io.platform === \"darwin\") { say(\"--server is for a Linux box. On a Mac, run `orcie setup`. Nothing changed.\"); return 1; }");
   });
-  it.fails("C3 gap: step 2 gives only `sudo orcie setup --server`, which a Mac refuses; a Mac owner gets no command that works", async () => {
+  // Closed by Q120 [automapal-orcie-fe-3]
+  it("C3: step 2 also gives a Mac owner a command that links (`orcie connect`), in en and zh-CN", async () => {
     c.cloud.set("ann", { tunnelSeen: null });
     const p = words((await get("ann")).body);
     expect(p).toMatch(/orcie setup(?! --server)|\bMac\b/);
+    expect(p).toContain("on a Mac, orcie connect");
+    expect(words((await get("ann", { lang: "zh-CN" })).body)).toContain("Mac 上运行 orcie connect");
+    expect((await get("ann")).body).toContain("<code>orcie connect</code>");
+    const src = readFileSync(join(ROOT, "packages/server/src/cli/ops.ts"), "utf8");
+    expect(src).toMatch(/link it to your Automapal account with \\`\$\{d\.prebuilt \? "orcie" : "\.\/orcie"\} connect\\`/);
   });
 });
 
