@@ -112,7 +112,8 @@ describe("server test groups", () => {
     expect(groups.security).toEqual(expect.arrayContaining(["test/security/tool-gate.test.ts", "test/security/redact.test.ts", "test/security/d102-relaxed.test.ts"]));
     expect(groups.units.some((f) => /^test\/(audit-gaps|code-host|credentials|cross-turn-token|d102-|d108-host-relaxed|d145-|d207-|d211-|d224-|d34-|egress-recheck|redact|tool-detail-redact|tool-gate)/.test(f))).toBe(false);
     // Slice 15 [automapal-orcie-be]: the 13 agent tool files (activity, requests, tasks, report, memory, search, self-edit, profile) are in test/tools/.
-    expect(groups.tools).toHaveLength(14); // 13, plus d645-audit (#645) [automapal-orcie-fe]
+    expect(groups.tools).toHaveLength(15); // 13, plus d645-audit (#645) [automapal-orcie-fe], plus d372-audit (#372) [automapal-orcie-frontend]
+    expect(groups.tools).toContain("test/tools/d372-audit.test.ts"); // #372 acceptance audit [automapal-orcie-frontend]
     expect(groups.tools).toEqual(expect.arrayContaining(["test/tools/memory.test.ts", "test/tools/self-edit-flow.test.ts", "test/tools/sqlite-activity.test.ts"]));
     expect(groups.units.some((f) => /^test\/(activity-|d124-|gpt-dm-ids|memory|profile|requests|search|self-edit|sqlite-activity|tasks)/.test(f))).toBe(false);
     // Slice 16 [automapal-orcie-be]: the 12 conversation router files (routing, wake cap, D87, D140, notices, reply last block, recall) are in test/router/.
