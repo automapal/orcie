@@ -7,6 +7,7 @@ import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
 import { ago } from "./relativeTime";
 import { ClipText, labelGap } from "./ClipText";
+import { lanPowerText } from "./notEncrypted";
 
 /** The providers the server offers connector tools to (mirrors CONNECTOR_PROVIDERS in packages/server/src/domain/activity.ts). */
 export const CONNECTOR_PROVIDERS: readonly string[] = ["claude", "openai", "gemini"];
@@ -147,7 +148,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
         default: break;
       }
     }
-    return w("common.tryAgain");
+    // #671 Q104 [automapal-orcie-frontend]: an owner-power refusal over the home network says why and where, not "Try again".
+    return lanPowerText(e) ?? w("common.tryAgain");
   }, []);
 
   /** #311: on Retry the error (and its button, which keeps focus) stays until the answer; once loaded, focus goes to the heading. */
