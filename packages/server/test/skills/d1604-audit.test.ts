@@ -72,7 +72,8 @@ async function setup() {
   const audits = async (kind: string) => ((await call("GET", `/api/audit?kind=${kind}`)).body.entries as Array<{ detail: string }>).map((e) => e.detail);
   const stored = () => { const db = openSqliteMcpConnectors(dir); try { return db.agent(ada.id); } finally { db.close(); } };
   const later = (ms: number) => { offset += ms; };
-  return { ada, turn, tick, open, answer, audits, stored, mcp, later };
+  const relaxed = (on: boolean) => call("PUT", "/api/safety/relaxed", { on });
+  return { ada, turn, tick, open, answer, audits, stored, mcp, later, relaxed };
 }
 
 describe("#1604 audit", () => {
@@ -168,16 +169,21 @@ describe("#1604 audit", () => {
     expect((await s.turn(["write", { a: 1 }]))[0]!.ok).toBe(true); // the first grant is still there for its own args
   });
 
-  // Gap: the turn gate refuses every connector call once the turn is tainted ("not available while handling untrusted input"), before
-  // approve runs, so no request is made. That is stricter than §10.2 (nothing runs), but the criterion says the call asks; only
-  // needsApproval("write", "never", true) holds it today. Needs a ruling: change the criterion, or let the gate pass connector writes to approve.
-  it.fails("5b. an approval: never write tick still asks in a tainted turn (the turn gate refuses first; no request is made)", async () => {
+  // Ruling (#9079): keep the turn gate; agent-skills-mcp §3 (table, line 129) refuses connector tools in a tainted turn, stricter than
+  // the criterion. Relaxed mode doesn't lift it: tool-gate.ts refuses a connector call in a tainted turn "relaxed or not" (#642 slice 2),
+  // so no tainted connector write ever reaches approve; needsApproval("write", "never", true) is the backstop behind the gate.
+  it("5b. a tainted turn's connector write is refused before approval, guarded or relaxed: nothing is called and nothing asks", async () => {
     const s = await setup();
     expect((await s.tick([{ name: "write", approval: "never" }, "search"])).status).toBe(200);
-    const [, write] = await s.turn(["search", {}], ["write", { a: 2 }]);
-    expect(write!.out).toMatch(/^waiting for owner approval #\d+/);
-    const [r] = await s.open();
-    expect(r!.mcp).toMatchObject({ tool: "write", tainted: true });
+    const [, refused] = await s.turn(["search", {}], ["write", { a: 2 }]);
+    expect(refused!.out).toBe("not available while handling untrusted input");
+    expect((await s.relaxed(true)).status).toBe(200);
+    const [, relaxed] = await s.turn(["search", {}], ["write", { a: 2 }]);
+    expect(relaxed!.out).toBe("not available while handling untrusted input");
+    expect(s.mcp.called.map((c) => c.name)).toEqual(["search", "search"]);
+    expect(await s.open()).toEqual([]);
+    expect(await s.audits("connector.approval_asked")).toEqual([]);
+    expect(needsApproval("write", "never", true)).toBe(true);
   });
 
   it("5c. a denied request answers `owner denied #N`, inside the 24 h window; after it, asking again is a fresh question", async () => {
