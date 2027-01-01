@@ -18,7 +18,7 @@ import { ActivityRow } from "./ActivityRow";
 import { DetailLoader, RelaxedHere } from "./CallDetail";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { MessageBox } from "./MessageBox";
-import { MirrorBar, MirrorControls, type MirrorView } from "./MirrorBar";
+import { MIRROR_TEXT_ONLY_ID, MirrorBar, MirrorControls, type MirrorView } from "./MirrorBar";
 import { mirrorHostAgents } from "./roomActivity";
 import { NO_SHARED_TEXT } from "./NoSharedRooms";
 import { PeoplePage } from "./PeoplePage";
@@ -2054,7 +2054,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             <TypingIndicator agentIds={workingAgents.length > 0 ? [] : typingNow} names={agentNames} />
             <ExternalCards cards={cardsHere.cards} holds={cardsHere.holds} names={agentNames} />
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView}
-              composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" composerId="message-box" mentionables={mirrorMentionables}
+              composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" composerId="message-box" describedBy={MIRROR_TEXT_ONLY_ID} mentionables={mirrorMentionables}
                 placeholder={composerPlaceholder(selected.kind, selected.title)} />} />
               : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
               ? <p className="read-only-note" role="status" data-testid="read-only-note">{tr("app.readOnly")}{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>{tr("app.readOnlyRetry")}</button></> : null}</p>

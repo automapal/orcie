@@ -2012,6 +2012,7 @@ select:disabled { opacity: .55; cursor: default; }
 .mirror-bar p { margin: 0; overflow-wrap: anywhere; }
 .mirror-bar .mirror-line { color: var(--muted, inherit); font-size: 12px; }
 .mirror-bar .mirror-sub { display: block; }
+.mirror-bar .mirror-text-only { color: var(--muted, inherit); font-size: 12px; margin-top: 4px; }
 .mirror-pop { min-width: 280px; }
 .mirror-controls { display: flex; flex-direction: column; gap: 8px; }
 .mirror-controls-title { margin: 0; }

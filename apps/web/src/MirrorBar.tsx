@@ -14,6 +14,9 @@ import { Icon } from "./Icons";
 
 export type MirrorView = MirrorInfo & MirrorHostActivityView;
 
+/** #484 [automapal-orcie-fe-3]: the id of the "text only, no files" note under the mirror's message box; the box is described by it. */
+export const MIRROR_TEXT_ONLY_ID = "mirror-text-only";
+
 const ENDED: Readonly<Record<MirrorEnd, TKey>> = {
   left: "mirror.ended.left", removed: "mirror.ended.removed",
   room_ended: "mirror.ended.room_ended", pairing_cut: "mirror.ended.pairing_cut",
@@ -41,7 +44,8 @@ export function MirrorBar({ mirror, composer }: { mirror: MirrorView; composer?:
           </>
         )}
       </p>
-      {!ended && composer ? <div className="mirror-composer">{composer}</div> : null}
+      {!ended && composer ? <div className="mirror-composer">{composer}
+        <p id={MIRROR_TEXT_ONLY_ID} className="mirror-text-only" data-testid="mirror-text-only">{tr("mirror.textOnly")}</p></div> : null}
     </div>
   );
 }

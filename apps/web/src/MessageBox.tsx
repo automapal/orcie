@@ -31,7 +31,7 @@ function touchFirst(): boolean {
  * Where a message is written (spec 08 section 1.1). Desktop: Enter sends, Shift+Enter is a new line. Phone: Enter is a
  * new line and the button sends. Typing @ offers the conversation's members.
  */
-export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer", composerId, placeholder, mentionables = [], prefill, draftKey, onUpload }: {
+export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer", composerId, placeholder, mentionables = [], prefill, draftKey, onUpload, describedBy }: {
   onSend: (text: string, attachmentIds?: readonly string[]) => void; disabled?: boolean; testIdPrefix?: string; placeholder?: string;
   /** DOM id for the textarea, when the page's skip link points at it (the main composer). */
   composerId?: string;
@@ -42,6 +42,8 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   draftKey?: string | undefined;
   /** U10: uploads one file and answers what the server stored. Absent: no Attach button. */
   onUpload?: ((file: File) => Promise<UploadedFile>) | undefined;
+  /** #484 [automapal-orcie-fe-3]: the id of a note about this box (the mirror's "text only" line), read with the box. */
+  describedBy?: string | undefined;
 }) {
   const tr = useT();
   const hint = placeholder ?? tr("composer.placeholder");
@@ -247,7 +249,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
       {/* aria-expanded is not allowed on a textarea (axe aria-allowed-attr); aria-autocomplete + aria-controls name the listbox while it is open. */}
       <textarea ref={box} id={composerId} data-testid={`${testIdPrefix}-input`} className="mbox-input" rows={1} value={text} placeholder={hint}
         maxLength={MESSAGE_LIMIT} disabled={disabled} aria-label={hint}
-        {...(sendsOnEnter ? { "aria-describedby": keysId } : {})} {...(left < 0 ? { "aria-invalid": true } : {})}
+        {...(sendsOnEnter || describedBy ? { "aria-describedby": [describedBy, sendsOnEnter ? keysId : undefined].filter(Boolean).join(" ") } : {})} {...(left < 0 ? { "aria-invalid": true } : {})}
         // Board #232 [automapal-orcie-fe-4]: the arrows moved aria-selected only, so a screen reader heard nothing; the picked option is the active descendant.
         aria-autocomplete="list" {...(listOpen ? { "aria-controls": listId, "aria-activedescendant": `${listId}-${Math.min(pick, options.length - 1)}` } : {})}
         onChange={(e) => { setText(e.target.value); track(e.target.value, e.target.selectionStart ?? e.target.value.length); }}
