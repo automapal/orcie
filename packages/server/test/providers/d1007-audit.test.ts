@@ -219,7 +219,8 @@ describe("#1007 audit: 2 fewer audit rows", () => {
     } finally { log.close(); }
   });
 
-  it.fails("2c gap: model calls are an area filter of the Changes tab; the Tool calls tab (ActivityFeed) does not show them", () => {
+  // Closed by Q110 [automapal-orcie-fe-3]: the Tool calls tab has Show → Model calls (model.* audit rows).
+  it("2c model calls are listed under Tool calls (ActivityFeed's Model calls view)", () => {
     const feed = readFileSync(join(WEB, "ActivityFeed.tsx"), "utf8");
     expect(feed).toMatch(/model\.call|kind: "model\./);
   });
