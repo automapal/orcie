@@ -211,11 +211,14 @@ describe("#1632 acceptance audit", { timeout: 60_000 }, () => {
   // Gap: the server reads tenant and groups, and an old-SDK reply still works, but the contract type of signin.complete still says
   // {sub, email?, name?} (packages/contract/src/plugins.ts), PLUGIN_API_VERSION is the 1.1.0 of #1660's signin.check, and
   // @orcie/plugin-sdk is unversioned (0.0.0) with no signin types: no SDK version bump carries the change.
-  it.fails("6. the signin.complete contract change (tenant, groups) ships with an SDK version bump; plugins on the old SDK still work", async () => {
+  // [automapal-orcie-be-3] The met half of 6 is a plain test, so a regression shows before the gap closes.
+  it("6a. plugins on the old SDK still work: a reply with no tenant and no groups signs in", async () => {
     const w = await boot();
     await w.joinPolicy({ joinPolicy: "auto", joinRole: "member" });
-    // The old SDK's reply: no tenant, no groups.
     expect((await w.signIn({ sub: "u-1", email: "ann@acme.example", name: "Ann" })).sid).toBeDefined();
+  });
+
+  it.fails("6b. the signin.complete contract change (tenant, groups) ships with an SDK version bump", () => {
     const contract = readFileSync(join(REPO, "packages/contract/src/plugins.ts"), "utf8");
     const complete = contract.split("\n").find((l) => l.includes('"signin.complete":')) ?? "";
     expect(complete).toMatch(/\btenant\?:/);
@@ -252,10 +255,14 @@ describe("#1632 acceptance audit", { timeout: 60_000 }, () => {
 
   // Gap: the vendor check passes, but the contract is not documented: plugin-host.md §4 still gives signin.complete as
   // {sub, email?, name?} and only points to d1632 for "proposed extensions", and the SDK says signin.* is not covered yet.
-  it.fails("8. no vendor code in core; the contract is documented in plugin-host.md and the SDK", () => {
+  // [automapal-orcie-be-3] The met half of 8 is a plain test, so a regression shows before the gap closes.
+  it("8a. no vendor code in core", () => {
     const files = srcFiles(join(__dirname, "../../src"), /signin|plugin-routes/);
     expect(files.length).toBeGreaterThan(2);
     for (const f of files) expect(readFileSync(f, "utf8")).not.toMatch(/\b(okta|auth0|entra|azure ?ad|keycloak|authentik|onelogin|ping ?identity|jumpcloud|feishu|lark|dingtalk|wecom)\b/i);
+  });
+
+  it.fails("8b. the contract is documented in plugin-host.md and the SDK", () => {
     const host = readFileSync(join(REPO, "docs/design/plugin-host.md"), "utf8");
     const line = host.split("\n").find((l) => l.includes("`signin.complete {query}`")) ?? "";
     expect(line).toMatch(/tenant/);
