@@ -18,8 +18,8 @@
 // cookie. Audit: `plugin.signin <id> ok` or `<id> refused <code>`, never the sub, the email or the name. Every plugin call has a 10 s timeout.
 //
 // Refusals (d1632 §4) [automapal-orcie-be-3]. `signin.complete` may answer `{error: "<code>", message?: {en?, "zh-CN"?}}` instead: the
-// code (`^[a-z][a-z0-9_]{0,31}$`, else `bad_reply`) is audited, the message never is. Each text is plain, trimmed, stripped of control
-// characters and cut at 200 characters; other locales are dropped. The callback lands on `/?signin=failed&outcome=<id>`: a one-use
+// code (`^[a-z][a-z0-9_]{0,31}$`, else `bad_reply`) is audited, the message never is. Each text is plain, trimmed, stripped of control,
+// direction and zero-width characters and cut at 200 characters; other locales are dropped. The callback lands on `/?signin=failed&outcome=<id>`: a one-use
 // id (2 minutes, in memory) the page trades on `GET /api/auth/signin-outcome/:id` for `{source, code, message?}`, so the text is never
 // in a URL, a cookie or a log. A throw, a timeout or a malformed reply stays a core code with core's own text.
 //
@@ -31,7 +31,7 @@
 // The server and plugin-host wiring (the live plugin list, `call`) follows be's slice 2 (#1478); this module takes them as inputs.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import type { RoutePolicy, SigninOutcomeView } from "@orcie/contract";
+import { PLUGIN_UNSAFE_TEXT, type RoutePolicy, type SigninOutcomeView } from "@orcie/contract";
 import type { AuditLog } from "../ports.js";
 import type { RouteRegistry } from "../route-registry.js";
 import { httpsHost } from "../domain/vault-egress.js";
@@ -117,12 +117,12 @@ export class PluginRefusal extends Error {
 }
 export const REFUSAL_CODE = /^[a-z][a-z0-9_]{0,31}$/;
 const REFUSAL_LOCALES = ["en", "zh-CN"] as const;
-// eslint-disable-next-line no-control-regex
-const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/g;
-/** One refusal text as shown: plain text, control characters stripped, trimmed, cut at 200 characters with "…". Empty: undefined. */
+// [automapal-orcie-be-3] Control, bidi and zero-width characters (a U+202E would flip the text on the sign-in page).
+const UNSAFE = new RegExp(PLUGIN_UNSAFE_TEXT.source, "gu");
+/** One refusal text as shown: plain text, control, direction and zero-width characters stripped, trimmed, cut at 200 characters with "…". Empty: undefined. */
 export function refusalText(v: unknown): string | undefined {
   if (typeof v !== "string") return undefined;
-  const t = v.slice(0, 4096).replace(CONTROLS, "").trim();
+  const t = v.slice(0, 4096).replace(UNSAFE, "").trim();
   if (!t) return undefined;
   const chars = [...t];
   const max = PLUGIN_ROUTE_LIMITS.refusalMaxChars;
