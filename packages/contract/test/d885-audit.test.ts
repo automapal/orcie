@@ -3,8 +3,6 @@
 // Gaps (it.fails):
 // - 1c: short flags are hidden only through the opt-in list `secretShortFlags`, and no view passes one (the server's found and
 //   installed connector views, the web's command line), so `-p hunter2` and `-k sk-live-xxx` still show where args are shown.
-// - 2e: the issue's own path examples (`…/services/T000/B000/XXXX`, `…/botTOKEN/getMe`) still show: PATH_TOKEN needs 20+
-//   characters with a letter and a digit, so only real-shaped Slack/Telegram/Discord tokens are hidden.
 // - 2f: a bare token with no well-known prefix (a random 28-character string) still shows; only ghp_, sk-, xox?-, AKIA, a JWT
 //   and the like are hidden on their own.
 import { readFileSync } from "node:fs";
@@ -55,9 +53,13 @@ describe("#885 audit: hideArgSecrets", () => {
     expect(hideArgSecrets(["ghp_" + "a1".repeat(18), "sk-proj-abcdefghijklmnop", "mcp-server-github", "sk-short"])).toEqual([H, H, "mcp-server-github", "sk-short"]);
   });
 
-  it.fails("2e. gap: the issue's own path examples (…/T000/B000/XXXX, …/botTOKEN/getMe) still show", () => {
-    expect(hideArgSecrets(["https://hooks.example.com/services/T000/B000/XXXX"])).not.toEqual(["https://hooks.example.com/services/T000/B000/XXXX"]);
-    expect(hideArgSecrets(["https://api.example.com/botTOKEN/getMe"])).not.toEqual(["https://api.example.com/botTOKEN/getMe"]);
+  it("2e. the issue's own path examples (…/T000/B000/XXXX, …/botTOKEN/getMe) are hidden, whatever the token's shape", () => {
+    expect(hideArgSecrets(["https://hooks.example.com/services/T000/B000/XXXX"])).toEqual([`https://hooks.example.com/services/T000/B000/${H}`]);
+    expect(hideArgSecrets(["https://api.example.com/botTOKEN/getMe"])).toEqual([`https://api.example.com/${H}/getMe`]);
+    expect(argSecretValues(["https://hooks.example.com/services/T000/B000/XXXX", "https://api.example.com/botTOKEN/getMe"])).toEqual(expect.arrayContaining(["XXXX", "botTOKEN"]));
+    // what only looks like them stays: a lowercase word after /bot, a bot segment deeper in the path, services without T…/B…
+    expect(hideArgSecrets(["https://shop.example/bottles/list", "https://x.example/api/botV2/run", "https://x.example/services/team/build/log", "https://x.example/services/v1/B2/log"]))
+      .toEqual(["https://shop.example/bottles/list", "https://x.example/api/botV2/run", "https://x.example/services/team/build/log", "https://x.example/services/v1/B2/log"]);
   });
 
   it.fails("2f. gap: a bare token with no well-known prefix still shows", () => {
