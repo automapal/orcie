@@ -40,9 +40,8 @@ function fresh() {
 const e2eSpecs = () => { const dir = join(repo, "packages/e2e/tests"); return readdirSync(dir).filter((f) => f.endsWith(".spec.ts")).map((f) => ({ f, text: readFileSync(join(dir, f), "utf8") })); };
 
 describe("#385 item 1: interactive start", () => {
-  // Gap: setup asks nothing up front. The port is asked only when it is taken, there is no name question, and the cloud link
-  // is a closing hint (`orcie connect`), never a yes/no question.
-  it.fails("asks its questions up front (cloud link yes/no, name, port), then runs without asking", async () => {
+  // Closed [automapal-orcie-fe-3]: a first setup at a terminal asks the cloud link (yes/no), the name and the port before any work.
+  it("asks its questions up front (cloud link yes/no, name, port), then runs without asking", async () => {
     const w = fresh();
     expect(await setup(w.deps)).toBe(0);
     const firstRun = w.events.findIndex((e) => e.startsWith("run docker build") || e.startsWith("run npm"));
@@ -70,8 +69,8 @@ describe("#385 done-when 1: a fresh setup does the minimum", () => {
 });
 
 describe("#385 item 5: a clear progress bar in setup", () => {
-  // Gap: setup prints one "Building (this can take a few minutes the first time)..." line; no n/N step list and no estimate.
-  it.fails("setup shows its steps as n/N (engine … done), the current one, and an estimate for long steps", async () => {
+  // Closed [automapal-orcie-fe-3]: setup prints "n/N step: ..." for each step (engine … done), with an estimate for the long ones.
+  it("setup shows its steps as n/N (engine … done), the current one, and an estimate for long steps", async () => {
     const w = fresh();
     expect(await setup(w.deps)).toBe(0);
     const steps = w.logs.map((l) => /^\s*(\d+)\/(\d+)\b/.exec(l)).filter((m): m is RegExpExecArray => m !== null);
