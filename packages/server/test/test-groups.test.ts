@@ -44,6 +44,7 @@ describe("server test groups", () => {
     expect(groups.external).toContain("test/external/d1661-external-devices.test.ts");
     expect(groups.plugins).toContain("test/plugins/d1662-audit.test.ts"); // #1662 acceptance audit [automapal-orcie-be-2]
     expect(groups.plugins).toContain("test/plugins/d1795-audit.test.ts"); // #1795 acceptance audit [automapal-orcie-frontend]
+    expect(groups.plugins).toContain("test/plugins/d1440-audit.test.ts"); // #1440 acceptance audit [automapal-orcie-fe-2]
     expect(groups.plugins).toContain("test/plugins/d1538-audit.test.ts"); // #1538 acceptance audit [automapal-orcie-frontend]
     expect(groups.plugins).toContain("test/plugins/d1592-audit.test.ts"); // #1592 acceptance audit [automapal-orcie-fe-3]
     expect(groups.codehost).toContain("test/codehost/d1017-audit.test.ts"); // #1017 acceptance audit [automapal-orcie-frontend]
