@@ -124,7 +124,8 @@ describe("server test groups", () => {
     // #351 QA [automapal-orcie-be-4] adds the containers-left-running test (24).
     // #1538 [automapal-orcie-be-2] adds the `orcie plugin` wiring test (25).
     // #643 audit [automapal-orcie-be] adds the Q14 audit (26).
-    expect(groups.install).toHaveLength(26);
+    // #231/#213 audit [automapal-orcie-be] adds the Q32 audit (27).
+    expect(groups.install).toHaveLength(27);
     expect(groups.install).toEqual(expect.arrayContaining(["test/install/d187-install.test.ts", "test/install/orcie-wrapper.test.ts", "test/install/d121-update.test.ts", "test/install/p643-release-binaries.test.ts", "test/install/p643-server-e2e.test.ts"]));
     expect(groups.units.some((f) => /^test\/(autostart|d117-|d121-|d139-|d142-|d187-|d203-scenario30|d231-|launcher-commands|orcie-wrapper|p643-|safe-cwd|server-env-passthrough)/.test(f))).toBe(false);
     // Slice 21 [automapal-orcie-be-4]: the 11 ops files (fleet, doctor, drain, data dir, second stack, export/import) are in test/ops/;
