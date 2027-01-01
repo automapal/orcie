@@ -131,6 +131,10 @@ node --test tools/check-no-vendor.test.mjs > /dev/null || fail "the vendor-name 
 node tools/check-no-vendor.mjs || fail "core code names an agent vendor (byo-agents §9.8); see the lines above"
 node --test tools/check-protocol-docs.test.mjs > /dev/null || fail "the protocol-docs check's own tests failed"
 node tools/check-protocol-docs.mjs || fail "a /x/v1 route is missing from the protocol pages (byo-agents §9.8); see the lines above"
+# #1631 gap 14 [automapal-orcie-frontend]: an agent connects from docs/ops/external-agents-protocol.md alone; its "Connect
+# yourself" steps run as written (sh, curl, jq) against a test server from the build above: me, inbox, claim, working, progress, reply.
+node --test tools/check-connect-from-docs.test.mjs > /dev/null || fail "the docs-alone connect check's own tests failed"
+node tools/check-connect-from-docs.mjs || fail "an agent cannot connect from docs/ops/external-agents-protocol.md alone (#1631 gap 14); see the lines above"
 [ ! -e tools/test-check-vm-units.sh ] || tools/test-check-vm-units.sh || fail "the VM unit check or its tests failed"
 tools/test-check-links.sh || fail "the link check's own tests failed"
 tools/test-check-notice-refs.sh || fail "the NOTICE reference check's own tests failed"
