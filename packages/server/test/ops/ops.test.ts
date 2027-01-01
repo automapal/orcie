@@ -1300,7 +1300,7 @@ describe("#385 setup answers", () => {
     return { posts, post, spawned: () => { spawnedNow++; } };
   }
   const answering = (names: string[]) => { const q = [...names]; return async (question: string, f: string) => (/^Name for this Orcie/.test(question) ? q.shift() ?? "" : f); };
-  const starts = (posts: Array<{ path: string }>) => posts.filter((p) => p.path === "/api/cloud/device/start");
+  const starts = <T extends { path: string }>(posts: T[]) => posts.filter((p) => p.path === "/api/cloud/device/start");
 
   it("cloud yes with a name links once, with that name, after the server started; setup returns 0", async () => {
     const l = linking();
