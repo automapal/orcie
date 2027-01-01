@@ -1,9 +1,8 @@
 // #1717 acceptance audit [automapal-orcie-be-3]: HR's frame has a generated "What Orcie can do now" section, refreshed every
 // release, as built by PR #1733. One test per point of the issue's proposal and acceptance; the gap is an it.fails, so closing
 // it turns the test red until it becomes a plain it.
-// Gap (it.fails):
-// - 7: the generator reads docs/guide/*.md only, not "the user-facing parts of docs/design/*" (proposal 2), so two of the
-//   issue's own examples, sign-in plugins (#1632) and signed-in devices (#1660), are not on HR's list.
+// Gaps: none. 7 was met by Q96 [automapal-orcie-fe-2]: the generator also reads "the user-facing parts of docs/design/*"
+// (proposal 2), a design doc's line being optional, so sign-in plugins (#1632) and signed-in devices (#1660) are on HR's list.
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +16,7 @@ import { CAPABILITIES_SECTION as S } from "../../src/domain/capabilities.generat
 const repo = join(import.meta.dirname, "../../../..");
 const src = (p: string) => readFileSync(join(repo, p), "utf8");
 const GEN = join(repo, "tools/gen-capabilities.mjs");
-type Gen = { capabilitiesSection: (dir?: string) => string; renderModule: (t: string) => string; MAX_CHARS: number };
+type Gen = { capabilitiesSection: (dir?: string, designDir?: string) => string; renderModule: (t: string) => string; MAX_CHARS: number };
 const gen = () => import(GEN) as Promise<Gen>;
 const items = S.split("\n").filter((l) => l.startsWith("- "));
 const english = readdirSync(join(repo, "docs/guide")).filter((f) => f.endsWith(".md") && !/\.[a-z]{2}(-[A-Z]{2})?\.md$/.test(f)).sort();
@@ -38,8 +37,11 @@ describe("#1717 audit: HR's generated capabilities section", () => {
   it("2. the list is generated from the guide docs: one item per English guide doc, each with what it does and what turns it on", async () => {
     const g = await gen();
     expect(src("packages/server/src/domain/capabilities.generated.ts")).toBe(g.renderModule(g.capabilitiesSection()));
-    expect(items.map((l) => /\(docs\/guide\/([a-z0-9-]+\.md)\)$/.exec(l)?.[1])).toEqual(english);
-    for (const l of items) expect(l).toMatch(/^- [^.].+\. Turn on: .+\. \(docs\/guide\/[a-z0-9-]+\.md\)$/);
+    // Q96 [automapal-orcie-fe-2]: the guide docs come first, one each; design docs with a line follow them.
+    const guideItems = items.filter((l) => l.includes("(docs/guide/"));
+    expect(items.slice(0, guideItems.length)).toEqual(guideItems);
+    expect(guideItems.map((l) => /\(docs\/guide\/([a-z0-9-]+\.md)\)$/.exec(l)?.[1])).toEqual(english);
+    for (const l of items) expect(l).toMatch(/^- [^.].+\. Turn on: .+\. \(docs\/(guide|design)\/[a-z0-9-]+\.md\)$/);
     // The issue's other examples are there: plugins, chat channels, permission policies, agents run on your own machine.
     expect(S).toMatch(/Settings → Plugins/); expect(S).toMatch(/chat app/); expect(S).toMatch(/allow or deny one permission/); expect(S).toMatch(/run yourself/);
   });
@@ -57,7 +59,7 @@ describe("#1717 audit: HR's generated capabilities section", () => {
     expect(() => g.capabilitiesSection(d)).toThrow(/without .*: b\.md$/);
     // A copy of the repo's generator, guide docs and generated file: --check passes, then fails once a doc's line changes.
     const root = tmp("orcie-d1717r-");
-    for (const p of ["tools/gen-capabilities.mjs", "docs/guide", "packages/server/src/domain/capabilities.generated.ts"]) {
+    for (const p of ["tools/gen-capabilities.mjs", "docs/guide", "docs/design", "packages/server/src/domain/capabilities.generated.ts"]) {
       mkdirSync(join(root, p, ".."), { recursive: true }); cpSync(join(repo, p), join(root, p), { recursive: true });
     }
     const check = () => spawnSync(process.execPath, [join(root, "tools/gen-capabilities.mjs"), "--check"], { encoding: "utf8" });
@@ -102,8 +104,10 @@ describe("#1717 audit: HR's generated capabilities section", () => {
     expect(w.system).not.toBe(""); expect(w.system).not.toContain("What Orcie can do now");
   });
 
-  it.fails("7. gap: the list is built from docs/guide only, so the issue's sign-in plugins (#1632) and signed-in devices (#1660) are missing", () => {
+  // Met (Q96) [automapal-orcie-fe-2]: design docs with an hr-capability line are read too; d1632 and d1660 carry one.
+  it("7. the list also covers the user-facing design docs: the issue's sign-in plugins (#1632) and signed-in devices (#1660)", () => {
     expect(src("tools/gen-capabilities.mjs")).toMatch(/docs\/design/);
+    expect(S).toMatch(/\(docs\/design\/d1632-signin-plugins\.md\)$/m); expect(S).toMatch(/\(docs\/design\/d1660-sessions\.md\)$/m);
     expect(S).toMatch(/sign-in plugin/i);
     expect(S).toMatch(/signed-in devices|sessions/i);
   });

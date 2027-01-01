@@ -2,6 +2,8 @@
 
 Status: proposed. Issues #1632 and #1633 (§5, §5a; parent #1440). Design only; no code lands with this note. [automapal-orcie-be]
 
+<!-- hr-capability: Let people sign in with an outside identity source through a sign-in plugin, and choose for each sign-in method who can join (only people you invite, anyone can ask to join, or anyone gets in right away) and with which role; install a sign-in plugin in Settings → Plugins, then Settings → Sign-in methods (owners) -->
+
 Builds on #1444 (the `IdentityProvider` port, Google behind it) and [plugin-host.md](plugin-host.md) §4 (the `signin` port:
 `begin`, `complete`, `linked`, core-owned callback, state and replay set). The owner's rule stands: Feishu OAuth, the tenant
 check, its bot and its assistant live in the pilot's own plugin. Core gets only the generic contract below, and no vendor name,
