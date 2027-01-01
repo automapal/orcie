@@ -1287,6 +1287,9 @@ export function createRouter(d: RouterDeps): Router {
     if (d.imagesBuilding?.()) {
       const k = pkey(agentId, conversationId);
       buildWaiting.set(k, { agentId, conversationId, asked: (buildWaiting.get(k)?.asked ?? false) || (lastAsked.get(k) ?? false) });
+      // #210 (3) [automapal-orcie-be-3]: in a room the notice names no agent, so every agent there that fails during the build
+      // shares one (the same text dedupes); an agent's own DM keeps the named sentence.
+      if (!d.store.agents().some((a) => a.dmId === conversationId)) return notice(conversationId, ["turn.images_building", {}], "The agents here will answer in a few minutes: Orcie is still building its agent images after an update. Your message is kept, and they answer it once the build is done.", "agent-failed", true);
       return notice(conversationId, ["turn.images_building", { agent: agent.name }], `${agent.name} will answer in a few minutes: Orcie is still building its agent images after an update. Your message is kept, and ${agent.name} answers it once the build is done.`, "agent-failed", true, agent.id);
     }
     const why = failureReason(e);
