@@ -5,7 +5,7 @@ import type { AppProps } from "./App";
 import type { MemberSessionState, MemberStatus, SessionBody } from "./contract";
 import { ResetPage, resetTokenOf } from "./Password";
 import { EnrollScreen, VerifyScreen } from "./TwoFactor";
-import { JoinPage, joinTokenOf, SignedOut, takeSigninOutcome, WaitingScreen } from "./SignedOut";
+import { JoinPage, joinTokenOf, SignedOut, takePluginOutcomeId, takeSigninOutcome, WaitingScreen } from "./SignedOut";
 import { adoptServerLocale, useT } from "./i18n";
 
 // Bundle ruling (2026-12-06): the sign-in screens are the small first download; the app itself loads only once there is a
@@ -108,6 +108,7 @@ export function Root(props: AppProps) {
   // A failed Google sign-in's outcome is shown on the signed-out screen it lands on, and dropped once a session is in: a later
   // revoke or expiry then says "Your sign-in has ended", not "Signing in with Google didn't work" (commander's find).
   const [outcome, setOutcome] = useState(() => takeSigninOutcome());
+  const [pluginOutcome] = useState(() => takePluginOutcomeId()); // d1632 §4 [automapal-orcie-be-3]
   const [owner, setOwner] = useState(true);
   // A member session may say whether the owner let them post; absent means the server decides when they try.
   const [memberCanSend, setMemberCanSend] = useState<boolean | undefined>(undefined);
@@ -156,7 +157,7 @@ export function Root(props: AppProps) {
       const join = joinTokenOf();
       if (join) return <JoinPage api={api} token={join} outcome={outcome} onSignedIn={() => void check()} />;
       const reset = resetTokenOf();
-      return reset ? <ResetPage api={api} token={reset} /> : <SignedOut api={api} outcome={outcome} onSignedIn={() => void check()} />;
+      return reset ? <ResetPage api={api} token={reset} /> : <SignedOut api={api} outcome={outcome} pluginOutcome={pluginOutcome} onSignedIn={() => void check()} />;
     }
     case "busy": return <TooBusy kind="limit" onRetry={() => void check()} />;
     case "waiting": return <WaitingScreen state={screen.state} onRecheck={() => void check()} onSignOut={() => { void api.logout().catch(() => null).then((next) => { if (next) { reloadInto(); return; } setGeneration((g) => g + 1); setScreen({ kind: "signedOut" }); }); }} />;
