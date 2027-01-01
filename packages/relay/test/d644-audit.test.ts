@@ -162,8 +162,8 @@ describe("#644 audit: the two steps", () => {
     // Two steps (an ordered list of two) on the relay's pages; the "off" page needs only step 1.
     const html = (await get("ann")).body;
     expect(html.match(/<li>/g)?.length).toBe(2);
-    expect(pEn).toContain("Not linked yet? On the machine Orcie runs on, run sudo orcie setup --server and open the cloud link it prints.");
-    expect(pZh).toContain("还没有关联？在运行 Orcie 的机器上运行 sudo orcie setup --server，然后打开它显示的云端链接。");
+    expect(pEn).toContain("Not linked yet? On the machine Orcie runs on, run sudo orcie setup --server (on a Mac, orcie connect) and open the cloud link it prints.");
+    expect(pZh).toContain("还没有关联？在运行 Orcie 的机器上运行 sudo orcie setup --server（Mac 上运行 orcie connect），然后打开它显示的云端链接。");
     c.cloud.set("cid", { tunnelSeen: null }); c.enabled = false; tunnel("cid"); await until(() => c.relay.tunnels().includes("cid"));
     expect((await get("cid")).body.match(/<li>/g)?.length).toBe(1);
   });
@@ -173,17 +173,23 @@ describe("#644 audit: the two steps", () => {
     expect(src).toMatch(/connect.*--from-setup|--from-setup.*connect/);
   });
 
-  // Gap: step 2 is the only "how to link" step, and its command is refused on a Mac, where the #639 owner runs Orcie
-  // ("Mac asleep" in the issue). serverSetup() says "--server is for a Linux box. On a Mac, run `orcie setup`. Nothing changed."
-  // The page should name a command that works on the owner's machine (or both).
+  // Step 2 is the only "how to link" step, and `setup --server` is refused on a Mac, where the #639 owner runs Orcie ("Mac
+  // asleep" in the issue). serverSetup() says "--server is for a Linux box. On a Mac, run `orcie setup`. Nothing changed.", and
+  // plain `orcie setup` only hints `orcie connect` for the cloud link, so the page names both commands.
   it("C3 (source): `orcie setup --server` refuses on a Mac and points at plain `orcie setup`", () => {
     const src = readFileSync(join(ROOT, "packages/server/src/cli/server-install.ts"), "utf8");
     expect(src).toContain("if (io.platform === \"darwin\") { say(\"--server is for a Linux box. On a Mac, run `orcie setup`. Nothing changed.\"); return 1; }");
   });
-  it.fails("C3 gap: step 2 gives only `sudo orcie setup --server`, which a Mac refuses; a Mac owner gets no command that works", async () => {
+  // Closed by Q120 [automapal-orcie-fe-3]
+  it("C3: step 2 also gives a Mac owner a command that links (`orcie connect`), in en and zh-CN", async () => {
     c.cloud.set("ann", { tunnelSeen: null });
     const p = words((await get("ann")).body);
     expect(p).toMatch(/orcie setup(?! --server)|\bMac\b/);
+    expect(p).toContain("on a Mac, orcie connect");
+    expect(words((await get("ann", { lang: "zh-CN" })).body)).toContain("Mac 上运行 orcie connect");
+    expect((await get("ann")).body).toContain("<code>orcie connect</code>");
+    const src = readFileSync(join(ROOT, "packages/server/src/cli/ops.ts"), "utf8");
+    expect(src).toMatch(/link it to your Automapal account with \\`\$\{d\.prebuilt \? "orcie" : "\.\/orcie"\} connect\\`/);
   });
 });
 

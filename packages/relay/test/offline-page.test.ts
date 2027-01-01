@@ -40,7 +40,7 @@ describe("#644 offline page", () => {
     const never = offlinePage("never", "en", DAY);
     expect(never).toContain("hasn&#39;t connected to the cloud yet");
     expect(never).not.toContain("Last seen"); // never shows a day even if given one
-    expect(never).toMatch(/<ol><li>[^<]*Settings[^<]*<\/li><li>[^<]*<code>sudo orcie setup --server<\/code>[^<]*cloud link[^<]*<\/li><\/ol>/);
+    expect(never).toMatch(/<ol><li>[^<]*Settings[^<]*<\/li><li>[^<]*<code>sudo orcie setup --server<\/code> \(on a Mac, <code>orcie connect<\/code>\)[^<]*cloud link[^<]*<\/li><\/ol>/);
     const offline = offlinePage("offline", "en");
     expect(offline).toContain("isn&#39;t connected right now");
     expect(offline).not.toContain("Last seen"); // no day known: none shown
