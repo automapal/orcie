@@ -11540,8 +11540,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const ownActivityBeat = setInterval(() => ownActivity.refresh(), ROOM_LIMITS.activityTtlMs / 3);
   ownActivityBeat.unref?.();
   const offOwnActivity = store.onEvent((_id, json) => {
-    let ev: { type?: string; conversationId?: string; agentId?: string; on?: boolean; item?: { id?: string; tool?: string }; update?: { id?: string } };
+    let ev: { type?: string; conversationId?: string; agentId?: string; on?: boolean; item?: { id?: string; tool?: string }; update?: { id?: string }; state?: { active?: boolean } };
     try { ev = JSON.parse(json); } catch { return; }
+    // #359: the browser opening or going idle (noteBrowserState's `browser` event) shows the agent browsing in its rooms. [automapal-orcie-be-2]
+    if (ev.type === "browser" && typeof ev.agentId === "string") { ownActivity.browser(ev.agentId, ev.state?.active === true); return; }
     if (typeof ev.conversationId !== "string" || typeof ev.agentId !== "string") return;
     if (ev.type === "typing") ownActivity.typing(ev.conversationId, ev.agentId, ev.on === true);
     else if (ev.type === "activity") {
