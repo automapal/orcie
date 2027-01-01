@@ -35,7 +35,7 @@ const mcpFetch: Fetch = async (_url, init) => {
   return new Response(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }), { headers: { "content-type": "application/json", "mcp-session-id": "s1" } });
 };
 
-/** Containers whose connector sidecar answers one stdio MCP server per pipe; starts and first pipe lines are recorded. */
+/** Containers whose plugin sidecar answers one stdio MCP server per pipe; starts and first pipe lines are recorded. */
 function fakeContainers() {
   const st = { starts: [] as Array<[string, Record<string, string>]>, firstLines: [] as string[] };
   const containers = {
@@ -162,7 +162,7 @@ describe("#642 audit: skills and MCP connectors", () => {
     expect((await s.turn(other.dmId, [])).connectorTools).toBeUndefined();
   });
 
-  // Met under the design's change: a local (stdio) connector runs in the agent's own connector sidecar, not on the server.
+  // Met under the design's change: a local (stdio) connector runs in the agent's own plugin sidecar, not on the server.
   it("2b: a local (stdio) connector runs for that agent in its sidecar, with the secret only on the pipe, never in the start fingerprint", async () => {
     const c = fakeContainers();
     const s = await setup({ containers: c.containers });

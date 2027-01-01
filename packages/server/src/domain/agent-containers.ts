@@ -258,8 +258,8 @@ export function createAgentContainers(opts: {
     async stopBrowser(agentId) { try { await opts.runtime.stopBrowser?.(agentId); } catch (e) { console.error("browser stop failed:", e instanceof Error ? e.message : "unknown error"); } },
     async browserLive(agentId) { return opts.runtime.browserLive?.(agentId); },
     async startConnectors(agentId, fingerprint) {
-      if (!opts.connectors) throw new Error("this server has no connectors image; run setup again");
-      if (!opts.runtime.startConnectors) throw new Error("this runtime can't run local connectors");
+      if (!opts.connectors) throw new Error("this server has no plugins image; run setup again");
+      if (!opts.runtime.startConnectors) throw new Error("this runtime can't run local plugins");
       await requireBuild(opts.connectors.image);
       await opts.runtime.startConnectors({ agentId, image: opts.connectors.image, egressImage: opts.connectors.egressImage, fingerprint, ...(opts.user ? { user: opts.user } : {}) });
     },

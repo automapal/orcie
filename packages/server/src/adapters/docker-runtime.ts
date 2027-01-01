@@ -926,12 +926,12 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * one is reused only from the same image, with the same HMAC label, at its fixed address.
    */
   async function ensureConnectorsNow(spec: ConnectorStartSpec, user: string) {
-    if (!IMAGE_REF.test(spec.image) || !IMAGE_REF.test(spec.egressImage)) throw new Error("invalid connectors image reference");
+    if (!IMAGE_REF.test(spec.image) || !IMAGE_REF.test(spec.egressImage)) throw new Error("invalid plugins image reference");
     const base = nameOf(spec.agentId), sc = `${base}-connectors`, net = `${base}-connectors-net`, vol = `${base}-connectors-cache`;
     const l = await lookup(spec.agentId, "-connectors");
     if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
     const want = await exec(["image", "inspect", "--format", "{{.Id}}", spec.image]);
-    if (want.code !== 0) throw new Error("connectors image not found; run setup again to build it");
+    if (want.code !== 0) throw new Error("plugins image not found; run setup again to build it");
     const wantId = want.stdout.trim();
     const hmac = envLabel(envKey, wantId, spec.fingerprint);
     const fixed = await sidecarAddr(net);
@@ -951,9 +951,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       await serial("egress", () => exec(["network", "disconnect", "--force", net, egressName]));
       await must(["network", "rm", net]);
     }
-    if (!good) await createSidecarNet(net, "connector sidecar");
+    if (!good) await createSidecarNet(net, "plugin sidecar");
     const addr = await sidecarAddr(net);
-    if (!addr) throw new Error("the connector sidecar's network has no fixed address for it");
+    if (!addr) throw new Error("the plugin sidecar's network has no fixed address for it");
     await ensureEgress(spec.egressImage, user, net);
     if ((await exec(["volume", "inspect", vol])).code !== 0) await must(["volume", "create", "--label", label, vol]);
     await must([
@@ -969,7 +969,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     const started = await lookup(spec.agentId, "-connectors");
     if (started.kind !== "ours" || started.j.State?.Running !== true) {
       if (started.kind === "ours") { forget(started.j.Id); await exec(["rm", "--force", started.j.Id ?? sc]); }
-      throw new Error("the connector sidecar stopped right after it started; see its log");
+      throw new Error("the plugin sidecar stopped right after it started; see its log");
     }
     await connectorsUnhold(addr);
   }
@@ -980,7 +980,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     const r = await exec(["exec", "-i", e.j.Id!, "node", "/app/src/ctl.mjs", "egress"], `${JSON.stringify({ cmd: "unhold", addr })}\n`, 10_000);
     let ok = false;
     try { ok = (JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { held?: unknown }).held === false; } catch { /* no answer */ }
-    if (!ok) throw new Error("the egress proxy didn't take the connector sidecar's address");
+    if (!ok) throw new Error("the egress proxy didn't take the plugin sidecar's address");
   }
   async function removeConnectorsNow(agentId: string) {
     const base = nameOf(agentId);

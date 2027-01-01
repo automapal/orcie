@@ -313,7 +313,7 @@ describe("the decision rules", () => {
     for (const t of ["mcp__notion__search", "mcp__linear__list_issues", "mcp__my-docs__Get-Page"]) {
       const d = g.decide("a", t, { query: "x" });
       expect(d.allow, t).toBe(false);
-      expect(d.reason).toContain("connector tools are not allowed after vault_get");
+      expect(d.reason).toContain("plugin tools are not allowed after vault_get");
     }
     // Orcie's own tools keep their rules.
     expect(g.decide("a", "mcp__orcie__recall", {}).allow).toBe(true);

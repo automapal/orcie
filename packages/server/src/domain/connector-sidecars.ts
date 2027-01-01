@@ -34,7 +34,7 @@ export interface ConnectorSidecars {
 }
 
 export const CONNECTORS_IDLE_MS_DEFAULT = 10 * 60_000;
-export const CONNECTORS_FAILED_NOTE = "Your local connectors are not available in this turn: their sidecar could not start. Their tools are left out; tell the owner if you need them.";
+export const CONNECTORS_FAILED_NOTE = "Your local plugins are not available in this turn: their sidecar could not start. Their tools are left out; tell the owner if you need them.";
 
 const hashOf = (fp: Readonly<Record<string, string>>) =>
   createHash("sha256").update(JSON.stringify(Object.keys(fp).sort().map((k) => [k, fp[k]]))).digest("hex");
@@ -49,7 +49,7 @@ export function createConnectorSidecars(d: { port: ConnectorSidecarPort; clock: 
   const removeNow = (id: string, s: S): Promise<void> => {
     if (s.removing) return s.removing;
     s.removing = (async () => {
-      try { await d.port.removeConnectors(id); } catch (e) { console.error("connector sidecar removal failed:", e instanceof Error ? e.message : "unknown error"); }
+      try { await d.port.removeConnectors(id); } catch (e) { console.error("plugin sidecar removal failed:", e instanceof Error ? e.message : "unknown error"); }
       s.running = false; s.hash = undefined;
     })().finally(() => { s.removing = undefined; });
     return s.removing;
@@ -65,7 +65,7 @@ export function createConnectorSidecars(d: { port: ConnectorSidecarPort; clock: 
         await d.port.startConnectors(id, fp);
       } catch (e) {
         s.running = false; s.hash = undefined;
-        console.error("connector sidecar start failed:", e instanceof Error ? e.message : "unknown error");
+        console.error("plugin sidecar start failed:", e instanceof Error ? e.message : "unknown error");
         return false;
       }
       s.running = true; s.hash = hash; s.told = false; s.lastUsed = now();
