@@ -112,10 +112,10 @@ describe("#644 audit: which case the page says", () => {
     expect(words((await get("ann")).body)).not.toMatch(/Last seen/);
   });
 
-  // Gap: after an Orcie drops cleanly (its server stopped: the tunnel socket gets a FIN), the relay keeps the dead tunnel listed,
-  // since relay.ts only drops a tunnel on "close" and has no "end" handler or idle/ping timeout of its own. The next visitor is
-  // forwarded into it and gets the bare errorPage (relay.ts ~443): no Content-Language, no two steps, no "last seen" day.
-  it.fails("C1 gap: the first visitor after an Orcie drops cleanly gets the bare error page, not the #644 offline page", async () => {
+  // After an Orcie drops cleanly (its server stopped: the tunnel socket gets a FIN), the relay drops the tunnel on "end", so the
+  // next visitor gets the #644 offline page, not the bare errorPage (no Content-Language, no two steps, no "last seen" day).
+  // Closed by Q117 [automapal-orcie-fe-3]
+  it("C1: the first visitor after an Orcie drops cleanly gets the #644 offline page, not the bare error page", async () => {
     c.cloud.set("ann", { tunnelSeen: Date.UTC(2026, 11, 21, 8) / 1000 });
     const t = tunnel("ann");
     await until(() => c.relay.tunnels().includes("ann"));
@@ -130,18 +130,17 @@ describe("#644 audit: which case the page says", () => {
     expect(utf8(r.body).match(/<li>/g)?.length).toBe(2);
   });
 
-  // Gap: the relay itself saw the tunnel, but the page still says "hasn't connected to the cloud yet". The cloud learns
-  // tunnel_seen only from the relay's seen report (main.ts: every 600_000 ms) and the relay keeps no record of its own, so an
-  // Orcie that connects and drops (Mac asleep, server stopped) before the next report, which is the owner's case in #639,
-  // is worded as never connected. (The first get only clears the dead tunnel left by the gap above.)
-  it.fails("C1 gap: an Orcie that connected through this relay and dropped before the next seen report is called 'never connected'", async () => {
+  // The cloud learns tunnel_seen only from the relay's seen report (main.ts: every 600_000 ms), so the relay keeps its own record
+  // of the tunnels it saw: an Orcie that connects and drops (Mac asleep, server stopped) before the next report, which is the
+  // owner's case in #639, is worded as offline, not as never connected.
+  // Closed by Q117 [automapal-orcie-fe-3]
+  it("C1: an Orcie that connected through this relay and dropped before the next seen report is not called 'never connected'", async () => {
     c.cloud.set("ann", { tunnelSeen: null });
     const t = tunnel("ann");
     await until(() => c.relay.tunnels().includes("ann"));
     expect((await get("ann")).body).toBe("the app");
     t.close();
     await new Promise((r) => setTimeout(r, 500));
-    await get("ann");
     expect(c.relay.tunnels()).not.toContain("ann");
     const r = await get("ann");
     expect(r.status).toBe(502);
