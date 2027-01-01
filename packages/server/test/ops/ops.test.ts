@@ -940,6 +940,35 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(readSettings(w.deps)?.geminiImage).toBeUndefined();
     expect(readSettings(w.deps)?.codexImage).toMatch(/^orcie-agent-codex:/);
   });
+  // #385 review (#9220 b) [automapal-orcie-be-3]: a recorded image is kept up to date even when its provider isn't signed in now.
+  it("#385: a recorded provider image is rebuilt by setup and by a stale up, even with that provider signed out", async () => {
+    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD, [T.gemini]: "0.0.37+55f1450" });
+    w.deps.credentials.remove("provider", "gemini");
+    expect(readSettings(w.deps)?.geminiImage).toMatch(/^orcie-agent-gemini:/);
+    expect(await up(w.deps)).toBe(0);
+    expect(builds).toContain(GEM);
+    expect(readSettings(w.deps)?.geminiImage).toMatch(/^orcie-agent-gemini:/);
+    await down(w.deps);
+    builds.length = 0;
+    expect(await setup(w.deps)).toBe(0); // a re-run of setup keeps (and checks) it too
+    expect(readSettings(w.deps)?.geminiImage).toMatch(/^orcie-agent-gemini:/);
+    expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBe(T.gemini);
+  });
+  // #385 review (#9220 c) [automapal-orcie-be-3]: an image the rebuild didn't want wasn't tried, so it isn't marked tried.
+  it("#385: a stale rebuild marks only a failed image as tried, not an unwanted one; up builds it once the provider signs in", async () => {
+    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.connectors]: BUILD, [T.gemini]: BUILD });
+    const f = join(dataDir, "settings.json"); const j = JSON.parse(readFileSync(f, "utf8")); delete j.codexImage; writeFileSync(f, JSON.stringify(j));
+    w.deps.credentials.remove("provider", "openai");
+    expect(await up(w.deps)).toBe(0);
+    expect(builds).toContain("packages/agent/Dockerfile");
+    expect(builds).not.toContain("packages/agent/Dockerfile.codex");
+    expect(readSettings(w.deps)?.triedImages?.codex).toBeUndefined();
+    await down(w.deps);
+    w.deps.credentials.put("provider", "openai", "x");
+    expect(await up(w.deps)).toBe(0);
+    expect(builds.filter((b) => b === "packages/agent/Dockerfile.codex")).toHaveLength(1);
+    expect(readSettings(w.deps)?.codexImage).toMatch(/^orcie-agent-codex:/);
+  });
   it("no build id (QA on 6c26b10): a release refuses to start or set up; a clone warns and goes on", async () => {
     const rel = world({ prebuilt: true });
     expect(await setup(rel.deps)).toBe(1);
