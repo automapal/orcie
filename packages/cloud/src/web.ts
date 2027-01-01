@@ -56,7 +56,7 @@ type Flow =
 /** Who signed in: a Google identity, or (D137, `idp`) an Identity Platform email account whose `sub` is its uid. */
 type Who = GoogleIdentity & { readonly idp?: true };
 type Held = Flow & { addr: string; created: number; googleState: string; googleNonce: string; verifier: string; who?: Who; csrf?: string };
-interface Code { instanceId: string; purpose: Purpose; nonce: string; who: { sub: string; email: string; name: string }; exp: number; idToken?: string; idp?: true }
+interface Code { instanceId: string; purpose: Purpose; nonce: string; who: { sub: string; email: string; name: string }; exp: number; idToken?: string; idp?: true; /** #3242: the cloud account behind `who.sub`. */ owner: string }
 
 export interface WebOptions {
   readonly google: GoogleClient;
@@ -273,7 +273,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
   const codeUrl = (f: Extract<Flow, { kind: "signin" }>, who: Who): string => {
     sweep();
     const c = rand(32);
-    codes.set(hashCode(c), { instanceId: f.instanceId, purpose: f.purpose, nonce: f.nonce, who: { sub: instanceSub(o.subSecret, subjectOf(who), f.instanceId), email: who.email, name: who.name }, exp: o.nowMs() + CODE_TTL_MS, ...(who.idToken ? { idToken: who.idToken } : {}), ...(who.idp ? { idp: true as const } : {}) });
+    codes.set(hashCode(c), { instanceId: f.instanceId, purpose: f.purpose, nonce: f.nonce, who: { sub: instanceSub(o.subSecret, subjectOf(who), f.instanceId), email: who.email, name: who.name }, owner: ownerOf(who), exp: o.nowMs() + CODE_TTL_MS, ...(who.idToken ? { idToken: who.idToken } : {}), ...(who.idp ? { idp: true as const } : {}) });
     const to = new URL(f.redirectUri);
     to.searchParams.set("code", c);
     to.searchParams.set("state", f.state);
@@ -482,15 +482,22 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     if (path === "/api/account/instances" && m === "GET") {
       if (!me) return ok(401, { error: "signin" });
       const nowS = Math.floor(o.nowMs() / 1000);
-      const instances = o.registry.listOwned(me.owner).map((r) => {
+      const instances: Array<Record<string, unknown>> = o.registry.listOwned(me.owner).map((r) => {
         const name = o.names?.activeName(r.instanceId) ?? null;
         return {
           instance_id: r.instanceId, name, ...(name ? { address: `https://${name}.${o.nameDomain}` } : {}),
           connected: r.tunnelSeen !== null && nowS - r.tunnelSeen <= CONNECTED_S,
           last_seen: iso(r.lastSeen === null && r.tunnelSeen === null ? null : Math.max(r.lastSeen ?? 0, r.tunnelSeen ?? 0)),
-          version: r.version || null, linked_at: iso(r.created),
+          version: r.version || null, linked_at: iso(r.created), role: "owner",
         };
       });
+      // #3242: the spaces this account is a reported member of: only where to go and whether it's up, never the owner's details.
+      // A space without an active name has no address to go to, so it isn't listed.
+      for (const r of o.registry.listMember(me.owner)) {
+        const name = o.names?.activeName(r.instanceId);
+        if (!name) continue;
+        instances.push({ instance_id: r.instanceId, name, address: `https://${name}.${o.nameDomain}`, connected: r.tunnelSeen !== null && nowS - r.tunnelSeen <= CONNECTED_S, role: "member" });
+      }
       return ok(200, { account: { email: me.email }, csrf: me.csrf, instances });
     }
     const act = /^\/api\/account\/(?:instances\/([A-Za-z0-9_-]{1,64})\/(release|unlink)|(signout))$/.exec(path);
@@ -832,6 +839,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const head = enc({ alg: "EdDSA", typ: "orcie-signin+jwt", kid: key.kid });
         const body = enc({ iss: o.origin, aud: id, purpose: c.purpose, nonce: c.nonce, jti: rand(18), iat: nowS, nbf: nowS, exp: nowS + ASSERTION_TTL_S, sub: c.who.sub, email: c.who.email, email_verified: true, name: c.who.name, ...(c.idp ? { idp: "password" } : {}) });
         const assertion = `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), key.key).toString("base64url")}`;
+        // #3242: the instance took this sign-in, so it may later report this sub as a member (docs/design/cloud-member-spaces.md).
+        o.registry.recordSub(id, c.who.sub, c.owner);
         // D94 (d84-connect.md): Google's own ID token goes along, unchanged; the instance matches its owner only on that.
         h.json(res, 200, { assertion, ...(c.idToken ? { id_token: c.idToken } : {}) });
         return true;

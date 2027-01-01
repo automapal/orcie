@@ -294,15 +294,28 @@ export async function obtainImage(d: Deps, file: string, tag: string, label: rea
 }
 
 /**
- * Gets the agent, browser, Codex and Gemini images of this build (obtainImage: kept, pulled or built). The agent image must
- * succeed; the others may fail (agents work without them). Shared by setup and by `up` when the images are from another build.
+ * #385 [automapal-orcie-be-3]: the provider images this install wants: one settings already records (kept up to date), or one
+ * whose provider is signed in (its agents can't run without it). Any other is built on demand, when the owner adds the provider
+ * on the page (Settings → AI providers), so a fresh setup builds no provider image.
  */
-async function buildImages(d: Deps, hadCodex: boolean, hadGemini = false): Promise<{ agent: boolean; codex: boolean; gemini: boolean }> {
-  if (d.mirrors && !d.mirrors.ok) { d.log(`Not building the images: ${d.mirrors.error}.`); return { agent: false, codex: false, gemini: false }; }
+function wantedProviderImages(d: Deps, s: Pick<Settings, "codexImage" | "geminiImage"> | undefined): { codex: boolean; gemini: boolean } {
+  const names = d.credentials.list("provider");
+  // #385 review #9222 a [automapal-orcie-be-3]: any account counts: the default one is `openai`, another `openai--<account>`.
+  const signedIn = (p: string) => names.some((n) => n === p || n.startsWith(`${p}--`));
+  return { codex: s?.codexImage !== undefined || signedIn("openai"), gemini: s?.geminiImage !== undefined || signedIn("gemini") };
+}
+
+/**
+ * Gets the agent, browser and connectors images of this build, and the Codex and Gemini images `want` names (obtainImage: kept,
+ * pulled or built). The agent image must succeed; the others may fail (agents work without them). Shared by setup and by `up`
+ * when the images are from another build. `codex`/`gemini` are undefined when not wanted (not tried).
+ */
+async function buildImages(d: Deps, want: { codex: boolean; gemini: boolean }, hadCodex: boolean, hadGemini = false): Promise<{ agent: boolean; codex?: boolean; gemini?: boolean }> {
+  if (d.mirrors && !d.mirrors.ok) { d.log(`Not building the images: ${d.mirrors.error}.`); return { agent: false }; }
   const label = [...(d.buildId ? ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`] : []), ...mirrorBuildArgs(d.mirrors?.mirrors)];
   const img = imagesFor(d.buildId);
   const r = await obtainImage(d, "packages/agent/Dockerfile", img.agent, label);
-  if (!r.ok) { d.log("Building the agent image failed (see above)."); return { agent: false, codex: false, gemini: false }; }
+  if (!r.ok) { d.log("Building the agent image failed (see above)."); return { agent: false }; }
   // A failed browser image does not stop setup: agents work without it, and only turning a browser on needs it.
   const b = await obtainImage(d, "packages/browser/Dockerfile", img.browser, label);
   if (!b.ok) d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
@@ -310,27 +323,30 @@ async function buildImages(d: Deps, hadCodex: boolean, hadGemini = false): Promi
   const k = await obtainImage(d, "packages/connectors/Dockerfile", img.connectors, label);
   if (!k.ok) d.log("Building the plugins image failed (see above). Agents work; local MCP plugins will not start until setup builds it.");
   // P1: the Codex image. A failure does not stop setup: Claude agents work, and OpenAI is simply not offered.
-  const c = await obtainImage(d, "packages/agent/Dockerfile.codex", img.codex, label);
+  // #385 [automapal-orcie-be-3]: only when wanted (wantedProviderImages); else the page builds it when the provider is added.
+  const c = want.codex ? await obtainImage(d, "packages/agent/Dockerfile.codex", img.codex, label) : undefined;
   // Fails closed (lead on aa2d987): a failed rebuild drops the recorded image, so Codex agents never keep running on an older
   // image (same tag) without the hardening added since. OpenAI is offered again once a build succeeds.
-  if (!c.ok) d.log(`Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are ${hadCodex ? "no longer" : "not"} offered until setup builds it.`);
+  if (c && !c.ok) d.log(`Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are ${hadCodex ? "no longer" : "not"} offered until it is built again (add OpenAI on the page under Settings → AI providers).`);
   // D103: the Gemini image, the same way: a failure does not stop setup, and a failed rebuild drops the recorded image.
-  const g = await obtainImage(d, "packages/agent/Dockerfile.gemini", img.gemini, label);
-  if (!g.ok) d.log(`Building the Gemini agent image failed (see above). Other agents work; Gemini agents are ${hadGemini ? "no longer" : "not"} offered until setup builds it.`);
-  return { agent: true, codex: c.ok, gemini: g.ok };
+  const g = want.gemini ? await obtainImage(d, "packages/agent/Dockerfile.gemini", img.gemini, label) : undefined;
+  if (g && !g.ok) d.log(`Building the Gemini agent image failed (see above). Other agents work; Gemini agents are ${hadGemini ? "no longer" : "not"} offered until it is built again (add Gemini on the page under Settings → AI providers).`);
+  return { agent: true, ...(c ? { codex: c.ok } : {}), ...(g ? { gemini: g.ok } : {}) };
 }
 /**
  * An install set up before a provider's image existed (Gemini came in 0.1.12) never got it: `up` only rebuilt what settings
  * recorded. Builds each optional image settings lacks, once per build, and records it when it builds. `added`: the providers it added.
+ * #385 [automapal-orcie-be-3]: only for a signed-in provider (wantedProviderImages); the others are added on the page.
  */
 async function addMissingImages(d: Deps, s0: Settings): Promise<{ s: Settings; added: string[] }> {
   if (s0.mode !== "docker" || !d.buildId || (d.mirrors && !d.mirrors.ok)) return { s: s0, added: [] };
   let s = s0;
   const img = imagesFor(d.buildId);
   const label = ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`, ...mirrorBuildArgs(d.mirrors?.ok ? d.mirrors.mirrors : undefined)];
+  const wanted = wantedProviderImages(d, s);
   const want = [
-    ...(!s.codexImage ? [{ key: "codex" as const, name: "Codex (OpenAI)", file: "packages/agent/Dockerfile.codex", tag: img.codex, record: { codexImage: CODEX_IMAGE } }] : []),
-    ...(!s.geminiImage ? [{ key: "gemini" as const, name: "Gemini", file: "packages/agent/Dockerfile.gemini", tag: img.gemini, record: { geminiImage: GEMINI_IMAGE } }] : []),
+    ...(!s.codexImage && wanted.codex ? [{ key: "codex" as const, name: "Codex (OpenAI)", file: "packages/agent/Dockerfile.codex", tag: img.codex, record: { codexImage: CODEX_IMAGE } }] : []),
+    ...(!s.geminiImage && wanted.gemini ? [{ key: "gemini" as const, name: "Gemini", file: "packages/agent/Dockerfile.gemini", tag: img.gemini, record: { geminiImage: GEMINI_IMAGE } }] : []),
   ].filter((x) => s.triedImages?.[x.key] !== d.buildId);
   const added: string[] = [];
   for (const x of want) {
@@ -590,13 +606,13 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
     for (const i of stale) if ((await imageBuild(d, i)) !== d.buildId) old.push(i);
     if (old.length) {
       d.log(`The agent images are not from this Orcie (${d.buildId}): ${old.join(", ")}. Rebuilding them (this can take a few minutes)...`);
-      const built = await buildImages(d, s.codexImage !== undefined, s.geminiImage !== undefined);
+      const built = await buildImages(d, wantedProviderImages(d, s), s.codexImage !== undefined, s.geminiImage !== undefined);
       if (!built.agent) { d.log(`Agents can't start on an image from another build. Run \`${localCmd(d, "setup")}\`.`); return 1; }
       if (s.codexImage && !built.codex) { const { codexImage: _dropped, ...rest } = s; s = rest; writeSettings(d, s); }
       if (s.geminiImage && !built.gemini) { const { geminiImage: _dropped, ...rest } = s; s = rest; writeSettings(d, s); }
       // What failed here was tried for this build: addMissingImages below does not build it a second time.
-      if (!built.codex || !built.gemini) { s = { ...s, triedImages: { ...(s.triedImages ?? {}), ...(!built.codex ? { codex: d.buildId } : {}), ...(!built.gemini ? { gemini: d.buildId } : {}) } }; writeSettings(d, s); }
-      // The rebuild builds every image: one this install never recorded is recorded now that it built.
+      if (built.codex === false || built.gemini === false) { s = { ...s, triedImages: { ...(s.triedImages ?? {}), ...(built.codex === false ? { codex: d.buildId } : {}), ...(built.gemini === false ? { gemini: d.buildId } : {}) } }; writeSettings(d, s); }
+      // The rebuild builds every wanted image: one this install never recorded (a signed-in provider) is recorded now that it built.
       if (!s.codexImage && built.codex) { s = { ...s, codexImage: CODEX_IMAGE }; writeSettings(d, s); }
       if (!s.geminiImage && built.gemini) { s = { ...s, geminiImage: GEMINI_IMAGE }; writeSettings(d, s); }
     }
@@ -847,10 +863,11 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   }
   if (mode === "docker") {
     step("images");
-    const built = await buildImages(d, prior?.codexImage !== undefined, prior?.geminiImage !== undefined);
+    // #385 [automapal-orcie-be-3]: a fresh setup builds no provider image; a re-run rebuilds the ones it has (wantedProviderImages).
+    const built = await buildImages(d, wantedProviderImages(d, prior), prior?.codexImage !== undefined, prior?.geminiImage !== undefined);
     if (!built.agent) return 1;
-    codexBuilt = built.codex;
-    geminiBuilt = built.gemini;
+    codexBuilt = built.codex === true;
+    geminiBuilt = built.gemini === true;
   }
 
   const next: Settings = {
