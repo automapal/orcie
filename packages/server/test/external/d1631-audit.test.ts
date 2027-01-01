@@ -1,13 +1,17 @@
 // #1631 acceptance audit [automapal-orcie-be-2] (lead #570; like d1669-audit for #1669). One test per acceptance criterion in
 // issue 1631. A plain `it` is a criterion main meets; `it.fails` marks a gap, with its reason in the title.
-// Gaps on this base (71e3fa80): 1 (the shipped claude.json has no sessionBusy, so a held CC session is never reported), 2 and 12 (a runner killed mid-turn runs the batch again once the claim lapses; it posts once), 3 (no Codex desktop
+// Gaps on this base (71e3fa80): 1 (the shipped claude.json has no sessionBusy, so a held CC session is never reported), 3 (no Codex desktop
 // handoff: codex.json has no sessionBusy), 14 (no test that an agent connects from the docs alone).
 // 5 is met [automapal-orcie-fe-2]: the card says waiting for the owner (an open ask_owner) and offline, reconnecting (heartbeat lost).
 // 6 is met [automapal-orcie-fe-3]: the card has a state, notes, offline/blocked and a fold, and a step's secret is redacted.
+// [automapal-orcie-fe-3] 2 and 12 closed (lead #669): the CLI writes into the claim's turn folder, so a restarted runner replies from it once;
+// 2b-2d (lead #8513): a restart while the CLI still runs waits for it; a reused pid or a wrapper past the wait limit is not waited on;
+// 2e (#8517): a new claim drops the old claim's turn folder; 2f (#8540): a Ctrl-C to the runner's process group leaves the CLI running.
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -58,7 +62,7 @@ async function hire(s: S, name = "far"): Promise<A> {
 }
 const until = async (f: () => Promise<boolean>, ms = 30_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error("timed out"); };
 
-// The runner, with a fake CLI that logs each call's message lines, takes two seconds on "slow" and answers "echo: <last line>".
+// The runner, with a fake CLI that logs each call's message lines, takes two seconds on "slow" (six on "slower") and answers "echo: <last line>".
 function fakeCli() {
   const f = join(dir, "fake-cli.mjs");
   writeFileSync(f, `#!/usr/bin/env node
@@ -67,31 +71,41 @@ let s = ""; for await (const c of process.stdin) s += c;
 const lines = s.split("\\n").filter((l) => /^\\[[^\\]]*\\] /.test(l)).map((l) => l.replace(/^\\[[^\\]]*\\] /, ""));
 appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, JSON.stringify(lines) + "\\n");
 const last = lines.at(-1) ?? "";
-if (last === "slow") await new Promise((r) => setTimeout(r, 2000));
+if (last === "slow" || last === "slower") await new Promise((r) => setTimeout(r, last === "slow" ? 2000 : 6000));
 console.log(JSON.stringify({ type: "result", is_error: false, result: "echo: " + last, session_id: "sess-1" }));
 `);
   chmodSync(f, 0o755);
   return f;
 }
 const calls = () => (existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]) : []);
-const runner = (token: string) => spawn(process.execPath, [TOOL, "run"], { env: { ...process.env, ORCIE_URL: srv.externalUrl!, ORCIE_TOKEN: token, ORCIE_AGENT_CMD: fakeCli(), ORCIE_EXTERNAL_STATE: join(dir, "state") }, stdio: "ignore" });
+const runner = (token: string, extra: Record<string, string> = {}, detached = false) => spawn(process.execPath, [TOOL, "run"], { env: { ...process.env, ORCIE_URL: srv.externalUrl!, ORCIE_TOKEN: token, ORCIE_AGENT_CMD: fakeCli(), ORCIE_EXTERNAL_STATE: join(dir, "state"), ...extra }, stdio: "ignore", detached });
 async function stop(p: ChildProcess, signal: NodeJS.Signals = "SIGTERM") { if (p.exitCode !== null || p.signalCode !== null) return; const done = new Promise((r) => p.once("exit", r)); p.kill(signal); await done; }
 
-/** A runner killed while the CLI works on "slow", then started again once the claim has lapsed: how often did "slow" run? */
-async function killMidTurn(): Promise<{ runs: number; replies: string[] }> {
+/** A runner killed while the CLI works on `text`, then started again once the claim has lapsed: how often did it run, and was the
+ * orphaned turn still unfinished when the new runner started? `settleMs` waits before the restart; `tamper` edits the turn folder first.
+ * `ctrlC` stops the runner as a terminal's Ctrl-C does, with SIGINT to its whole process group, instead of SIGKILL to the runner alone. */
+async function killMidTurn(o: { text?: string; settleMs?: number; tamper?: (turn: string) => void | Promise<void>; env?: Record<string, string>; ctrlC?: boolean } = {}) {
+  const text = o.text ?? "slow";
   const s = await login();
   const a = await hire(s);
-  child = runner(a.token);
-  await say(s, a.agent.dmId, "slow");
+  child = runner(a.token, {}, o.ctrlC); // detached: the runner leads its own process group, as in a terminal
+  await say(s, a.agent.dmId, text);
   await until(async () => calls().length === 1);
-  await stop(child, "SIGKILL");
-  await new Promise((r) => setTimeout(r, 2500)); // the orphaned CLI finishes into a closed pipe
+  const turns = join(dir, "state", "turns", a.agent.id);
+  await until(async () => existsSync(turns) && readdirSync(turns).some((t) => existsSync(join(turns, t, "pid"))), 5000);
+  const turn = join(turns, readdirSync(turns)[0]!);
+  if (o.ctrlC) { const c = child; const done = new Promise((r) => c.once("exit", r)); process.kill(-c.pid!, "SIGINT"); await done; }
+  else await stop(child, "SIGKILL");
+  await new Promise((r) => setTimeout(r, o.settleMs ?? 2500)); // by default the orphaned CLI finishes into a closed pipe
+  await o.tamper?.(turn);
   await advance(EXTERNAL_LIMITS.claimTtlMs + 60_000);
-  child = runner(a.token);
+  const leftRunning = !existsSync(join(turn, "exit.json"));
+  child = runner(a.token, o.env);
   await until(async () => calls().length >= 2 || (await agentTexts(s, a.agent.dmId)).length > 0, 20_000).catch(() => {});
   await until(async () => (await agentTexts(s, a.agent.dmId)).length > 0, 10_000).catch(() => {});
-  return { runs: calls().filter((c) => c.includes("slow")).length, replies: await agentTexts(s, a.agent.dmId) };
+  return { runs: calls().filter((c) => c.includes(text)).length, replies: await agentTexts(s, a.agent.dmId), leftRunning };
 }
+const pidOf = (turn: string) => Number(readFileSync(join(turn, "pid"), "utf8"));
 
 describe("#1631 acceptance audit", () => {
   it.fails("1. GAP: --session continues a CC session from a DM and a room, but the shipped claude.json has no sessionBusy, so a session held by another CLI is never reported", () => {
@@ -104,10 +118,67 @@ describe("#1631 acceptance audit", () => {
     expect(JSON.parse(src("tools/adapters/claude.json")).sessionBusy?.length).toBeGreaterThan(0);
   });
 
-  it.fails("2. GAP: kill mid-turn and restart runs the batch again: the answer is saved only after the CLI finishes, so the lapsed claim reruns it", async () => {
+  it("2. kill mid-turn and restart: the restarted runner takes the answer the orphaned CLI wrote into the claim's turn folder and replies once", async () => {
     const r = await killMidTurn();
     expect(r.replies).toEqual(["echo: slow"]);
     expect(r.runs).toBe(1);
+  });
+
+  it("2b. restarted while the orphaned CLI still runs: the new runner waits for that turn's answer instead of running the batch again", async () => {
+    const r = await killMidTurn({ text: "slower", settleMs: 0 });
+    expect(r.leftRunning).toBe(true);
+    expect(r.replies).toEqual(["echo: slower"]);
+    expect(r.runs).toBe(1);
+  });
+
+  it("2f. Ctrl-C (SIGINT to the runner's process group) mid-turn leaves the CLI running to its end; the restarted runner replies once", async () => {
+    const r = await killMidTurn({ text: "slower", ctrlC: true, settleMs: 0 });
+    expect(r.leftRunning).toBe(true);
+    expect(r.replies).toEqual(["echo: slower"]);
+    expect(r.runs).toBe(1);
+  });
+
+  it("2c. a saved pid now held by an unrelated live process (pid reuse after a reboot) is not waited on: the batch runs again, once", async () => {
+    const r = await killMidTurn({
+      text: "slower", settleMs: 0,
+      tamper: (turn) => { process.kill(pidOf(turn), "SIGKILL"); writeFileSync(join(turn, "pid"), String(process.pid)); }, // the wrapper died unfinished; this test's pid took its number
+    });
+    expect(r.leftRunning).toBe(true);
+    expect(r.replies).toEqual(["echo: slower"]);
+    expect(r.runs).toBe(2);
+  });
+
+  it("2d. a left wrapper that never finishes is waited on only up to ORCIE_EXTERNAL_LEFT_TURN_MAX_MS, then the batch runs again", async () => {
+    let hung: ChildProcess | undefined;
+    try {
+      const r = await killMidTurn({
+        text: "slower", settleMs: 0, env: { ORCIE_EXTERNAL_LEFT_TURN_MAX_MS: "3000" },
+        tamper: (turn) => { // a process that looks like the turn's wrapper (its command line holds the folder) and never ends
+          process.kill(pidOf(turn), "SIGKILL");
+          hung = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", turn], { stdio: "ignore" });
+          writeFileSync(join(turn, "pid"), String(hung.pid));
+        },
+      });
+      expect(r.leftRunning).toBe(true);
+      expect(r.replies).toEqual(["echo: slower"]);
+      expect(r.runs).toBe(2);
+    } finally { if (hung) await stop(hung, "SIGKILL"); }
+  });
+
+  it("2e. a different claim than the saved one drops the turn folder the old claim left; none is left after the reply", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const turns = join(dir, "state", "turns", a.agent.id);
+    const old = join(turns, createHash("sha256").update("c-old").digest("hex").slice(0, 32));
+    mkdirSync(old, { recursive: true }); writeFileSync(join(old, "out"), "left by a runner killed under an older claim");
+    writeFileSync(join(dir, "state", `${a.agent.id}.json`), JSON.stringify({ version: 1, sessions: {}, pending: { [a.agent.dmId]: { claimId: "c-old" } } }));
+    child = runner(a.token);
+    await say(s, a.agent.dmId, "hello");
+    await until(async () => (await agentTexts(s, a.agent.dmId)).length > 0);
+    await until(async () => readdirSync(turns).length === 0, 5000).catch(() => {});
+    expect(existsSync(old)).toBe(false);
+    expect(readdirSync(turns)).toEqual([]);
+    expect(calls()).toEqual([["hello"]]);
   });
 
   it.fails("3. GAP: no Codex desktop handoff: codex.json has no sessionBusy, so the connector cannot wait for the desktop app to let go", () => {
@@ -210,7 +281,7 @@ describe("#1631 acceptance audit", () => {
     expect(src("packages/server/test/rooms/c4-byo-rooms.test.ts")).toContain("execute");
   });
 
-  it.fails("12. GAP: never run twice: a result is found by its task id after a restart, but a runner killed mid-turn reruns the batch", async () => {
+  it("12. never run twice: a result is found by its task id after a restart, also when the runner was killed mid-turn", async () => {
     const r = await killMidTurn();
     expect(r.runs).toBe(1);
   });

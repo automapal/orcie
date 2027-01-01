@@ -35,12 +35,12 @@ describe("#644 offline page", () => {
   it("tells the three cases apart, each with the right steps", () => {
     const off = offlinePage("off", "en");
     expect(off).toContain(OFF_TEXT_EN.replace("'", "&#39;"));
-    expect(off).toContain("Settings &gt; Automapal cloud");
+    expect(off).toContain("Settings &gt; Connections &gt; Automapal cloud");
     expect(off).not.toContain("orcie setup");
     const never = offlinePage("never", "en", DAY);
     expect(never).toContain("hasn&#39;t connected to the cloud yet");
     expect(never).not.toContain("Last seen"); // never shows a day even if given one
-    expect(never).toMatch(/<ol><li>[^<]*Settings[^<]*<\/li><li>[^<]*<code>sudo orcie setup --server<\/code>[^<]*cloud link[^<]*<\/li><\/ol>/);
+    expect(never).toMatch(/<ol><li>[^<]*Settings[^<]*<\/li><li>[^<]*<code>sudo orcie setup --server<\/code> \(on a Mac, <code>orcie connect<\/code>\)[^<]*cloud link[^<]*<\/li><\/ol>/);
     const offline = offlinePage("offline", "en");
     expect(offline).toContain("isn&#39;t connected right now");
     expect(offline).not.toContain("Last seen"); // no day known: none shown
@@ -90,13 +90,14 @@ describe("#644 offline page", () => {
   it("names the real Settings section and button, word for word from the web app's en and zh-CN strings", () => {
     for (const lang of ["en", "zh-CN"] as const) {
       const words = JSON.parse(readFileSync(new URL(`../../../apps/web/src/i18n/${lang}.json`, import.meta.url), "utf8")) as Record<string, string>;
-      const label = words["settings.cloud.access.expose"]!, heading = words["settings.cloud.heading"]!;
+      const label = words["settings.cloud.access.expose"]!, heading = words["settings.cloud.heading"]!, section = words["settings.section.connections"]!;
       expect(label).toBeTruthy();
       expect(heading).toBeTruthy();
       for (const kind of ["off", "never", "offline"] as const) {
         const p = offlinePage(kind, lang, DAY);
         expect(p).toContain(`\u201c${label}\u201d`);
-        expect(p).toContain(heading);
+        expect(p.indexOf(section), `${lang} ${kind}: Connections before the heading (Q82)`).toBeGreaterThan(0);
+        expect(p.indexOf(heading, p.indexOf(section))).toBeGreaterThan(p.indexOf(section));
         expect(p).not.toContain(lang === "en" ? "turn on cloud access" : "开启云端访问");
       }
     }

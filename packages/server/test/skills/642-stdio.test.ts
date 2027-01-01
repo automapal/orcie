@@ -1,5 +1,5 @@
 // #642 slice 3: local (stdio) MCP connectors: which definitions are refused (each reason on its own), the pin, the stdio
-// transport, the store's stdio column, the connector sidecar manager and the sidecar's own request check (ctl.mjs).
+// transport, the store's stdio column, the plugin sidecar manager and the sidecar's own request check (ctl.mjs).
 // Author: [automapal-orcie-be-2]
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -139,25 +139,25 @@ describe("#642 slice 3: the stdio transport", () => {
   it("an error answer is the connector refusing", async () => {
     const f = fakePipe((m) => m.method === "initialize" ? ok(m.id, {}) : m.id !== undefined ? `${JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: 1, message: "no such tool" } })}\n` : undefined);
     const s = await openStdioMcp(f.pipe);
-    await expect(s.request("tools/call", {})).rejects.toThrow("the connector refused: no such tool");
+    await expect(s.request("tools/call", {})).rejects.toThrow("the plugin refused: no such tool");
   });
   it("too large an answer, the pipe ending or the time running out rejects and closes the pipe", async () => {
     const big = fakePipe((m) => m.method === "initialize" ? "x".repeat(MCP_LIMITS.answerBytes + 1) : undefined);
-    await expect(openStdioMcp(big.pipe)).rejects.toThrow("the connector's answer is too large");
+    await expect(openStdioMcp(big.pipe)).rejects.toThrow("the plugin's answer is too large");
     expect(big.closed()).toBeGreaterThan(0);
 
     const ends = fakePipe((m) => { if (m.method === "initialize") queueMicrotask(() => ends.end()); return undefined; });
-    await expect(openStdioMcp(ends.pipe)).rejects.toThrow("the connector stopped before it answered");
+    await expect(openStdioMcp(ends.pipe)).rejects.toThrow("the plugin stopped before it answered");
 
     const ac = new AbortController();
     const slow = fakePipe(() => undefined);
     const p = openStdioMcp(slow.pipe, ac.signal);
     ac.abort();
-    await expect(p).rejects.toThrow("the connector timed out");
+    await expect(p).rejects.toThrow("the plugin timed out");
     expect(slow.closed()).toBeGreaterThan(0);
 
     const gone = new AbortController(); gone.abort();
-    await expect(openStdioMcp(fakePipe(() => undefined).pipe, gone.signal)).rejects.toThrow("the connector timed out");
+    await expect(openStdioMcp(fakePipe(() => undefined).pipe, gone.signal)).rejects.toThrow("the plugin timed out");
   });
 });
 
@@ -196,7 +196,7 @@ function sidecarWorld(o: { fail?: () => boolean } = {}) {
   return { m, starts, removed, advance: (ms: number) => { now += ms; } };
 }
 
-describe("#642 slice 3: the connector sidecar manager", () => {
+describe("#642 slice 3: the plugin sidecar manager", () => {
   it("turns arriving together share one start; the same fingerprint reuses it, a new one starts again", async () => {
     const w = sidecarWorld();
     const [a, b] = await Promise.all([w.m.lease("a", { local: "h1" }), w.m.lease("a", { local: "h1" })]);

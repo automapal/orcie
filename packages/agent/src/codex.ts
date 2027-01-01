@@ -77,7 +77,7 @@ export function codexArgs(input: RunInput, opts: { reaper?: string | undefined; 
   if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
   if (input.system !== undefined && !validSystem(input.system)) throw new Error("invalid system text");
   if (!input.modelAccess) throw new Error("the Codex runner needs the model tunnel");
-  if (input.connectorTools !== undefined && !validConnectorTools(input.connectorTools)) throw new Error("invalid connector tools");
+  if (input.connectorTools !== undefined && !validConnectorTools(input.connectorTools)) throw new Error("invalid plugin tools");
   const c = (kv: string) => ["-c", kv];
   // #642 slice 4: one bridge per connector, as claudeArgs: mcp.ts in connector mode, listing only the ticked tools. It gets the
   // turn's tool URL and token only: no ORCIE_LOCAL_EXEC (exec is orcie's) and no hook token. Never without tools.

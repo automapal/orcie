@@ -43,7 +43,7 @@ describe("codexArgs with connector tools", () => {
     expect(entries(codexArgs(noTools)).map((x) => x.split("=")[0])).toEqual(["mcp_servers.orcie"]);
     expect(entries(codexArgs({ ...base, connectorTools: undefined })).map((x) => x.split("=")[0])).toEqual(["mcp_servers.orcie"]);
     expect(codexArgs({ ...base, connectorTools: undefined, system: undefined }).some((x) => x.startsWith("developer_instructions="))).toBe(false);
-    expect(() => codexArgs({ ...base, connectorTools: [{ server: "orcie", tools: [{ name: "x", inputSchema: {} }] }] })).toThrow("invalid connector tools");
+    expect(() => codexArgs({ ...base, connectorTools: [{ server: "orcie", tools: [{ name: "x", inputSchema: {} }] }] })).toThrow("invalid plugin tools");
   });
   it("layer 2 allows only the turn's connector tools", () => {
     expect(codexToolAllowed("mcp__my_notes__search", false, false, false, true, false, allSet)).toBe(true);
@@ -69,8 +69,8 @@ describe("Gemini settings with connector tools", () => {
     expect(Object.keys(s.mcpServers)).toEqual(["orcie"]);
     expect(s.tools.core.some((t) => t.startsWith("mcp_my_notes_"))).toBe(false);
     expect(geminiArgs(noTools).filter((x, i, a) => a[i - 1] === "--allowed-mcp-server-names")).toEqual(["orcie"]);
-    expect(() => geminiSettings({ ...base, connectorTools: [{ server: "Bad", tools: [{ name: "x", inputSchema: {} }] }] })).toThrow("invalid connector tools");
-    expect(() => geminiArgs({ ...base, connectorTools: "x" as never })).toThrow("invalid connector tools");
+    expect(() => geminiSettings({ ...base, connectorTools: [{ server: "Bad", tools: [{ name: "x", inputSchema: {} }] }] })).toThrow("invalid plugin tools");
+    expect(() => geminiArgs({ ...base, connectorTools: "x" as never })).toThrow("invalid plugin tools");
   });
   it("GEMINI.md carries the profile and the connectors note", () => {
     const home = mkdtempSync(join(tmpdir(), "g642-"));

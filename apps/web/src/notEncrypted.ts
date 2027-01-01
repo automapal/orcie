@@ -98,9 +98,15 @@ export function twoStepNeededText(e: unknown): string | undefined {
   return o && typeof o === "object" && o.status === 403 && o.code === "2fa_setup_required" ? t("twostep.needed") : undefined;
 }
 
-/** A page's own "not allowed" line, unless the refusal is the LAN listener's or two-step's, which say why and what to do. */
+/** A page's own "not allowed" line, unless the refusal is the LAN listener's or two-step's, which say why and what to do.
+ *  #1660 [automapal-orcie-fe-3]: a 403 `forbidden_perm` (a missing permission, d1660 §6) says who to ask: session.forbidden. */
 export function forbiddenText(e: unknown): string {
-  return lanPowerText(e) ?? lanRefusalText(e) ?? twoStepNeededText(e) ?? t("settings.lan.forbidden");
+  return lanPowerText(e) ?? lanRefusalText(e) ?? twoStepNeededText(e) ?? permMissingText(e) ?? t("settings.lan.forbidden");
+}
+
+function permMissingText(e: unknown): string | undefined {
+  const o = e as { status?: unknown; code?: unknown } | null;
+  return o && typeof o === "object" && o.status === 403 && o.code === "forbidden_perm" ? t("session.forbidden") : undefined;
 }
 
 /** A catch's last resort: the LAN listener's own reason when it is one (D136, commander on the owner's home server), else

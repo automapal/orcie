@@ -287,7 +287,7 @@ describe("buildOpenApiCall", () => {
   it("refuses a stored op whose path would leave the base URL", () => {
     for (const pathTemplate of ["/../admin", "/pets/../../admin/{id}", "/%2e%2e/admin"]) {
       const forged: OpenApiStoredOp = { ...get, pathTemplate };
-      expect(callErr(() => buildOpenApiCall(forged, BASE, { id: "1" })).message, pathTemplate).toMatch(/leave the connector's base URL/);
+      expect(callErr(() => buildOpenApiCall(forged, BASE, { id: "1" })).message, pathTemplate).toMatch(/leave the plugin's base URL/);
     }
   });
 

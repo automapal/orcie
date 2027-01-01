@@ -233,7 +233,7 @@ describe("D117 sudo orcie setup --headless --server", () => {
   it("#231: a home-folder install is told the exact system-wide reinstall, the one the docs and site give", async () => {
     const w = world({ root: "/home/me/orcie", launcher: "/home/me/orcie/orcie" });
     expect(await serverSetup(w.io, { yes: true })).toBe(1);
-    expect(w.out.join("\n")).toContain(`run setup again: ${REINSTALL},`);
+    expect(w.out.join("\n")).toContain(`Install it system-wide with ${REINSTALL} (it installs to /opt/orcie and /usr/local/bin as root), then run sudo orcie setup.`);
     expect(w.out.join("\n")).not.toContain("sudo sh install.sh"); // after `curl | sh` there is no install.sh to run
     const repo = join(dirname(fileURLToPath(import.meta.url)), "../../../..");
     for (const f of ["docs/INSTALL.md", "docs/publish/INSTALL.md", "site/index.html"]) expect(readFileSync(join(repo, f), "utf8"), f).toContain(REINSTALL);

@@ -168,7 +168,7 @@ export function parseOpenApi(text: string, opts: OpenApiOptions = {}): OpenApiPa
 }
 
 function readDoc(text: string): unknown {
-  const t = text.replace(/^﻿/, "").trimStart();
+  const t = text.replace(/^\uFEFF/, "").trimStart();
   if (t.startsWith("{")) {
     try { return JSON.parse(t); } catch (e) { throw new OpenApiError("bad_syntax", `the JSON doesn't parse: ${(e as Error).message}`); }
   }
@@ -290,16 +290,16 @@ function readOperation(
         dropped.push({ name, in: where, reason });
         if (where === "header") blockedHeaders.add(name.toLowerCase());
         if (where === "query") blockedQuery.add(name);
-        if (required && reason !== "set by the connector") refuse(`required ${where} param "${name}" isn't supported (${reason})`);
+        if (required && reason !== "set by the plugin") refuse(`required ${where} param "${name}" isn't supported (${reason})`);
       };
       if (where === "cookie") { drop("cookie params aren't supported"); continue; }
       if (where !== "path" && where !== "query" && where !== "header") { refuse(`unknown parameter location "${where}"`); continue; }
       if (where === "header") {
         if (reservedHeader(name, extraHeaders)) { dropped.push({ name, in: where, reason: "the agent may not set this header" }); blockedHeaders.add(name.toLowerCase()); continue; }
-        if (TRANSPORT_HEADERS.has(name.toLowerCase())) { dropped.push({ name, in: where, reason: "set by the connector" }); blockedHeaders.add(name.toLowerCase()); continue; }
+        if (TRANSPORT_HEADERS.has(name.toLowerCase())) { dropped.push({ name, in: where, reason: "set by the plugin" }); blockedHeaders.add(name.toLowerCase()); continue; }
         if (!HEADER_TOKEN.test(name)) { drop("not a valid header name"); continue; }
       }
-      if (where === "query" && queryApiKeys.includes(name)) { dropped.push({ name, in: where, reason: "set by the connector" }); blockedQuery.add(name); continue; }
+      if (where === "query" && queryApiKeys.includes(name)) { dropped.push({ name, in: where, reason: "set by the plugin" }); blockedQuery.add(name); continue; }
       if (!PARAM_NAME.test(name)) { drop("the name has characters a tool argument can't have"); continue; }
       if (p.schema === undefined && p.content !== undefined) { drop("content-encoded params aren't supported"); continue; }
       if (seen.has(name)) { refuse(`two parameters are named "${name}"`); continue; }
@@ -487,7 +487,7 @@ export function buildOpenApiCall(op: OpenApiStoredOp, baseUrl: string, args: unk
   const qs = query.toString();
   const url = new URL(`${base.origin}${base.path}${path}${qs ? `?${qs}` : ""}`);
   if (url.origin !== base.origin || !(url.pathname === base.path || url.pathname.startsWith(`${base.path}/`))) {
-    throw new OpenApiCallError("bad_argument", "the call would leave the connector's base URL");
+    throw new OpenApiCallError("bad_argument", "the call would leave the plugin's base URL");
   }
   return { method: op.method, url: url.toString(), headers, ...(body !== undefined ? { body } : {}) };
 }
@@ -549,16 +549,16 @@ const isJsonType = (t: string): boolean => t === "application/json" || t.endsWit
  * returned cut, as text.
  */
 export function readOpenApiResponse(status: number, contentType: string | null | undefined, bytes: Uint8Array): OpenApiResponse {
-  if (!Number.isInteger(status) || status < 100 || status > 599) throw new OpenApiCallError("bad_status", `the connector answered with a bad status: ${String(status).slice(0, 16)}`);
-  if (status >= 300 && status < 400) throw new OpenApiCallError("redirect", `the connector answered with a redirect (${status}); redirects aren't followed`);
-  if (status < 200) throw new OpenApiCallError("bad_status", `the connector answered with an unexpected ${status}`);
+  if (!Number.isInteger(status) || status < 100 || status > 599) throw new OpenApiCallError("bad_status", `the plugin answered with a bad status: ${String(status).slice(0, 16)}`);
+  if (status >= 300 && status < 400) throw new OpenApiCallError("redirect", `the plugin answered with a redirect (${status}); redirects aren't followed`);
+  if (status < 200) throw new OpenApiCallError("bad_status", `the plugin answered with an unexpected ${status}`);
   const type = (contentType ?? "").split(";")[0]!.trim().toLowerCase();
-  if (BINARY_TYPES.test(type)) throw new OpenApiCallError("binary_body", `the connector sent a binary body (${type.slice(0, 64)}), which isn't supported`);
+  if (BINARY_TYPES.test(type)) throw new OpenApiCallError("binary_body", `the plugin sent a binary body (${type.slice(0, 64)}), which isn't supported`);
   let text: string;
-  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { throw new OpenApiCallError("binary_body", "the connector sent a body that isn't UTF-8 text"); }
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { throw new OpenApiCallError("binary_body", "the plugin sent a body that isn't UTF-8 text"); }
   // Text and unknown or missing types are sniffed: invalid UTF-8 or a NUL means binary, whatever the label says.
   // (TextDecoder drops a leading BOM.)
-  if (text.includes("\u0000")) throw new OpenApiCallError("binary_body", "the connector sent a binary body");
+  if (text.includes("\u0000")) throw new OpenApiCallError("binary_body", "the plugin sent a binary body");
   const ok = status < 300;
   const max = MCP_LIMITS.outputChars;
   if (text.length > max) {

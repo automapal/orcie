@@ -9,6 +9,7 @@
 // Author: automapal-backend-dev-2.
 
 export const LAN_SECRET: ReadonlySet<string> = new Set([
+  "PUT /api/me/push", // Q102 [automapal-orcie-be-4]: carries a browser's push endpoint and auth secret
   "POST /api/plugins/:id/approve", // #1440: carries the plugin's secret slot values
   "PUT /api/plugins/:id/secrets/:name", // #1440: carries a secret slot's value
   "POST /api/plugins/:id/channels/bindings", // #1662 [automapal-orcie-be-2]: carries binding secrets, answers a pairing code
@@ -180,6 +181,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "PUT /api/conversations/:id/relaxed",
   "PUT /api/invites/:id",
   "PUT /api/people/:id/access",
+  "PUT /api/people/access",
   "PUT /api/settings/signin/:id/groups", // #1632 slice 4 [automapal-orcie-be-4]: the group map sets other people's roles
   "DELETE /api/people/:id/role-by-hand", // #1632 slice 4: hands a person's role back to the group map
   "PUT /api/people/:id/dm-cap",
@@ -228,6 +230,8 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "PUT /api/me/notifications/:id",
   "POST /api/me/notifications/:id/link",
   "DELETE /api/me/notifications/:id/link",
+  "GET /api/me/push", // Q102: the VAPID public key and a count
+  "DELETE /api/me/push",
   "GET /api/me/pins",
   "PUT /api/me/pins",
   // #1660 slice 3 [automapal-orcie-be-4]: a person's own devices; the address shown is their own, and signing one out is no owner power.
@@ -237,6 +241,7 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/2fa",
   "POST /api/2fa/verify",
   "GET /api/auth/methods",
+  "GET /api/auth/signin-outcome/:id", // d1632 §4 [automapal-orcie-be-3]: a plugin's refusal words, one-use; no secret
   "GET /api/auth/google/start",
   "GET /api/auth/google/callback",
   "GET /api/auth/cloud/callback",

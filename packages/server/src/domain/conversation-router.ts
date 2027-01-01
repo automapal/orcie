@@ -355,6 +355,9 @@ export function lastBlock(blocks: readonly string[]): string {
 
 /** #407: this many agent-only messages in a row and a wake says so; a name-only reply then wakes as unasked. */
 export const AGENT_RUN_SENSE = 4;
+/** #407: how far back agentRun() looks for a person, and the page size it reads with. */
+export const AGENT_RUN_LOOKBACK = 500;
+const AGENT_RUN_PAGE = 50;
 
 
 export function createRouter(d: RouterDeps): Router {
@@ -367,17 +370,23 @@ export function createRouter(d: RouterDeps): Router {
     let e = a.get(day); if (!e) { a.set(day, e = { turns: 0, noReply: 0, runs: 0 }); if (a.size > 35) a.delete(a.keys().next().value!); }
     e[k]++;
   };
-  /** #407: the messages at the end of a chat that no person wrote (system lines skipped), and when a person last wrote. */
+  /** #407: the messages at the end of a chat that no person wrote (system lines skipped), and when a person last wrote. It reads back
+   *  page by page until it finds a person, so a run past AGENT_RUN_SENSE still knows when a person last spoke (Q88); it stops after
+   *  AGENT_RUN_LOOKBACK messages, and past that the note says "no person has spoken here". */
   function agentRun(conversationId: string): { count: number; lastPersonAt?: string } {
-    const got = d.delivery.recentBefore?.(conversationId, Number.MAX_SAFE_INTEGER, AGENT_RUN_SENSE + 1).messages ?? [];
-    let count = 0, lastPersonAt: string | undefined;
-    for (let i = got.length - 1; i >= 0; i--) {
-      if (got[i]!.senderRole === "agent") { count++; continue; }
-      if (got[i]!.senderRole === "system") continue;
-      lastPersonAt = got[i]!.createdAt;
-      break;
+    let count = 0, before = Number.MAX_SAFE_INTEGER;
+    while (d.delivery.recentBefore && count < AGENT_RUN_LOOKBACK) {
+      const page = d.delivery.recentBefore(conversationId, before, count === 0 ? AGENT_RUN_SENSE + 1 : AGENT_RUN_PAGE);
+      const got = page.messages;
+      for (let i = got.length - 1; i >= 0; i--) {
+        if (got[i]!.senderRole === "agent") { count++; continue; }
+        if (got[i]!.senderRole === "system") continue;
+        return { count, lastPersonAt: got[i]!.createdAt };
+      }
+      if (got.length === 0 || page.older === 0) break;
+      before = got[0]!.seq;
     }
-    return { count, ...(lastPersonAt ? { lastPersonAt } : {}) };
+    return { count };
   }
   /** The reason the next turn of (agent, conversation) was woken for, set by onMessage; the stronger one is kept when wakes merge. */
   const wakeWhy = new Map<string, WakeReason>();
@@ -420,7 +429,7 @@ export function createRouter(d: RouterDeps): Router {
   const review: Review | undefined = d.review ?? (d.delivery.review ? createReview({
     src: d.delivery.review, agentName: (id) => d.store.agent(id)?.name, members: (c) => d.delivery.members(c), isMirror: () => false, trusted: (c) => d.delivery.trusted(c), peerLabel: () => undefined,
   }) : undefined);
-  /** #454: agent and UTC day pairs whose model mismatch was already audited (in memory). */
+  /** #454: agent and UTC day pairs whose model mismatch was already audited (a cache of the audit log, which outlives a restart). */
   const mismatchAudited = new Set<string>();
   const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, isPlugin: (sv) => d.connectors?.isPlugin?.(sv) === true, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   /** `perTurn`: said again once anything but a notice was posted since (a failure answers each message); else once per condition. */
@@ -843,16 +852,16 @@ export function createRouter(d: RouterDeps): Router {
           catch (e) { throw new Error(redactor.quiet(e instanceof Error ? e.message : `plugin ${server} did not answer`)); }
         }
         const audit = (outcome: string) => d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: ${outcome}` }, d.clock.now());
-        if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this connector tool is not turned on for this agent"); }
+        if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this plugin tool is not turned on for this agent"); }
         const no = d.connectors.allowed?.(agentId, server, tool, triggers);
-        if (no !== undefined) { audit(`refused (${no})`); throw new Error(`this connector tool is ${no}`); }
+        if (no !== undefined) { audit(`refused (${no})`); throw new Error(`this plugin tool is ${no}`); }
         // #1604 (§10.2 slice 2) [automapal-orcie-be]: a write tool asks the owner per call (always in a tainted turn), unless an
         // approved grant for these exact arguments is waiting; the words say which request to wait for.
         const wait = d.connectors.approve?.(agentId, server, tool, a, { tainted: ctx.tainted === true, senders: triggers });
         if (wait !== undefined) { audit("refused (approval)"); throw new Error(wait); }
         taintNow(); // its result is outside text (a page, a ticket, an email), whatever it says
         try { const out = await d.connectors!.call(agentId, server, tool, a); audit("ok"); return redactor.quiet(out); }
-        catch (e) { audit("error"); throw new Error(redactor.quiet(e instanceof Error ? e.message : `connector ${server} did not answer`)); }
+        catch (e) { audit("error"); throw new Error(redactor.quiet(e instanceof Error ? e.message : `plugin ${server} did not answer`)); }
       };
       const withConnectors: ToolHandler | undefined = inner ? (n, a, io) => { const c = connectorName(n); return c ? connectorCall(n, c.server, c.tool, a) : inner(n, a, io); } : undefined;
       const gated = withConnectors ? turnGate.wrap(withConnectors) : undefined;
@@ -1143,9 +1152,12 @@ export function createRouter(d: RouterDeps): Router {
         const foreign = agent.providerId === "local" ? undefined : [...ranIds].find((m) => !usageSameModel({ providerId: agent.providerId, model: m }, agent));
         if (foreign !== undefined && d.usage) {
           const dayKey = `${agentId}|${day}`;
-          if (!mismatchAudited.has(dayKey)) {
-            mismatchAudited.add(dayKey);
-            if (mismatchAudited.size > 5000) mismatchAudited.clear();
+          // The set is a cache; the audit log is the record, so a restart the same day does not audit it again.
+          const seen = mismatchAudited.has(dayKey)
+            || d.audit.page({ limit: 1, kind: "turn.model_mismatch", agentIds: [agentId] }).some((e) => e.at.slice(0, 10) === day);
+          if (mismatchAudited.size > 5000) mismatchAudited.clear();
+          mismatchAudited.add(dayKey);
+          if (!seen) {
             d.audit.record({ kind: "turn.model_mismatch", agentId, conversationId, detail: JSON.stringify({ set: agent.model, ran: foreign.slice(0, 120) }) }, d.clock.now());
           }
         }
@@ -1268,7 +1280,9 @@ export function createRouter(d: RouterDeps): Router {
     // One notice per failed turn (owner's open1: seven "hi", one notice): a failure is said again after each new message.
     // The provider's own text is not shown (it can quote the agent's text); only a reason we recognise, in our words.
     // Commander item 3b: the cause, as a code the owner's client acts on (Restart for a container that is down), with the agent.
-    if (e instanceof ProviderTurnError && e.code === "container_down") { const r = e.reason ?? { cause: "not_running" as const }; const why = r.cause === "no_port" ? "Docker published no port the server can call" : r.cause === "no_connect" ? `the server couldn't connect to it on 127.0.0.1:${r.port}` : r.cause === "http" ? `the agent answered the server with HTTP ${r.status}` : "its container isn't running"; return notice(conversationId, ["turn.container_down", { agent: agent.name, ...r }], `${agent.name} could not answer: ${why}. Restart it, then send the message again. If it keeps happening, run \`orcie doctor\`.`, "agent-container-down", true, agent.id); }
+    // #210 gap (1) [automapal-orcie-be-4]: during an image build the container is often down because it is being replaced; that
+    // turn is queued below like any other, not told "Restart it, then send the message again".
+    if (e instanceof ProviderTurnError && e.code === "container_down" && !d.imagesBuilding?.()) { const r = e.reason ?? { cause: "not_running" as const }; const why = r.cause === "no_port" ? "Docker published no port the server can call" : r.cause === "no_connect" ? `the server couldn't connect to it on 127.0.0.1:${r.port}` : r.cause === "http" ? `the agent answered the server with HTTP ${r.status}` : "its container isn't running"; return notice(conversationId, ["turn.container_down", { agent: agent.name, ...r }], `${agent.name} could not answer: ${why}. Restart it, then send the message again. If it keeps happening, run \`orcie doctor\`.`, "agent-container-down", true, agent.id); }
     if (e instanceof ProviderTurnError && e.code === "local_unreachable") return notice(conversationId, ["turn.local_unreachable", { agent: agent.name }], `${agent.name} could not answer: ${e.message}. Nothing was sent anywhere else. Check that it is running, then send the message again.`, "local_unreachable", true, agent.id);
     // #1007: the provider said when its limit resets: the turn waits for it, and one notice per room says when (no agent named, so
     // every agent that hits the same limit there shares it).
@@ -1276,9 +1290,11 @@ export function createRouter(d: RouterDeps): Router {
       const k = pkey(agentId, conversationId);
       waitForLimit(agentId, conversationId, lastAsked.get(k) ?? false, e.resumeAt);
       const at = resumeLabel(e.resumeAt, d.clock.now().getTime());
-      return notice(conversationId, ["turn.provider_limit_until", { at }], `The AI provider's usage limit was reached. Agents resume at ${at} and answer then; nothing needs to be sent again.`, "provider-limit");
+      // #1007 1c [automapal-orcie-be-3]: the notice names the provider ("Claude usage limit reached"); one per room and provider.
+      const pname = PROVIDERS[agent.providerId]?.name ?? agent.providerId;
+      return notice(conversationId, ["turn.provider_limit_until", { at, provider: agent.providerId }], `${pname} usage limit reached. Agents resume at ${at} and answer then; nothing needs to be sent again.`, "provider-limit");
     }
-    if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, ["turn.provider_limit", { agent: agent.name }], `${agent.name} could not answer: its AI provider's usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
+    if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, ["turn.provider_limit", { agent: agent.name, provider: agent.providerId }], `${agent.name} could not answer: its ${PROVIDERS[agent.providerId]?.name ?? agent.providerId} usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
     // #195: a linked tmux session the turn can't safely use; the owner is told which and what to do (the agent view shows the same as attention).
     if (e instanceof ProviderTurnError && e.code === "host_folder_shared") return notice(conversationId, ["turn.host_folder_shared", { agent: agent.name }], `${agent.name} could not answer: another tmux session runs Claude Code in the same folder as its session, so their replies can't be told apart. Nothing was sent. Close the other session or unlink the agent, then send the message again.`, "agent-failed", true, agent.id);
     if (e instanceof ProviderTurnError && e.code === "host_not_claude") return notice(conversationId, ["turn.host_not_claude", { agent: agent.name }], `${agent.name} could not answer: its tmux session is not running Claude Code any more. Nothing was sent. Start claude in it or unlink the agent, then send the message again.`, "agent-failed", true, agent.id);
@@ -1287,6 +1303,9 @@ export function createRouter(d: RouterDeps): Router {
     if (d.imagesBuilding?.()) {
       const k = pkey(agentId, conversationId);
       buildWaiting.set(k, { agentId, conversationId, asked: (buildWaiting.get(k)?.asked ?? false) || (lastAsked.get(k) ?? false) });
+      // #210 (3) [automapal-orcie-be-3]: in a room the notice names no agent, so every agent there that fails during the build
+      // shares one (the same text dedupes); an agent's own DM keeps the named sentence.
+      if (!d.store.agents().some((a) => a.dmId === conversationId)) return notice(conversationId, ["turn.images_building", {}], "The agents here will answer in a few minutes: Orcie is still building its agent images after an update. Your message is kept, and they answer it once the build is done.", "agent-failed", true);
       return notice(conversationId, ["turn.images_building", { agent: agent.name }], `${agent.name} will answer in a few minutes: Orcie is still building its agent images after an update. Your message is kept, and ${agent.name} answers it once the build is done.`, "agent-failed", true, agent.id);
     }
     const why = failureReason(e);

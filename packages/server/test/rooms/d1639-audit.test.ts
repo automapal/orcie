@@ -166,14 +166,15 @@ describe("#1639 scope", () => {
   });
 
   // Ctrl/Cmd+K (and a tap on the search box on a phone) opens the quick switcher, not the sidebar search; its items come from
-  // App.tsx `switchItems`, which starts from `unarchived(conversations)`, so an archived room can't be found there at all.
-  it.fails("gap: the Ctrl/Cmd+K switcher drops archived rooms (App switchItems uses unarchived), so they are not found nor marked", () => {
+  // App.tsx `switchItems`. #1639 gaps fixed [automapal-orcie-be]: it starts from `switcherRooms`, live rooms then archived ones.
+  it("the Ctrl/Cmd+K switcher finds archived rooms, after the live ones and marked archived", () => {
     const app = src("App.tsx");
     const items = app.slice(app.indexOf("const switchItems"), app.indexOf("function openPage"));
     expect(items).not.toMatch(/unarchived\(conversations\)/);
+    expect(items).toMatch(/switcherRooms\(conversations\)[^\n]*side\.archivedTag/);
   });
 
-  it.fails("gap: the Ctrl/Cmd+K switcher has no member DMs (App switchItems lists rooms, owner-dm and agent-pair only)", () => {
+  it("the Ctrl/Cmd+K switcher lists member DMs (people you share a DM with)", () => {
     const app = src("App.tsx");
     const items = app.slice(app.indexOf("const switchItems"), app.indexOf("function openPage"));
     expect(items).toMatch(/"member-dm"/);

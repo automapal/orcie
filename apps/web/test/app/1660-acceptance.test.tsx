@@ -44,8 +44,8 @@ describe("#1660 acceptance: the three errors in en and zh-CN", () => {
     expect(classify(new TypeError("fetch failed"))).toEqual({ kind: "retry", reason: "network" });
   });
 
-  // Gap: session.ended is never shown; the sign-in page after a session ends says signin.title.ended ("Your sign-in has ended").
-  it.fails("the sign-in page after a session ended shows session.ended, in en and zh-CN", async () => {
+  // #1660 [automapal-orcie-fe-3]: the lead of the ended sign-in page opens with session.ended (SignedOut.tsx).
+  it("the sign-in page after a session ended shows session.ended, in en and zh-CN", async () => {
     const api = { authMethods: vi.fn(async () => ({ google: true })) } as unknown as Api;
     for (const loc of ["en", "zh-CN"] as const) {
       act(() => setLocale(loc));
@@ -56,8 +56,8 @@ describe("#1660 acceptance: the three errors in en and zh-CN", () => {
     }
   });
 
-  // Gap: session.forbidden is never shown; forbiddenText (notEncrypted.ts) falls back to settings.lan.forbidden for forbidden_perm.
-  it.fails("a 403 forbidden_perm reads session.forbidden, in en and zh-CN", () => {
+  // #1660 [automapal-orcie-fe-3]: forbiddenText (notEncrypted.ts) reads session.forbidden for forbidden_perm.
+  it("a 403 forbidden_perm reads session.forbidden, in en and zh-CN", () => {
     for (const loc of ["en", "zh-CN"] as const) {
       act(() => setLocale(loc));
       expect(forbiddenText(new ApiError(403, "forbidden_perm"))).toBe(DESIGN[loc]["session.forbidden"]);

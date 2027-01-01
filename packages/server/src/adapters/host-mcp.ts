@@ -43,7 +43,7 @@ export async function hostMcpHandle(d: HostHookDeps, key: string | undefined, bo
   if (!(typeof id === "string" && id.length <= 200) && !(typeof id === "number" && Number.isFinite(id))) return { status: 400, body: err(null, -32600, "bad request id") };
   if (!d.enabled()) return { status: 200, body: err(id, -32002, "host agents are turned off in Settings") };
   if (!d.isHost(agentId)) return { status: 200, body: err(id, -32002, "this agent is not a host agent") };
-  if (server !== undefined && !hostConnectorServer(server)) return { status: 200, body: err(id, -32002, "no such connector") };
+  if (server !== undefined && !hostConnectorServer(server)) return { status: 200, body: err(id, -32002, "no such plugin") };
   const params = (typeof m["params"] === "object" && m["params"] !== null && !Array.isArray(m["params"]) ? m["params"] : {}) as Record<string, unknown>;
   switch (method) {
     case "initialize": {
