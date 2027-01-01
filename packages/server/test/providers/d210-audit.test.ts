@@ -57,13 +57,27 @@ describe("#210 audit: turns during an image rebuild", () => {
     expect(n[0]).not.toMatch(/send the message again/i);
   });
 
-  it.fails("(1) GAP: a container that is down during the build (the agent's container being replaced) is not queued: \"Restart it, then send the message again\"", async () => {
+  // Met (Q133) [automapal-orcie-be-4]: a container down during the build is queued like any failure then, and answers after it.
+  it("(1) a container that is down during the build (the agent's container being replaced) is queued, not told to send again", async () => {
     const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
     fake.script([{ fail: "container_down" }, "later"]);
     await ownerSays(a.dmId, "deploy status?");
     expect(texts(a.dmId).some((t) => /send the message again/i.test(t))).toBe(false);
+    expect(buildNotices(a.dmId)).toEqual([expect.stringContaining("Your message is kept")]);
     await buildEnds();
     expect(fake.turns).toHaveLength(2);
+    expect(fake.turns[1]!.prompt).toContain("deploy status?");
+    expect(texts(a.dmId)).toContain("later");
+  });
+
+  it("(1) outside a build, a container that is down still gets the Restart notice", async () => {
+    building = false;
+    const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+    fake.script([{ fail: "container_down" }]);
+    await ownerSays(a.dmId, "deploy status?");
+    const row = store.messages(a.dmId, {})!.find((m) => m.noticeReason === "turn.container_down");
+    expect(row?.text).toMatch(/Restart it, then send the message again/);
+    expect(buildNotices(a.dmId)).toHaveLength(0);
   });
 
   it("(2) it starts by itself once the build ends, once, with the original message; nothing runs while it builds", async () => {
