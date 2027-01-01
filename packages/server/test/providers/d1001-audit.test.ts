@@ -90,15 +90,16 @@ describe("#1001 audit: an install signed in to OpenAI only", () => {
   });
 
   it("5. up names no Claude: with OpenAI signed in nothing is asked; with its image failed, OpenAI is named", async () => {
+    // [automapal-orcie-be-3]: OpenAI signs in before setup, since setup builds only the provider images that are signed in (#385).
     const ok = cli();
-    expect(await setup(ok.deps)).toBe(0); await down(ok.deps);
     ok.deps.credentials.remove("provider", "claude"); ok.deps.credentials.put("provider", "openai", OPENAI_KEY);
+    expect(await setup(ok.deps)).toBe(0); await down(ok.deps);
     ok.logs.length = 0; expect(await up(ok.deps)).toBe(0); await down(ok.deps);
     expect(ok.logs.join("\n")).not.toMatch(/Claude|No AI provider is signed in|OpenAI is signed in but/);
     rmSync(dataDir, { recursive: true, force: true });
     const failed = cli({ codexBuild: 1 });
-    expect(await setup(failed.deps)).toBe(0); await down(failed.deps);
     failed.deps.credentials.remove("provider", "claude"); failed.deps.credentials.put("provider", "openai", OPENAI_KEY);
+    expect(await setup(failed.deps)).toBe(0); await down(failed.deps);
     failed.logs.length = 0; expect(await up(failed.deps)).toBe(0); await down(failed.deps);
     expect(failed.logs.join("\n")).toMatch(/OpenAI is signed in but its agent image isn't set up/);
     expect(failed.logs.join("\n")).not.toMatch(/Claude/);
