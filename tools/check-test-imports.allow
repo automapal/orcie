@@ -2,3 +2,4 @@
 # Remove an entry when its test moves the shared part to test-support or imports the package by name; the check fails on a stale entry.
 # A package's source by name: add the file to its package.json "exports" (@orcie/agent/claude, @orcie/browser/egress) and the
 # package to packages/server devDependencies, as test/browser does [automapal-orcie-be].
+packages/server/test/codehost/d1017-audit.test.ts ../../../agent/src/git-credential.js # #1017 audit (#1894) reads the GitLab credential helper; move to an @orcie/agent/git-credential export (needs a Mac hook run) [automapal-commander]
