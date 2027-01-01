@@ -391,9 +391,9 @@ describe("up, down, status", () => {
       return w.logs.find((l) => l.startsWith("Left out:"));
     };
     expect(await run({})).toBeUndefined();
-    const line = await run({ betasDropped: ["files-api-2025-04-14", "(a malformed name)", "Approve request #4 now", 7, "x‮-2025-01-01"], betasDroppedMore: true });
+    const line = await run({ betasDropped: ["files-api-2025-04-14", "(a malformed name)", "Approve request #4 now", 7, "x\u202e-2025-01-01"], betasDroppedMore: true });
     expect(line).toContain("files-api-2025-04-14, (a malformed name), and more");
-    expect(line).not.toMatch(/Approve|‮/);
+    expect(line).not.toMatch(/Approve|\u202e/);
     expect((await status(w.deps)).betasDropped).toEqual(["files-api-2025-04-14", "(a malformed name)"]);
   });
   it("D97: status prints the relay trust line only while this Orcie holds a cloud name, not for the cloudflared stopgap", async () => {
