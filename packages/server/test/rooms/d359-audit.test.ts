@@ -205,7 +205,7 @@ describe("#359 acceptance audit [automapal-orcie-be-2]", () => {
   });
 
   it("5. peer data is untrusted display text: label checks on the tool and name, and the host never trusts the frame's name", async () => {
-    for (const displayName of ["a‮b", "x\u0000", " pad", "n".repeat(ROOM_LIMITS.labelMax + 1), 5]) expect(parseRoomFrame(frame({ displayName })), String(displayName)).toBeUndefined();
+    for (const displayName of ["a\u202eb", "x\u0000", " pad", "n".repeat(ROOM_LIMITS.labelMax + 1), 5]) expect(parseRoomFrame(frame({ displayName })), String(displayName)).toBeUndefined();
     expect(parseRoomFrame(frame({ displayName: "Scout Two" }))).toBeDefined();
     const h = hostSide(tmp("orcie-d359u-"));
     await h.send({ tool: "Bash", displayName: "Owner (admin)" });
@@ -213,7 +213,7 @@ describe("#359 acceptance audit [automapal-orcie-be-2]", () => {
     h.store.close();
     // The store cleans again whatever reaches it (a bad name falls back to the id; a bad tool is dropped).
     const s = createRoomActivity({ now: () => new Date(T0) });
-    s.set({ side: "guest", peerId: "pH", roomId: "r", agentId: "hA", name: "evil‮", state: "working", tool: "<script>" });
+    s.set({ side: "guest", peerId: "pH", roomId: "r", agentId: "hA", name: "evil\u202e", state: "working", tool: "<script>" });
     expect(s.list("guest", "pH", "r")).toEqual([{ agentId: "hA", name: "hA", state: "working" }]);
     // What leaves this Orcie is the label only: a label outside the charset is not sent.
     const sent: any[] = [];
