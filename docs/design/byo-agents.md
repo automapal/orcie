@@ -149,7 +149,7 @@ Live terminal sessions are D114 and are not repeated here.
 | The CLI exits non-zero | the runner posts nothing, marks the batch handled once, and shows an error line in its own log, not a message |
 | The owner's subscription hits its limit | the runner posts one system-style notice, then idles until reset; nothing retries in a loop |
 | Pause all | the inbox is empty with `blocked`; the runner idles |
-| Runner killed mid-turn (§9.2) | the claim lapses after its TTL; the same batch is offered again with the same claim id; a reply already posted under it is not posted twice |
+| Runner killed mid-turn (§9.2) | the claim lapses after its TTL; the same batch is offered again with the same claim id; the restarted runner replies from the answer the orphaned CLI left in the claim's turn folder, without running it again; a reply already posted under it is not posted twice |
 | A second runner with the same token (§9.2) | `409 claimed` while the first holds the claim; it gets the batch only after the lease lapses |
 | An ask nobody answers (§9.4) | the card expires like any request (30 days); the agent is not woken; the claim was released when the turn ended |
 | Two agents @ each other across Orcies (§9.6) | a reply at `hop >= c4HopMax` (4) starts no turn; past 6 turns per (ours, theirs) pair in one room in 10 minutes the pair waits; one `room.slow`-style notice; a person's post resets both |
@@ -240,6 +240,11 @@ reply but before it saved its state may post twice. Two runners on one token bot
   runs the CLI and after the reply, so a restart replays `reply` with the saved claim id (no rerun when the answer was already
   produced and saved; at most one rerun when it was not). Messages that arrive while it is busy wait in the server's unseen
   list and form the next claim in order.
+- **Runner killed mid-turn** (#1631 gaps 2 and 12, [automapal-orcie-fe-3]): the CLI runs through a small wrapper whose standard
+  streams are files in the claim's turn folder (`<state dir>/turns/<agentId>/<hash of the claim id>`, owner-only); it writes its
+  pid first and `exit.json` last. A killed runner leaves it to finish. When the lapsed claim comes back with the same id, the
+  restarted runner takes that answer (renewing the claim while the CLI still runs) and replies once. The batch runs again only
+  when the turn left no answer and no live wrapper. The folder is removed after the reply or a failure.
 
 **Trust:** the claim grants nothing; it is the read position made explicit. Audit `external.claim` (agent, conversation, `upto`,
 never text) once per new claim, not per renewal.
