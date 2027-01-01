@@ -159,33 +159,43 @@ describe("#505 acceptance audit [automapal-orcie-be-3]", () => {
     expect(recall!.out).not.toContain("hello from alpha");
   });
 
-  // Gap: fetch_file checks membership with delivery.members (room_members rows), not the mirror's agents (server.ts fileTools isMember),
-  // so the #484 file on a mirrored post, which #505 says the agent should reach, answers "no such file". The fake provider gives its
-  // tool calls no FileIO ("files are not available for this agent"), so the file tools are built here as server.ts builds them, over
-  // Beta's real store, disk and delivery, after a real mirrored post with the file.
-  it.fails("6. #484: a file on a mirrored post reaches the agent with fetch_file", async () => {
+  /** A real mirrored post with a file, then Beta's file tools built with the isMember that server.ts wires, over Beta's real store,
+   * disk and delivery (the fake provider gives its tool calls no FileIO: "files are not available for this agent"). */
+  const mirroredFetch = async () => {
     const { a, b, rid, mirror, agent, add } = await shared();
     await add();
-    const bytes = Buffer.from("%PDF-1.4\nhello from alpha\n", "latin1");
-    const up = await a.upload(rid, bytes, "plan.pdf");
+    const up = await a.upload(rid, Buffer.from("%PDF-1.4\nhello from alpha\n", "latin1"), "plan.pdf");
     expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text: "see file", clientMessageId: "f1", attachmentIds: [up.id] })).status).toBe(201);
     const att = async () => ((await b.get(`/api/conversations/${mirror}/messages`)).messages as any[]).find((x) => x.text === "see file")?.attachments?.[0];
     await until(async () => { const x = await att(); return !!x && (x.state ?? "ready") === "ready" && x.url !== ""; });
     const id = ((await att()).url as string).split("/").pop()!;
     expect(b.srv.store.file(id)).toMatchObject({ conversationId: mirror });
-    expect(src()).toContain("isMember: (agentId, cid) => delivery.members(cid).some((a) => a.id === agentId),");
     const delivery = openSqliteDelivery(b.dir, "default");
     try {
       const tools = createFileTools({
         clock: { now: () => new Date() }, audit: { record: () => {}, recent: () => [] } as never, disk: openFileDisk(b.dir), store: b.srv.store as never,
         uploads: uploadBudget(5 * 1024 ** 3, () => 0), holdsSecret: () => false, post: () => true,
-        isMember: (agentId, cid) => delivery.members(cid).some((x) => x.id === agentId),
+        isMember: (agentId, cid) => delivery.members(cid).some((x) => x.id === agentId), // as server.ts fileTools, pinned by 6a
       });
       const pushed: string[] = [];
       const io: FileIO = { async push(_id, name) { pushed.push(name); return `/data/files/${name}`; }, async pull() { throw new Error("unused"); } };
-      const out = await tools.call({ agentId: agent.id, conversationId: `dm-${agent.id}`, tainted: false, taint: () => {} }, "fetch_file", { id }, io);
-      expect(out).toContain("plan.pdf");
-      expect(pushed).toEqual(["plan.pdf"]);
+      const out = await tools.call({ agentId: agent.id, conversationId: `dm-${agent.id}`, tainted: false, taint: () => {} }, "fetch_file", { id }, io).then((o) => ({ ok: true, out: o }), (e: Error) => ({ ok: false, out: e.message }));
+      return { ...out, pushed };
     } finally { delivery.close(); }
+  };
+
+  // Not a criterion: pins the gap below to server.ts. 6 copies the server's isMember, so when a fix changes it this goes red and 6 must
+  // be updated to the new wiring (and then stop failing) instead of staying an expected fail.
+  it("6a. server.ts fetch_file membership is room_members only, and a mirrored file answers \"no such file\"", async () => {
+    expect(src()).toContain("isMember: (agentId, cid) => delivery.members(cid).some((a) => a.id === agentId),");
+    expect(await mirroredFetch()).toMatchObject({ ok: false, out: "no such file", pushed: [] });
+  });
+
+  // Gap: fetch_file checks membership with delivery.members (room_members rows), not the mirror's agents (server.ts fileTools isMember),
+  // so the #484 file on a mirrored post, which #505 says the agent should reach, answers "no such file".
+  it.fails("6. #484: a file on a mirrored post reaches the agent with fetch_file", async () => {
+    const got = await mirroredFetch();
+    expect(got).toMatchObject({ ok: true, pushed: ["plan.pdf"] });
+    expect(got.out).toContain("plan.pdf");
   });
 });
