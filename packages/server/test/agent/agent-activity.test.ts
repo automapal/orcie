@@ -103,6 +103,22 @@ describe("#393 GET /api/agents/activity", () => {
     expect((await r.row(a.id)).prsLinked).toBe(4);
   });
 
+  // Q119 #393 gap 3 [automapal-orcie-fe-3]
+  it("PRs opened: each PR counts once, for the agent that said it opened it, else the first to post it; reviewers and quoters get none", async () => {
+    const r = await rig();
+    await r.link("Coder-");
+    const a = await r.hire("Coder-1"), b = await r.hire("Coder-2"), c = await r.hire("Coder-3");
+    const pr = (n: number) => `https://github.com/acme/app/pull/${n}`;
+    await r.say(a, "x", [`looking at ${pr(1)}`]); // first to post it, but says nothing about opening it
+    await r.say(b, "x", [`I opened ${pr(1)}\nand reviewed ${pr(2)}`]); // the claim wins over the earlier mention; only pr 1's line claims
+    await r.say(c, "x", [`opened ${pr(2)}`]); // pr 2: b posted it first, c says it opened it
+    r.done(a.id, `reviewed ${pr(2)}`); // task evidence of a PR someone else opened is not a PR opened
+    r.done(c.id, `shipped ${pr(3)}`); // a PR nobody posted counts for the task's agent
+    expect((await r.row(a.id)).prsLinked).toBe(0);
+    expect((await r.row(b.id)).prsLinked).toBe(1);
+    expect((await r.row(c.id)).prsLinked).toBe(2);
+  });
+
   it("a linked agent with nothing linked is 0, not null", async () => {
     const r = await rig();
     await r.link("Coder-");

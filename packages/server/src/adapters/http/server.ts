@@ -9486,8 +9486,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           for (const u of usageStore.rows(from)) at(u.agentId).turns += u.turns;
           for (const id of known.keys()) for (const d of days) { const n = control.usage(id, d).actions; if (n > 0) at(id).actions += n; }
           const prUrl = /https?:\/\/[^\s)>\]"']+\/pull\/\d+/g;
-          for (const m of store.agentPostsContaining(sinceIso, "/pull/")) for (const u of m.text.match(prUrl) ?? []) at(m.agentId).prs.add(u);
+          // Q119 #393 gap 3 [automapal-orcie-fe-3]: a PR counts only for the agent that opened it, not for one that reviewed or quoted it.
+          // Its opener is the first agent to say it opened it ("opened <url>"), else the first agent to post it, over all time, not only the range.
+          const opener = new Map<string, string>(), claimed = new Set<string>();
+          for (const m of store.agentPostsContaining("", "/pull/")) {
+            for (const x of m.text.matchAll(prUrl)) {
+              const u = x[0], before = m.text.slice(Math.max(0, m.text.lastIndexOf("\n", x.index) + 1, x.index - 60), x.index);
+              if (!claimed.has(u) && /\b(?:opened|opening|created|raised)\b/i.test(before)) { opener.set(u, m.agentId); claimed.add(u); }
+              else if (!opener.has(u)) opener.set(u, m.agentId);
+              if (m.createdAt >= sinceIso) at(m.agentId).prs.add(u);
+            }
+          }
           for (const t of tasks.doneSince(sinceIso)) { const e = at(t.agentId); e.tasksDone++; for (const u of `${t.result}\n${t.evidence}`.match(prUrl) ?? []) e.prs.add(u); }
+          for (const [id, e] of sum) for (const u of e.prs) if (opener.has(u) && opener.get(u) !== id) e.prs.delete(u); // only the opener keeps it (a later claim moves it)
           const rs = router.replyStats(from);
           const links = vault?.list().filter((e) => e.kind === "code_host") ?? [];
           // #454: the newest model mismatch per agent in the last 24 hours (audited once per agent per UTC day), not the range.
