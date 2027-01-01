@@ -82,10 +82,12 @@ describe("#231 root install and server setup", { timeout: 60_000 }, () => {
     expect(b.ran).toEqual([]);
   });
 
-  it.fails("(c) gap: the home-folder refusal says \"run setup again\" instead of naming `sudo orcie setup` as the second command", async () => {
+  it("(c) the home-folder refusal gives the two commands in order: the root reinstall, then `sudo orcie setup`", async () => {
     const b = box({ root: "/home/me/orcie", launcher: "/home/me/orcie/orcie" });
     await serverSetup(b.io, { yes: true });
-    expect(b.out.join("\n")).toContain("sudo orcie setup");
+    const t = b.out.join("\n"); const at = t.indexOf(REINSTALL);
+    expect(at).toBeGreaterThan(-1);
+    expect(t.indexOf("sudo orcie setup", at)).toBeGreaterThan(at);
   });
 
   it("(d) the site and both install docs give the two commands in order: the root reinstall, then `sudo orcie setup`", () => {
