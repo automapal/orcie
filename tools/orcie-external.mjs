@@ -35,7 +35,7 @@
 // '["--allowedTools","Bash(orcie-external read *)"]'), ORCIE_EXTERNAL_STATE (folder for session ids; default
 // ~/.orcie-external, mode 700).
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { isIP } from "node:net";
@@ -338,26 +338,60 @@ export function sessionHeld(busy, err) {
 
 /** One turn: the prompt on standard input; the adapter says how to start the CLI and read the reply and session. A failed resumed turn
  * whose stderr says the session is held by another program has `sessionBusy` set. */
-function runAgent(prompt, system, session, socketPath, noTools = false) {
+function runAgent(prompt, system, session, socketPath, noTools = false, dir) {
   let extra = [];
   if (env.ORCIE_AGENT_ARGS && !noTools) { extra = JSON.parse(env.ORCIE_AGENT_ARGS); if (!Array.isArray(extra) || !extra.every((x) => typeof x === "string")) throw new Error("ORCIE_AGENT_ARGS must be a JSON array of strings"); }
   return new Promise((resolve, reject) => {
     let t; try { t = buildCommand(ADAPTER, { system, prompt, session, extra, noTools }); } catch (e) { return reject(e); }
     const childEnv = { ...env, ...(socketPath ? { ORCIE_EXTERNAL_SOCKET: socketPath } : {}) };
     delete childEnv.ORCIE_TOKEN; // the turn never holds the token (QA on 13edcd8)
-    const child = spawn(t.cmd, t.args, { stdio: ["pipe", "pipe", "pipe"], env: childEnv });
-    let out = "", err = "";
-    child.stderr.on("data", (d) => { err += d; if (err.length > 8000) err = err.slice(-8000); });
-    child.stdout.on("data", (d) => { out += d; });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      try { resolve(parseAgentOutput(ADAPTER.output, out, code, err)); }
-      catch (e) { if (session && !e.sessionMissing && sessionHeld(ADAPTER.sessionBusy, err)) e.sessionBusy = true; reject(e); }
-    });
-    child.stdin.on("error", () => undefined);
-    child.stdin.end(t.stdin);
+    // #1631 gaps 2+12 [automapal-orcie-fe-3]: the CLI reads and writes files in the claim's turn folder through a small wrapper
+    // that records how it ended, so a runner killed mid-turn finds the answer there on restart instead of running the batch again.
+    rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, "in"), t.stdin, { mode: 0o600 });
+    writeFileSync(join(dir, "cmd.json"), JSON.stringify({ cmd: t.cmd, args: t.args }), { mode: 0o600 });
+    const w = spawn(process.execPath, ["-e", TURN_WRAPPER, dir], { stdio: "ignore", env: childEnv });
+    w.on("error", reject);
+    w.on("exit", () => { try { resolve(turnResult(dir, session)); } catch (e) { reject(e); } });
   });
 }
+
+// The wrapper: runs the CLI with the turn folder's files as its standard streams, writes its own pid first and exit.json (atomically)
+// last. It is not the runner's to stop: a runner killed mid-turn leaves it to finish, and the next one reads what it wrote.
+const TURN_WRAPPER = `const { spawn } = require("node:child_process"), fs = require("node:fs"), p = require("node:path");
+const d = process.argv[1], f = (n) => p.join(d, n), o = (n, m) => fs.openSync(f(n), m, 0o600);
+const put = (n, s) => { fs.writeFileSync(f(n) + ".tmp", s, { mode: 0o600 }); fs.renameSync(f(n) + ".tmp", f(n)); };
+put("pid", String(process.pid));
+const t = JSON.parse(fs.readFileSync(f("cmd.json"), "utf8"));
+let done = false; const end = (v) => { if (!done) { done = true; put("exit.json", JSON.stringify(v)); } };
+const c = spawn(t.cmd, t.args, { stdio: [o("in", "r"), o("out", "w"), o("err", "w")] });
+c.on("error", (e) => end({ error: String(e && e.message) }));
+c.on("close", (code, signal) => end({ code, signal }));`;
+/** The claim's turn folder, beside the state file (so only the owner reads it), named by a hash of the claim id. */
+const turnDir = (agentId, claimId) => join(stateDir(), "turns", agentId, createHash("sha256").update(String(claimId)).digest("hex").slice(0, 32));
+const readOr = (f, fallback) => { try { return readFileSync(f, "utf8"); } catch (e) { if (e?.code === "ENOENT") return fallback; throw e; } };
+/** A finished turn's answer, read from its folder as runAgent read the pipes; throws as parseAgentOutput does (sessionBusy too). */
+function turnResult(dir, session) {
+  const raw = readOr(join(dir, "exit.json"));
+  if (raw === undefined) throw new Error("the agent's turn stopped before it finished");
+  const x = JSON.parse(raw);
+  if (typeof x.error === "string") throw new Error(x.error);
+  const out = readOr(join(dir, "out"), ""), err = readOr(join(dir, "err"), "").slice(-8000);
+  try { return parseAgentOutput(ADAPTER.output, out, x.code, err); }
+  catch (e) { if (session && !e.sessionMissing && sessionHeld(ADAPTER.sessionBusy, err)) e.sessionBusy = true; throw e; }
+}
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === "EPERM"; } };
+/** A turn a killed runner left under the same claim: its answer once the wrapper writes it, or undefined when there is none to wait for
+ * (no wrapper started, or it died without finishing), so the batch runs again. */
+async function leftTurn(dir, session) {
+  for (;;) {
+    if (readOr(join(dir, "exit.json")) !== undefined) return turnResult(dir, session);
+    const pid = Number(readOr(join(dir, "pid"), ""));
+    if (!(Number.isInteger(pid) && pid > 1 && alive(pid))) return readOr(join(dir, "exit.json")) !== undefined ? turnResult(dir, session) : undefined;
+    await sleep(200);
+  }
+}
+const dropTurn = (agentId, claimId) => { if (typeof claimId === "string") rmSync(turnDir(agentId, claimId), { recursive: true, force: true }); };
 
 /** --cli / --adapter (or ORCIE_AGENT_CLI / ORCIE_AGENT_ADAPTER); ORCIE_AGENT_CMD renames the program of a shipped adapter. */
 export function chooseAdapter(rest, environ = env) {
@@ -383,7 +417,7 @@ async function deliver(me, state, c, claimId, text) {
   const task = taskOf(claimId);
   try { await api("POST", "/reply", { conversationId: c, claimId, text }); }
   catch (e) { if (!(e instanceof Refused && e.status === 404)) throw e; log(`${c}: task ${task}: the claim is gone; answer dropped`); }
-  delete state.pending[c]; saveState(me.agentId, state);
+  delete state.pending[c]; saveState(me.agentId, state); dropTurn(me.agentId, claimId);
   log(`${c}: task ${task}: ${text === "NO_REPLY" ? "read, no reply" : `replied (${text.length} characters)`}`);
 }
 
@@ -393,8 +427,9 @@ export const taskOf = (claimId) => String(claimId).slice(0, 8);
 export const renewMs = (environ = env) => (Number(environ.ORCIE_EXTERNAL_RENEW_MS) > 0 ? Number(environ.ORCIE_EXTERNAL_RENEW_MS) : 25_000);
 let WAITING_OK = true; // false once a server refused `waiting` (one from before §9.7): renewals then go without it
 
-// byo-agents §9.2: claim the batch, save the claim before the turn and the answer after it, so a runner killed at any point
-// either runs the turn again on the same batch (the claim lapses and comes back with the same id) or replays the saved answer.
+// byo-agents §9.2: claim the batch, save the claim before the turn and the answer after it. A runner killed mid-turn leaves the CLI
+// writing into the claim's turn folder; when the lapsed claim comes back with the same id, the next runner takes that answer (waiting
+// for it if the CLI still runs) and replies once. Only a turn that left no answer and no live CLI runs again.
 // byo-agents §9.1: a bound conversation (state.bound[c], set by `run --session`) shares one CLI session with others; its session is never
 // replaced by a fresh one. `gone` holds the bound sessions found gone in this run: their conversations are not claimed again.
 async function answer(me, state, item, socketPath, gone = new Set()) {
@@ -415,6 +450,10 @@ async function answer(me, state, item, socketPath, gone = new Set()) {
   if (!claim.claimId || !claim.messages?.length) return;
   const { claimId } = claim, saved = state.pending[c];
   if (saved?.claimId === claimId && typeof saved.text === "string") return deliver(me, state, c, claimId, saved.text);
+  // #1631 gaps 2+12: the same claim again (this runner was killed mid-turn and the claim lapsed) first takes the turn it left.
+  let resume = saved?.claimId === claimId;
+  if (saved && !resume) dropTurn(me.agentId, saved.claimId);
+  const dir = turnDir(me.agentId, claimId);
   state.pending[c] = { claimId }; saveState(me.agentId, state);
   const batch = render({ ...item, messages: claim.messages });
   const task = taskOf(claimId);
@@ -440,7 +479,10 @@ async function answer(me, state, item, socketPath, gone = new Set()) {
   let r;
   try {
     for (;;) {
-      try { r = await runAgent(batch, systemPrompt(me), state.sessions[c], socketPath, noTools); break; }
+      try {
+        if (resume) { resume = false; r = await leftTurn(dir, state.sessions[c]); if (r) { log(`${c}: task ${task}: took the answer of the turn a stopped runner left`); break; } }
+        r = await runAgent(batch, systemPrompt(me), state.sessions[c], socketPath, noTools, dir); break;
+      }
       catch (e) {
         if (e.sessionBusy) {
           // §9.7: another program holds the session. Keep the claim (the renewal goes on) and try again; logged once per claim.
@@ -461,20 +503,20 @@ async function answer(me, state, item, socketPath, gone = new Set()) {
           // §9.1: a bound session that no longer exists gets no fresh one. Nothing is posted and the claim is not released: it lapses on
           // the server and the batch comes back after a rebind.
           clearInterval(renew);
-          delete state.pending[c]; saveState(me.agentId, state);
+          delete state.pending[c]; saveState(me.agentId, state); dropTurn(me.agentId, claimId);
           if (!gone.has(bound)) { gone.add(bound); log(`${c}: task ${task}: session ${bound} is gone; nothing posted. Bind another with run --session <id>, or drop the binding with sessions --unbind <conversationId>`); }
           return;
         }
         // Only a resumed session that no longer exists starts fresh; any other failure keeps the session and leaves the messages
         // unread for a later try.
-        if (state.sessions[c] && e.sessionMissing) { delete state.sessions[c]; saveState(me.agentId, state); r = await runAgent(batch, systemPrompt(me), undefined, socketPath, noTools); break; }
+        if (state.sessions[c] && e.sessionMissing) { delete state.sessions[c]; saveState(me.agentId, state); r = await runAgent(batch, systemPrompt(me), undefined, socketPath, noTools, dir); break; }
         throw e;
       }
     }
   } catch (e) {
     // The turn failed: release the claim unread, so the next try is a new claim that also takes newer messages.
     clearInterval(renew);
-    delete state.pending[c]; saveState(me.agentId, state);
+    delete state.pending[c]; saveState(me.agentId, state); dropTurn(me.agentId, claimId);
     await api("POST", "/working", { conversationId: c, on: false, claimId }).catch(() => undefined);
     throw e;
   }

@@ -1,8 +1,9 @@
 // #1631 acceptance audit [automapal-orcie-be-2] (lead #570; like d1669-audit for #1669). One test per acceptance criterion in
 // issue 1631. A plain `it` is a criterion main meets; `it.fails` marks a gap, with its reason in the title.
-// Gaps on this base (71e3fa80): 1 (the shipped claude.json has no sessionBusy, so a held CC session is never reported), 2 and 12 (a runner killed mid-turn runs the batch again once the claim lapses; it posts once), 3 (no Codex desktop
+// Gaps on this base (71e3fa80): 1 (the shipped claude.json has no sessionBusy, so a held CC session is never reported), 3 (no Codex desktop
 // handoff: codex.json has no sessionBusy), 5 (no waiting-for-owner or offline/reconnecting state), 6 (the card has no state, notes,
 // disconnected/blocked or fold, and a secret in a step is stored as sent), 14 (no test that an agent connects from the docs alone).
+// [automapal-orcie-fe-3] 2 and 12 closed (lead #669): the CLI writes into the claim's turn folder, so a restarted runner replies from it once.
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -103,7 +104,7 @@ describe("#1631 acceptance audit", () => {
     expect(JSON.parse(src("tools/adapters/claude.json")).sessionBusy?.length).toBeGreaterThan(0);
   });
 
-  it.fails("2. GAP: kill mid-turn and restart runs the batch again: the answer is saved only after the CLI finishes, so the lapsed claim reruns it", async () => {
+  it("2. kill mid-turn and restart: the restarted runner takes the answer the orphaned CLI wrote into the claim's turn folder and replies once", async () => {
     const r = await killMidTurn();
     expect(r.replies).toEqual(["echo: slow"]);
     expect(r.runs).toBe(1);
@@ -208,7 +209,7 @@ describe("#1631 acceptance audit", () => {
     expect(src("packages/server/test/rooms/c4-byo-rooms.test.ts")).toContain("execute");
   });
 
-  it.fails("12. GAP: never run twice: a result is found by its task id after a restart, but a runner killed mid-turn reruns the batch", async () => {
+  it("12. never run twice: a result is found by its task id after a restart, also when the runner was killed mid-turn", async () => {
     const r = await killMidTurn();
     expect(r.runs).toBe(1);
   });
