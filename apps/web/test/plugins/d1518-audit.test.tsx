@@ -3,6 +3,7 @@
 // The issue: the Update card gives each newly granted secret a password field, read once at submit and sent in the approve
 // body's `secrets`; unticking the secret's host unticks the secret too (`plugins-secret-why`), as on the install approve form;
 // slots that already exist keep their value and get no field; with unit tests and the #1513 real-route e2e. Web only.
+// Q94 [automapal-orcie-fe], base 9545c12f7: the host-untick gap is fixed (the Update card uses pluginGrants.setGrantIn).
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -126,10 +127,8 @@ describe.each(["en", "zh-CN"] as const)("#1518 audit (%s)", (lang) => {
     expect(body.grants.secrets).toEqual(["ACME_KEY", "ACME_PUSH"]);
   });
 
-  // Gap: the Update card's grant boxes only toggle their own key (PluginManage.tsx, the new-grant checkbox onChange); it does
-  // not use pluginGrants.setGrant, so unticking the new host push.acme.example leaves ACME_PUSH ticked with its field, and no
-  // `plugins-secret-why` note shows. The install approve form (PluginApproveForm.tsx) does both.
-  it.fails("#1518: unticking a new secret's host unticks the secret, drops its field and says why (plugins-secret-why)", async () => {
+  // Was a gap (Q48); fixed in Q94: the Update card's boxes go through pluginGrants.setGrantIn, as on the install approve form.
+  it("#1518: unticking a new secret's host unticks the secret, drops its field and says why (plugins-secret-why)", async () => {
     act(() => setLocale(lang));
     await setup();
     const card = await openCard();

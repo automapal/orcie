@@ -45,30 +45,41 @@ export function initialGrants(m: PluginManifest): GrantState {
  * slot without one of them would be useless); ticking a slot ticks its hosts again. A slot ticked by hand loses its note.
  */
 export function setGrant(m: PluginManifest, s: GrantState, key: GrantKey, tick: boolean): GrantState {
+  return setGrantIn(allGrantKeys(m), m.secrets ?? [], m.ports.channels ?? [], s, key, tick);
+}
+
+/**
+ * #1518 [automapal-orcie-fe]: setGrant over any list of boxes, so the Update card (which shows only the grants an update adds)
+ * follows the same untick rules as the install approve form. `secrets` and `channels` give each slot's hosts and each entry's hook.
+ */
+export function setGrantIn(
+  keys: readonly GrantKey[], secrets: readonly { name: string; hosts?: readonly string[] }[], channels: readonly { id: string; hook?: string }[],
+  s: GrantState, key: GrantKey, tick: boolean,
+): GrantState {
   const on = new Set(s.on);
   const autoOff = new Map(s.autoOff);
-  if (!allGrantKeys(m).includes(key)) return s;
+  if (!keys.includes(key)) return s;
   if (tick) {
     on.add(key);
     autoOff.delete(key);
-    const slot = (m.secrets ?? []).find((x) => secretKey(x.name) === key);
+    const slot = secrets.find((x) => secretKey(x.name) === key);
     for (const h of slot?.hosts ?? []) on.add(netKey(h));
     // #1662 §3.4 [automapal-orcie-fe-3]: a channel entry with a `hook` needs that hook granted (the server refuses it otherwise).
-    const ch = (m.ports.channels ?? []).find((e) => portKey("channels", e.id) === key);
+    const ch = channels.find((e) => portKey("channels", e.id) === key);
     if (ch?.hook) on.add(portKey("hooks", ch.hook));
   } else {
     on.delete(key);
     autoOff.delete(key);
     if (key.startsWith("port:hooks:")) {
       const path = key.slice("port:hooks:".length);
-      for (const e of m.ports.channels ?? []) {
+      for (const e of channels) {
         const k = portKey("channels", e.id);
         if (e.hook === path && on.has(k)) { on.delete(k); autoOff.set(k, path); }
       }
     }
     if (key.startsWith("net:")) {
       const host = key.slice(4);
-      for (const x of m.secrets ?? []) {
+      for (const x of secrets) {
         const k = secretKey(x.name);
         if (x.hosts?.includes(host) && on.has(k)) { on.delete(k); autoOff.set(k, host); }
       }

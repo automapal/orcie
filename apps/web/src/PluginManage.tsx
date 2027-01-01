@@ -5,6 +5,7 @@ import type { ConversationView, MessageView, PluginGrants, PluginMessagesEntry }
 import { useFocusAfter } from "./focusAfter";
 import { useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
+import { setGrantIn } from "./pluginGrants";
 import { messagesEntriesOf, targetRooms, threadLine, type PluginMessagesTarget } from "./pluginAgentPorts";
 import { urlSlotSyntax, type UrlSlotCheck } from "./pluginUrlSlot";
 import { ago } from "./relativeTime";
@@ -128,6 +129,8 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   const [removing, setRemoving] = useState(false);
   const [card, setCard] = useState<{ from: "plugins-update" | "plugins-update-review"; stage: "file" | "loading" | "confirm"; pkg?: PluginPackage; error?: ReactNode } | undefined>(undefined);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  // #1518 [automapal-orcie-fe]: new secrets unticked because their new host was (key → host), shown as plugins-secret-why.
+  const [autoOff, setAutoOff] = useState<ReadonlyMap<string, string>>(new Map());
   /** An unsigned upload's "I understand" tick (§5): the same as an unsigned install's, and Confirm waits for it. */
   const [accepted, setAccepted] = useState(false);
   const unsignedRef = useRef<HTMLInputElement>(null);
@@ -177,12 +180,12 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
   const updateKey = `${row.id}/update`;
   const openUpdate = () => {
     if (needs2fa || card) return;
-    onNote(undefined); setTicked(new Set()); wantFirst.current = true; setRemoving(false);
+    onNote(undefined); setTicked(new Set()); setAutoOff(new Map()); wantFirst.current = true; setRemoving(false);
     setCard({ from: "plugins-update", stage: "file" });
   };
   const showPackage = (pkg: PluginPackage, from: "plugins-update" | "plugins-update-review") => {
     setTicked(new Set(grantLines(row.id, pkg.update?.newGrants ?? { ports: {}, net: [], secrets: [], people: [] }, pkg.secrets, tr, false).map((l) => l.key)));
-    setAccepted(false);
+    setAutoOff(new Map()); setAccepted(false);
     wantFirst.current = true; setUrlChecks(new Map());
     setCard({ from, stage: "confirm", pkg });
   };
@@ -391,17 +394,27 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
               </ul>
               <fieldset className="plugins-grants">
                 <legend>{tr("plugins.update.newGrants")}</legend>
-                {grantLines(row.id, pkg.update!.newGrants, slotsInfo, tr, false).map((l) => {
+                {grantLines(row.id, pkg.update!.newGrants, slotsInfo, tr, false).map((l, _i, lines) => {
                   const name = l.key.startsWith("secret:") ? l.key.slice("secret:".length) : undefined;
+                  const why = autoOff.get(l.key);
+                  const whyId = `${rowId}-update-why-${l.key}`;
+                  // #1518: the install approve form's rules (pluginGrants): unticking a new host unticks the new secrets that send to it.
+                  const flip = (on: boolean) => {
+                    const g = pkg.update!.newGrants;
+                    const next = setGrantIn(lines.map((x) => x.key), g.secrets.map((n) => slotsInfo.find((x) => x.name === n) ?? { name: n }),
+                      g.ports.channels ?? [], { on: ticked, autoOff }, l.key, on);
+                    setTicked(next.on); setAutoOff(next.autoOff);
+                  };
                   const field = name !== undefined && ticked.has(l.key) && !isUrlSlot(l.key) && !row.slots.some((s) => s.name === name);
                   const hintId = `${rowId}-update-secret-${name}`;
                   return (
                     <div key={l.key} className="plugins-grant-item">
                       <label className="plugins-grant-line">
                         <input type="checkbox" data-testid="plugins-grant" data-grant={l.key} checked={ticked.has(l.key)}
-                          onChange={(e) => { const on = e.currentTarget.checked; setTicked((s) => { const n = new Set(s); if (on) n.add(l.key); else n.delete(l.key); return n; }); }} />
+                          aria-describedby={why ? whyId : undefined} onChange={(e) => flip(e.currentTarget.checked)} />
                         <span>{l.text} <span className="plugins-badge new">{tr("plugins.grant.new")}</span></span>
                       </label>
+                      {why ? <p className="admin-sub" id={whyId} data-testid="plugins-secret-why">{rich(tr("plugins.grant.secretNeedsHost"), { host: <code>{why}</code> })}</p> : null}
                       {field ? (
                         <label className="vault-field plugins-update-secret">
                           {rich(tr("plugins.secret.value"), { label: slotsInfo.find((s) => s.name === name)?.label ?? name })}
