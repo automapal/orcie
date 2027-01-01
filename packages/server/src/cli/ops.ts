@@ -35,6 +35,8 @@ export interface Settings {
    * again on every `up` of the same build. Setup always tries again.
    */
   readonly triedImages?: { readonly codex?: string; readonly gemini?: string };
+  /** #385 item 1 [automapal-orcie-fe-3]: this Orcie's name, asked up front by the first setup (ORCIE_INSTANCE_NAME; the cloud link uses it). */
+  readonly name?: string;
   /** L2.5: the public name (`orcie public on`) and the loopback port its tunnel points at. Both or neither. */
   readonly publicHost?: string;
   readonly publicPort?: number;
@@ -238,6 +240,7 @@ export function canonicalPath(p: string): string {
 export { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
 import { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
 import { REINSTALL } from "./server-install.js";
+import { runConnect } from "./connect-core.js";
 
 /** The build label of a local image, or undefined (no such image, no label, Docker unreachable). */
 export async function imageBuild(d: Deps, image: string): Promise<string | undefined> {
@@ -291,15 +294,28 @@ export async function obtainImage(d: Deps, file: string, tag: string, label: rea
 }
 
 /**
- * Gets the agent, browser, Codex and Gemini images of this build (obtainImage: kept, pulled or built). The agent image must
- * succeed; the others may fail (agents work without them). Shared by setup and by `up` when the images are from another build.
+ * #385 [automapal-orcie-be-3]: the provider images this install wants: one settings already records (kept up to date), or one
+ * whose provider is signed in (its agents can't run without it). Any other is built on demand, when the owner adds the provider
+ * on the page (Settings → AI providers), so a fresh setup builds no provider image.
  */
-async function buildImages(d: Deps, hadCodex: boolean, hadGemini = false): Promise<{ agent: boolean; codex: boolean; gemini: boolean }> {
-  if (d.mirrors && !d.mirrors.ok) { d.log(`Not building the images: ${d.mirrors.error}.`); return { agent: false, codex: false, gemini: false }; }
+function wantedProviderImages(d: Deps, s: Pick<Settings, "codexImage" | "geminiImage"> | undefined): { codex: boolean; gemini: boolean } {
+  const names = d.credentials.list("provider");
+  // #385 review #9222 a [automapal-orcie-be-3]: any account counts: the default one is `openai`, another `openai--<account>`.
+  const signedIn = (p: string) => names.some((n) => n === p || n.startsWith(`${p}--`));
+  return { codex: s?.codexImage !== undefined || signedIn("openai"), gemini: s?.geminiImage !== undefined || signedIn("gemini") };
+}
+
+/**
+ * Gets the agent, browser and connectors images of this build, and the Codex and Gemini images `want` names (obtainImage: kept,
+ * pulled or built). The agent image must succeed; the others may fail (agents work without them). Shared by setup and by `up`
+ * when the images are from another build. `codex`/`gemini` are undefined when not wanted (not tried).
+ */
+async function buildImages(d: Deps, want: { codex: boolean; gemini: boolean }, hadCodex: boolean, hadGemini = false): Promise<{ agent: boolean; codex?: boolean; gemini?: boolean }> {
+  if (d.mirrors && !d.mirrors.ok) { d.log(`Not building the images: ${d.mirrors.error}.`); return { agent: false }; }
   const label = [...(d.buildId ? ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`] : []), ...mirrorBuildArgs(d.mirrors?.mirrors)];
   const img = imagesFor(d.buildId);
   const r = await obtainImage(d, "packages/agent/Dockerfile", img.agent, label);
-  if (!r.ok) { d.log("Building the agent image failed (see above)."); return { agent: false, codex: false, gemini: false }; }
+  if (!r.ok) { d.log("Building the agent image failed (see above)."); return { agent: false }; }
   // A failed browser image does not stop setup: agents work without it, and only turning a browser on needs it.
   const b = await obtainImage(d, "packages/browser/Dockerfile", img.browser, label);
   if (!b.ok) d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
@@ -307,27 +323,30 @@ async function buildImages(d: Deps, hadCodex: boolean, hadGemini = false): Promi
   const k = await obtainImage(d, "packages/connectors/Dockerfile", img.connectors, label);
   if (!k.ok) d.log("Building the plugins image failed (see above). Agents work; local MCP plugins will not start until setup builds it.");
   // P1: the Codex image. A failure does not stop setup: Claude agents work, and OpenAI is simply not offered.
-  const c = await obtainImage(d, "packages/agent/Dockerfile.codex", img.codex, label);
+  // #385 [automapal-orcie-be-3]: only when wanted (wantedProviderImages); else the page builds it when the provider is added.
+  const c = want.codex ? await obtainImage(d, "packages/agent/Dockerfile.codex", img.codex, label) : undefined;
   // Fails closed (lead on aa2d987): a failed rebuild drops the recorded image, so Codex agents never keep running on an older
   // image (same tag) without the hardening added since. OpenAI is offered again once a build succeeds.
-  if (!c.ok) d.log(`Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are ${hadCodex ? "no longer" : "not"} offered until setup builds it.`);
+  if (c && !c.ok) d.log(`Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are ${hadCodex ? "no longer" : "not"} offered until it is built again (add OpenAI on the page under Settings → AI providers).`);
   // D103: the Gemini image, the same way: a failure does not stop setup, and a failed rebuild drops the recorded image.
-  const g = await obtainImage(d, "packages/agent/Dockerfile.gemini", img.gemini, label);
-  if (!g.ok) d.log(`Building the Gemini agent image failed (see above). Other agents work; Gemini agents are ${hadGemini ? "no longer" : "not"} offered until setup builds it.`);
-  return { agent: true, codex: c.ok, gemini: g.ok };
+  const g = want.gemini ? await obtainImage(d, "packages/agent/Dockerfile.gemini", img.gemini, label) : undefined;
+  if (g && !g.ok) d.log(`Building the Gemini agent image failed (see above). Other agents work; Gemini agents are ${hadGemini ? "no longer" : "not"} offered until it is built again (add Gemini on the page under Settings → AI providers).`);
+  return { agent: true, ...(c ? { codex: c.ok } : {}), ...(g ? { gemini: g.ok } : {}) };
 }
 /**
  * An install set up before a provider's image existed (Gemini came in 0.1.12) never got it: `up` only rebuilt what settings
  * recorded. Builds each optional image settings lacks, once per build, and records it when it builds. `added`: the providers it added.
+ * #385 [automapal-orcie-be-3]: only for a signed-in provider (wantedProviderImages); the others are added on the page.
  */
 async function addMissingImages(d: Deps, s0: Settings): Promise<{ s: Settings; added: string[] }> {
   if (s0.mode !== "docker" || !d.buildId || (d.mirrors && !d.mirrors.ok)) return { s: s0, added: [] };
   let s = s0;
   const img = imagesFor(d.buildId);
   const label = ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`, ...mirrorBuildArgs(d.mirrors?.ok ? d.mirrors.mirrors : undefined)];
+  const wanted = wantedProviderImages(d, s);
   const want = [
-    ...(!s.codexImage ? [{ key: "codex" as const, name: "Codex (OpenAI)", file: "packages/agent/Dockerfile.codex", tag: img.codex, record: { codexImage: CODEX_IMAGE } }] : []),
-    ...(!s.geminiImage ? [{ key: "gemini" as const, name: "Gemini", file: "packages/agent/Dockerfile.gemini", tag: img.gemini, record: { geminiImage: GEMINI_IMAGE } }] : []),
+    ...(!s.codexImage && wanted.codex ? [{ key: "codex" as const, name: "Codex (OpenAI)", file: "packages/agent/Dockerfile.codex", tag: img.codex, record: { codexImage: CODEX_IMAGE } }] : []),
+    ...(!s.geminiImage && wanted.gemini ? [{ key: "gemini" as const, name: "Gemini", file: "packages/agent/Dockerfile.gemini", tag: img.gemini, record: { geminiImage: GEMINI_IMAGE } }] : []),
   ].filter((x) => s.triedImages?.[x.key] !== d.buildId);
   const added: string[] = [];
   for (const x of want) {
@@ -587,13 +606,13 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
     for (const i of stale) if ((await imageBuild(d, i)) !== d.buildId) old.push(i);
     if (old.length) {
       d.log(`The agent images are not from this Orcie (${d.buildId}): ${old.join(", ")}. Rebuilding them (this can take a few minutes)...`);
-      const built = await buildImages(d, s.codexImage !== undefined, s.geminiImage !== undefined);
+      const built = await buildImages(d, wantedProviderImages(d, s), s.codexImage !== undefined, s.geminiImage !== undefined);
       if (!built.agent) { d.log(`Agents can't start on an image from another build. Run \`${localCmd(d, "setup")}\`.`); return 1; }
       if (s.codexImage && !built.codex) { const { codexImage: _dropped, ...rest } = s; s = rest; writeSettings(d, s); }
       if (s.geminiImage && !built.gemini) { const { geminiImage: _dropped, ...rest } = s; s = rest; writeSettings(d, s); }
       // What failed here was tried for this build: addMissingImages below does not build it a second time.
-      if (!built.codex || !built.gemini) { s = { ...s, triedImages: { ...(s.triedImages ?? {}), ...(!built.codex ? { codex: d.buildId } : {}), ...(!built.gemini ? { gemini: d.buildId } : {}) } }; writeSettings(d, s); }
-      // The rebuild builds every image: one this install never recorded is recorded now that it built.
+      if (built.codex === false || built.gemini === false) { s = { ...s, triedImages: { ...(s.triedImages ?? {}), ...(built.codex === false ? { codex: d.buildId } : {}), ...(built.gemini === false ? { gemini: d.buildId } : {}) } }; writeSettings(d, s); }
+      // The rebuild builds every wanted image: one this install never recorded (a signed-in provider) is recorded now that it built.
       if (!s.codexImage && built.codex) { s = { ...s, codexImage: CODEX_IMAGE }; writeSettings(d, s); }
       if (!s.geminiImage && built.gemini) { s = { ...s, geminiImage: GEMINI_IMAGE }; writeSettings(d, s); }
     }
@@ -614,6 +633,7 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
       ...(s.dockerNamespace ? { ORCIE_DOCKER_NAMESPACE: s.dockerNamespace } : {}),
     } : {}),
     ...(s.lanPort ? { ORCIE_LAN_PORT: String(s.lanPort) } : {}),
+    ...(typeof s.name === "string" && ORCIE_NAME_RE.test(s.name) ? { ORCIE_INSTANCE_NAME: s.name } : {}),
     ...(s.diskCleanup === false ? { ORCIE_DISK_CLEANUP: "off" } : {}),
     ...(s.tailscalePort && s.tailscaleName ? { ORCIE_TAILSCALE_PORT: String(s.tailscalePort), ORCIE_TAILSCALE_NAME: s.tailscaleName } : {}),
     ...(s.publicHost && s.publicPort ? { ORCIE_PUBLIC_HOST: s.publicHost, ORCIE_PUBLIC_PORT: String(s.publicPort) } : {}),
@@ -728,7 +748,22 @@ export async function down(d: Deps, graceMs = 15_000, o: { restart?: boolean } =
 
 // ---------------------------------------------------------------- setup
 
-/** Idempotent and safe to re-run: checks prerequisites, signs in, asks for the port, builds, starts, prints the address. */
+/** #385 item 1: an Orcie name, as the cloud takes it: 3 to 32 characters, a-z, 0-9 and inner -. */
+export const ORCIE_NAME_RE = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
+
+/**
+ * #385 item 5 [automapal-orcie-fe-3]: setup's step list. Each step prints as "n/N name: what it does", with an estimate for the
+ * long ones; the last is "N/N done". Which steps there are is known before the first one starts, so N never changes.
+ */
+export function setupSteps(d: Deps, all: readonly { key: string; text: string }[]): (key: string) => void {
+  const total = all.length;
+  return (key) => {
+    const i = all.findIndex((s) => s.key === key);
+    if (i >= 0) d.log(`\n${i + 1}/${total} ${all[i]!.key}: ${all[i]!.text}`);
+  };
+}
+
+/** Idempotent and safe to re-run: asks its questions up front (#385), checks prerequisites, builds, starts, prints the address. */
 export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; port?: number } = {}): Promise<number> {
   const prior = readSettings(d);
   const mode: "docker" | "fake" = flags.fake === true ? "fake" : flags.fake === false ? "docker" : (prior?.mode ?? "docker"); // a re-run keeps the earlier choice unless told otherwise
@@ -739,6 +774,35 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   }
   d.log(mode === "fake" ? "Setup (fake mode: no Docker, no AI account; for trying things out and CI)." : "Setup: this checks your machine, builds the agent image and starts Orcie.");
   d.log("Nothing is installed with sudo and nothing is deleted.\n");
+
+  // #385 item 1 [automapal-orcie-fe-3]: the first setup at a terminal asks everything it will ask here, before any work: the cloud
+  // link (yes/no), the name, the port. After these only a missing prerequisite, the engine and a taken port can still ask, and all
+  // of those come before the build; from the build on, nothing asks. --yes, no terminal, a re-run and a server install ask none of
+  // these (a re-run keeps its port and name; `setup --server` gives --port and links the server itself).
+  const asking = d.interactive === true && flags.yes !== true && !prior && d.serverMode !== true;
+  let linked: string | undefined;
+  try { linked = d.cloudName?.(); } catch { linked = undefined; }
+  let wantCloud = false;
+  let name: string | undefined = typeof prior?.name === "string" && ORCIE_NAME_RE.test(prior.name) ? prior.name : undefined;
+  let askedPort: number | undefined;
+  if (asking) {
+    d.log("A few questions first; after them setup runs on its own.");
+    if (mode === "docker" && !d.stack && !linked) {
+      wantCloud = await d.confirm("Link this Orcie to your Automapal account when setup finishes, to reach it away from this machine? You approve the link in your browser", false);
+    }
+    for (let tries = 0; tries < 3 && name === undefined; tries++) {
+      const n = (await d.ask(`Name for this Orcie (3 to 32 characters: a-z, 0-9 and inner -; people you pair with${wantCloud ? " and your cloud address" : ""} see it; Enter for none)`, "")).trim().toLowerCase();
+      if (n === "") break;
+      if (ORCIE_NAME_RE.test(n)) name = n; else d.log("Names are 3 to 32 characters: a-z, 0-9 and inner -.");
+    }
+    if (wantCloud && name === undefined) d.log(`No name: the cloud link is skipped. Link it later with \`${localCmd(d, "connect")}\`.`);
+    if (wantCloud && name === undefined) wantCloud = false;
+    if (flags.port === undefined) {
+      const p = Number(await d.ask("Local web port (the interface is only reachable from this machine)", String(d.stack?.port ?? DEFAULT_PORT)));
+      askedPort = p;
+    }
+    d.log("");
+  }
 
   let checks = await checkPrerequisites(d, mode);
   // D79: a git clone offers to install what's missing, one yes each; a brew install brought everything with it.
@@ -752,7 +816,17 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   if (blocked.length) { d.log(""); for (const c of blocked) d.log(`${c.name}: ${c.fix}`); return 1; }
   // D79: Orcie's engine (Docker): used if running, else started (and on a clone, installed with a yes). No question on a brew install.
   let vmSize: { cpus: number; memGiB: number; diskGiB: number } | undefined;
+  const npmBuild = !(d.prebuilt || d.bundled);
+  const step = setupSteps(d, [
+    ...(mode === "docker" ? [{ key: "engine", text: "Orcie's engine (Docker)" }] : []),
+    ...(npmBuild ? [{ key: "build", text: "building the server and the web page (about 2 min the first time)" }] : []),
+    ...(mode === "docker" ? [{ key: "images", text: `the agent, browser and plugins images (about ${d.prebuilt ? 3 : 8} min the first time; kept after that)` }] : []),
+    { key: "start", text: "starting Orcie (about 10 s)" },
+    ...(wantCloud ? [{ key: "cloud", text: "the link to your Automapal account (you approve it in your browser)" }] : []),
+    { key: "done", text: "Orcie is ready" },
+  ]);
   if (mode === "docker") {
+    step("engine");
     const e = await ensureEngine(engineIo(d, flags.yes === true), "setup");
     if (!e.ok) { d.log(""); d.log(e.fix); return 1; }
     vmSize = e.size;
@@ -762,7 +836,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   // Port: a default is offered, a busy port is refused. Always loopback; there is no way to pick another address.
   const before = prior ? await status(d) : undefined;
   const current = before?.running ?? false;
-  let port = flags.port ?? prior?.port ?? d.stack?.port ?? DEFAULT_PORT;
+  let port = flags.port ?? prior?.port ?? askedPort ?? d.stack?.port ?? DEFAULT_PORT;
   // #192: the peer port comes from the stack's name, so --port can't move it; two names can hash to the same pair.
   if (d.stack && !current && !(await d.portFree(d.stack.peerPort))) {
     d.log(`Port ${d.stack.peerPort}, the peer port for stack "${d.stack.name}", is already in use (another stack may hash to the same ports). Use a different stack name.`);
@@ -780,24 +854,28 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   }
 
   if (mode === "docker" && d.prebuilt && !d.buildId) { d.log(`This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit. ${reinstallLine(d)}`); return 1; }
-  d.log("\nBuilding (this can take a few minutes the first time)...");
   let codexBuilt = false;
   let geminiBuilt = false;
-  for (const w of d.prebuilt || d.bundled ? [] : ["@orcie/contract", "@orcie/relay", "@orcie/web", "@orcie/server", ...(mode === "docker" ? ["@orcie/agent"] : [])]) {
+  if (npmBuild) step("build");
+  for (const w of !npmBuild ? [] : ["@orcie/contract", "@orcie/relay", "@orcie/web", "@orcie/server", ...(mode === "docker" ? ["@orcie/agent"] : [])]) {
     const r = await d.run("npm", ["run", "build", "-w", w], { cwd: d.root });
     if (r.code !== 0) { d.log(`Build failed for ${w}:\n${r.stderr.trim().split("\n").slice(-8).join("\n")}`); return 1; }
   }
   if (mode === "docker") {
-    const built = await buildImages(d, prior?.codexImage !== undefined, prior?.geminiImage !== undefined);
+    step("images");
+    // #385 [automapal-orcie-be-3]: a fresh setup builds no provider image; a re-run rebuilds the ones it has (wantedProviderImages).
+    const built = await buildImages(d, wantedProviderImages(d, prior), prior?.codexImage !== undefined, prior?.geminiImage !== undefined);
     if (!built.agent) return 1;
-    codexBuilt = built.codex;
-    geminiBuilt = built.gemini;
+    codexBuilt = built.codex === true;
+    geminiBuilt = built.gemini === true;
   }
 
   const next: Settings = {
     version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet", ...(codexBuilt ? { codexImage: CODEX_IMAGE } : {}), ...(geminiBuilt ? { geminiImage: GEMINI_IMAGE } : {}),
     ...(mode === "docker" ? { dockerNamespace: prior?.dockerNamespace ?? namespaceFor(d.dataDir) } : {}),
+    ...(name ? { name } : {}),
   };
+  step("start");
   // A running server keeps the settings it started with: when they change (the Codex image gained or dropped, the port, the
   // mode), restart it, or a re-run of setup would report success while the server still runs on the old ones.
   const otherBuild = d.buildId !== undefined && before?.build !== d.buildId; // a missing build counts as another (fails closed)
@@ -818,16 +896,32 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   if (code !== 0) return code;
   // #187 walk: on a server install `setup --server` stops this first-run server and starts the unit, so a link made here is dead
   // by the time it is opened; `setup --server` prints a fresh one once the service answers, with the `sudo orcie` commands.
-  if (d.serverMode === true) { d.log("\nFirst-run steps done; the system service takes over next."); return 0; }
+  if (d.serverMode === true) { step("done"); d.log("First-run steps done; the system service takes over next."); return 0; }
+  // #385 item 1 [automapal-orcie-fe-3]: the cloud link the owner said yes to up front, run here without a question (no terminal for
+  // runConnect: the name is the one given up front and two-step is left for Settings). A failed link only says how to retry.
+  if (wantCloud && name) {
+    step("cloud");
+    let token = "";
+    try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { token = ""; }
+    const linkedCode = await runConnect({
+      post: async (path, body) => {
+        const r = await d.post(`${url(port)}${path}`, { authorization: `Bearer ${token}` }, body !== undefined ? { json: body } : {});
+        return { status: r?.status ?? 0, json: r?.body };
+      },
+      ask: async () => undefined, log: d.log, sleep: d.sleep, now: d.now ?? Date.now, tty: false, enroll: async () => 1,
+    }, { name, fromSetup: true }).catch(() => 1);
+    if (linkedCode !== 0) d.log(`Not linked; Orcie runs on this machine as usual. Link it later with \`${localCmd(d, "connect")}\`.`);
+  }
+  step("done");
   const link = await signInLink(d);
-  d.log(`\nOrcie is running: ${url(port)}`);
+  d.log(`Orcie is running: ${url(port)}`);
   // #193: the size a new Docker VM got (D75, no question asked: D79), in the closing summary; none when Docker Desktop,
   // OrbStack or Orcie's earlier VM is used.
   if (vmSize) d.log(`Docker VM: ${vmSize.cpus} CPUs, ${vmSize.memGiB} GB memory, ${vmSize.diskGiB} GB disk (change it in Settings → Docker VM).`);
   if (link) d.log(`Sign in with this one-time link (works once, within 10 minutes, on this machine only):\n${link}`);
   // #192: on a named stack every hint carries --stack=<name>, or following it would act on the main Orcie.
   d.log(`Later: ${["status", "down", "up", "signin"].map((c) => `\`${localCmd(d, c)}\``).join(", ")}.`);
-  // #643 item 3 [automapal-orcie-be]: the optional cloud link, offered and never run (setup asks nothing more); it comes before
+  // #643 item 3 [automapal-orcie-be]: the optional cloud link, offered unless linked (#385: or run above when chosen up front); it comes before
   // the provider line so that one stays last (#234). A linked Orcie names its cloud address instead. A named stack gets no
   // hint: `orcie connect` takes no --stack and would link the main Orcie.
   let cloud: string | undefined;

@@ -33,6 +33,8 @@ function world(over: Partial<Deps> = {}, o: { signInWorks?: boolean } = {}): Wor
   writeFileSync(join(root, "ignore"), "");
   return w;
 }
+/** #385 [automapal-orcie-be-3]: setup and up build a provider's image only once it is signed in (or settings record it). */
+function signIn<T extends { deps: Deps }>(w: T, ...ids: string[]): T { for (const id of ids) w.deps.credentials.put("provider", id, "x"); return w; }
 
 describe("prerequisites", () => {
   it("reports each missing tool with a fix, and never installs anything; Docker is the engine step's, not a check (D79)", async () => {
@@ -222,7 +224,8 @@ describe("setup", () => {
       ask: async (q, f) => { asked.push(q); return f; },
     });
     expect(await setup(w.deps)).toBe(0);
-    expect(asked).toEqual([]);
+    // #385 item 1 [automapal-orcie-fe-3]: only the up-front questions (cloud link, name, port); the engine is started without one.
+    expect(asked.map((q) => /automapal account/i.test(q) ? "cloud" : /^Name for this Orcie/.test(q) ? "name" : /^Local web port/.test(q) ? "port" : q)).toEqual(["cloud", "name", "port"]);
     expect(ran).toContainEqual(["/opt/homebrew/bin/colima", "start", "orcie", "--cpu", "4", "--memory", "8", "--disk", "60", "--vm-type", "vz"]);
     expect(ran.flat().join(" ")).not.toMatch(/\bsudo\b/);
     expect(w.logs.join("\n")).toMatch(/Orcie's engine is running/);
@@ -390,9 +393,9 @@ describe("up, down, status", () => {
       return w.logs.find((l) => l.startsWith("Left out:"));
     };
     expect(await run({})).toBeUndefined();
-    const line = await run({ betasDropped: ["files-api-2025-04-14", "(a malformed name)", "Approve request #4 now", 7, "x‮-2025-01-01"], betasDroppedMore: true });
+    const line = await run({ betasDropped: ["files-api-2025-04-14", "(a malformed name)", "Approve request #4 now", 7, "x\u202e-2025-01-01"], betasDroppedMore: true });
     expect(line).toContain("files-api-2025-04-14, (a malformed name), and more");
-    expect(line).not.toMatch(/Approve|‮/);
+    expect(line).not.toMatch(/Approve|\u202e/);
     expect((await status(w.deps)).betasDropped).toEqual(["files-api-2025-04-14", "(a malformed name)"]);
   });
   it("D97: status prints the relay trust line only while this Orcie holds a cloud name, not for the cloudflared stopgap", async () => {
@@ -514,11 +517,12 @@ describe("provider command", () => {
 
 describe("setup and Gemini (D103)", () => {
   it("builds the Gemini image, records it and starts the server with ORCIE_GEMINI_IMAGE; a failed build leaves Gemini unoffered and setup done", async () => {
-    const w = world({ confirm: async () => false });
+    const w = signIn(world({ confirm: async () => false }), "gemini");
     expect(await setup(w.deps)).toBe(0);
     expect(w.ran).toContain("docker build -f packages/agent/Dockerfile.gemini -t orcie-agent-gemini:1 .");
     expect(readSettings(w.deps)).toMatchObject({ geminiImage: "orcie-agent-gemini:1" });
     expect(w.spawned[0]!["ORCIE_GEMINI_IMAGE"]).toBe("orcie-agent-gemini:1");
+    rmSync(join(dataDir, "settings.json")); // a fresh install again (Gemini still signed in)
     const bad = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.gemini") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => false });
     expect(await setup(bad.deps)).toBe(0);
     expect(bad.logs.join("\n")).toMatch(/Gemini agent image failed/);
@@ -562,6 +566,7 @@ describe("setup and OpenAI (P1)", () => {
   it("builds the Codex image and starts with ORCIE_CODEX_IMAGE; never asks for an OpenAI sign-in (#234)", async () => {
     let asked = 0;
     const w = world({ confirm: async () => true, signInOpenAI: async () => { asked++; w.deps.credentials.put("provider", "openai", KEY); } });
+    w.deps.credentials.put("provider", "openai", KEY); // #385: signed in already, so setup builds its image
     expect(await setup(w.deps)).toBe(0);
     expect(w.ran).toContain("docker build -f packages/agent/Dockerfile.codex -t orcie-agent-codex:1 .");
     expect(asked).toBe(0);
@@ -571,6 +576,7 @@ describe("setup and OpenAI (P1)", () => {
   it("a failed Codex image build: setup still finishes, OpenAI isn't offered, no ORCIE_CODEX_IMAGE, no key asked", async () => {
     let asked = 0;
     const w = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.codex") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => true, signInOpenAI: async () => { asked++; } });
+    w.deps.credentials.put("provider", "openai", KEY);
     expect(await setup(w.deps)).toBe(0);
     expect(w.logs.join("\n")).toMatch(/Codex \(OpenAI\) agent image failed/);
     expect(asked).toBe(0);
@@ -578,7 +584,7 @@ describe("setup and OpenAI (P1)", () => {
     expect(w.spawned[0]!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
   });
   it("#1001 [automapal-orcie-be-4]: an OpenAI-only install is never asked for Claude by up; a missing Codex image is named instead", async () => {
-    const w = world({ confirm: async () => false });
+    const w = world({ confirm: async () => false }); w.deps.credentials.put("provider", "openai", KEY);
     expect(await setup(w.deps)).toBe(0); await down(w.deps);
     w.deps.credentials.remove("provider", "claude"); w.deps.credentials.put("provider", "openai", KEY);
     w.logs.length = 0; expect(await up(w.deps)).toBe(0);
@@ -593,6 +599,7 @@ describe("setup and OpenAI (P1)", () => {
   });
   it("a re-run on a running stack restarts it when the settings changed, so the server picks up ORCIE_CODEX_IMAGE; unchanged, it doesn't", async () => {
     const failing = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.codex") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => false });
+    failing.deps.credentials.put("provider", "openai", KEY);
     expect(await setup(failing.deps)).toBe(0);
     expect(failing.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
     // Same data folder, server still running; this time the image builds.
@@ -609,13 +616,14 @@ describe("setup and OpenAI (P1)", () => {
     expect(again.spawned).toHaveLength(0);
   });
   it("a failed rebuild drops an image recorded earlier: OpenAI isn't offered on the old image (lead on aa2d987)", async () => {
-    const ok = world({ confirm: async () => false });
+    const ok = world({ confirm: async () => false }); ok.deps.credentials.put("provider", "openai", KEY);
     expect(await setup(ok.deps)).toBe(0);
     expect(readSettings(ok.deps)?.codexImage).toBe("orcie-agent-codex:1");
+    ok.deps.credentials.remove("provider", "openai"); // a recorded image is rebuilt by a re-run even when signed out
     await down(ok.deps);
     const failing = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.codex") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => false });
     expect(await setup(failing.deps)).toBe(0);
-    expect(failing.logs.join("\n")).toMatch(/OpenAI agents are no longer offered until setup builds it/);
+    expect(failing.logs.join("\n")).toMatch(/OpenAI agents are no longer offered until it is built again/);
     expect(readSettings(failing.deps)?.codexImage).toBeUndefined();
     expect(failing.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
   });
@@ -655,6 +663,7 @@ describe("up and images from another build (lead on 0.0.37)", () => {
         return { code: 0, stdout: "1.0.0\n", stderr: "" };
       },
     });
+    signIn(w, "openai", "gemini"); // #385 [automapal-orcie-be-3]: so setup and up want both provider images
     return { w, builds };
   }
   const prepared = async (labels: Record<string, string>, failing: string[] = []) => {
@@ -901,6 +910,76 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(w.logs.join("\n")).toMatch(/Restarting Orcie so it offers Gemini agents/);
     expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBe(T.gemini);
   });
+  // #385 [automapal-orcie-be-3]: a provider image is built by setup or up only once that provider is signed in (or recorded).
+  it("#385: a fresh setup with only Claude signed in builds no provider image; up doesn't add one until the provider signs in", async () => {
+    const { w, builds } = labelled({});
+    w.deps.credentials.remove("provider", "openai"); w.deps.credentials.remove("provider", "gemini");
+    expect(await setup(w.deps)).toBe(0);
+    expect(builds).toEqual(["packages/agent/Dockerfile", "packages/browser/Dockerfile", "packages/connectors/Dockerfile"]);
+    expect(readSettings(w.deps)?.codexImage).toBeUndefined();
+    expect(readSettings(w.deps)?.geminiImage).toBeUndefined();
+    expect(w.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
+    expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBeUndefined();
+    await down(w.deps);
+    expect(await up(w.deps)).toBe(0);
+    expect(builds).toHaveLength(3); // up adds nothing for a provider nobody signed in
+    expect(readSettings(w.deps)?.triedImages).toBeUndefined();
+    await down(w.deps);
+    w.deps.credentials.put("provider", "gemini", "x");
+    expect(await up(w.deps)).toBe(0);
+    expect(builds.slice(3)).toEqual([GEM]); // signed in now: up builds that image alone
+    expect(readSettings(w.deps)?.geminiImage).toMatch(/^orcie-agent-gemini:/);
+    expect(readSettings(w.deps)?.codexImage).toBeUndefined();
+  });
+  it("#385: a stale rebuild rebuilds only the recorded or signed-in provider images", async () => {
+    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD });
+    withoutGemini(); w.deps.credentials.remove("provider", "gemini");
+    expect(await up(w.deps)).toBe(0);
+    expect(builds).toContain("packages/agent/Dockerfile");
+    expect(builds).not.toContain(GEM);
+    expect(readSettings(w.deps)?.geminiImage).toBeUndefined();
+    expect(readSettings(w.deps)?.codexImage).toMatch(/^orcie-agent-codex:/);
+  });
+  // #385 review (#9220 b) [automapal-orcie-be-3]: a recorded image is kept up to date even when its provider isn't signed in now.
+  it("#385: a recorded provider image is rebuilt by setup and by a stale up, even with that provider signed out", async () => {
+    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD, [T.gemini]: "0.0.37+55f1450" });
+    w.deps.credentials.remove("provider", "gemini");
+    expect(readSettings(w.deps)?.geminiImage).toMatch(/^orcie-agent-gemini:/);
+    expect(await up(w.deps)).toBe(0);
+    expect(builds).toContain(GEM);
+    expect(readSettings(w.deps)?.geminiImage).toMatch(/^orcie-agent-gemini:/);
+    await down(w.deps);
+    builds.length = 0;
+    expect(await setup(w.deps)).toBe(0); // a re-run of setup keeps (and checks) it too
+    expect(readSettings(w.deps)?.geminiImage).toMatch(/^orcie-agent-gemini:/);
+    expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBe(T.gemini);
+  });
+  // #385 review (#9222 a) [automapal-orcie-be-3]: a provider signed in only on a second account (#474) still wants its image.
+  it("#385: a provider signed in only on a second account gets its image from setup", async () => {
+    const { w, builds } = labelled({});
+    w.deps.credentials.remove("provider", "openai"); w.deps.credentials.remove("provider", "gemini");
+    w.deps.credentials.put("provider", "openai--a1", "x");
+    expect(await setup(w.deps)).toBe(0);
+    expect(builds).toContain("packages/agent/Dockerfile.codex");
+    expect(builds).not.toContain(GEM);
+    expect(readSettings(w.deps)?.codexImage).toMatch(/^orcie-agent-codex:/);
+    expect(readSettings(w.deps)?.geminiImage).toBeUndefined();
+  });
+  // #385 review (#9220 c) [automapal-orcie-be-3]: an image the rebuild didn't want wasn't tried, so it isn't marked tried.
+  it("#385: a stale rebuild marks only a failed image as tried, not an unwanted one; up builds it once the provider signs in", async () => {
+    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.connectors]: BUILD, [T.gemini]: BUILD });
+    const f = join(dataDir, "settings.json"); const j = JSON.parse(readFileSync(f, "utf8")); delete j.codexImage; writeFileSync(f, JSON.stringify(j));
+    w.deps.credentials.remove("provider", "openai");
+    expect(await up(w.deps)).toBe(0);
+    expect(builds).toContain("packages/agent/Dockerfile");
+    expect(builds).not.toContain("packages/agent/Dockerfile.codex");
+    expect(readSettings(w.deps)?.triedImages?.codex).toBeUndefined();
+    await down(w.deps);
+    w.deps.credentials.put("provider", "openai", "x");
+    expect(await up(w.deps)).toBe(0);
+    expect(builds.filter((b) => b === "packages/agent/Dockerfile.codex")).toHaveLength(1);
+    expect(readSettings(w.deps)?.codexImage).toMatch(/^orcie-agent-codex:/);
+  });
   it("no build id (QA on 6c26b10): a release refuses to start or set up; a clone warns and goes on", async () => {
     const rel = world({ prebuilt: true });
     expect(await setup(rel.deps)).toBe(1);
@@ -1021,7 +1100,7 @@ describe("D48: two installs on one machine never touch each other", () => {
     } finally { rmSync(links, { recursive: true, force: true }); }
   });
   it("setup records the namespace; up passes it, the build-tagged images and the browser image to the server", async () => {
-    const w = world({ buildId: "0.0.41+abc1234", confirm: async () => false });
+    const w = signIn(world({ buildId: "0.0.41+abc1234", confirm: async () => false }), "openai");
     expect(await setup(w.deps)).toBe(0);
     const ns = readSettings(w.deps)!.dockerNamespace;
     expect(ns).toBe(namespaceFor(dataDir));
@@ -1276,5 +1355,71 @@ describe("reset (owner: remove everything to start over)", () => {
     mkdirSync(join(root, "fakehome"), { recursive: true });
     expect(await reset(deps, r)).toBe(1);
     expect(existsSync(join(root, "fakehome"))).toBe(true);
+  });
+});
+
+// #385 item 1 [automapal-orcie-fe-3]: what the up-front answers do: the cloud "yes" links after start with the name given, a bad
+// name is asked again (3 tries), and the saved name reaches the server's env.
+describe("#385 setup answers", () => {
+  /** A fake local server for the link: every cloud route answers as a cloud that approves; `start` can be made to fail. */
+  function linking(o: { startStatus?: number } = {}) {
+    const posts: Array<{ path: string; body: unknown; spawnedBefore: number }> = [];
+    let spawnedNow = 0;
+    const post: Deps["post"] = async (u, _h, b) => {
+      const path = new URL(u).pathname; const body = b?.json;
+      posts.push({ path, body, spawnedBefore: spawnedNow });
+      if (path === "/api/2fa/local-status") return { status: 200, body: { enrolled: true } };
+      if (path === "/api/cloud/device/name-check") return { status: 200, body: { status: "free" } };
+      if (path === "/api/cloud/device/start") return o.startStatus ? { status: o.startStatus, body: {} } : { status: 200, body: { userCode: "ABCD-1234", linkUrl: "https://cloud.example/link", keyPrefix: "k1" } };
+      if (path === "/api/cloud/device/poll") return { status: 200, body: { state: "confirm", email: "me@example.com", name: "my-orcie" } };
+      if (path === "/api/cloud/device/confirm") return { status: 200, body: { state: "done" } };
+      return { status: 200, body: { link: "http://127.0.0.1:8088/api/local-signin?t=x" } };
+    };
+    return { posts, post, spawned: () => { spawnedNow++; } };
+  }
+  const answering = (names: string[]) => { const q = [...names]; return async (question: string, f: string) => (/^Name for this Orcie/.test(question) ? q.shift() ?? "" : f); };
+  const starts = <T extends { path: string }>(posts: T[]) => posts.filter((p) => p.path === "/api/cloud/device/start");
+
+  it("cloud yes with a name links once, with that name, after the server started; setup returns 0", async () => {
+    const l = linking();
+    const w = world({ interactive: true, confirm: async (q, f) => (/automapal account/i.test(q) ? true : f), ask: answering(["My-Orcie"]), post: l.post });
+    const spawn = w.deps.spawnServer; w.deps = { ...w.deps, spawnServer: (env) => { l.spawned(); return spawn(env); } };
+    expect(await setup(w.deps)).toBe(0);
+    expect(starts(l.posts)).toHaveLength(1);
+    expect(starts(l.posts)[0]).toMatchObject({ body: { name: "my-orcie" } });
+    expect(starts(l.posts)[0]!.spawnedBefore).toBeGreaterThan(0);
+    expect(w.logs.join("\n")).toMatch(/Linked to me@example\.com as owner of "my-orcie"/);
+    expect(w.logs.join("\n")).not.toMatch(/Not linked/);
+  });
+  it("cloud yes with no name skips the link and says how to link later", async () => {
+    const l = linking();
+    const w = world({ interactive: true, confirm: async (q, f) => (/automapal account/i.test(q) ? true : f), ask: answering([""]), post: l.post });
+    expect(await setup(w.deps)).toBe(0);
+    expect(l.posts.filter((p) => p.path.startsWith("/api/cloud/") || p.path === "/api/2fa/local-status")).toEqual([]);
+    expect(w.logs.join("\n")).toMatch(/No name: the cloud link is skipped\. Link it later with `.*connect`/);
+  });
+  it("a failed link prints the retry line and setup still returns 0", async () => {
+    const l = linking({ startStatus: 502 });
+    const w = world({ interactive: true, confirm: async (q, f) => (/automapal account/i.test(q) ? true : f), ask: answering(["my-orcie"]), post: l.post });
+    expect(await setup(w.deps)).toBe(0);
+    expect(starts(l.posts)).toHaveLength(1);
+    expect(w.logs.join("\n")).toMatch(/Not linked; Orcie runs on this machine as usual\. Link it later with `.*connect`/);
+    expect(w.logs.some((l2) => l2.includes("Orcie is running:"))).toBe(true);
+  });
+  it("a bad name is asked again; the good one is saved and reaches the server's env", async () => {
+    const w = world({ interactive: true, ask: answering(["Bad_Name!", "good-name"]) });
+    expect(await setup(w.deps)).toBe(0);
+    expect(w.logs.filter((l2) => l2 === "Names are 3 to 32 characters: a-z, 0-9 and inner -.")).toHaveLength(1);
+    expect(readSettings(w.deps)?.name).toBe("good-name");
+    expect(w.spawned.at(-1)?.["ORCIE_INSTANCE_NAME"]).toBe("good-name");
+  });
+  it("three bad names leave no name: none saved, none in the server's env, no fourth question", async () => {
+    let asked = 0; const names = answering(["x", "Bad_Name!", "-no-"]);
+    const w = world({ interactive: true, ask: async (q, f) => { if (/^Name for this Orcie/.test(q)) asked++; return names(q, f); } });
+    expect(await setup(w.deps)).toBe(0);
+    expect(asked).toBe(3);
+    expect(w.logs.filter((l2) => l2 === "Names are 3 to 32 characters: a-z, 0-9 and inner -.")).toHaveLength(3);
+    expect(readSettings(w.deps)?.name).toBeUndefined();
+    expect(w.spawned.at(-1)?.["ORCIE_INSTANCE_NAME"]).toBeUndefined();
   });
 });
