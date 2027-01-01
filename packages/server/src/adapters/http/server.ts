@@ -3216,6 +3216,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     hrFollowTried = state;
     if (runProviderSwitch(hr, to, model)) audit.record({ kind: "hr.followed_provider", agentId: hr.id, detail: `${hr.providerId} is not signed in -> ${to} ${model}` }, clock.now());
   };
+  /** Q145 (#2036 gap 6a) [automapal-orcie-fe-3]: the provider and model a manager's hire gets: HR's, or for an external HR the first signed-in container provider's. */
+  const hireDefault = async (hr: { readonly providerId: string; readonly model: string }): Promise<{ providerId: string; model: string } | undefined> => {
+    if (hr.providerId !== EXTERNAL_PROVIDER) return { providerId: hr.providerId, model: hr.model };
+    const ids = hireableProviderIds();
+    for (const pid of new Set([...PROVIDER_ORDER, ...ids])) {
+      if (pid === EXTERNAL_PROVIDER || !ids.includes(pid) || !(await providerSignedIn(pid))) continue;
+      const offered = await providers.models(pid).catch(() => [] as string[]);
+      return { providerId: pid, model: offered.find((m) => modelSupported(pid, m)) ?? offered[0] ?? defaultModel(pid) ?? pid }; // the owner's hire order (D123); the route still checks it
+    }
+    return undefined;
+  };
   const providerPoll = setInterval(() => { void checkProviders(); }, 3000);
   providerPoll.unref();
   // D63: an image's bytes for a turn, read whole only when it is within `max`.
@@ -6310,8 +6321,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // Lead (QA on a40637dc): a read-only member hires nobody, as they add nobody to a room.
           if (!canPost(me)) return send(res, 403, { error: "you can read but not post, so you can't hire agents", code: "cannot_send" });
           const { name, reportsTo: _r, team, ...prof } = b;
-          const hr = store.agents().find((a) => a.role === "hr");
-          if (!hr || hr.providerId === HOST_PROVIDER || hr.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "the owner has no default provider for new agents", code: "no_default_provider" });
+          const hrAgent = store.agents().find((a) => a.role === "hr");
+          // Q145 (#2036 gap 6a) [automapal-orcie-fe-3]: an external HR hires as a container HR does. Its own provider runs nothing here,
+          // so the hire takes the first signed-in container provider (the D148 order) and that provider's first usable model.
+          const hr = hrAgent && hrAgent.providerId !== HOST_PROVIDER ? await hireDefault(hrAgent) : undefined;
+          if (!hr) return send(res, 409, { error: "the owner has no default provider for new agents", code: "no_default_provider" });
           const parsed = parseCreateAgent({ name, providerId: hr.providerId, ...(Object.keys(prof).length ? { profile: prof } : {}) }, hireableProviderIds(), hostSize);
           if (!parsed.ok) return send(res, 400, refusal(parsed));
           const teamParsed = team === undefined ? undefined : parseUpdateAgent({ org: { team } });
