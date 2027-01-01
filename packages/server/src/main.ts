@@ -41,6 +41,7 @@ import { readCacheText, refreshInBackground } from "./cli/update-npm.js";
 import { runningAsBinary } from "./cli/self-spawn.js";
 import { imageContextOf } from "./cli/ops.js";
 import { dockerPluginProcesses } from "./adapters/plugin-docker.js";
+import { parseTestPluginHost } from "./adapters/plugin-host-test.js";
 
 const env = process.env;
 // A packaged release (RELEASE at the package root, written by scripts/package-release.sh) never runs with a test switch: test
@@ -236,6 +237,8 @@ const localCloud = parseLocalCloud(env["ORCIE_TEST_LOCAL_CLOUD"], env["ORCIE_TES
 const testMcpEgress = parseTestMcpEgress(env["ORCIE_TEST_MCP_EGRESS"], env["ORCIE_TEST_LOGIN"] === "1");
 // #1538 e2e [automapal-orcie-be]: the plugin store's loopback mirror and Orcie counter-sign key, test login only.
 const testPluginStore = parseTestPluginStore(env, env["ORCIE_TEST_LOGIN"] === "1");
+// #1601 box 5 e2e [automapal-orcie-fe-2]: without Docker, plugin entries run as host `node` children (no sandbox). Test login only.
+const testPluginHost = real ? undefined : parseTestPluginHost(env["ORCIE_TEST_PLUGIN_HOST"], env["ORCIE_TEST_LOGIN"] === "1");
 const testMaxAgents = testCap("ORCIE_TEST_MAX_AGENTS"), testPerHour = testCap("ORCIE_TEST_HIRES_PER_HOUR");
 // D98: ORCIE_TEST_PAIRING_POLL_MS (50-5000) speeds up the invite mailbox poll for the gate e2e. Test login only, like the caps above.
 const testPairingPoll = (() => {
@@ -321,6 +324,7 @@ const server = await startServer({
   ...(localCloud ? { localCloud } : {}),
   ...(testMcpEgress ? { testMcpEgress } : {}),
   ...(testPluginStore ? { testPluginStore } : {}),
+  ...(testPluginHost ? { plugins: { processes: testPluginHost } } : {}),
   ...(testFakeClaude ? { testFakeClaude } : {}),
   ...(cloudProfile ? { cloudProfile } : {}),
   ...(testPairingPoll !== undefined ? { pairingPollMs: testPairingPoll } : {}),

@@ -258,7 +258,7 @@ describe("#1601 acceptance audit", () => {
     expect(read("apps/web/src/ConnectorsSection.tsx")).toMatch(/plugins/);
   });
 
-  it.fails("box 5: an e2e drives install -> full loop -> uninstall -> nothing left (gap: no Playwright spec in packages/e2e covers #1601; only the server-level 1601-e2e.test.ts does)", () => {
+  it("box 5: an e2e drives install -> full loop -> uninstall -> nothing left (fe2-1601-plugin-loop.spec.ts)", () => {
     const specs = files("packages/e2e/tests", (n) => n.endsWith(".spec.ts")).map((p) => readFileSync(p, "utf8"));
     const loop = specs.filter((s) => /messages\/[^/]+\/target|plugins\.target|send_reply/.test(s) && /DELETE|Remove/.test(s));
     expect(loop.length).toBeGreaterThan(0);
