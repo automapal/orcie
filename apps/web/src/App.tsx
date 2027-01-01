@@ -2,7 +2,7 @@ import { useRoomRequestCount } from "./RoomApply";
 import { useFocusAfter } from "./focusAfter";
 import { focusLost } from "./focusOnOpen";
 import { reloadInto, type SwitcherProps } from "./sessions";
-import { isEndedRoom, unarchived } from "./archived";
+import { isEndedRoom, switcherRooms, unarchived } from "./archived";
 import { parseAccount, type AccountView } from "./account";
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -1695,11 +1695,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     if (c) open(c);
   }
   const switchItems: SwitchItem[] = [
-    ...unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ key: `c-${c.id}`, kind: "room" as const, label: c.title, run: () => open(c) })),
+    // #1639 [automapal-orcie-be]: archived and ended rooms too, after the live ones and marked; and the member DMs.
+    ...switcherRooms(conversations).map(({ room: c, archived }) => ({ key: `c-${c.id}`, kind: "room" as const, label: c.title, sub: archived ? tr("side.archivedTag") : undefined, run: () => open(c) })),
     ...conversations.filter((c) => c.kind === "owner-dm").map((c) => {
       const a = agentsLive.find((x) => x.dmId === c.id);
       return { key: `c-${c.id}`, kind: "agent" as const, label: a?.name ?? c.title, sub: a?.profile?.role || undefined, run: () => open(c) };
     }),
+    ...conversations.filter((c) => c.kind === "member-dm").map((c) => ({ key: `c-${c.id}`, kind: "chat" as const, label: c.title, sub: memberNameOf(c), run: () => open(c) })),
     ...conversations.filter((c) => c.kind === "agent-pair").map((c) => ({ key: `c-${c.id}`, kind: "chat" as const, label: c.title, run: () => open(c) })),
     ...(isOwner && ownerPages ? switchPeople.filter((p) => p.role !== "owner").map((p) => ({ key: `p-${p.id}`, kind: "person" as const, label: p.displayName, sub: p.email || undefined, run: () => openPage("people") })) : []),
     { key: "page-org", kind: "page", label: tr("side.org"), run: () => openOrg() },
