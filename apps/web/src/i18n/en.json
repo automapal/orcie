@@ -635,6 +635,8 @@
  "overview.work": "Work done",
  "overview.work.soon": "Not available yet",
  "overview.work.counts": "Last 7 days: {messages}\u00a0· {turns}\u00a0· {actions}\u00a0· {tasks}\u00a0· {prs}",
+ "overview.work.counts.today": "Today: {messages}\u00a0· {turns}\u00a0· {actions}\u00a0· {tasks}\u00a0· {prs}",
+ "overview.work.counts.30d": "Last 30 days: {messages}\u00a0· {turns}\u00a0· {actions}\u00a0· {tasks}\u00a0· {prs}",
  "overview.work.messages": "Messages {n}",
  "overview.work.turns": "Turns {n}",
  "overview.work.actions": "Actions {n}",

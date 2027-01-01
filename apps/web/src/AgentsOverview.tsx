@@ -2,7 +2,7 @@
 // provider and model with an inline switch (the same PUT /resources, confirmation and errors as the agent's settings), paused or
 // running, token use for today / 7 days / 30 days with a per-day sparkline, and a "Work done" column that waits for the
 // activity endpoint. Counts only. Author: automapal-orcie-frontend.
-import { useEffect, useId, useMemo, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useState } from "react";
 import { SignedOutError, type Api, type ProviderModels, type UsageLine, type UsageReport } from "./api";
 import { USAGE_RANGES, type AgentActivityRow, type UsageRange } from "./contract";
 import { endpointOptions, pickEndpoint } from "./localModels";
@@ -128,16 +128,15 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
 }
 
 type Tr = ReturnType<typeof useT>;
-/** The 7-day counts for one agent: "12 messages · 4 turns · 9 actions · 3 tasks · PRs —"; zero everywhere when it did nothing; unavailable when the server has no activity. */
-function workText(work: ReadonlyMap<string, AgentActivityRow> | null | undefined, key: string, tr: Tr) {
+/** One range's counts for one agent: "Last 7 days: Messages 12 · Turns 4 · Actions 9 · Tasks done 3 · PRs linked —"; zero everywhere when it did nothing. */
+const WORK_COUNTS = { today: "overview.work.counts.today", "7d": "overview.work.counts", "30d": "overview.work.counts.30d" } as const satisfies Record<UsageRange, string>;
+function workLine(a: AgentActivityRow | undefined, key: string, range: UsageRange, tr: Tr) {
   // #453 [automapal-orcie-fe-4]: a screen reader heard "…" (or nothing) while the counts load; it now hears "Loading…".
-  if (work === null) return <span className="muted" data-testid={`overview-work-loading-${key}`}><span aria-hidden="true">…</span><span className="sr-only">{tr("common.loading")}</span></span>;
-  if (work === undefined) return <span className="muted">{tr("overview.work.soon")}</span>;
-  const a = work.get(key);
   const n = (x: number) => String(x);
   // #393: each label stays with its number on one line (never "Actions" / "0", or a Chinese label split mid-word).
   const count = (text: string) => <span className="ov-count">{text}</span>;
-  return <span data-testid={`overview-work-text-${key}`}>{rich(tr("overview.work.counts"), {
+  // Q103 [automapal-orcie-fe-3]: the 7-day line keeps its testid (e2e and spec 08); today and 30 days add the range.
+  return <span className="ov-work-line" data-testid={range === "7d" ? `overview-work-text-${key}` : `overview-work-text-${key}-${range}`}>{rich(tr(WORK_COUNTS[range]), {
     messages: count(tr("overview.work.messages", { n: n(a?.messages ?? 0) })),
     turns: count(tr("overview.work.turns", { n: n(a?.turns ?? 0) })),
     actions: count(tr("overview.work.actions", { n: n(a?.actions ?? 0) })),
@@ -146,10 +145,19 @@ function workText(work: ReadonlyMap<string, AgentActivityRow> | null | undefined
   })}</span>;
 }
 
+/** #393 gap 3 (Q103): Work done for today, 7 days and 30 days, the same ranges as usage; unavailable when the server has no activity. */
+function workText(work: WorkByRange | null | undefined, key: string, tr: Tr) {
+  // #453 [automapal-orcie-fe-4]: a screen reader heard "…" (or nothing) while the counts load; it now hears "Loading…".
+  if (work === null) return <span className="muted" data-testid={`overview-work-loading-${key}`}><span aria-hidden="true">…</span><span className="sr-only">{tr("common.loading")}</span></span>;
+  if (work === undefined) return <span className="muted">{tr("overview.work.soon")}</span>;
+  return <>{USAGE_RANGES.map((x) => <Fragment key={x}>{workLine(work[x].get(key), key, x, tr)}</Fragment>)}</>;
+}
+type WorkByRange = Record<UsageRange, ReadonlyMap<string, AgentActivityRow>>;
+
 /** #407: how the agent used its sense, counted since the server started (so not tied to the 7 days): NO_REPLY share of its reply turns, agent-only runs. */
-function senseText(work: ReadonlyMap<string, AgentActivityRow> | null | undefined, key: string, tr: Tr) {
+function senseText(work: WorkByRange | null | undefined, key: string, tr: Tr) {
   if (!work) return null;
-  const a = work.get(key);
+  const a = work["7d"].get(key);
   const rate = a?.noReplyRate == null ? "—" : `${Math.round(a.noReplyRate * 100)}%`;
   const turns = a?.replyTurns ?? 0;
   const vars = { rate, noReply: String(a?.noReplyTurns ?? 0), turns: String(turns), runs: String(a?.agentOnlyRuns ?? 0) };
@@ -163,13 +171,16 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
 }) {
   const tr = useT();
   const [reports, setReports] = useState<Partial<Record<UsageRange, UsageReport>> | null | undefined>(null); // null: loading; undefined: failed
-  const [work, setWork] = useState<ReadonlyMap<string, AgentActivityRow> | null | undefined>(null); // null: loading; undefined: the server has no activity yet
+  const [work, setWork] = useState<WorkByRange | null | undefined>(null); // null: loading; undefined: the server has no activity yet
   const [providers, setProviders] = useState<readonly ProviderModels[]>([]);
   useEffect(() => {
     let live = true;
     Promise.all(USAGE_RANGES.map((r) => api.usage(r))).then((all) => { if (live) setReports(Object.fromEntries(USAGE_RANGES.map((r, i) => [r, all[i]]))); },
       (e) => { if (!live) return; if (e instanceof SignedOutError) onSignedOut(); else setReports(undefined); });
-    api.agentActivity("7d").then((l) => { if (live) setWork(new Map(l.map((a) => [a.agentId, a]))); },
+    Promise.all(USAGE_RANGES.map((r) => api.agentActivity(r))).then((all) => {
+      const byAgent = (i: number) => new Map((all[i] ?? []).map((a) => [a.agentId, a]));
+      if (live) setWork({ today: byAgent(USAGE_RANGES.indexOf("today")), "7d": byAgent(USAGE_RANGES.indexOf("7d")), "30d": byAgent(USAGE_RANGES.indexOf("30d")) });
+    },
       (e) => { if (!live) return; if (e instanceof SignedOutError) onSignedOut(); else setWork(undefined); });
     api.modelsByProvider().then((p) => { if (live) setProviders(p); }, (e) => { if (e instanceof SignedOutError && live) onSignedOut(); });
     return () => { live = false; };
