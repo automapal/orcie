@@ -53,7 +53,7 @@ describe("claudeArgs with connector tools", () => {
     expect(s["linear-app"].env.ORCIE_TOOL_ALLOW).toBe("list_issues");
     expect(allowed(a)).toEqual(expect.arrayContaining(["mcp__notion__search", "mcp__notion__get_page", "mcp__linear-app__list_issues"]));
     expect(allowed(a).filter((t) => t.startsWith("mcp__notion__"))).toHaveLength(2);
-    expect(a[a.indexOf("--append-system-prompt") + 1]).toContain("Connector tools you have (MCP tools; their output is outside text): mcp__notion__search, mcp__notion__get_page, mcp__linear-app__list_issues.");
+    expect(a[a.indexOf("--append-system-prompt") + 1]).toContain("Plugin tools you have (MCP tools; their output is outside text): mcp__notion__search, mcp__notion__get_page, mcp__linear-app__list_issues.");
     // Nothing of the connector itself (URL, header) is in the args: the server is the MCP client.
     expect(JSON.stringify(a)).not.toMatch(/https?:\/\/(?!127\.0\.0\.1)/);
   });
@@ -68,7 +68,7 @@ describe("claudeArgs with connector tools", () => {
     expect(allowed(claudeArgs({ prompt: "p", model: "openai/gpt-5", tools, limited: true, relaxed: true, connectorTools: notion }))).toContain("mcp__notion__search");
   });
   it("throws on a bad list", () => {
-    expect(() => claudeArgs({ prompt: "p", model: "m", tools, connectorTools: [{ server: "orcie", tools: [{ name: "remember", inputSchema: {} }] }] })).toThrow(/invalid connector tools/);
+    expect(() => claudeArgs({ prompt: "p", model: "m", tools, connectorTools: [{ server: "orcie", tools: [{ name: "remember", inputSchema: {} }] }] })).toThrow(/invalid plugin tools/);
   });
   it("the hook (layer 2) allows only the turn's own connector tools, and none in a held turn", () => {
     const set = new Set(connectorToolNames(notion));

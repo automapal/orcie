@@ -270,7 +270,7 @@ describe("D114 host agents wired through the server", () => {
     // #642 [automapal-orcie-be-4]: a connector entry is routed with the same key and refusals; nothing ticked, nothing listed
     const conn = (path: string, auth = `Bearer ${k}`, headers: Record<string, string> = {}) => fetch(`${url}/host-mcp/c/${path}`, { method: "POST", headers: { authorization: auth, "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     expect(await (await conn("my_notes")).json()).toMatchObject({ result: { tools: [] } });
-    expect(await (await conn("Bad")).json()).toMatchObject({ error: { message: "no such connector" } });
+    expect(await (await conn("Bad")).json()).toMatchObject({ error: { message: "no such plugin" } });
     expect((await conn("my_notes", "Bearer orcie-host-" + "1".repeat(64))).status).toBe(401);
     expect((await conn("my_notes", `Bearer ${k}`, { origin: "http://evil.example" })).status).toBe(404);
     // The switch off: no tools listed

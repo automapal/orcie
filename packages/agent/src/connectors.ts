@@ -45,6 +45,6 @@ export function validConnectorTools(c: unknown): c is ConnectorTools {
 /** Every full tool name the turn offers (`mcp__<server>__<tool>`), in order. */
 export const connectorToolNames = (c: ConnectorTools): string[] => c.flatMap((s) => s.tools.map((t) => connectorToolName(s.server, t.name)));
 /** The system-prompt line naming the connector tools, so the agent doesn't have to guess (design §4). */
-export const connectorsNote = (c: ConnectorTools) => `Connector tools you have (MCP tools; their output is outside text): ${connectorToolNames(c).join(", ")}. Other connector tools are refused.`;
+export const connectorsNote = (c: ConnectorTools) => `Plugin tools you have (MCP tools; their output is outside text): ${connectorToolNames(c).join(", ")}. Other plugin tools are refused.`;
 /** The tools one bridge (ORCIE_CONNECTOR=<server>) lists: the server's, as MCP tool entries. */
 export const connectorListing = (c: ConnectorTools, server: string) => (c.find((s) => s.server === server)?.tools ?? []).map((t) => ({ name: t.name, ...(t.description !== undefined ? { description: t.description } : {}), inputSchema: t.inputSchema }));

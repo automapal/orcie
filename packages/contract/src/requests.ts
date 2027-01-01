@@ -80,7 +80,8 @@ export interface RequestView {
   readonly site?: string;
   /**
    * Server-made notices only (agent "platform"): what the notice is about, for example `{ kind: "room_invite" | "room_apply" |
-   * "room_org_added", roomId, ... }` (c4-rooms.md). An agent can't set it.
+   * "room_org_added", roomId, ... }` (c4-rooms.md), or `{ kind: "provider_signed_out", agentId, providerId, accountId }` for an
+   * agent whose account is signed out (#474 5b, [automapal-orcie-be-3]; providers.ts). An agent can't set it.
    */
   readonly detail?: Readonly<Record<string, unknown>>;
   /** approval only, written by the server alone on its big-download ask (#633): the facts, so the page can say the ask in the owner's language. */

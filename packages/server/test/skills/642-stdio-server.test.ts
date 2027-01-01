@@ -25,7 +25,7 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 const DEF = { command: "npx", args: ["-y", "@acme/mcp-notes@1.2"], env: { API_KEY: "value-from-config-is-never-used" } };
 const TOOLS = [{ name: "search", description: "Find notes", inputSchema: { type: "object" } }, { name: "write", inputSchema: { type: "object" } }];
 
-/** Fake containers whose connector sidecar runs a fake stdio MCP server per pipe; the first line of each pipe is recorded. */
+/** Fake containers whose plugin sidecar runs a fake stdio MCP server per pipe; the first line of each pipe is recorded. */
 function fakeContainers() {
   const st = { starts: [] as Array<[string, Record<string, string>]>, firstLines: [] as string[], fail: false, removed: [] as string[], written: [] as string[], echoArgs: false };
   const containers = {

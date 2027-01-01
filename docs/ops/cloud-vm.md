@@ -54,9 +54,10 @@ are built and tested locally.
   next to the code. The cloud reads the folder again within 5 seconds of a change (#845), so a site deploy needs no
   restart; copy files in by rename (rsync does), and a broken read keeps the last good site.
 - **Release Mac:** set `ORCIE_SITE_DEST=<vm>:/opt/orcie/cloud/site` (rsync over ssh). `scripts/release-brew.sh` then writes
-  the download section for the new version, deploys `site/` there and opens a pull request with the page
-  (`tools/release-site.sh`); it exits 1 at the end if any of that failed. Until the folder is set up, leave it unset: the
-  release then prints a note, skips the deploy and still opens the pull request. The folder must end in `/site`: the
+  the download section for the new version and deploys `site/` there (`tools/release-site.sh`); it exits 1 at the end
+  if any of that failed. It opens no pull request (#1002): a changed `site/index.html` is only reported, and commander
+  lands it with the release (#271). Until the folder is set up, leave it unset: the release then prints a note, skips
+  the deploy and still writes and checks the page. [automapal-orcie-fe] The folder must end in `/site`: the
   deploy (`rsync -rtp --delete`) removes anything else in it, and never copies a symlink; the cloud never serves one
   either. A failed deploy prints only rsync's exit code, so run it by hand to see why. [automapal-orcie-be-2]
 - **Fallback:** the Pages project stays deployed. If the VM is down, pointing the record back at Pages restores the website,
