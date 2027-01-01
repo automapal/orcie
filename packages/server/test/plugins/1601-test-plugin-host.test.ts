@@ -2,7 +2,7 @@
 // is refused without test login and for any value but 1. When it is on, the entry runs as a host `node` child that gets only PATH,
 // ORCIE_PLUGIN_ID and ORCIE_API, in the package folder. Its lines go both ways, kill ends it, and an entry path that leaves the
 // package is refused.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,7 +12,8 @@ import { parseTestPluginHost, testHostPluginProcesses } from "../../src/adapters
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 function pkgDir(main: string): string {
-  const d = mkdtempSync(join(tmpdir(), "fe2-1601-host-"));
+  // realpath: on macOS tmpdir() is /var/..., a link to /private/var/..., and the child reports the real cwd.
+  const d = realpathSync(mkdtempSync(join(tmpdir(), "fe2-1601-host-")));
   dirs.push(d);
   mkdirSync(join(d, "dist"));
   writeFileSync(join(d, "dist/main.js"), main);
