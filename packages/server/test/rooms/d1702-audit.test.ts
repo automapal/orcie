@@ -102,6 +102,9 @@ describe("#1702 acceptance criteria", () => {
     expect(await j(await b.call("PUT", grant, { grant: "discuss" }))).toEqual({ grant: "discuss" });
     // Not a bring-your-own agent, or not a mirror: nothing to set.
     const builtIn = ((await b.get("/api/agents")).agents as any[]).find((x) => x.id !== ext).id as string;
+    // The built-in agent sits in the mirror too, so only the bring-your-own check can give the 404 (#1897 review).
+    expect((await b.call("PATCH", `/api/agents/${builtIn}`, { sharedRooms: true })).status).toBe(200);
+    expect((await b.call("POST", `/api/conversations/${mirror}/mirror/agents`, { agentId: builtIn })).status).toBe(200);
     expect((await b.call("GET", `/api/agents/${builtIn}/rooms/${mirror}/grant`)).status).toBe(404);
     // Web: the grant shows in MirrorControls (the guest's view of a shared room) and only beside an external agent.
     const app = src("App.tsx");

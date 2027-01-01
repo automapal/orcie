@@ -38,6 +38,8 @@
  "signin.outcome.disabled": "此账户已被该 Orcie 的所有者停用。",
  "signin.outcome.link_unknown": "该邀请链接已失效：已被使用、已过期或已撤销。请向发送者索取新的链接。",
  "signin.outcome.already_member": "你已经可以访问此 Orcie，因此未使用该邀请链接。请照常登录。",
+ "signin.outcome.pluginSaid": "{label} 表示：",
+ "signin.outcome.pluginRefused": "此次登录被拒绝。",
  "password.error.bad_email": "这看起来不像电子邮件地址。",
  "password.error.bad_request": "请填写两个字段。",
  "password.error.email_taken": "这里已有人使用该电子邮件。请直接登录，或使用其他地址。",

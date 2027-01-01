@@ -238,6 +238,7 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/2fa",
   "POST /api/2fa/verify",
   "GET /api/auth/methods",
+  "GET /api/auth/signin-outcome/:id", // d1632 §4 [automapal-orcie-be-3]: a plugin's refusal words, one-use; no secret
   "GET /api/auth/google/start",
   "GET /api/auth/google/callback",
   "GET /api/auth/cloud/callback",

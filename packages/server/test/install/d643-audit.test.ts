@@ -78,7 +78,7 @@ describe("#643 audit: download-and-run", () => {
     expect(read("packages/server/src/cli/ops.ts")).toMatch(/export async function setup[^]*?ensureEngine\(engineIo\(d/);
   });
 
-  it.fails("3b. gap: setup offers the optional cloud link (today it never mentions the cloud; Connect is only on the page)", () => {
+  it("3b. setup offers the optional cloud link (#1908: `orcie connect`, or names the linked cloud)", () => {
     const ops = read("packages/server/src/cli/ops.ts");
     const body = ops.slice(ops.indexOf("export async function setup("), ops.indexOf("export async function awaitServer("));
     expect(body.length).toBeGreaterThan(1000);
