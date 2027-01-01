@@ -619,6 +619,8 @@
  "overview.work": "已完成的工作",
  "overview.work.soon": "暂不可用",
  "overview.work.counts": "最近 7 天：{messages}\u00a0· {turns}\u00a0· {actions}\u00a0· {tasks}\u00a0· {prs}",
+ "overview.work.counts.today": "今天：{messages}\u00a0· {turns}\u00a0· {actions}\u00a0· {tasks}\u00a0· {prs}",
+ "overview.work.counts.30d": "最近 30 天：{messages}\u00a0· {turns}\u00a0· {actions}\u00a0· {tasks}\u00a0· {prs}",
  "overview.work.messages": "消息 {n}",
  "overview.work.turns": "回合 {n}",
  "overview.work.actions": "操作 {n}",
