@@ -838,16 +838,16 @@ export function createRouter(d: RouterDeps): Router {
           catch (e) { throw new Error(redactor.quiet(e instanceof Error ? e.message : `plugin ${server} did not answer`)); }
         }
         const audit = (outcome: string) => d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: ${outcome}` }, d.clock.now());
-        if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this connector tool is not turned on for this agent"); }
+        if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this plugin tool is not turned on for this agent"); }
         const no = d.connectors.allowed?.(agentId, server, tool, triggers);
-        if (no !== undefined) { audit(`refused (${no})`); throw new Error(`this connector tool is ${no}`); }
+        if (no !== undefined) { audit(`refused (${no})`); throw new Error(`this plugin tool is ${no}`); }
         // #1604 (§10.2 slice 2) [automapal-orcie-be]: a write tool asks the owner per call (always in a tainted turn), unless an
         // approved grant for these exact arguments is waiting; the words say which request to wait for.
         const wait = d.connectors.approve?.(agentId, server, tool, a, { tainted: ctx.tainted === true, senders: triggers });
         if (wait !== undefined) { audit("refused (approval)"); throw new Error(wait); }
         taintNow(); // its result is outside text (a page, a ticket, an email), whatever it says
         try { const out = await d.connectors!.call(agentId, server, tool, a); audit("ok"); return redactor.quiet(out); }
-        catch (e) { audit("error"); throw new Error(redactor.quiet(e instanceof Error ? e.message : `connector ${server} did not answer`)); }
+        catch (e) { audit("error"); throw new Error(redactor.quiet(e instanceof Error ? e.message : `plugin ${server} did not answer`)); }
       };
       const withConnectors: ToolHandler | undefined = inner ? (n, a, io) => { const c = connectorName(n); return c ? connectorCall(n, c.server, c.tool, a) : inner(n, a, io); } : undefined;
       const gated = withConnectors ? turnGate.wrap(withConnectors) : undefined;

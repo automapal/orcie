@@ -420,7 +420,7 @@ export function claudeArgs(input: RunInput): string[] {
   // No user, project or local settings: the agent can write those files, so only managed settings (the hooks, D39) apply.
   if (input.skills !== undefined && !validSkills(input.skills)) throw new Error("invalid skills");
   const skills = input.skills ?? []; // #642: skills are text, so a limited turn keeps them
-  if (input.connectorTools !== undefined && !validConnectorTools(input.connectorTools)) throw new Error("invalid connector tools");
+  if (input.connectorTools !== undefined && !validConnectorTools(input.connectorTools)) throw new Error("invalid plugin tools");
   const held = input.limited === true && input.relaxed !== true; // D112: a limited turn outside relaxed mode has no vault and no browser
   const browser = input.web === true && input.browser === true && !held;
   const denied = [...(input.web === true ? [] : WEB_TOOLS), ...(browser ? BROWSER_DENIED : [BROWSER_SERVER]), ...(held ? VAULT_TOOL_NAMES : [])];
