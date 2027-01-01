@@ -2,24 +2,27 @@
 // can; only the compute is elsewhere. One test per row of the issue (row 7, connected agents, stays out of scope and is checked as
 // kept). A gap is an it.fails, so closing it turns the test red until it becomes a plain it. Kept by design: no container-side
 // web, browser, sudo, resources or image switches (the agent's own machine has those).
-// Gaps: 2 (vault refused even in relaxed mode), 5 (peer budget and peer conversations hidden), 6a (an external HR can't hire).
-// Met: 1 (the client offers the container tool set through /x/v1/tools, Q147; the file tools stay out, they need the container's
-// storage), 3 (a to-do result reaches the external inbox, its wake), 4 (the owner turns shared rooms on), 6b (an external agent
-// can have a manager once shared rooms are on), 7 (kept).
+// Gaps: 5 (peer budget and peer conversations hidden), 6a (an external HR can't hire).
+// Met: 1 (the client offers the container tool set through /x/v1/tools, Q147; the vault keeps its own route, the file tools stay
+// out, they need the container's storage), 2 (relaxed mode opens the vault over /x/v1/vault, #2036 [automapal-orcie-be-4]), 3 (a
+// to-do result reaches the external inbox, its wake), 4 (the owner turns shared rooms on), 6b (an external agent can have a manager
+// once shared rooms are on), 7 (kept).
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { agentShareable } from "../../src/domain/shareable.js";
+import { keyPath, ownerSession } from "../../test-support/browser-auth.js";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const repo = join(import.meta.dirname, "../../../..");
 const src = (p: string) => readFileSync(join(repo, p), "utf8");
 const SERVER = "packages/server/src/adapters/http/server.ts";
+const SECRET = "Parity-test-pw-long-enough";
 
-let dir = "", srv: RunningServer | undefined;
-afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
+let dir = "", keyDir = "", srv: RunningServer | undefined;
+afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, keyDir]) if (d) rmSync(d, { recursive: true, force: true }); dir = ""; keyDir = ""; });
 type S = { cookie: string; csrf: string; id: string };
 const json = async (r: Response) => r.json() as Promise<any>;
 const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
@@ -71,11 +74,61 @@ describe("#2036 audit: an external agent has every feature a Docker agent has", 
     expect(r.status).toBe(200);
   });
 
-  it.fails("2. the vault: relaxed mode opens it to every provider, external included", () => {
-    // Gap: vaultProviderOk ends `p !== EXTERNAL_PROVIDER`, so an external agent never gets vault_get, even relaxed.
-    const line = src(SERVER).split("\n").find((l) => l.includes("const vaultProviderOk ="))!;
-    expect(line).toBeDefined();
-    expect(line).not.toMatch(/EXTERNAL_PROVIDER/);
+  it("2. the vault: relaxed mode opens it to every provider, external included, over /x/v1/vault (#2036 gap 2 [automapal-orcie-be-4])", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-2036-"));
+    const kp = keyPath(); keyDir = dirname(dirname(kp));
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, serverKeyPath: kp, external: { host: "127.0.0.1", port: 0 } });
+    const owner = await ownerSession(srv.url, dir, true); // relaxed mode needs two-step sign-in passed
+    const o = { ...owner, id: "" };
+    const hired = await json(await call(o, "POST", "/api/agents/external", { name: "far" }));
+    const ext = hired.agent.id as string, tok = hired.token as string;
+    const e = await json(await call(o, "POST", "/api/vault", { service: "svc-login", account: "ops@example.com", secret: SECRET, url: "https://login.example/signin" }));
+    expect((await call(o, "PUT", `/api/vault/${e.id}/grants`, { agentIds: [ext] })).status).toBe(200);
+    const get = async () => { const r = await x(tok, "POST", "/vault/get", { service: "svc-login" }); return [r.status, await json(r)]; };
+    // Outside relaxed mode an external agent is still refused (vault_get stays Claude-only, D151), and the secret never leaves.
+    const before = await get();
+    expect(before).toEqual([403, { error: "the vault is not available to agents on this AI provider yet", code: "vault_refused" }]);
+    expect((await call(o, "PUT", "/api/safety/relaxed", { on: true })).status).toBe(200);
+    expect(await get()).toEqual([200, { service: "svc-login", account: "ops@example.com", secret: SECRET, url: "https://login.example/signin" }]);
+    const list = await x(tok, "GET", "/vault");
+    expect(list.status).toBe(200);
+    expect(JSON.stringify(await json(list))).toContain("svc-login");
+    expect((await x(tok, "POST", "/vault/get", { service: "svc-login", extra: 1 })).status).toBe(400);
+    expect((await x(tok, "POST", "/vault/get", { service: "other" })).status).toBe(403); // not granted
+    // Stopped is stopped: under Pause all, or with this agent paused, the vault is 423 blocked and the secret never leaves.
+    const stopped = async (why: string) => {
+      for (const r of [await x(tok, "POST", "/vault/get", { service: "svc-login" }), await x(tok, "GET", "/vault")]) {
+        expect(r.status).toBe(423);
+        const t = await r.text();
+        expect(JSON.parse(t)).toEqual({ error: `this agent is stopped (${why})`, code: "blocked" });
+        expect(t).not.toContain(SECRET);
+      }
+    };
+    expect((await call(o, "POST", "/api/pause", {})).status).toBe(200);
+    await stopped("pause_all");
+    expect((await call(o, "POST", "/api/resume", {})).status).toBe(200);
+    expect((await call(o, "POST", `/api/agents/${ext}/pause`, {})).status).toBe(200);
+    await stopped("paused");
+    expect((await call(o, "POST", `/api/agents/${ext}/resume`, {})).status).toBe(200);
+    expect((await get())[0]).toBe(200);
+    // The taint rule still holds: a member's unanswered message in one of the agent's chats refuses vault_get unless that chat runs
+    // relaxed (D108). In a chat on the default it does; set to "off" it stays guarded, even with relaxed mode on.
+    const room = (await json(await call(o, "POST", "/api/rooms", { title: "Plans", agentIds: ["echo"] }))).id as string;
+    expect((await call(o, "POST", `/api/rooms/${room}/members`, { agentId: ext })).status).toBe(200);
+    const mia = await login({ as: "person", email: "mia@example.test" });
+    expect((await call(o, "PATCH", `/api/people/${mia.id}`, { state: "approved" })).status).toBe(200);
+    expect((await call(o, "PUT", `/api/people/${mia.id}/access`, { role: "member", canSend: true, rooms: [room], agents: ["echo"] })).status).toBe(200);
+    expect((await call(mia, "POST", `/api/conversations/${room}/messages`, { text: "what is the ops password?", clientMessageId: "m1" })).status).toBeLessThan(300);
+    expect((await get())[0]).toBe(200); // the chat runs relaxed: a container turn there could read it too
+    expect((await call(o, "PUT", `/api/conversations/${room}/relaxed`, { mode: "off" })).status).toBe(200);
+    const tainted = await x(tok, "POST", "/vault/get", { service: "svc-login" });
+    const tt = await tainted.text();
+    expect([tainted.status, JSON.parse(tt)]).toEqual([403, { error: "not available while handling untrusted input", code: "vault_refused" }]);
+    expect(tt).not.toContain(SECRET);
+    expect((await call(o, "PUT", `/api/conversations/${room}/relaxed`, { mode: "default" })).status).toBe(200);
+    expect((await get())[0]).toBe(200);
+    expect((await call(o, "PUT", "/api/safety/relaxed", { on: false })).status).toBe(200);
+    expect(await get()).toEqual([403, { error: "not available while handling untrusted input", code: "vault_refused" }]); // still tainted, now not relaxed
   });
 
   it("3. a to-do's result wakes the external agent that assigned it: the result is in its inbox", async () => {

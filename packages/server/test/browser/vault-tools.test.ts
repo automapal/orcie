@@ -143,7 +143,7 @@ describe("QA, D65: an agent whose provider the server doesn't decide for (Codex)
     expect(rows().filter((r) => r.agentId === "cody").map((r) => [r.kind, r.detail])).toEqual(expect.arrayContaining([["vault.off", "vault_list: provider"], ["vault.off", "vault_get: provider"]]));
     expect(t.call(ctx("ada"), "vault_get", { service: "github" })).toContain(SECRET);
   });
-  it("the server's wiring decides only for Claude and the fake provider, or any container agent in relaxed mode (D102 #102) (wiring)", () => {
+  it("the server's wiring decides only for Claude and the fake provider, or any agent (external too, #2036) in relaxed mode (D102 #102) (wiring)", () => {
     const src = readFileSync(join(__dirname, "../../src/adapters/http/server.ts"), "utf8");
     // D122: the condition is one function, used by the vault tools and by vault_request alike.
     expect(src.split("\n").filter((l) => l.includes("serverDecides:")).map((l) => l.trim())).toEqual(["serverDecides: vaultProviderOk,"]);
@@ -151,7 +151,7 @@ describe("QA, D65: an agent whose provider the server doesn't decide for (Codex)
     const line = src.split("\n").find((l) => l.includes("const vaultProviderOk ="));
     expect(line).toBeDefined();
     // D102 #102: the third clause only in relaxed mode; d102-relaxed.test checks the behaviour over HTTP.
-    expect(line!.replace(/\s+/g, " ")).toContain(`return vaultToolOkOutsideRelaxed(p, tool) || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER);`);
+    expect(line!.replace(/\s+/g, " ")).toContain(`return vaultToolOkOutsideRelaxed(p, tool) || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined);`); // #2036 gap 2: external agents too [automapal-orcie-be-4]
   });
 });
 
