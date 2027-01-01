@@ -1124,7 +1124,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .provider-icon { flex: none; width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); background: color-mix(in srgb, var(--fg) 6%, var(--bg)); color: var(--fg); }
 .provider-icon .ic { width: 22px; height: 22px; }
 .provider-letter { font-weight: 700; font-size: 17px; line-height: 1; }
-.provider-state { font-size: 13px; }
+.provider-state { font-size: 13px; display: inline-block; padding: 1px 8px; border: 1px solid currentColor; border-radius: 999px; line-height: 1.4; } /* Q105 #473 [automapal-orcie-fe-3]: the status reads as a chip; the border follows the text colour, so contrast is unchanged */
 .provider-state.on { color: #1a7f37; }
 /* D102: relaxed mode on is a warning, not a good state (commander's nit on 1f86a8a2). */
 .provider-state.warn { color: var(--warn-text); font-weight: 600; } /* #298 [automapal-orcie-fe-3]: the warn mix failed axe contrast (Safety: "On since …") */
