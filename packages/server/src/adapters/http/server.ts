@@ -1,7 +1,7 @@
 import { addressing, atPlain, clashNotice, guestWake, nameKey } from "../../domain/addressing.js";
 import type { DeviceSignIns } from "../chatgpt-login.js";
 import { guarded } from "../../domain/taint-guard.js";
-import { findCredential, scrubTokens } from "../../domain/scrub-tokens.js";
+import { findCredential, holdsAnySecret, scrubTokens } from "../../domain/scrub-tokens.js";
 import { createBrowserOffNotice } from "../../domain/browser-off.js";
 import { createBrowserSidecars } from "../../domain/browser-sidecars.js";
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
@@ -1781,7 +1781,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * #211: true when a person's text holds a password saved in the vault (granted or not; the vault keeps only grantable ones,
    * 8 characters or more, for redaction). Such a post or answer is refused before anything is stored, like a token shape (#207).
    */
-  const holdsVaultSecret = (text: string) => (vault?.redactionSecrets("") ?? []).some((v) => text.includes(v.secret));
+  // #211 Q47 [automapal-orcie-be-4]: every saved password is compared at every offset, in time that depends on lengths only
+  const holdsVaultSecret = (text: string) => holdsAnySecret(text, (vault?.redactionSecrets("") ?? []).map((v) => v.secret));
   const people = openSqlitePeople(opts.dataDir, workspaceId, clock.now());
   // #1444: how members are told something (domain/notifications.ts). The built-in in-app channel writes a "notify" event that
   // only that person's own streams carry (stream-filter.ts); the channels given in opts come after it.
@@ -7970,7 +7971,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (typeof a === "string") return send(res, 400, { error: "bad_answer", detail: a });
             // #207: an answer is posted into the agent's conversation for everyone in it to read and is stored there. One that
             // holds a credential is refused and the request stays open: the owner saves it in Passwords and grants it instead.
-            const secret = "text" in a ? findCredential(a.text) ?? (holdsVaultSecret(a.text) ? SAVED_PASSWORD : undefined) : undefined; // #211
+            // #211: an owner's answer is checked against the vault too; a manager's is not (Q47 [automapal-orcie-be-4]): a refusal
+            // would confirm a guessed password, the oracle #242 closed for their posts (parsePostBody gets no vault check for them).
+            const secret = "text" in a ? findCredential(a.text) ?? (!byMember && holdsVaultSecret(a.text) ? SAVED_PASSWORD : undefined) : undefined;
             if (secret) {
               audit.record({ kind: "request.answer_refused", agentId: r.agentId, detail: `#${rid} looks like a secret (${secret})` }, now);
               return send(res, 400, { error: "answer_is_secret", code: "answer_is_secret", detail: secret === SAVED_PASSWORD ? "this answer holds a password saved in Passwords; grant it to the agent there instead" : `this answer looks like a secret (${secret}); save it in Passwords and grant it to the agent instead` });

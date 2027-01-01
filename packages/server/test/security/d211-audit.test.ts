@@ -5,7 +5,8 @@
 // pins that they are still there (by title) and checks each rule cheaply.
 // Base c2be1317. Gaps: 4 (the vault check is String.includes with .some, not constant-time) and 6b (a member's request answer is
 // checked too, so a manager gets "holds a password saved in Passwords" for a right guess and 200 for a wrong one: the oracle #242
-// closed for posts).
+// closed for posts). Both fixed by Q47 [automapal-orcie-be-4]: holdsAnySecret (unit tests in d211-q47-constant-time.test.ts) and
+// no vault check on a manager's answer.
 // Not criteria, noted in the PR: passwords shorter than 8 characters (short=1) are never checked, as redactionSecrets leaves them
 // out; plugin chat channels' checkText also runs the vault check on guest text (holds_secret).
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -18,6 +19,8 @@ const ROOT = new URL("../../", import.meta.url);
 const src = (rel: string) => readFileSync(new URL(rel, ROOT), "utf8");
 const BEHAVIOUR = "test/security/d211-vault-secret-in-chat.test.ts";
 const hasTest = (title: string) => expect(src(BEHAVIOUR), `${BEHAVIOUR}: "${title}"`).toContain(title);
+const Q47 = "test/security/d211-q47-constant-time.test.ts";
+const hasQ47 = (title: string) => expect(src(Q47), `${Q47}: "${title}"`).toContain(title);
 const SAVED = "Correct-Horse-42";
 
 let srv: RunningServer | undefined; let dir = "";
@@ -79,11 +82,15 @@ describe("#211 acceptance audit", () => {
     await srv!.idle();
   });
 
-  it.fails("4 (gap: the check is text.includes(secret) inside .some(), which stops at the first match and compares in variable time, not constant-time)", () => {
+  it("4: the check compares every saved password at every offset with no early exit (holdsAnySecret), not text.includes inside .some()", () => {
     const server = src("src/adapters/http/server.ts");
     const line = server.split("\n").find((l) => l.includes("const holdsVaultSecret ="))!;
     expect(line).toBeDefined();
-    expect(line).toMatch(/timingSafeEqual|constantTime|safeEq/);
+    expect(line).toContain("holdsAnySecret(text,");
+    expect(line).not.toMatch(/\.includes\(|\.some\(/);
+    const helper = src("src/domain/scrub-tokens.ts").split("export function holdsAnySecret")[1]!.split("\n}\n")[0]!;
+    expect(helper).not.toMatch(/return true|break|\.includes\(|\.some\(|\.indexOf\(/);
+    hasQ47("does the same work for a hit, a near miss and a miss: every secret at every offset, no early exit");
   });
 
   it("5: the password is never logged: not in the refusal, the audit or anything the server writes to the console", async () => {
@@ -110,7 +117,7 @@ describe("#211 acceptance audit", () => {
     expect(src("src/adapters/http/server.ts")).toContain("parsePostBody(body.value, isOwner ? holdsVaultSecret : undefined)");
   });
 
-  it.fails("6b (gap: a manager's request answer is checked against the vault, so a right guess gets 400 \"holds a password saved in Passwords\" and a wrong one 200)", async () => {
+  it("6b: a manager's request answer is not checked against the vault, so a right guess and a wrong one both get 200", async () => {
     const owner = await start();
     const room = (await json(await call(owner, "POST", "/api/rooms", { title: "Team", agentIds: ["echo"] }))).id as string;
     const mia = await login({ as: "person", email: "mia@example.com" });
@@ -123,5 +130,10 @@ describe("#211 acceptance audit", () => {
     const wrong = await call(mia, "POST", `/api/requests/${b}/answer`, { text: "Wrong-Horse-43" });
     expect(wrong.status).toBe(200);
     expect(right.status).toBe(wrong.status); // a right guess and a wrong one are answered alike
+    // Q47: only the vault check is skipped for a manager; a token shape in their answer is still refused (#207)
+    const c = await askInput(owner, 3);
+    const shaped = await call(mia, "POST", `/api/requests/${c}/answer`, { text: `key sk-ant-${"a1".repeat(12)}` });
+    expect(shaped.status).toBe(400);
+    expect(await json(shaped)).toMatchObject({ code: "answer_is_secret" });
   });
 });

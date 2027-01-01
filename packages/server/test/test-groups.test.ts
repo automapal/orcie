@@ -71,6 +71,7 @@ describe("server test groups", () => {
     expect(groups.units.some((f) => /^test\/win-/.test(f))).toBe(false);
     // Slice 7 [automapal-orcie-be]: the 10 agent-* files are in test/agent/ and nowhere in the flat test/.
     expect(groups.agent.filter((f) => /^test\/agent\/agent-/.test(f))).toHaveLength(10);
+    expect(groups.agent).toContain("test/agent/d1717-audit.test.ts"); // #1717 acceptance audit [automapal-orcie-be-3]
     expect(groups.units.some((f) => /^test\/agent-/.test(f))).toBe(false);
     // Slice 8 [automapal-orcie-be]: the 8 d114-* (host agent) files are in test/host/ and nowhere in the flat test/.
     expect(groups.host.filter((f) => /^test\/host\/d114-/.test(f))).toHaveLength(8);
@@ -89,7 +90,7 @@ describe("server test groups", () => {
     expect(groups.units.some((f) => /^test\/(d229-|d144-|pairing\.test)/.test(f))).toBe(false);
     // Slice 12 [automapal-orcie-be-4]: the model provider tests (claude, openai, openrouter, gemini, deepseek, hr, provider-*) are in
     // test/providers/ and none is left flat.
-    expect(groups.providers).toHaveLength(38); // 17 + 15 from slice 24, + 2 for #1007 [automapal-orcie-be-2], + i1001-openai-only (#1001) [automapal-orcie-be-4], + beta-drops (D46) [automapal-orcie-be-3], + d1007-audit (#1007 audit) [automapal-orcie-be], + d562-audit (#562) [automapal-orcie-be-3]
+    expect(groups.providers).toHaveLength(39); // 17 + 15 from slice 24, + 2 for #1007 [automapal-orcie-be-2], + i1001-openai-only (#1001) [automapal-orcie-be-4], + beta-drops (D46) [automapal-orcie-be-3], + d1007-audit (#1007 audit) [automapal-orcie-be], + d562-audit (#562) [automapal-orcie-be-3], + d210-audit (#210 audit) [automapal-orcie-be]
     expect(groups.providers).toEqual(expect.arrayContaining(["test/providers/providers.test.ts", "test/providers/claude-provider.test.ts", "test/providers/d103-gemini.test.ts"]));
     expect(groups.units.some((f) => /^test\/(providers?[-.]|(claude|openai|deepseek|hr)-provider|openai-rules|openrouter-|gemini-|d103-|d112-|d138b-)/.test(f))).toBe(false);
     // Slice 13 [automapal-orcie-be-4]: docker-*, vm-* and resources* are in test/runtime/ and none is left flat.
@@ -107,7 +108,7 @@ describe("server test groups", () => {
     expect(groups.skills.filter((f) => /^test\/skills\/642-/.test(f))).toHaveLength(9);
     expect(groups.units.some((f) => /^test\/642-/.test(f))).toBe(false);
     // Slice 14 [automapal-orcie-be]: the 16 security files (taint, relaxed mode, gates, redaction, secrets in chat, audit) are in test/security/.
-    expect(groups.security).toHaveLength(22); // 16, plus d211-audit (#211) [automapal-orcie-be-4], plus audit-exclude (#1007) [automapal-orcie-be-2], gitlab-token-check, code-host-gitlab (#1017) [automapal-orcie-be-3], code-host-paths (#1704) [automapal-orcie-be-4], code-host-paths-qa2 (#1704) [automapal-orcie-be-2]
+    expect(groups.security).toHaveLength(23); // 16, plus d211-audit (#211) [automapal-orcie-be-4], plus d211-q47-constant-time (Q47) [automapal-orcie-be-4], plus audit-exclude (#1007) [automapal-orcie-be-2], gitlab-token-check, code-host-gitlab (#1017) [automapal-orcie-be-3], code-host-paths (#1704) [automapal-orcie-be-4], code-host-paths-qa2 (#1704) [automapal-orcie-be-2]
     expect(groups.security).toEqual(expect.arrayContaining(["test/security/tool-gate.test.ts", "test/security/redact.test.ts", "test/security/d102-relaxed.test.ts"]));
     expect(groups.units.some((f) => /^test\/(audit-gaps|code-host|credentials|cross-turn-token|d102-|d108-host-relaxed|d145-|d207-|d211-|d224-|d34-|egress-recheck|redact|tool-detail-redact|tool-gate)/.test(f))).toBe(false);
     // Slice 15 [automapal-orcie-be]: the 13 agent tool files (activity, requests, tasks, report, memory, search, self-edit, profile) are in test/tools/.
@@ -126,7 +127,8 @@ describe("server test groups", () => {
     // #1538 [automapal-orcie-be-2] adds the `orcie plugin` wiring test (25).
     // #643 audit [automapal-orcie-be] adds the Q14 audit (26).
     // #231/#213 audit [automapal-orcie-be] adds the Q32 audit (27).
-    expect(groups.install).toHaveLength(27);
+    // Q41 #233 audit [automapal-orcie-be-3] adds the watchdog audit (28).
+    expect(groups.install).toHaveLength(28);
     expect(groups.install).toEqual(expect.arrayContaining(["test/install/d187-install.test.ts", "test/install/orcie-wrapper.test.ts", "test/install/d121-update.test.ts", "test/install/p643-release-binaries.test.ts", "test/install/p643-server-e2e.test.ts"]));
     expect(groups.units.some((f) => /^test\/(autostart|d117-|d121-|d139-|d142-|d187-|d203-scenario30|d231-|launcher-commands|orcie-wrapper|p643-|safe-cwd|server-env-passthrough)/.test(f))).toBe(false);
     // Slice 21 [automapal-orcie-be-4]: the 11 ops files (fleet, doctor, drain, data dir, second stack, export/import) are in test/ops/;
