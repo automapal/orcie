@@ -68,6 +68,8 @@ export interface CloudConfig {
    * fetched at deploy (`gcloud services api-keys get-key-string`); it is never committed or logged.
    */
   readonly idp?: { readonly project: string; readonly apiKey: string };
+  /** D2038: the shared Google Chat app (ORCIE_CLOUD_CHAT_PROJECT, the Chat project number). Unset: the Chat routes are 404. */
+  readonly chat?: { readonly project: string; readonly saKeyPath: string; readonly pushUrl: string; readonly pushKeyPath: string };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
@@ -116,5 +118,17 @@ export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
     if (!idpKey || !/^[A-Za-z0-9_-]{30,64}$/.test(idpKey)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_IDP_API_KEY");
     idp = { project: idpProject, apiKey: idpKey };
   }
-  return { ...(idp ? { idp } : {}), ...(certs ? { certs } : {}), ...(siteDir ? { siteDir } : {}), ...(releasesDir ? { releasesDir } : {}), publicOrigin, nameDomain, ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
+  let chat: CloudConfig["chat"];
+  const chatProject = env["ORCIE_CLOUD_CHAT_PROJECT"];
+  if (chatProject !== undefined) {
+    if (!/^\d{1,20}$/.test(chatProject)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_CHAT_PROJECT");
+    const saKeyPath = resolve(need("ORCIE_CLOUD_CHAT_SA_KEY_FILE")); checkSecretFile(saKeyPath);
+    const pushKeyPath = resolve(need("ORCIE_CLOUD_CHAT_PUSH_KEY_FILE")); checkSecretFile(pushKeyPath);
+    const pushUrl = need("ORCIE_CLOUD_CHAT_PUSH_URL");
+    let pu: URL;
+    try { pu = new URL(pushUrl); } catch { throw new ConfigError("config_invalid", "ORCIE_CLOUD_CHAT_PUSH_URL"); }
+    if (pu.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(pu.hostname)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_CHAT_PUSH_URL");
+    chat = { project: chatProject, saKeyPath, pushUrl, pushKeyPath };
+  }
+  return { ...(chat ? { chat } : {}), ...(idp ? { idp } : {}), ...(certs ? { certs } : {}), ...(siteDir ? { siteDir } : {}), ...(releasesDir ? { releasesDir } : {}), publicOrigin, nameDomain, ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
 }

@@ -1,0 +1,384 @@
+// D2038 S1: the shared Google Chat app on the real cloud server. Google's side (its certificate list, the Chat API, the token)
+// and the relay's push listener are fakes; everything else is the cloud's own code and database.
+import { createHash, createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { Names, SIGN_CLAIM } from "../src/names.js";
+import { Registry } from "../src/registry.js";
+import { createCloudServer } from "../src/server.js";
+import { CHAT_CERTS_URL, CHAT_ISSUER, CHAT_PUSH_TYP, ChatGoogle, SIGN_CHAT_BIND, SIGN_CHAT_CALL, SIGN_CHAT_CODE, SIGN_CHAT_UNBIND, TEXT, allowed, type ChatLimits, type PushResult } from "../src/chat-google.js";
+import { macKey, makeCloud, rawX, TEST_NOW } from "./helpers.js";
+
+const PROJECT = "123456789012";
+const SPACE = "spaces/AAAA1234";
+const closers: (() => void)[] = [];
+afterEach(() => { for (const f of closers.splice(0).reverse()) f(); });
+
+let google: { privateKey: KeyObject; jwk: Record<string, unknown> };
+beforeAll(() => {
+  const k = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  google = { privateKey: k.privateKey, jwk: { ...(k.publicKey.export({ format: "jwk" }) as Record<string, unknown>), kid: "g1", alg: "RS256", use: "sig" } };
+});
+
+const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+function googleToken(now: number, o: { claims?: Record<string, unknown>; header?: Record<string, unknown>; key?: KeyObject } = {}): string {
+  const head = `${b64({ alg: "RS256", kid: "g1", typ: "JWT", ...o.header })}.${b64({ iss: CHAT_ISSUER, aud: PROJECT, iat: now, exp: now + 3600, ...o.claims })}`;
+  return `Bearer ${head}.${sign("RSA-SHA256", Buffer.from(head), o.key ?? google.privateKey).toString("base64url")}`;
+}
+
+const message = (text: string, extra: Record<string, unknown> = {}) => ({ type: "MESSAGE", space: { name: SPACE, displayName: "Team room" }, user: { name: "users/42" }, message: { name: `${SPACE}/messages/m1`, sender: { name: "users/42" }, text: `@Orcie ${text}`, argumentText: ` ${text}`, ...extra } });
+
+async function world(o: { chat?: boolean; limits?: Partial<ChatLimits>; push?: (p: { name: string; envelope: string; body: Buffer }) => PushResult } = {}) {
+  const c = makeCloud();
+  let now = TEST_NOW;
+  const k = macKey(c.wrappingPub, "k1", now + 6 * 24 * 3600);
+  const list = c.root.signList({ version: now * 100, iat: now, keys: [{ kid: "k1", x: k.x, exp: k.exp }] });
+  expect(c.store.importRun({ wrapping_key_id: c.wrap.id, keys: [k], lists: [list] })).toMatchObject({ ok: true });
+  const db = join(c.dir, "cloud.db");
+  const nowMs = () => now * 1000;
+  const registry = new Registry({ dbPath: db, nowMs });
+  const names = new Names({ dbPath: db, registry, nowMs });
+  const pushes: Array<{ name: string; envelope: string; body: Buffer }> = [];
+  const calls: Array<{ url: string; method: string; auth: string | null; body: string }> = [];
+  let certFetches = 0;
+  let upstream: { status: number; type: string; body: string } = { status: 200, type: "application/json", body: JSON.stringify({ name: `${SPACE}/messages/x` }) };
+  let tokenOk = true;
+  const doFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url === CHAT_CERTS_URL) { certFetches++; return new Response(JSON.stringify({ keys: [google.jwk] }), { status: 200, headers: { "cache-control": "public, max-age=20000" } }); }
+    const body = init?.body === undefined ? "" : typeof init.body === "string" ? init.body : Buffer.from(init.body as Uint8Array).toString("latin1");
+    calls.push({ url, method: init?.method ?? "GET", auth: new Headers(init?.headers).get("authorization"), body });
+    return new Response(upstream.body, { status: upstream.status, headers: { "content-type": upstream.type } });
+  }) as typeof fetch;
+  const chat = o.chat === false ? undefined : new ChatGoogle({
+    dbPath: db, registry, store: c.store, names, project: PROJECT, issuer: "https://cloud.test", nowMs, doFetch, token: async () => (tokenOk ? "sa-token" : undefined),
+    pusher: async (p) => { pushes.push(p); return o.push ? o.push(p) : "delivered"; }, ...(o.limits ? { limits: o.limits } : {}),
+  });
+  registry.onRevoke = (id) => chat?.instanceGone(id);
+  registry.onRemove = (id) => chat?.instanceGone(id);
+  const { server } = createCloudServer({ store: c.store, registry, names, nowMs, ...(chat ? { chat } : {}) });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  closers.push(() => { server.close(); server.closeAllConnections(); chat?.close(); names.close(); registry.close(); c.store.close(); rmSync(c.dir, { recursive: true, force: true }); });
+
+  const enroll = (name: string) => {
+    const kp = generateKeyPairSync("ed25519");
+    const s = registry.start(rawX(kp.publicKey), "t");
+    if (!s.ok) throw new Error("start");
+    const a = registry.approve(s.requestId, "google:owner-1");
+    if (!a.ok) throw new Error("approve");
+    const raw = Buffer.from(JSON.stringify({ instance_id: a.instanceId, name, nonce: randomBytes(16).toString("base64url"), iat: now }));
+    expect(names.claim(raw, sign(null, Buffer.concat([Buffer.from(SIGN_CLAIM), raw]), kp.privateKey).toString("base64url")).status).toBe(200);
+    const post = async (path: string, domain: string, body: Record<string, unknown>) => {
+      const raw = Buffer.from(JSON.stringify({ instance_id: a.instanceId, provider: "google", nonce: randomBytes(16).toString("base64url"), iat: now, ...body }));
+      const r = await fetch(`${base}${path}`, { method: "POST", headers: { "orcie-instance-signature": sign(null, Buffer.concat([Buffer.from(domain), raw]), kp.privateKey).toString("base64url") }, body: raw });
+      return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+    };
+    const code = () => `orcie-${Array.from(randomBytes(8), (b) => "0123456789ABCDEFGHJKMNPQRSTVWXYZ"[b % 32]).join("")}`;
+    const register = async (c: string, exp = now + 600) => post("/api/v1/chat/codes", SIGN_CHAT_CODE, { code_hash: createHash("sha256").update(c).digest("hex"), exp });
+    return { id: a.instanceId, name, post, code, register };
+  };
+  const hook = async (ev: unknown, auth: string | null = googleToken(now)) => {
+    const r = await fetch(`${base}/hooks/google-chat`, { method: "POST", headers: auth ? { authorization: auth } : {}, body: JSON.stringify(ev) });
+    const t = await r.text();
+    return { status: r.status, text: t, body: t ? (JSON.parse(t) as Record<string, unknown>) : undefined };
+  };
+  /** Pair `SPACE` (or another) with the instance, the way core does it: code, event, bind. */
+  const pair = async (inst: ReturnType<typeof enroll>, space = SPACE, ref = "ref-1") => {
+    const cd = inst.code();
+    expect((await inst.register(cd)).status).toBe(200);
+    expect((await hook({ ...message(cd), space: { name: space } })).body).toEqual({});
+    expect(await inst.post("/api/v1/chat/spaces", SIGN_CHAT_BIND, { space, binding_ref: ref })).toEqual({ status: 200, body: { ok: true } });
+  };
+  return { chat: chat!, registry, names, base, hook, enroll, pair, pushes, calls, dir: c.dir, store: c.store, get now() { return now; }, tick: (s: number) => { now += s; }, get certFetches() { return certFetches; }, setUpstream: (u: typeof upstream) => { upstream = u; }, setToken: (ok: boolean) => { tokenOk = ok; } };
+}
+
+const claims = (envelope: string) => JSON.parse(Buffer.from(envelope.split(".")[1]!, "base64url").toString("utf8")) as Record<string, unknown>;
+
+describe("D2038: Google's token on /hooks/google-chat", () => {
+  it("accepts Google's RS256 token for our project and fetches the certificates once", async () => {
+    const w = await world();
+    expect((await w.hook(message("hi"))).body).toEqual({ text: TEXT.unpaired });
+    expect((await w.hook(message("hi"))).status).toBe(200);
+    expect(w.certFetches).toBe(1);
+  });
+  it("answers 401 with no body for a missing, foreign, expired, wrongly signed or unknown-key token", async () => {
+    const w = await world();
+    const other = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+    const bad = [
+      null, "Basic abc", googleToken(w.now, { claims: { aud: "999" } }), googleToken(w.now, { claims: { iss: "someone@example.com" } }),
+      googleToken(w.now, { claims: { exp: w.now - 31 } }), googleToken(w.now, { claims: { iat: w.now + 120 } }), googleToken(w.now, { header: { alg: "HS256" } }),
+      googleToken(w.now, { header: { alg: "none" } }), googleToken(w.now, { key: other }), googleToken(w.now, { header: { kid: "nope" } }),
+    ];
+    for (const a of bad) { const r = await w.hook(message("hi"), a); expect([a?.slice(0, 20), r.status, r.text]).toEqual([a?.slice(0, 20), 401, ""]); }
+  });
+  it("refetches the certificates for an unknown kid at most once a minute", async () => {
+    const w = await world();
+    await w.hook(message("hi"));
+    await w.hook(message("hi"), googleToken(w.now, { header: { kid: "rotated" } }));
+    await w.hook(message("hi"), googleToken(w.now, { header: { kid: "rotated" } }));
+    expect(w.certFetches).toBe(1);
+    w.tick(61);
+    await w.hook(message("hi"), googleToken(w.now, { header: { kid: "rotated" } }));
+    expect(w.certFetches).toBe(2);
+  });
+  it("is 404 when the Chat app isn't configured", async () => {
+    const w = await world({ chat: false });
+    expect((await w.hook(message("hi"))).status).toBe(404);
+    expect((await fetch(`${w.base}/api/v1/chat/codes`, { method: "POST", body: "{}" })).status).toBe(404);
+  });
+  it("refuses a malformed event or space name with 400", async () => {
+    const w = await world();
+    expect((await w.hook({ type: "MESSAGE", space: { name: "spaces/../x" } })).status).toBe(400);
+    expect((await w.hook({ type: "MESSAGE" })).status).toBe(400);
+  });
+});
+
+describe("D2038: pairing a space", () => {
+  it("pushes the code to its instance as a signed pair envelope, binds on the instance's call and says so in the space", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    const cd = a.code();
+    expect(await a.register(cd)).toEqual({ status: 200, body: { ok: true } });
+    expect((await w.hook(message(cd.toLowerCase().replace("orcie-", "ORCIE-")))).body).toEqual({});
+    expect(w.pushes).toHaveLength(1);
+    const p = w.pushes[0]!;
+    expect(p.name).toBe("alpha-one");
+    const [h, c, s] = p.envelope.split(".");
+    expect(JSON.parse(Buffer.from(h!, "base64url").toString())).toEqual({ alg: "EdDSA", typ: CHAT_PUSH_TYP, kid: "k1" });
+    const key = w.store.signingKey(w.now, 60)!;
+    expect(verify(null, Buffer.from(`${h}.${c}`), createPublicKey(key.key), Buffer.from(s!, "base64url"))).toBe(true);
+    expect(claims(p.envelope)).toMatchObject({ iss: "https://cloud.test", aud: a.id, iat: w.now, exp: w.now + 60, kind: "pair", provider: "google", space: SPACE, body_sha256: createHash("sha256").update(p.body).digest("hex") });
+    expect(claims(p.envelope)).not.toHaveProperty("binding_ref");
+    expect(JSON.parse(p.body.toString())).toMatchObject({ code: cd, space: SPACE, display_name: "Team room" });
+    // The code is used up: a second try is a wrong code.
+    expect((await w.hook(message(cd))).body).toEqual({ text: TEXT.badCode });
+    expect(await a.post("/api/v1/chat/spaces", SIGN_CHAT_BIND, { space: SPACE, binding_ref: "ref-1" })).toEqual({ status: 200, body: { ok: true } });
+    expect(w.chat.spacesOf(a.id)).toEqual([{ space: SPACE, binding_ref: "ref-1" }]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(w.calls.at(-1)).toMatchObject({ url: `https://chat.googleapis.com/v1/${SPACE}/messages`, method: "POST", auth: "Bearer sa-token" });
+    expect(JSON.parse(w.calls.at(-1)!.body)).toEqual({ text: TEXT.paired });
+  });
+  it("refuses a bind with no pending pairing, and a space another instance holds", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one"), b = w.enroll("bravo-two");
+    expect((await a.post("/api/v1/chat/spaces", SIGN_CHAT_BIND, { space: SPACE, binding_ref: "r" })).status).toBe(404);
+    await w.pair(a);
+    const cd = b.code();
+    await b.register(cd);
+    expect((await w.hook(message(cd))).body).toEqual({ text: TEXT.alreadyPaired });
+    expect((await b.post("/api/v1/chat/spaces", SIGN_CHAT_BIND, { space: SPACE, binding_ref: "r" })).status).toBe(404);
+  });
+  it("answers a wrong or expired code, and stops after 5 wrong tries in a space", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    const cd = a.code();
+    await a.register(cd, w.now + 60);
+    w.tick(61);
+    expect((await w.hook(message(cd))).body).toEqual({ text: TEXT.badCode });
+    for (let i = 0; i < 3; i++) expect((await w.hook(message(`orcie-${i}`))).body).toEqual({ text: TEXT.badCode });
+    expect((await w.hook(message("orcie-ZZZZZZZZ"))).body).toEqual({ text: TEXT.badCode });
+    const good = a.code();
+    await a.register(good);
+    expect((await w.hook(message(good))).body).toEqual({ text: TEXT.tooManyTries });
+    expect(w.pushes).toHaveLength(0);
+  });
+  it("tells the space when the instance refused the pairing, was offline or was slow", async () => {
+    for (const [res, t] of [[{ code: "bad_code" }, TEXT.pairFailed], ["offline", TEXT.offline], ["timeout", TEXT.timeout]] as const) {
+      const w = await world({ push: () => res });
+      const a = w.enroll("alpha-one");
+      const cd = a.code();
+      await a.register(cd);
+      expect((await w.hook(message(cd))).body).toEqual({ text: t });
+    }
+  });
+  it("stops at the per-instance space cap", async () => {
+    const w = await world({ limits: { spacesPerInstance: 1 } });
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    const cd = a.code();
+    await a.register(cd);
+    expect((await w.hook({ ...message(cd), space: { name: "spaces/BBBB" } })).body).toEqual({ text: TEXT.tooManySpaces });
+  });
+  it("registers at most 5 live codes, refuses a duplicate, a code living past 10 minutes and a replayed request", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    const cd = a.code();
+    expect((await a.register(cd)).status).toBe(200);
+    expect((await a.register(cd)).status).toBe(409);
+    expect((await a.register(a.code(), w.now + 700)).status).toBe(400);
+    for (let i = 0; i < 4; i++) expect((await a.register(a.code())).status).toBe(200);
+    expect((await a.register(a.code())).body).toEqual({ error: "too_many_codes" });
+    expect((await a.post("/api/v1/chat/codes", SIGN_CHAT_UNBIND, { code_hash: "0".repeat(64), exp: w.now + 60 })).status).toBe(404);
+    expect((await a.post("/api/v1/chat/codes", SIGN_CHAT_CODE, { code_hash: "0".repeat(64), exp: w.now + 60, iat: w.now - 60 })).status).toBe(401);
+    expect((await a.post("/api/v1/chat/codes", SIGN_CHAT_CODE, { code_hash: "1".repeat(64), exp: w.now + 60, nonce: "n".repeat(16) })).status).toBe(429);
+  });
+});
+
+describe("D2038: events in a paired space", () => {
+  it("answers the unpaired text in an unknown space", async () => {
+    const w = await world();
+    expect((await w.hook(message("hello"))).body).toEqual({ text: TEXT.unpaired });
+  });
+  it("pushes Google's exact bytes to the paired instance with its binding_ref", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    const ev = message("what's on today?");
+    expect((await w.hook(ev)).body).toEqual({});
+    const p = w.pushes.at(-1)!;
+    expect(p.body.toString()).toBe(JSON.stringify(ev));
+    expect(claims(p.envelope)).toMatchObject({ kind: "event", aud: a.id, binding_ref: "ref-1", space: SPACE });
+  });
+  it("maps the relay's answer to the space's text", async () => {
+    let res: PushResult = "delivered";
+    const w = await world({ push: () => res });
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    for (const [r, body] of [["offline", { text: TEXT.offline }], ["timeout", { text: TEXT.timeout }], ["cap_reached", { text: TEXT.offline }], [{ code: "no_binding" }, { text: TEXT.offline }], ["delivered", {}]] as const) {
+      res = r;
+      expect((await w.hook(message("hi"))).body).toEqual(body);
+    }
+  });
+  it("is offline, with no push, when the instance has no active name", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    const n = w.pushes.length;
+    w.names.close = w.names.close; // keep the same object
+    (w.chat as unknown as { o: { names: unknown } }).o.names = { activeName: () => undefined };
+    expect((await w.hook(message("hi"))).body).toEqual({ text: TEXT.offline });
+    expect(w.pushes.length).toBe(n);
+  });
+  it("slows a space down past its per-minute limit, and the window resets", async () => {
+    const w = await world({ limits: { spacePerMinute: 3 } });
+    const a = w.enroll("alpha-one");
+    await w.pair(a); // one event
+    expect((await w.hook(message("1"))).body).toEqual({});
+    expect((await w.hook(message("2"))).body).toEqual({});
+    expect((await w.hook(message("3"))).body).toEqual({ text: TEXT.slowDown });
+    w.tick(60);
+    expect((await w.hook(message("4"))).body).toEqual({});
+  });
+  it("drops the space when the app is removed from it, and tells the instance", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    expect((await w.hook({ type: "REMOVED_FROM_SPACE", space: { name: SPACE } })).body).toEqual({});
+    expect(w.chat.spacesOf(a.id)).toEqual([]);
+    expect(claims(w.pushes.at(-1)!.envelope)).toMatchObject({ kind: "event", binding_ref: "ref-1" });
+  });
+  it("keeps no message text in the cloud's database", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    await w.hook(message("the-secret-words-xyzzy", { attachment: [{ attachmentDataRef: { resourceName: "res-1" } }] }));
+    w.chat.close();
+    for (const f of readdirSync(w.dir).filter((f) => f.startsWith("cloud.db"))) expect(readFileSync(join(w.dir, f)).includes("xyzzy")).toBe(false);
+  });
+});
+
+describe("D2038: unpairing and the instance going away", () => {
+  it("unbinds a space on the instance's signed call", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    expect(await a.post("/api/v1/chat/spaces/delete", SIGN_CHAT_UNBIND, { space: SPACE })).toEqual({ status: 200, body: { deleted: true } });
+    expect((await a.post("/api/v1/chat/spaces/delete", SIGN_CHAT_UNBIND, { space: SPACE })).status).toBe(404);
+    expect((await w.hook(message("hi"))).body).toEqual({ text: TEXT.unpaired });
+  });
+  it("drops the instance's spaces and codes when it is revoked or removed", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one"), b = w.enroll("bravo-two");
+    await w.pair(a, SPACE);
+    await w.pair(b, "spaces/BBBB");
+    const cd = b.code();
+    await b.register(cd);
+    expect(w.registry.revoke(a.id)).toBe(true);
+    expect(w.chat.spacesOf(a.id)).toEqual([]);
+    expect(w.registry.remove(b.id)).toBe(true);
+    expect(w.chat.spacesOf(b.id)).toEqual([]);
+    expect((await w.hook({ ...message(cd), space: { name: "spaces/CCCC" } })).body).toEqual({ text: TEXT.badCode });
+  });
+});
+
+describe("D2038: the instance's Chat API calls", () => {
+  const call = (inst: { post: (p: string, d: string, b: Record<string, unknown>) => Promise<{ status: number; body: Record<string, unknown> }> }, b: Record<string, unknown>) =>
+    inst.post("/api/v1/chat/call", SIGN_CHAT_CALL, { space: SPACE, binding_ref: "ref-1", ...b });
+
+  it("makes an allow-listed call with the shared token and hands back Google's answer", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    const r = await call(a, { method: "POST", path: `${SPACE}/messages`, query: { threadKey: "t1" }, body: { text: "hello" } });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ status: 200, content_type: "application/json" });
+    expect(Buffer.from(r.body["body"] as string, "base64url").toString()).toContain("messages/x");
+    expect(w.calls.at(-1)).toMatchObject({ url: `https://chat.googleapis.com/v1/${SPACE}/messages?threadKey=t1`, method: "POST", auth: "Bearer sa-token", body: JSON.stringify({ text: "hello" }) });
+  });
+  it("refuses any path outside the space or the list, and an unknown query key", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    const n = w.calls.length;
+    for (const b of [
+      { method: "POST", path: "spaces/OTHER/messages" }, { method: "GET", path: `${SPACE}/members` }, { method: "POST", path: `${SPACE}/messages/../../OTHER/messages` },
+      { method: "DELETE", path: SPACE }, { method: "POST", path: `${SPACE}/messages`, query: { fields: "*" } }, { method: "GET", path: "media/never-seen" },
+    ]) expect(await call(a, b)).toEqual({ status: 403, body: { error: "path_not_allowed" } });
+    expect(w.calls.length).toBe(n);
+  });
+  it("is 404 for a space the instance doesn't hold or a stale binding_ref", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one"), b = w.enroll("bravo-two");
+    await w.pair(a);
+    expect((await call(b, { method: "POST", path: `${SPACE}/messages` })).status).toBe(404);
+    expect((await call(a, { method: "POST", path: `${SPACE}/messages`, binding_ref: "old" })).status).toBe(404);
+  });
+  it("downloads an attachment seen in the space in the last hour, with alt=media", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    await w.hook(message("see file", { attachment: [{ attachmentDataRef: { resourceName: "res-abc" } }] }));
+    w.setUpstream({ status: 200, type: "image/png", body: "PNGDATA" });
+    const r = await call(a, { method: "GET", path: "media/res-abc" });
+    expect(r.body).toMatchObject({ status: 200, content_type: "image/png", body: Buffer.from("PNGDATA").toString("base64url") });
+    expect(w.calls.at(-1)!.url).toBe("https://chat.googleapis.com/v1/media/res-abc?alt=media");
+    w.tick(3601);
+    expect((await call(a, { method: "GET", path: "media/res-abc" })).status).toBe(403);
+  });
+  it("uploads an attachment as multipart to the upload path", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    const r = await call(a, { method: "POST", path: `${SPACE}/attachments:upload`, body: { filename: "a.txt" }, media: { content_type: "text/plain", data: Buffer.from("file body").toString("base64url") } });
+    expect(r.status).toBe(200);
+    const last = w.calls.at(-1)!;
+    expect(last.url).toBe(`https://chat.googleapis.com/upload/v1/${SPACE}/attachments:upload?uploadType=multipart`);
+    expect(last.body).toContain("file body");
+    expect(last.body).toContain(JSON.stringify({ filename: "a.txt" }));
+  });
+  it("is 503 with no token, and limits calls per instance per minute", async () => {
+    const w = await world({ limits: { callPerMinute: 2 } });
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    w.setToken(false);
+    expect(await call(a, { method: "POST", path: `${SPACE}/messages`, body: { text: "x" } })).toEqual({ status: 503, body: { error: "unavailable" } });
+    w.setToken(true);
+    expect((await call(a, { method: "POST", path: `${SPACE}/messages`, body: { text: "x" } })).status).toBe(200);
+    expect(await call(a, { method: "POST", path: `${SPACE}/messages`, body: { text: "x" } })).toEqual({ status: 429, body: { error: "rate_limited" } });
+  });
+});
+
+describe("D2038: the allow list on its own", () => {
+  it("pins the space and the methods", () => {
+    expect(allowed("POST", `${SPACE}/messages`, SPACE)?.kind).toBe("message");
+    expect(allowed("PATCH", `${SPACE}/messages/m1`, SPACE)?.query).toEqual(["updateMask", "allowMissing"]);
+    expect(allowed("DELETE", `${SPACE}/messages/m1`, SPACE)?.query).toEqual(["force"]);
+    expect(allowed("GET", `${SPACE}/messages/m1/attachments/a1`, SPACE)?.kind).toBe("attachment");
+    expect(allowed("GET", `${SPACE}/messages/m1`, SPACE)).toBeUndefined();
+    expect(allowed("POST", `${SPACE}X/messages`, SPACE)).toBeUndefined();
+    expect(allowed("PATCH", `${SPACE}/messages/m1/extra`, SPACE)).toBeUndefined();
+  });
+});
