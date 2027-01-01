@@ -211,6 +211,9 @@ export interface ProviderSetupStatus {
  * DELETE /api/providers/:id/accounts/:accountId -> 204: signs that account out. Agents using it keep their records and
  *   their turns are refused as for a signed-out provider (status `provider_signed_out`, shown in Needs-you each); they are
  *   never moved to another account. DELETE /api/providers/:id signs out every account of the provider.
+ *   Needs-you [automapal-orcie-be-3, #474 5b]: while an agent's non-Default account is signed out, GET /api/requests has one
+ *   open card for it (agent "platform", kind "input", detail {kind: "provider_signed_out", agentId, providerId, accountId});
+ *   the server dismisses it once the agent can run again (signed back in, moved to another account, or laid off).
  * `label`: 1 to PROVIDER_ACCOUNT_LABEL_MAX characters after trimming, unique per provider (409 `label_taken`); 400 `bad_label`.
  * Migration: each provider's existing login is the account "Default"; every existing agent points at it.
  * Agents: AgentView.providerAccountId; CreateAgentBody.providerAccountId and SetResourcesBody.providerAccountId choose it

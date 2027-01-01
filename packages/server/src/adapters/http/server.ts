@@ -3125,6 +3125,38 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const accountsOut = new Set<string>();
   const accountKey = (a: { providerId: string; providerAccountId?: string }) => `${a.providerId}\u0000${a.providerAccountId ?? DEFAULT_ACCOUNT_ID}`;
   const providerSignedOut = (agentId: string) => { const a = store.agent(agentId); return !!a && !noBox(a) && (signedOut.has(a.providerId) || accountsOut.has(accountKey(a))); };
+  /**
+   * #474 gap 5b (Q89) [automapal-orcie-be-3]: each agent whose non-default account is signed out (accountsOut; a whole provider
+   * signed out, as on a fresh install, stays the status alone) "shows in Needs-you": one open server card
+   * (agent "platform", kind input, detail {kind: "provider_signed_out", agentId, providerId, accountId}) per agent, raised when
+   * it goes out and closed (dismissed) once it can run again: signed back in, moved to another account, or deleted. Kept in step
+   * on every provider check; a card already open or snoozed for that agent (say, from before a restart) is reused, never doubled.
+   */
+  const openSignedOutCards = () => [...requests.list("open", PLATFORM_AGENT), ...requests.list("snoozed", PLATFORM_AGENT)]
+    .filter((r) => r.detail?.["kind"] === "provider_signed_out");
+  const signedOutCard = (agentId: string) => openSignedOutCards().filter((r) => r.detail?.["agentId"] === agentId);
+  // [automapal-orcie-be-3] #2008 review: start from the cards left open before a restart, so one whose agent got back in (or was
+  // removed) while the server was down is closed by the first check, not left open for good.
+  const cardsOut = new Set<string>(openSignedOutCards().map((r) => r.detail?.["agentId"]).filter((id): id is string => typeof id === "string"));
+  const signedOutCards = () => {
+    const out = new Set(store.agents().filter((a) => !noBox(a) && accountsOut.has(accountKey(a))).map((a) => a.id));
+    for (const id of out) {
+      if (cardsOut.has(id)) continue;
+      cardsOut.add(id);
+      const a = store.agent(id)!, accountId = a.providerAccountId ?? DEFAULT_ACCOUNT_ID;
+      const label = store.providerAccounts(a.providerId).find((x) => x.id === accountId)?.label;
+      const r = requests.ask(PLATFORM_AGENT, a.dmId, { kind: "input", urgency: "high",
+        title: `${a.name} can't work: its ${a.providerId} account${label ? ` "${label}"` : ""} is signed out`.slice(0, REQUEST_LIMITS.titleMax),
+        body: `Sign that account in again in Settings, or move ${a.name} to another account. This closes by itself once ${a.name} can run again.`,
+        detail: { kind: "provider_signed_out", agentId: id, providerId: a.providerId, accountId } }, false, clock.now());
+      if ("request" in r && r.request && !r.existing) newRequest(r.request);
+    }
+    for (const id of [...cardsOut]) {
+      if (out.has(id)) continue;
+      cardsOut.delete(id);
+      for (const r of signedOutCard(id)) { const d = requests.dismiss(r.id); if (typeof d === "object" && d.changed) publishRequest(d.request); }
+    }
+  };
   let checking: Promise<void> | undefined;
   const checkProviders = (): Promise<void> => (checking ??= (async () => {
     const ids = [...new Set(store.agents().map((a) => a.providerId).filter((p) => p !== EXTERNAL_PROVIDER))];
@@ -3141,6 +3173,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (out) accountsOut.add(k); else accountsOut.delete(k);
       for (const b of store.agents()) if (accountKey(b) === k) router.publishStatus(b.id);
     }
+    signedOutCards();
     await hrFollow();
   })().catch((e: unknown) => { console.error("provider sign-in check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { checking = undefined; }));
   /** D148: whether any AI provider an agent can run on is signed in here (a registered test provider counts too). */

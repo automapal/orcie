@@ -3,9 +3,9 @@
  * sections; the Web (fe) section is out of scope here. Gaps are `it.fails` with the reason above them, and each has a pin that
  * goes red when the fix lands (then flip the `it.fails`, drop the pin).
  *
- * Gaps found on main 8829bf02f:
- *  - "each one shows in Needs-you": an agent whose account is signed out has its turns refused (provider_signed_out), but
- *    GET /api/requests (the Needs-you page) has no entry for it.
+ * Gaps found on main 8829bf02f: none left.
+ *  - "each one shows in Needs-you" (5b): fixed by Q89 [automapal-orcie-be-3]: an agent whose account is signed out gets one open
+ *    server card (agent "platform", detail.kind "provider_signed_out") in GET /api/requests, closed once it can run again.
  * Noted, not counted as a gap: the web add-account flows (code and device) write into a per-account scoped store; the terminal
  *  `claude setup-token` sign-in (runCliSignIn) still writes only the Default account and sets no per-account CLAUDE_CONFIG_DIR.
  */
@@ -16,6 +16,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
 import { openSqliteUsage } from "../../src/adapters/sqlite-usage.js";
+import { openSqliteRequests } from "../../src/adapters/sqlite-requests.js";
+import { REQUEST_LIMITS } from "@orcie/contract";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { FakeProvider } from "../../src/adapters/fake-provider.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
@@ -173,8 +175,13 @@ describe("#474 acceptance audit (server)", () => {
     expect(await agent(ada.id)).toMatchObject({ providerAccountId: w, status: "provider_signed_out" });
   });
 
-  // Gap: the issue says each refused agent "shows in Needs-you"; GET /api/requests (the Needs-you page's source) has nothing for it.
-  it.fails("5b. gap: an agent on a signed-out account shows in Needs-you (GET /api/requests)", async () => {
+  type Card = { id: number; agentId: string; kind: string; state: string; detail?: Record<string, unknown> };
+  const cards = async (call: Awaited<ReturnType<typeof boot>>["call"], state = "open") => {
+    const r = (await (await call("GET", `/api/requests?state=${state}`)).json()) as { requests: Card[]; openCount: number };
+    return { ...r, out: r.requests.filter((x) => x.agentId === "platform" && x.detail?.["kind"] === "provider_signed_out") };
+  };
+
+  it("5b. an agent on a signed-out account shows in Needs-you (GET /api/requests)", async () => {
     const { call, add, hire } = await boot();
     const w = await add("Work", "w");
     const ada = (await (await hire("Ada", w)).json()) as { id: string };
@@ -182,14 +189,81 @@ describe("#474 acceptance audit (server)", () => {
     const r = (await (await call("GET", "/api/requests")).json()) as { requests: unknown[] };
     expect(JSON.stringify(r.requests)).toContain(ada.id);
   });
-  it("5b pin: GET /api/requests lists nothing for that agent today", async () => {
-    const { call, add, hire, agent } = await boot();
-    const w = await add("Work", "w");
+
+  // [automapal-orcie-be-3] Q89: one card per agent, kind input (counts on the bell), never doubled by later checks.
+  it("5b. the card: one per agent, open, on the bell, with the agent and account in detail; a later check doesn't double it", async () => {
+    const { call, add, hire } = await boot();
+    const w = await add("Work", "w"), x = await add("Spare", "x");
     const ada = (await (await hire("Ada", w)).json()) as { id: string };
+    const bo = (await (await hire("Bo", w)).json()) as { id: string };
+    const cy = (await (await hire("Cy")).json()) as { id: string }; // Default, still signed in
+    expect((await cards(call)).out).toEqual([]);
     await call("DELETE", `/api/providers/claude/accounts/${w}`);
-    expect((await agent(ada.id)).status).toBe("provider_signed_out");
-    const r = (await (await call("GET", "/api/requests")).json()) as { requests: unknown[] };
-    expect(JSON.stringify(r.requests)).not.toContain(ada.id);
+    const one = await cards(call);
+    expect(one.out.map((c) => c.detail).sort((p, q) => String(p?.["agentId"]).localeCompare(String(q?.["agentId"])))).toEqual(
+      [ada.id, bo.id].sort().map((agentId) => ({ kind: "provider_signed_out", agentId, providerId: "claude", accountId: w })));
+    expect(one.out.every((c) => c.kind === "input" && c.state === "open")).toBe(true);
+    expect(one.openCount).toBeGreaterThanOrEqual(2);
+    expect(one.out.map((c) => c.agentId === "platform" && c.detail?.["agentId"])).not.toContain(cy.id);
+    await call("DELETE", `/api/providers/claude/accounts/${x}`); // another provider check
+    expect((await cards(call)).out.map((c) => c.id).sort()).toEqual(one.out.map((c) => c.id).sort());
+  });
+
+  it("5b. the card closes (dismissed) once the agent can run again: moved to a signed-in account, or laid off", async () => {
+    const { call, add, hire } = await boot();
+    const w = await add("Work", "w"), h = await add("Home", "h"), x = await add("Spare", "x");
+    const ada = (await (await hire("Ada", w)).json()) as { id: string };
+    const bo = (await (await hire("Bo", w)).json()) as { id: string };
+    await srv!.idle();
+    await call("DELETE", `/api/providers/claude/accounts/${w}`);
+    expect((await cards(call)).out).toHaveLength(2);
+    expect((await call("PUT", `/api/agents/${ada.id}/resources`, { providerAccountId: h })).status).toBe(202);
+    await srv!.idle();
+    expect((await call("POST", `/api/agents/${bo.id}/layoff`, { confirm: "Bo" })).status).toBeLessThan(300);
+    await srv!.idle();
+    await call("DELETE", `/api/providers/claude/accounts/${x}`); // a provider check
+    expect((await cards(call)).out).toEqual([]);
+    expect((await cards(call, "history")).out.map((c) => [c.detail?.["agentId"], c.state]).sort()).toEqual([[ada.id, "dismissed"], [bo.id, "dismissed"]].sort());
+  });
+
+  // [automapal-orcie-be-3] #2008 review: cards left open before a restart are picked up again, so one whose agent got back in
+  // while the server was down closes on the first check, and one still signed out is reused, not doubled.
+  it("5b. after a restart: a card whose agent got back in while down closes; one still out is kept, not doubled", async () => {
+    const { call, add, hire, credentials } = await boot();
+    const w = await add("Work", "w"), h = await add("Home", "h");
+    const ada = (await (await hire("Ada", w)).json()) as { id: string };
+    const bo = (await (await hire("Bo", h)).json()) as { id: string };
+    await srv!.idle();
+    const keyW = credentials.get("provider", accountCredentialName("claude", w))!;
+    credentials.remove("provider", accountCredentialName("claude", w));
+    credentials.remove("provider", accountCredentialName("claude", h));
+    await call("PUT", "/api/providers/claude", { label: "Spare", token: TOKEN("x") }); // a provider check
+    const before = (await cards(call)).out;
+    expect(before.map((c) => c.detail?.["agentId"]).sort()).toEqual([ada.id, bo.id].sort());
+    await srv!.stop(); srv = undefined;
+    credentials.put("provider", accountCredentialName("claude", w), keyW); // Ada's account is back while the server is down
+    const claude = new FakeProvider("claude");
+    const providers = createProviderRegistry(); providers.register(claude);
+    const containers = createAgentContainers({ runtime: new FakeRuntime(), credentials, image: "orcie-agent:1", dataDir: dir });
+    const keys = { remove: () => credentials.remove("provider", "claude"), kind: () => undefined, paste: (t: string) => credentials.put("provider", "claude", t), check: (t: string) => t.trim() || undefined };
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, credentials, hrProviderId: "claude", providerKeys: { claude: keys as never } });
+    const { cookie, csrf } = await ownerSession(srv.url, dir, false);
+    const call2 = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    await call2("PUT", "/api/providers/claude", { label: "Spare2", token: TOKEN("y") }); // a provider check
+    const after = await cards(call2);
+    expect(after.out.map((c) => [c.id, c.detail?.["agentId"]])).toEqual(before.filter((c) => c.detail?.["agentId"] === bo.id).map((c) => [c.id, bo.id]));
+    expect((await cards(call2, "history")).out.map((c) => [c.detail?.["agentId"], c.state])).toEqual([[ada.id, "dismissed"]]);
+  });
+
+  it("5b. the server's open cards skip the per-agent limits (more than 10 signed-out agents each get one); agents keep theirs", () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-d474r-"));
+    const rq = openSqliteRequests(dir, "w"), now = new Date();
+    const ask = (agent: string, i: number) => rq.ask(agent, "dm", { kind: "input", urgency: "high", title: `t${i}` }, false, now);
+    for (let i = 0; i < REQUEST_LIMITS.asksPerHour + 2; i++) expect(ask("platform", i)).toMatchObject({ existing: false });
+    for (let i = 0; i < REQUEST_LIMITS.openPerAgent; i++) expect(ask("ada", i)).toMatchObject({ existing: false });
+    expect(ask("ada", 99)).toMatchObject({ refused: "limit" });
+    expect(ask("platform", 0)).toMatchObject({ existing: true }); // same title: still the one card
+    rq.close();
   });
 
   it("6a. claude: the proxy sends the agent's account key upstream, not Default's", async () => {
