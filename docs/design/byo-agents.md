@@ -47,7 +47,8 @@ Three ways in, all through the existing external listener (`/x/v1`, private-netw
    the agent reads when it chooses to. It also offers the container agent's tool set (Q147, #2036 row 1) as `orcie_<name>`: each
    call names its conversation and goes to `POST /x/v1/tools/<name>`, where the server runs the same handler behind the same gate,
    so a tainted turn is refused as a container agent's would be (`GET /x/v1/tools` lists them). Kept out: the browser tools (the
-   agent's own machine has one), the file tools (they need the container's storage) and the tools with their own route above.
+   agent's own machine has one), the file tools (they need the container's storage) and the tools with their own route (the
+   message tools above, and vault_list and vault_get, which use `/x/v1/vault`).
    This is the only mode where Orcie cannot cause a turn. Owners run `orcie-external link` once (the token is saved privately,
    mode 600) and register just `orcie-external mcp` with the session; do not put ORCIE_TOKEN in the session's MCP config, where the agent can read it.
 3. **Host session (D114, already there).** When the agent should live in tmux on the same Mac under Orcie's hooks, the

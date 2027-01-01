@@ -62,9 +62,9 @@ describe("POST /x/v1/tools/<name>", () => {
     expect((await audit(w.owner, "tool.refused")).length).toBeGreaterThan(0);
   });
 
-  it("keeps out the dedicated-route, browser and file tools, 404s an unknown tool or a conversation it is not in, 400s a bad body", async () => {
+  it("keeps out the dedicated-route (vault included), browser and file tools, 404s an unknown tool or a conversation it is not in, 400s a bad body", async () => {
     const w = await world();
-    for (const n of ["send_message", "read_room", "ask_owner", "request_browser_help", "fetch_file", "share_file"]) {
+    for (const n of ["send_message", "read_room", "ask_owner", "vault_list", "vault_get", "request_browser_help", "fetch_file", "share_file"]) {
       const r = await x(w.tok, "POST", `/tools/${n}`, { conversationId: w.room });
       expect(r.status).toBe(400); expect((await json(r)).code).toBe("kept_out");
     }

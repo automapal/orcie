@@ -1,8 +1,9 @@
 // #2036 row 1 [automapal-orcie-fe]: the Orcie tools an external agent's client offers, run by POST /x/v1/tools/<name> through the
 // same handlers and tool gate as a container agent's. A copy of packages/agent/src/tools.ts (the server does not depend on the agent
 // package); external-tools.test.ts fails when the two differ. Kept out (EXTERNAL_TOOLS_KEPT_OUT): the browser-only tools (the agent's
-// own machine has the browser), the three with their own external routes (send_message, read_room, ask_owner: D43 marks every
-// external post untrusted, which the shared handler would not), and the file tools (they need the container's storage).
+// own machine has the browser), the five with their own external routes (send_message, read_room, ask_owner: D43 marks every
+// external post untrusted, which the shared handler would not; vault_list and vault_get: /x/v1/vault, so a secret has one path),
+// and the file tools (they need the container's storage).
 export interface ExternalTool { readonly name: string; readonly description: string; readonly inputSchema: Readonly<Record<string, unknown>> }
 
 export const EXTERNAL_TOOLS_KEPT_OUT: Readonly<Record<string, string>> = {
@@ -11,6 +12,8 @@ export const EXTERNAL_TOOLS_KEPT_OUT: Readonly<Record<string, string>> = {
   send_message: "use orcie_send_message (the external message route)",
   read_room: "use orcie_read_room (the external message route)",
   ask_owner: "use orcie_ask_owner (the external ask route)",
+  vault_list: "use the vault route (/x/v1/vault)",
+  vault_get: "use the vault route (/x/v1/vault/get)",
   fetch_file: "files need the container's storage; not available to external agents yet",
   share_file: "files need the container's storage; not available to external agents yet",
 };
@@ -820,15 +823,6 @@ export const EXTERNAL_TOOLS: readonly ExternalTool[] = [
     }
   },
   {
-    "name": "vault_list",
-    "description": "List the logins the owner has granted you (service, account and login address; never a password).",
-    "inputSchema": {
-      "type": "object",
-      "properties": {},
-      "additionalProperties": false
-    }
-  },
-  {
     "name": "vault_request",
     "description": "Ask the owner for a login you don't have (it isn't in vault_list): give the sign-in page's https address and why you need it. The owner sees \"Add a password for <site> for you\" in Needs you and saves it in Passwords; you are told in your direct message once it is in your vault. Never ask anyone to type or paste a password into a message.",
     "inputSchema": {
@@ -848,24 +842,6 @@ export const EXTERNAL_TOOLS: readonly ExternalTool[] = [
       "required": [
         "site",
         "reason"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "vault_get",
-    "description": "Get the account and password for one granted service, right before you use it. To sign in on a website, call this first, before any browser step in that turn (after browsing, the vault is refused), then open the site. Type it straight into the login form; never write it into a message, file, note or log. For the rest of this turn you can only reach that login's own website, and shell commands, file writes and remember are refused; request_browser_help still works (with shell commands refused, use the MCP tool mcp__orcie__request_browser_help).",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "service": {
-          "type": "string",
-          "description": "The service name as listed by vault_list, or the login email.",
-          "maxLength": 254
-        }
-      },
-      "required": [
-        "service"
       ],
       "additionalProperties": false
     }

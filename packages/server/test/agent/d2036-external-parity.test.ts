@@ -59,14 +59,14 @@ describe("#2036 audit: an external agent has every feature a Docker agent has", 
   it("1. the remote client offers the platform tool set a container agent gets (less the browser and file tools)", async () => {
     // Met (Q147): GET /x/v1/tools lists the container tools the server runs for an external agent (POST /x/v1/tools/<name>, the same
     // handlers and gate), and orcie-external mcp offers each as orcie_<name>. read_room, send_message and ask_owner keep their own
-    // routes. Kept out: the browser is the agent's own machine's, and the file tools need the container's storage.
+    // routes, and vault_list and vault_get are /x/v1/vault's (test 2), so a secret has one path and one set of checks. Kept out: the browser is the agent's own machine's, and the file tools need the container's storage.
     const container = [...src("packages/server/src/domain/agent-tools.ts").matchAll(/case "([a-z_]+)":/g)].map((m) => m[1]!)
       .filter((t) => !["request_browser_help", "vault_fill", "fetch_file", "share_file"].includes(t));
     expect(container).toEqual(expect.arrayContaining(["remember", "remind_me", "task_next", "promise_add", "vault_get", "hire_agent", "runbook_read", "assign_todo"]));
     const w = await world();
     const listed = await x(w.tok, "GET", "/tools");
     expect(listed.status).toBe(200);
-    const offered = new Set([...((await json(listed)).tools as any[]).map((t) => t.name as string), "read_room", "send_message", "ask_owner"]);
+    const offered = new Set([...((await json(listed)).tools as any[]).map((t) => t.name as string), "read_room", "send_message", "ask_owner", "vault_list", "vault_get"]);
     expect(container.filter((t) => !offered.has(t))).toEqual([]);
     const client = src("tools/orcie-external.mjs");
     for (const t of ["read_room", "send_message", "ask_owner"]) expect(client).toContain(`"orcie_${t}"`);
