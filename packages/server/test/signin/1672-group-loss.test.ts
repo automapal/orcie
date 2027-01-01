@@ -320,4 +320,50 @@ describe("#1672 criterion 9: losing a sign-in group", { timeout: 60_000 }, () =>
     await x.resume();
     expect(await x.echoed()).not.toContain("from ann");
   });
+
+  // #1856 [automapal-orcie-be-2]: the kill switch and back. Mutation note: with the enable wrap taken out of server.ts, the second
+  // `within` here times out (ann's page never hears the groups came back); with the disable wrap taken out, the first one does
+  // (both checked: each fails with Infinity, 8 others pass). Neither wrap touches zed, who holds no acme group and reaches X by a direct room grant.
+  it("turning the plugin off then on: the holder hears policy.changed each time and loses their group-only queued post; a member without the groups hears nothing and keeps theirs", async () => {
+    root = mkdtempSync(join(tmpdir(), "orcie-1856-"));
+    dir = join(root, "data");
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, serverKeyPath: join(root, "key", "server.key"), plugins: { processes: (spec) => new FakePlugin(spec, { initialize: (_p, fp) => { fp.call("ready", {}); return {}; } }) } });
+    const url = srv.url;
+    const o = await ownerSession(url, dir, true);
+    const bytes = tar([["orcie-plugin.json", JSON.stringify(uploadManifest)], ["dist/", null], ["dist/main.js", "// 1.0.0\n"]]);
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const fd = new FormData();
+    fd.append("file", new Blob([bytes as Uint8Array<ArrayBuffer>]), "plugin.tgz");
+    fd.append("sig", new Blob([Buffer.from(encodeSignatureFile(signPackage({ id: "acme", version: "1.0.0", bytes, privateKey })))]), "plugin.sig");
+    const call = (method: string, path: string, body?: unknown) => fetch(`${url}${path}`, { method, headers: { cookie: o.cookie, "x-csrf-token": o.csrf, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    const up = await fetch(`${url}/api/plugins/packages`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf }, body: fd });
+    expect([200, 201]).toContain(up.status);
+    expect((await call("POST", "/api/plugins/acme/approve", { pendingId: ((await up.json()) as any).pendingId })).status).toBe(200);
+    const ann = await member(url, o, "ann@acme.example");
+    const zed = await member(url, o, "zed@acme.example");
+    const x = await roomX(url, o, "acme--main:eng");
+    expect((await call("PUT", `/api/people/${zed.id}/access`, { role: "member", canSend: true, rooms: [x.X] })).status).toBe(200);
+    const st = openSqliteSigninSources(dir, "default"); st.setSigninGroups("acme--main", ann.id, ["eng"], T(0)); st.close();
+    await x.pause();
+    expect((await x.post(ann, "from ann", "q1")).status).toBe(201);
+    expect((await x.post(zed, "from zed", "q2")).status).toBe(201);
+    await srv.idle();
+    const a = await stream(url, ann), z = await stream(url, zed);
+    try {
+      expect((await call("POST", "/api/plugins/acme/disable")).status).toBe(200);
+      expect(await within(5000, () => a.of("policy.changed").length > 0)).toBeLessThan(5000);
+      expect(a.of("policy.changed").at(-1)).toMatchObject({ personId: ann.id });
+      expect([403, 404]).toContain((await x.post(ann, "again", "q3")).status);
+      const off = a.of("policy.changed").length;
+      expect((await call("POST", "/api/plugins/acme/enable")).status).toBe(200);
+      expect(await within(5000, () => a.of("policy.changed").length > off)).toBeLessThan(5000);
+      expect(a.of("policy.changed").at(-1)).toMatchObject({ personId: ann.id });
+      await within(300, () => false);
+      expect(z.of("policy.changed")).toEqual([]);
+    } finally { a.stop(); z.stop(); }
+    await x.resume();
+    const said = await x.echoed();
+    expect(said).not.toContain("from ann");
+    expect(said).toContain("from zed");
+  });
 });

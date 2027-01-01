@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/App";
 import { ApiError, type Api } from "../../src/api";
 import { PendingItem, unsentReason } from "../../src/MessagePane";
+import { t } from "../../src/i18n";
 import { sendMessage } from "../../src/send";
 import { Outbox } from "../../src/outbox";
 import { ThreadPanel } from "../../src/ThreadPanel";
@@ -60,6 +61,23 @@ describe("a refused post", () => {
   it("a refusal with no known reason still just says Not sent.", () => {
     render(<ul><PendingItem p={{ clientId: "l", clientMessageId: "m", conversationId: "r", text: "hi", state: "failed", error: "weird" }} /></ul>);
     expect(screen.getByTestId("pending-reason")).toHaveTextContent(/^Not sent\.$/);
+  });  // GOAL #1659 [automapal-orcie-be]: a member DM refused for sharing says why, naming the agent when the pane knows it.
+  it.each([
+    ["agent_rooms_only", "Nova", "Not sent. Nova is shared with some rooms only. Talk to it there."],
+    ["agent_rooms_only", undefined, "Not sent. This agent is shared with some rooms only. Talk to it there."],
+    ["agent_not_shared", "Nova", "Not sent. Nova is no longer shared with you."],
+    ["agent_not_shared", undefined, "Not sent. This agent is no longer shared with you."],
+  ])("a DM refused with %s (agent %s) says why", async (code, agent, text) => {
+    const outbox = new Outbox();
+    const api = { postMessage: vi.fn(async () => { throw new ApiError(403, code); }) } as unknown as Api;
+    await sendMessage(api, outbox, "dm1", "hi");
+    render(<ul><PendingItem p={outbox.pending("dm1")[0]!} agent={agent} /></ul>);
+    expect(screen.getByTestId("pending-reason")).toHaveTextContent(text);
+  });
+  it("the zh-CN words for both refusals exist and name the agent", () => {
+    expect(t("unsent.agent_rooms_only", undefined, "zh-CN")).toContain("仅共享给部分房间");
+    expect(t("unsent.agent_not_shared", undefined, "zh-CN")).toContain("不再共享给你");
+    expect(t("sharing.roomsOnly", { agent: "Nova" }, "zh-CN")).toContain("Nova");
   });
 });
 
