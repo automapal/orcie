@@ -83,6 +83,14 @@ export class Registry {
     this.db.exec("CREATE TABLE IF NOT EXISTS d84_starts (nonce TEXT PRIMARY KEY, client TEXT NOT NULL, at INTEGER NOT NULL)");
     // #387: when an instance last checked in (a signed call) and when the relay last reported its tunnel open, and its version.
     this.db.exec("CREATE TABLE IF NOT EXISTS instance_status (instance_id TEXT PRIMARY KEY, last_seen INTEGER NOT NULL, tunnel_seen INTEGER, version TEXT NOT NULL DEFAULT '')");
+    // #3242: the pairwise sub each exchange handed an instance and the cloud account behind it, and the accounts the instance
+    // last reported as members (only subs found in instance_subs). Docs: docs/design/cloud-member-spaces.md.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS instance_subs (instance_id TEXT NOT NULL, sub TEXT NOT NULL, owner TEXT NOT NULL, PRIMARY KEY (instance_id, sub));
+      CREATE TABLE IF NOT EXISTS instance_members (instance_id TEXT NOT NULL, owner TEXT NOT NULL, PRIMARY KEY (instance_id, owner));
+      CREATE INDEX IF NOT EXISTS instance_members_owner ON instance_members (owner);
+      CREATE INDEX IF NOT EXISTS instance_subs_owner ON instance_subs (owner);
+    `);
   }
   private readonly touched = new Map<string, number>();
 
@@ -113,6 +121,48 @@ export class Registry {
     const rows = this.db.prepare(`SELECT i.instance_id, i.created, s.last_seen, s.tunnel_seen, s.version FROM instances i LEFT JOIN instance_status s ON s.instance_id = i.instance_id
       WHERE i.owner = ? AND i.revoked = 0 ORDER BY i.created, i.instance_id`).all(owner) as Array<{ instance_id: string; created: number; last_seen: number | null; tunnel_seen: number | null; version: string | null }>;
     return rows.map((r) => ({ instanceId: r.instance_id, created: r.created, lastSeen: r.last_seen, tunnelSeen: r.tunnel_seen, version: r.version ?? "" }));
+  }
+
+  /** #3242: the exchange handed `sub` to this instance for cloud account `owner`. Only these subs can be reported as members. */
+  recordSub(instanceId: string, sub: string, owner: string): void {
+    this.db.prepare("INSERT OR REPLACE INTO instance_subs (instance_id, sub, owner) VALUES (?, ?, ?)").run(instanceId, sub, owner);
+  }
+
+  /** #3242: the instance's full member set replaces the last one. Subs the cloud never handed this instance are ignored. Returns how many accounts it resolved. */
+  setMembers(instanceId: string, subs: readonly string[]): number {
+    const find = this.db.prepare("SELECT owner FROM instance_subs WHERE instance_id = ? AND sub = ?");
+    const add = this.db.prepare("INSERT OR IGNORE INTO instance_members (instance_id, owner) VALUES (?, ?)");
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("DELETE FROM instance_members WHERE instance_id = ?").run(instanceId);
+      let n = 0;
+      for (const sub of subs) {
+        const r = find.get(instanceId, sub) as { owner: string } | undefined;
+        if (r && add.run(instanceId, r.owner).changes > 0) n++;
+      }
+      this.db.exec("COMMIT");
+      return n;
+    } catch (e) { this.db.exec("ROLLBACK"); throw e; }
+  }
+
+  /** #3242: active instances `owner` is a reported member of and doesn't own, oldest first. */
+  listMember(owner: string): Array<{ instanceId: string; tunnelSeen: number | null }> {
+    const rows = this.db.prepare(`SELECT i.instance_id, s.tunnel_seen FROM instance_members m JOIN instances i ON i.instance_id = m.instance_id
+      LEFT JOIN instance_status s ON s.instance_id = i.instance_id
+      WHERE m.owner = ? AND i.owner <> m.owner AND i.revoked = 0 ORDER BY i.created, i.instance_id`).all(owner) as Array<{ instance_id: string; tunnel_seen: number | null }>;
+    return rows.map((r) => ({ instanceId: r.instance_id, tunnelSeen: r.tunnel_seen }));
+  }
+
+  /** #3242: the instance's recorded subs and members are gone (unlink, release, revoke, delete). */
+  dropMembers(instanceId: string): void {
+    this.db.prepare("DELETE FROM instance_members WHERE instance_id = ?").run(instanceId);
+    this.db.prepare("DELETE FROM instance_subs WHERE instance_id = ?").run(instanceId);
+  }
+
+  /** #3242: a deleted cloud account: every sub recorded for it and every membership. Whatever deletes accounts must call this. */
+  forgetAccount(owner: string): void {
+    this.db.prepare("DELETE FROM instance_members WHERE owner = ?").run(owner);
+    this.db.prepare("DELETE FROM instance_subs WHERE owner = ?").run(owner);
   }
   private readonly nowMs: () => number;
 
@@ -316,6 +366,7 @@ export class Registry {
   remove(instanceId: string): boolean {
     this.db.prepare("DELETE FROM registrations WHERE instance_id = ?").run(instanceId);
     this.db.prepare("DELETE FROM instance_status WHERE instance_id = ?").run(instanceId);
+    this.dropMembers(instanceId);
     const did = this.db.prepare("DELETE FROM instances WHERE instance_id = ?").run(instanceId).changes > 0;
     if (did) try { this.onRemove?.(instanceId); } catch { /* the instance is gone either way */ }
     return did;
@@ -328,6 +379,7 @@ export class Registry {
   onRevoke?: (instanceId: string) => void;
   revoke(instanceId: string): boolean {
     const did = this.db.prepare("UPDATE instances SET revoked = 1 WHERE instance_id = ?").run(instanceId).changes > 0;
+    if (did) this.dropMembers(instanceId);
     if (did) try { this.onRevoke?.(instanceId); } catch { /* the cert's own retry */ }
     return did;
   }
