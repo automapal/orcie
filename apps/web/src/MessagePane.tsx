@@ -44,6 +44,8 @@ export interface MessagePaneProps {
   /** Owner only: what a failed turn's notice offers (see noticeActions.ts), and agent names for its label. */
   onNoticeAction?: ((a: NoticeAction) => void) | undefined;
   agentName?: ((agentId: string) => string | undefined) | undefined;
+  /** GOAL #1659 [automapal-orcie-be]: in a member DM, the agent's name, so a refused post names it. */
+  dmAgent?: string | undefined;
   /** #474 slice 2: an agent's provider account label, for a signed-out-account notice. */
   agentAccount?: ((agentId: string) => string | undefined) | undefined;
   /** #229 slice 2: whether a sender is a connected service agent (its replies get the "untrusted reply" mark). */
@@ -223,7 +225,7 @@ export function MessagePane(props: MessagePaneProps) {
             if (e.kind === "unread") return <li key={e.key} className="pane-new" data-testid="new-divider"><span role="separator" aria-label={tr("pane.newAria")}>{tr("pane.new")}</span></li>;
             return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} onDeliveryRetry={deliveryRetry} onDeliveryDelete={deliveryDelete} onNoticeAction={props.onNoticeAction} agentName={props.agentName} agentAccount={props.agentAccount} connectedSender={props.connectedSender} onBlockGuest={props.onBlockGuest} onViewBinding={props.onViewBinding} onHeldFile={props.onHeldFile} ownOrg={props.ownOrg?.(e.message)} hostOrg={props.hostOrg} />;
           })}
-          {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
+          {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} agent={props.dmAgent} />)}
         </ol>
       </div>
       {/* Lead #375 [automapal-orcie-fe-3]: the count is named in words; the button isn't live (it comes and goes, and the
@@ -238,7 +240,7 @@ export function MessagePane(props: MessagePaneProps) {
 }
 
 /** A message the viewer sent that the server has not confirmed. A failed one stays until retried or deleted. */
-export function PendingItem({ p, onRetry, onDiscard }: { p: Pending; onRetry?: ((id: string) => void) | undefined; onDiscard?: ((id: string) => void) | undefined }) {
+export function PendingItem({ p, onRetry, onDiscard, agent }: { p: Pending; onRetry?: ((id: string) => void) | undefined; onDiscard?: ((id: string) => void) | undefined; agent?: string | undefined }) {
   const tr = useT();
   const failed = p.state === "failed";
   // Lead #375 [automapal-orcie-fe-3]: Retry and Delete are described by why it wasn't sent; "Sending…" is a status.
@@ -251,7 +253,7 @@ export function PendingItem({ p, onRetry, onDiscard }: { p: Pending; onRetry?: (
         <div className="post-outgoing-state">
           {failed ? (
             <>
-              <span role="alert" className="pending-reason" data-testid="pending-reason" id={reasonId}>{unsentReason(p.error) ? tr("pending.notSentWhy", { why: unsentReason(p.error) }) : tr("pending.notSent")}</span>
+              <span role="alert" className="pending-reason" data-testid="pending-reason" id={reasonId}>{unsentReason(p.error, agent) ? tr("pending.notSentWhy", { why: unsentReason(p.error, agent) }) : tr("pending.notSent")}</span>
               {onRetry ? <button type="button" data-testid="pending-retry" aria-describedby={reasonId} onClick={() => onRetry(p.clientId)}>{tr("common.retry")}</button> : null}
               {onDiscard ? <button type="button" data-testid="pending-delete" aria-describedby={reasonId} onClick={() => onDiscard(p.clientId)}>{tr("common.delete")}</button> : null}
             </>
