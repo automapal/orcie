@@ -614,6 +614,12 @@ export interface HideArgSecretsOptions {
   /** Short flags whose next arg (or `=` value) is a secret for this tool, e.g. ["-k"]. Opt-in: none by default. */
   readonly secretShortFlags?: readonly string[];
 }
+/**
+ * #885 1c [automapal-orcie-fe-3]: the short flags every view of a connector's args passes as `secretShortFlags` (the server's
+ * found and installed connector views, the web's command line, and the server's echo cleaning). Only `-k` (an API key, as in
+ * `-k sk-live-xxx`): `-p` stays off, since `-p 5432` is a port as often as `-p hunter2` is a password.
+ */
+export const VIEW_SECRET_SHORT_FLAGS: readonly string[] = ["-k"];
 const SECRET_WORD = "(?:key|token|secret|passwd|password|pwd|credentials?|auth)";
 const SECRET_FLAG = new RegExp(`^-{1,2}[A-Za-z0-9_.-]*${SECRET_WORD}[A-Za-z0-9_.-]*$`, "i");
 // The value runs to the end of the arg, across newlines too (`[\s\S]`; `.` stops at one) [automapal-orcie-be-3].

@@ -5,7 +5,7 @@ export type { AgentActivityRow, AgentActivityView } from "@orcie/contract";
 export type { MessageStep, MessageView, StreamEvent, AgentStatus, NoticeCode, ConversationView, ThreadSummary } from "@orcie/contract";
 export { connectErrorText, CONNECT_ERROR_CODES } from "@orcie/contract";
 export { retriable } from "@orcie/contract"; // D128
-export { hideArgSecrets, ARG_HIDDEN } from "@orcie/contract"; // #191
+export { hideArgSecrets, ARG_HIDDEN, VIEW_SECRET_SHORT_FLAGS } from "@orcie/contract"; // #191, #885 1c [automapal-orcie-fe-3]
 export { ID_PATTERN, isValidId, isValidSeq, assertNever, noticeVisibleToMembers, countsTowardOwnerUnread, CSRF_HEADER } from "@orcie/contract";
 // #1633 [automapal-orcie-fe-3]: permission keys (D1632 §5).
 export { PERMISSION_KEYS, EDITABLE_ROLES, OWNER_ONLY_PERMISSIONS, isPermissionKey } from "@orcie/contract";

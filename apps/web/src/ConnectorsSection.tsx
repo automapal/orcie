@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { onEscape } from "./busy";
 import { ApiError, SignedOutError, type Api } from "./api";
-import { hideArgSecrets, type AgentMcpPick, type AgentPluginToolsView, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolLabel, type McpToolApproval, type McpToolLabelsView, type McpToolView, type McpToolWho, type SetAgentMcpBody, type VaultEntryView } from "./contract";
+import { hideArgSecrets, VIEW_SECRET_SHORT_FLAGS, type AgentMcpPick, type AgentPluginToolsView, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolLabel, type McpToolApproval, type McpToolLabelsView, type McpToolView, type McpToolWho, type SetAgentMcpBody, type VaultEntryView } from "./contract";
 import { formatDate } from "./i18n/dates";
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
@@ -68,9 +68,10 @@ const sameKey = (p: SetAgentMcpBody["connectors"]) => JSON.stringify(p);
 /**
  * #642 slice 3: a local connector's command line as shown (an arg with a space or quote is shown quoted). Never an env value.
  * #191 [automapal-orcie-be-3]: a URL's login and query, and a key/token/secret/password flag's value, are hidden (hideArgSecrets).
+ * #885 1c [automapal-orcie-fe-3]: so is the value of `-k` (VIEW_SECRET_SHORT_FLAGS), as on the server.
  */
 export function commandLine(command: string, args: readonly string[] | undefined): string {
-  return [command, ...hideArgSecrets(args ?? [])].map((a) => (a === "" || /[\s"'\\]/.test(a) ? JSON.stringify(a) : a)).join(" ");
+  return [command, ...hideArgSecrets(args ?? [], { secretShortFlags: VIEW_SECRET_SHORT_FLAGS })].map((a) => (a === "" || /[\s"'\\]/.test(a) ? JSON.stringify(a) : a)).join(" ");
 }
 
 /**
