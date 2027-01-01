@@ -33,7 +33,7 @@ const RESET = T0 + 65 * 60_000; // 10:05 UTC
 const KEY = "sk-" + "a".repeat(32);
 let nowMs = T0;
 const clock = { now: () => new Date(nowMs) };
-let dir: string; let store: Store; let router: Router; let fake: FakeProvider; let reminders: ReturnType<typeof openSqliteReminders>;
+let dir: string; let store: Store; let router: Router; let fake: FakeProvider; let claude: FakeProvider; let reminders: ReturnType<typeof openSqliteReminders>;
 let closers: Array<{ close(): void }>;
 
 beforeEach(() => {
@@ -43,7 +43,8 @@ beforeEach(() => {
   const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), audit = openSqliteAudit(dir, "w"), turns = openSqliteTurns(dir, "w"), delivery = openSqliteDelivery(dir, "w");
   reminders = openSqliteReminders(dir, "w");
   fake = new FakeProvider();
-  const providers = createProviderRegistry(); providers.register(fake);
+  claude = new FakeProvider("claude");
+  const providers = createProviderRegistry(); providers.register(fake); providers.register(claude);
   const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint));
   router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, turns, reminders, onError: () => {} });
   closers = [memory, sessions, audit, turns, delivery, reminders];
@@ -113,10 +114,13 @@ describe("#1007 audit: 1 provider-wide cooldown", () => {
   });
 
   it.fails("1c gap: the notice says \"The AI provider's usage limit\", not the provider's name (\"Claude usage limit reached\")", async () => {
-    const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
-    fake.script([{ fail: "provider_limit", resumeAt: RESET }], a.id);
+    // A Claude agent (a fake registered as "claude"); that one notice is posted at all is the plain 1c test above.
+    const a = store.createAgent({ name: "Ada", providerId: "claude", model: "m" });
+    claude.script([{ fail: "provider_limit", resumeAt: RESET }], a.id);
     await ownerSays(a.dmId, "hi");
-    expect(limitNotices(a.dmId)[0]).not.toMatch(/The AI provider's usage limit/);
+    expect(claude.turns).toHaveLength(1);
+    expect(limitNotices(a.dmId)).toHaveLength(1);
+    expect(limitNotices(a.dmId)[0]).toMatch(/Claude usage limit/);
   });
 
   it("1d the queued turn is woken at the reset, once, and answers what was sent", async () => {
