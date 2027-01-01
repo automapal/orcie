@@ -132,8 +132,9 @@ describe("server test groups", () => {
     // Slice 21 [automapal-orcie-be-4]: the 11 ops files (fleet, doctor, drain, data dir, second stack, export/import) are in test/ops/;
     // #200 [automapal-orcie-be-2] adds the walk-200 script test (12);
     // #1470 [automapal-orcie-be-3] adds the disk-cleanup switch test (13);
-    // #386 [automapal-orcie-be] adds the reset name-release audit (14).
-    expect(groups.ops).toHaveLength(14);
+    // #386 [automapal-orcie-be] adds the reset name-release audit (14);
+    // #453 audit [automapal-orcie-be] adds the Q58 audit (15).
+    expect(groups.ops).toHaveLength(15);
     expect(groups.ops).toEqual(expect.arrayContaining(["test/ops/ops.test.ts", "test/ops/fleet-cli.test.ts", "test/ops/d131-export.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d131-|data-dir-lock|doctor-route|drain-|fleet-|ops\.|stack\.)/.test(f))).toBe(false);
     // Slice 22 [automapal-orcie-be-4]: the 7 http files (route table, static files, keep-alive, test switches) are in test/http/.
