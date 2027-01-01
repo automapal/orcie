@@ -3,7 +3,7 @@
 Author: automapal-orcie-be-3. Status: proposed. Amended by #2035 (automapal-orcie-be, proposed). Design only; no code lands with this note. Issue #1662 (owner approved 2026-12-28:
 "people without Orcie accounts may post into Orcie rooms as labelled channel guests, blocked from execute by default"). Parent #1440.
 
-**Amended by §15 (#2035, owner #3512):** new bindings make a new room of kind `chat` with any agents in it, and the text after the
+**Amended by §15 (#2035, owner #3512):** new bindings make a new room (kind `room`, with the chat marker) with any agents in it, and the text after the
 app mention picks the agent. §3.1, §3.2, §6.3, §7.1 and choices 2 and 7 carry the change inline; §15 has the full rules.
 
 Builds on [plugin-agent-ports.md](plugin-agent-ports.md) (#1601: the `messages` port, `threadRef`, idempotency keys, plugin tools,
@@ -88,7 +88,7 @@ channel_senders  (binding_id, sender_hash, rule 'allow'|'block', label, created_
 - `conversation_id` is a normal room of the workspace. DM rooms and rooms shared from a peer (`sharedFrom`) can't be bound, as for
   #1601 targets. One group binds to one room. A room may hold several bindings (choice 2's note).
   **Amended (§15.1):** a binding made after #2035 has `mode 'room'`: `conversation_id` is NULL while `pairing` and is set to a room
-  core **creates** at pairing, of room kind `chat`; that room holds only this binding (`UNIQUE (conversation_id) WHERE mode = 'room'`).
+  core **creates** at pairing, a room with the chat marker (kind `room`, choice 13); that room holds only this binding (`UNIQUE (conversation_id) WHERE mode = 'room'`).
   Bindings made before keep `mode 'agent'` and the text above.
 - `agent_id` must be a member of that room. If the agent leaves the room or is deleted, or the room is deleted, the binding becomes
   `broken`: deliveries are refused (`no_agent` / `no_room`) and the page says so.
@@ -658,7 +658,7 @@ never a core string. Everything in §1–§14 holds unless a point below changes
   `agent` in the migration and keep §3.1, §6.3 and §7 as written (choice 15). `agent_id` becomes nullable, for `room` only.
 - "Add a binding" asks for the grant, senders and the binding's secrets, and lets the owner tick agents (none is allowed). It asks
   for no room. The `pairing` row has `conversation_id` NULL.
-- On a good `channel.pair`, **one transaction** turns the row `on` and creates the room: room kind `chat` (choice 13), named from
+- On a good `channel.pair`, **one transaction** turns the row `on` and creates the room: a room with the chat marker (kind `room`, choice 13), named from
   `groupLabel` (the plugin's suggestion, §3.1; "Chat group" plus a number when absent), creator = the binding's creator, with the
   ticked agents as members in tick order. The first one is the default agent (§15.2). If any step fails, nothing is kept and the code
   is not spent.
@@ -693,7 +693,7 @@ Core reads the **start** of `text`, after leading spaces:
 | `@Name` (then a space, `,`, `:` or the end) and Name is a wakeable agent | that agent wakes; the line is posted as sent |
 | `Name,` or `Name:`, and Name is a wakeable agent | that agent wakes |
 | `@Word` where no wakeable agent is named Word | **nobody** wakes; core sends the roster reply |
-| anything else, including `Word,` that isn't an agent name ("Hello, …") | the default agent wakes (choice 14 for threads) |
+| anything else, including `Word,` that isn't an agent name ("Hello, …") | the default agent wakes (in a thread, the last answerer if still wakeable, choice 14) |
 
 - Names match the agent's display name case-insensitively after Unicode NFKC. The comparison covers the whole name, spaces
   included (`@Sales Helper`), and the longest match wins. Two wakeable agents whose names match the same text are refused when
@@ -762,17 +762,18 @@ Each slice writes its tests first and runs its own tests and the typecheck.
 
 ### 15.8 Open choices, each with a recommendation
 
-13. **How a `chat` room is stored.** (a) `ConversationKind` stays `room`, and the room gets `channel: {pluginId, bindingId}` that the
-    UI shows as kind `chat`; (b) a new `ConversationKind` `"chat"`. **Recommend (a).** The server and web have about 77
-    `kind === "room"` checks (members, wake rules, permissions, search, unread, the `/x/v1` view). A new kind must be added to
-    each, and any check that gets missed silently treats the room as not a room. With (a), a chat room is a room everywhere
-    without code changes, and a `chat` marker is enough for the badge, the member panel and the binding link. The API shows it
-    as `kind: "room", channel: {…}`.
-14. **No name in a thread.** (a) always the default agent, as the issue says; (b) in a thread, the agent that last answered in that
-    thread, and at the top level, the default. **Recommend (b).** A follow-up "and what about Friday?" under Bo's answer should go
-    to Bo, not switch agents. A name still overrides it. If review wants the issue's letter, (a) is a one-line change in the picker.
-15. **Bindings made before #2035.** (a) keep them as `mode 'agent'` with the old rules until the owner revokes and pairs again;
-    (b) migrate them to `room`. **Recommend (a).** Their rooms are existing rooms with other agents and members in them. Under
-    (b), guests could suddenly wake agents the owner never exposed to the group.
+13. **How a room with the chat marker is stored.** Approved (a) in review. (a) `ConversationKind` stays `room`, and the room gets
+    `channel: {pluginId, bindingId}` that the UI shows with a chat badge; (b) a new `ConversationKind` `"chat"`. **Recommend
+    (a).** The server and web have about 77 `kind === "room"` checks (members, wake rules, permissions, search, unread, the
+    `/x/v1` view). A new kind must be added to each, and any check that gets missed silently treats the room as not a room. With
+    (a), a chat room is a room everywhere without code changes, and a `chat` marker is enough for the badge, the member panel and
+    the binding link. The API shows it as `kind: "room", channel: {…}`.
+14. **No name in a thread.** Approved (b) in review. (a) always the default agent, as the issue says; (b) in a thread, the agent
+    that last answered in that thread if it is still wakeable (§15.2), else the default agent, and at the top level the default.
+    **Recommend (b).** A follow-up "and what about Friday?" under Bo's answer should go to Bo, not switch agents. A name still
+    overrides it. If review wants the issue's letter, (a) is a one-line change in the picker.
+15. **Bindings made before #2035.** Approved (a) in review. (a) keep them as `mode 'agent'` with the old rules until the owner
+    revokes and pairs again; (b) migrate them to `room`. **Recommend (a).** Their rooms are existing rooms with other agents and
+    members in them. Under (b), guests could suddenly wake agents the owner never exposed to the group.
 
 [automapal-orcie-be]
