@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { renewMs, taskOf, validateAdapter } from "./orcie-external.mjs";
+import { renewMs, sessionHeld, taskOf, validateAdapter } from "./orcie-external.mjs";
 
 const TOOL = fileURLToPath(new URL("./orcie-external.mjs", import.meta.url));
 const TOKEN = "fake-test-token-0123456789abcdef";
@@ -426,3 +426,52 @@ test("14. a state file that exists but cannot be read (here a directory: EISDIR)
     assert.equal(await exited(ls), 2, ls.err);
   } finally { await srv.close(); }
 });
+
+// GOAL #1631 gaps 1 and 3 [automapal-orcie-frontend]: the shipped claude and codex adapters name the text their CLI prints
+// when another program (a terminal, the desktop app) holds the session, so a held session waits instead of failing.
+// The texts are the ones in the real programs (Claude Code 2.1.335, Codex 0.180.0); the fake prints them and exits 1.
+// Caveat: read from the binaries' strings, not from a live run. Claude Code's note says it "started a copy", so a real resume
+// may succeed on a fork instead of failing; the runner checks sessionBusy only on a failed turn, so that case is not covered here.
+const HELD = {
+  claude: "note: session S8 is open in another Claude Code process, so this started a copy as 5f0c2e1a. The original conversation is unchanged.",
+  codex: "Error: timed out waiting for the thread writer coordination lock; another Codex process may be suspended on this or another host",
+};
+/** A fake of the shipped CLI `name`, taking that adapter's own args: it resumes after `--resume` (claude) or `resume` (codex). */
+function shippedCli(dir, name) {
+  const f = join(dir, `fake-${name}.mjs`);
+  writeFileSync(f, `#!/usr/bin/env node
+import { appendFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+const dir = ${JSON.stringify(dir)}, name = ${JSON.stringify(name)};
+for await (const _ of process.stdin);
+const argv = process.argv.slice(2), i = argv.indexOf(name === "claude" ? "--resume" : "resume"), session = i >= 0 ? argv[i + 1] : undefined;
+const held = Boolean(session) && existsSync(join(dir, "held.txt"));
+appendFileSync(join(dir, "runs.jsonl"), JSON.stringify({ argv, session, held }) + "\\n");
+if (held) { process.stderr.write(${JSON.stringify(HELD[name])} + "\\n"); process.exit(1); }
+if (name === "claude") console.log(JSON.stringify({ result: "answer", session_id: session }));
+else { console.log(JSON.stringify({ type: "thread.started", thread_id: session })); console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "answer" } })); }
+`);
+  chmodSync(f, 0o755);
+  return f;
+}
+for (const name of ["claude", "codex"]) {
+  test(`15. the shipped ${name} adapter waits (waiting_session) while ${name === "claude" ? "another Claude Code" : "the Codex desktop app"} holds the session`, async () => {
+    const shipped = JSON.parse(readFileSync(new URL(`./adapters/${name}.json`, import.meta.url), "utf8"));
+    validateAdapter(shipped);
+    assert.ok(sessionHeld(shipped.sessionBusy, HELD[name]), `${name}.json sessionBusy does not match ${name}'s held-session text`);
+    const t = setup(), srv = await fakeServer();
+    writeFileSync(join(t.dir, "held.txt"), "");
+    srv.post("dm1", "hi");
+    const p = start(t, srv, ["run", "--cli", name, "--session", "S8"], { ORCIE_AGENT_CMD: shippedCli(t.dir, name) });
+    try {
+      await until(() => t.runs().filter((r) => r.held).length >= 2);
+      assert.equal(JSON.parse(readFileSync(t.file, "utf8")).pending.dm1.state, "waiting_session", p.err);
+      rmSync(join(t.dir, "held.txt"));
+      await until(() => srv.replies.length === 1);
+    } finally { await p.stop(); await srv.close(); }
+    assert.equal(srv.created.length, 1, "one claim from start to reply");
+    assert.equal(srv.replies[0].claimId, srv.created[0]);
+    assert.ok(t.runs().every((r) => r.session === "S8"), "every try resumed S8");
+    assert.ok(srv.working.some((w) => w.waiting === "session"), "the wait was sent as waiting:\"session\"");
+  });
+}
