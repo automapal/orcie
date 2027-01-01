@@ -18,3 +18,10 @@ export const isEndedRoom = (c: Pick<ConversationView, "kind"> & { readonly mirro
 /** The rooms the sidebar lists under "Archived (N)": an archived room or one that has ended. */
 export const inArchivedList = (c: Pick<ConversationView, "kind"> & { readonly mirror?: { readonly state?: string } }): boolean =>
   isArchivedRoom(c) || isEndedRoom(c);
+
+/** #1639 [automapal-orcie-be]: the quick switcher's rooms: live rooms first, then those the sidebar lists under "Archived (N)"
+ * (archived or ended), each flagged so the switcher can mark it. Archived rooms are found here by name, like the sidebar search. */
+export const switcherRooms = <C extends Pick<ConversationView, "kind"> & { readonly mirror?: { readonly state?: string } }>(list: readonly C[]): Array<{ room: C; archived: boolean }> => {
+  const rooms = list.filter((c) => c.kind === "room");
+  return [...rooms.filter((c) => !inArchivedList(c)).map((room) => ({ room, archived: false })), ...rooms.filter(inArchivedList).map((room) => ({ room, archived: true }))];
+};
