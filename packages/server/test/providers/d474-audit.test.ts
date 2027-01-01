@@ -226,6 +226,35 @@ describe("#474 acceptance audit (server)", () => {
     expect((await cards(call, "history")).out.map((c) => [c.detail?.["agentId"], c.state]).sort()).toEqual([[ada.id, "dismissed"], [bo.id, "dismissed"]].sort());
   });
 
+  // [automapal-orcie-be-3] #2008 review: cards left open before a restart are picked up again, so one whose agent got back in
+  // while the server was down closes on the first check, and one still signed out is reused, not doubled.
+  it("5b. after a restart: a card whose agent got back in while down closes; one still out is kept, not doubled", async () => {
+    const { call, add, hire, credentials } = await boot();
+    const w = await add("Work", "w"), h = await add("Home", "h");
+    const ada = (await (await hire("Ada", w)).json()) as { id: string };
+    const bo = (await (await hire("Bo", h)).json()) as { id: string };
+    await srv!.idle();
+    const keyW = credentials.get("provider", accountCredentialName("claude", w))!;
+    credentials.remove("provider", accountCredentialName("claude", w));
+    credentials.remove("provider", accountCredentialName("claude", h));
+    await call("PUT", "/api/providers/claude", { label: "Spare", token: TOKEN("x") }); // a provider check
+    const before = (await cards(call)).out;
+    expect(before.map((c) => c.detail?.["agentId"]).sort()).toEqual([ada.id, bo.id].sort());
+    await srv!.stop(); srv = undefined;
+    credentials.put("provider", accountCredentialName("claude", w), keyW); // Ada's account is back while the server is down
+    const claude = new FakeProvider("claude");
+    const providers = createProviderRegistry(); providers.register(claude);
+    const containers = createAgentContainers({ runtime: new FakeRuntime(), credentials, image: "orcie-agent:1", dataDir: dir });
+    const keys = { remove: () => credentials.remove("provider", "claude"), kind: () => undefined, paste: (t: string) => credentials.put("provider", "claude", t), check: (t: string) => t.trim() || undefined };
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, credentials, hrProviderId: "claude", providerKeys: { claude: keys as never } });
+    const { cookie, csrf } = await ownerSession(srv.url, dir, false);
+    const call2 = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    await call2("PUT", "/api/providers/claude", { label: "Spare2", token: TOKEN("y") }); // a provider check
+    const after = await cards(call2);
+    expect(after.out.map((c) => [c.id, c.detail?.["agentId"]])).toEqual(before.filter((c) => c.detail?.["agentId"] === bo.id).map((c) => [c.id, bo.id]));
+    expect((await cards(call2, "history")).out.map((c) => [c.detail?.["agentId"], c.state])).toEqual([[ada.id, "dismissed"]]);
+  });
+
   it("5b. the server's open cards skip the per-agent limits (more than 10 signed-out agents each get one); agents keep theirs", () => {
     dir = mkdtempSync(join(tmpdir(), "orcie-d474r-"));
     const rq = openSqliteRequests(dir, "w"), now = new Date();

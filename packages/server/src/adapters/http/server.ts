@@ -3132,15 +3132,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * it goes out and closed (dismissed) once it can run again: signed back in, moved to another account, or deleted. Kept in step
    * on every provider check; a card already open or snoozed for that agent (say, from before a restart) is reused, never doubled.
    */
-  const cardsOut = new Set<string>();
-  const signedOutCard = (agentId: string) => [...requests.list("open", PLATFORM_AGENT), ...requests.list("snoozed", PLATFORM_AGENT)]
-    .filter((r) => r.detail?.["kind"] === "provider_signed_out" && r.detail["agentId"] === agentId);
+  const openSignedOutCards = () => [...requests.list("open", PLATFORM_AGENT), ...requests.list("snoozed", PLATFORM_AGENT)]
+    .filter((r) => r.detail?.["kind"] === "provider_signed_out");
+  const signedOutCard = (agentId: string) => openSignedOutCards().filter((r) => r.detail?.["agentId"] === agentId);
+  // [automapal-orcie-be-3] #2008 review: start from the cards left open before a restart, so one whose agent got back in (or was
+  // removed) while the server was down is closed by the first check, not left open for good.
+  const cardsOut = new Set<string>(openSignedOutCards().map((r) => r.detail?.["agentId"]).filter((id): id is string => typeof id === "string"));
   const signedOutCards = () => {
     const out = new Set(store.agents().filter((a) => !noBox(a) && accountsOut.has(accountKey(a))).map((a) => a.id));
     for (const id of out) {
       if (cardsOut.has(id)) continue;
       cardsOut.add(id);
-      if (signedOutCard(id).length > 0) continue;
       const a = store.agent(id)!, accountId = a.providerAccountId ?? DEFAULT_ACCOUNT_ID;
       const label = store.providerAccounts(a.providerId).find((x) => x.id === accountId)?.label;
       const r = requests.ask(PLATFORM_AGENT, a.dmId, { kind: "input", urgency: "high",
