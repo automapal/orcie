@@ -40,9 +40,8 @@ function fresh() {
 const e2eSpecs = () => { const dir = join(repo, "packages/e2e/tests"); return readdirSync(dir).filter((f) => f.endsWith(".spec.ts")).map((f) => ({ f, text: readFileSync(join(dir, f), "utf8") })); };
 
 describe("#385 item 1: interactive start", () => {
-  // Gap: setup asks nothing up front. The port is asked only when it is taken, there is no name question, and the cloud link
-  // is a closing hint (`orcie connect`), never a yes/no question.
-  it.fails("asks its questions up front (cloud link yes/no, name, port), then runs without asking", async () => {
+  // Closed [automapal-orcie-fe-3]: a first setup at a terminal asks the cloud link (yes/no), the name and the port before any work.
+  it("asks its questions up front (cloud link yes/no, name, port), then runs without asking", async () => {
     const w = fresh();
     expect(await setup(w.deps)).toBe(0);
     const firstRun = w.events.findIndex((e) => e.startsWith("run docker build") || e.startsWith("run npm"));
@@ -53,8 +52,9 @@ describe("#385 item 1: interactive start", () => {
 });
 
 describe("#385 done-when 1: a fresh setup does the minimum", () => {
-  // Gap: setup's buildImages still builds Dockerfile.codex and Dockerfile.gemini after the agent, browser and plugins images.
-  it.fails("a fresh `orcie setup` builds no provider image", async () => {
+  // Met [automapal-orcie-be-3]: setup builds a provider image only once that provider is signed in (or settings record it);
+  // a fresh setup builds the agent, browser and connectors images alone. OpenAI and Gemini are built when added on the page.
+  it("a fresh `orcie setup` builds no provider image", async () => {
     const w = fresh();
     expect(await setup(w.deps)).toBe(0);
     expect(w.ran.filter((c) => c.startsWith("docker build")).length).toBeGreaterThan(0); // it did build the base images
@@ -69,8 +69,8 @@ describe("#385 done-when 1: a fresh setup does the minimum", () => {
 });
 
 describe("#385 item 5: a clear progress bar in setup", () => {
-  // Gap: setup prints one "Building (this can take a few minutes the first time)..." line; no n/N step list and no estimate.
-  it.fails("setup shows its steps as n/N (engine … done), the current one, and an estimate for long steps", async () => {
+  // Closed [automapal-orcie-fe-3]: setup prints "n/N step: ..." for each step (engine … done), with an estimate for the long ones.
+  it("setup shows its steps as n/N (engine … done), the current one, and an estimate for long steps", async () => {
     const w = fresh();
     expect(await setup(w.deps)).toBe(0);
     const steps = w.logs.map((l) => /^\s*(\d+)\/(\d+)\b/.exec(l)).filter((m): m is RegExpExecArray => m !== null);
@@ -124,8 +124,8 @@ describe("#385 done-when 3: e2e covers both", () => {
     for (const id of ["provider-add-", "provider-setup-bar-", "provider-setup-current-", "provider-setup-step-", "provider-setup-retry-"]) expect(t, id).toContain(id);
     expect(t).toMatch(/real setup routes/);
   });
-  // Gap: no e2e spec runs a fresh setup and checks that it builds no provider image (none names the provider Dockerfiles or images).
-  it.fails("e2e covers a fresh setup building no provider image", () => {
+  // Met [automapal-orcie-be-3]: d385-fresh-setup.spec.ts runs the real `./orcie setup --docker` and `up` with a logging docker.
+  it("e2e covers a fresh setup building no provider image", () => {
     const covering = e2eSpecs().filter(({ text }) => /\bsetup\b/.test(text) && /Dockerfile\.(codex|gemini)|codexImage|geminiImage|orcie-agent-(codex|gemini)/.test(text));
     expect(covering.map((c) => c.f)).not.toEqual([]);
   });

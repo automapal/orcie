@@ -130,6 +130,7 @@ import { instanceCertSource, defaultTlsDir } from "../instance-tls-cert.js";
 import { ensureInstanceTlsKey, TLS_KEY_FILE } from "../instance-tls-key.js";
 import { createCertOrderer } from "../instance-tls-order.js";
 import { createLanTlsOrderer } from "../lan-tls-order.js";
+import { createMemberReporter } from "../cloud-members.js";
 import { openSqliteCloud } from "../sqlite-cloud.js";
 import { createInProcessCloud, type InProcessCloudKeep } from "../test-cloud.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
@@ -11160,6 +11161,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     void lanTlsOrderer.ensure().then(() => lanManager?.reloadTls()).catch(() => undefined);
   };
   let lanTlsTimer2: NodeJS.Timeout | undefined;
+  // #3242 [automapal-orcie-be-4]: the members' pairwise cloud subs, so their cloud home lists this space. The tick is cheap (it sends
+  // only when the set changed, or once a day), so a short poll picks up sign-ins, approvals and removals without hooks in every route.
+  const memberReporter = cloud ? createMemberReporter({ cloud, people, name: () => (cloud?.instanceId() ? cloudStore.nameState().active : undefined) }) : undefined;
+  let membersTimer: NodeJS.Timeout | undefined;
+  const membersTick = (): void => { if (memberReporter && !c1Stopped) void memberReporter.tick().catch(() => undefined); };
   let c1CertTimer: NodeJS.Timeout | undefined;
   let c1CertServing = false;
   /** Makes sure the key exists, then orders or renews when due; the tunnel's own watcher picks the cert up for new connections. */
@@ -11365,8 +11371,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   void c1Connect();
   if (c1Orderer) { c1CertEnsure(); c1CertTimer = setInterval(c1CertEnsure, 10 * 60_000); c1CertTimer.unref(); }
   if (lanTlsOrderer) { lanTlsEnsure(); lanTlsTimer2 = setInterval(lanTlsEnsure, tlsCfg?.orderEveryMs ?? 10 * 60_000); lanTlsTimer2.unref(); }
+  if (memberReporter) { membersTick(); membersTimer = setInterval(membersTick, 30_000); membersTimer.unref(); }
   c1DeregisterLater(); // a delete the cloud never confirmed (before a restart) goes on
-  c1Stop = () => { c1Stopped = true; c1Limits.flush(); clearTimeout(c1Timer); clearTimeout(c1DelTimer); clearTimeout(c1CertTimer); clearInterval(lanTlsTimer2); c1Reset(); };
+  c1Stop = () => { c1Stopped = true; c1Limits.flush(); clearTimeout(c1Timer); clearTimeout(c1DelTimer); clearTimeout(c1CertTimer); clearInterval(lanTlsTimer2); clearInterval(membersTimer); c1Reset(); };
 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
@@ -11547,8 +11554,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const ownActivityBeat = setInterval(() => ownActivity.refresh(), ROOM_LIMITS.activityTtlMs / 3);
   ownActivityBeat.unref?.();
   const offOwnActivity = store.onEvent((_id, json) => {
-    let ev: { type?: string; conversationId?: string; agentId?: string; on?: boolean; item?: { id?: string; tool?: string }; update?: { id?: string } };
+    let ev: { type?: string; conversationId?: string; agentId?: string; on?: boolean; item?: { id?: string; tool?: string }; update?: { id?: string }; state?: { active?: boolean } };
     try { ev = JSON.parse(json); } catch { return; }
+    // #359: the browser opening or going idle (noteBrowserState's `browser` event) shows the agent browsing in its rooms. [automapal-orcie-be-2]
+    if (ev.type === "browser" && typeof ev.agentId === "string") { ownActivity.browser(ev.agentId, ev.state?.active === true); return; }
     if (typeof ev.conversationId !== "string" || typeof ev.agentId !== "string") return;
     if (ev.type === "typing") ownActivity.typing(ev.conversationId, ev.agentId, ev.on === true);
     else if (ev.type === "activity") {

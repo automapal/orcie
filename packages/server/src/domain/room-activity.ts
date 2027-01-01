@@ -139,6 +139,8 @@ export interface OwnActivity {
   toolStarted(conversationId: string, agentId: string, itemId: string, tool: string, web: boolean): void;
   /** That tool call ended. */
   toolEnded(conversationId: string, agentId: string, itemId: string): void;
+  /** #359: the agent's browser became active (a page command, the owner holding it or a help request) or went idle; while it is active every conversation the agent works in shows `browsing`. [automapal-orcie-be-2] */
+  browser(agentId: string, active: boolean): void;
   /** The room, mirror or membership changed: forget what was sent, so the next state change tells the new targets. */
   forget(conversationId: string, agentId?: string): void;
   /** Tell every target again about each agent still working: the other side's state falls back to idle after its TTL, so a long tool call needs this heartbeat. */
@@ -148,6 +150,7 @@ export interface OwnActivity {
 export function createOwnActivity(d: OwnActivityDeps): OwnActivity {
   interface S { working: boolean; open: Map<string, { tool: string; web: boolean }>; sent: Map<string, string> }
   const states = new Map<string, S>(); // conversation + agent
+  const browsing = new Set<string>(); // agents whose browser is active now
   const sk = (conversationId: string, agentId: string) => `${conversationId}\u0000${agentId}`;
   const label = (tool: string): string | undefined => {
     const t = tool.slice(0, ROOM_LIMITS.activityToolMax);
@@ -159,15 +162,15 @@ export function createOwnActivity(d: OwnActivityDeps): OwnActivity {
     if (!s) { s = { working: false, open: new Map(), sent: new Map() }; states.set(k, s); }
     return s;
   };
-  const current = (s: S): { state: RoomActivityState; tool?: string } => {
+  const current = (s: S, agentId: string): { state: RoomActivityState; tool?: string } => {
     if (!s.working) return { state: "idle" };
     const last = [...s.open.values()].at(-1);
-    if (!last) return { state: "working" };
-    const tool = label(last.tool);
-    return { state: last.web ? "browsing" : "working", ...(tool !== undefined ? { tool } : {}) };
+    const web = last?.web === true || browsing.has(agentId);
+    const tool = last ? label(last.tool) : undefined;
+    return { state: web ? "browsing" : "working", ...(tool !== undefined ? { tool } : {}) };
   };
   const publish = (conversationId: string, agentId: string, s: S) => {
-    const cur = current(s);
+    const cur = current(s, agentId);
     const targets = d.targets(conversationId, agentId);
     const live = new Set<string>();
     for (const t of targets) {
@@ -202,6 +205,12 @@ export function createOwnActivity(d: OwnActivityDeps): OwnActivity {
       if (!s) return;
       s.open.delete(itemId);
       publish(conversationId, agentId, s);
+    },
+    browser(agentId, active) {
+      if (browsing.has(agentId) === active) return;
+      if (active) browsing.add(agentId); else browsing.delete(agentId);
+      const suffix = "\u0000" + agentId;
+      for (const [k, s] of states) if (k.endsWith(suffix)) publish(k.slice(0, -suffix.length), agentId, s);
     },
     refresh() {
       for (const [k, s] of states) {
