@@ -242,7 +242,7 @@ reply but before it saved its state may post twice. Two runners on one token bot
   list and form the next claim in order.
 - **Runner killed mid-turn** (#1631 gaps 2 and 12, [automapal-orcie-fe-3]): the CLI runs through a small wrapper whose standard
   streams are files in the claim's turn folder (`<state dir>/turns/<agentId>/<hash of the claim id>`, owner-only); it writes its
-  pid first and `exit.json` last. A killed runner leaves it to finish. When the lapsed claim comes back with the same id, the
+  pid first and `exit.json` last. It runs in its own process group, so a killed or stopped runner (Ctrl-C included) leaves it to finish. When the lapsed claim comes back with the same id, the
   restarted runner takes that answer (renewing the claim while the CLI still runs) and replies once. The batch runs again only
   when the turn left no answer and no live wrapper. A saved pid counts as the wrapper only while that process's command line holds
   the turn folder (`/proc`, or `ps` without it), so a pid an unrelated process took over after a reboot is not waited on; the wait

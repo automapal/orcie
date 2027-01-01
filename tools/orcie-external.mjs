@@ -350,14 +350,15 @@ function runAgent(prompt, system, session, socketPath, noTools = false, dir) {
     rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(join(dir, "in"), t.stdin, { mode: 0o600 });
     writeFileSync(join(dir, "cmd.json"), JSON.stringify({ cmd: t.cmd, args: t.args }), { mode: 0o600 });
-    const w = spawn(process.execPath, ["-e", TURN_WRAPPER, dir], { stdio: "ignore", env: childEnv });
+    // Detached (its own process group), so a Ctrl-C to the runner stops the runner only, not the turn (lead #8517).
+    const w = spawn(process.execPath, ["-e", TURN_WRAPPER, dir], { stdio: "ignore", env: childEnv, detached: true });
     w.on("error", reject);
     w.on("exit", () => { try { resolve(turnResult(dir, session)); } catch (e) { reject(e); } });
   });
 }
 
 // The wrapper: runs the CLI with the turn folder's files as its standard streams, writes its own pid first and exit.json (atomically)
-// last. It is not the runner's to stop: a runner killed mid-turn leaves it to finish, and the next one reads what it wrote.
+// last. It is not the runner's to stop: a runner killed or stopped (Ctrl-C included) mid-turn leaves it to finish, and the next one reads what it wrote.
 const TURN_WRAPPER = `const { spawn } = require("node:child_process"), fs = require("node:fs"), p = require("node:path");
 const d = process.argv[1], f = (n) => p.join(d, n), o = (n, m) => fs.openSync(f(n), m, 0o600);
 const put = (n, s) => { fs.writeFileSync(f(n) + ".tmp", s, { mode: 0o600 }); fs.renameSync(f(n) + ".tmp", f(n)); };

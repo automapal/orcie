@@ -4,11 +4,13 @@
 // handoff: codex.json has no sessionBusy), 5 (no waiting-for-owner or offline/reconnecting state), 14 (no test that an agent connects from the docs alone).
 // 6 is met [automapal-orcie-fe-3]: the card has a state, notes, offline/blocked and a fold, and a step's secret is redacted.
 // [automapal-orcie-fe-3] 2 and 12 closed (lead #669): the CLI writes into the claim's turn folder, so a restarted runner replies from it once;
-// 2b-2d (lead #8513): a restart while the CLI still runs waits for it; a reused pid or a wrapper past the wait limit is not waited on.
+// 2b-2d (lead #8513): a restart while the CLI still runs waits for it; a reused pid or a wrapper past the wait limit is not waited on;
+// 2e (#8517): a new claim drops the old claim's turn folder.
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -151,6 +153,22 @@ describe("#1631 acceptance audit", () => {
       expect(r.replies).toEqual(["echo: slower"]);
       expect(r.runs).toBe(2);
     } finally { if (hung) await stop(hung, "SIGKILL"); }
+  });
+
+  it("2e. a different claim than the saved one drops the turn folder the old claim left; none is left after the reply", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const turns = join(dir, "state", "turns", a.agent.id);
+    const old = join(turns, createHash("sha256").update("c-old").digest("hex").slice(0, 32));
+    mkdirSync(old, { recursive: true }); writeFileSync(join(old, "out"), "left by a runner killed under an older claim");
+    writeFileSync(join(dir, "state", `${a.agent.id}.json`), JSON.stringify({ version: 1, sessions: {}, pending: { [a.agent.dmId]: { claimId: "c-old" } } }));
+    child = runner(a.token);
+    await say(s, a.agent.dmId, "hello");
+    await until(async () => (await agentTexts(s, a.agent.dmId)).length > 0);
+    await until(async () => readdirSync(turns).length === 0, 5000).catch(() => {});
+    expect(existsSync(old)).toBe(false);
+    expect(readdirSync(turns)).toEqual([]);
+    expect(calls()).toEqual([["hello"]]);
   });
 
   it.fails("3. GAP: no Codex desktop handoff: codex.json has no sessionBusy, so the connector cannot wait for the desktop app to let go", () => {
