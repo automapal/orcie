@@ -1,0 +1,82 @@
+// #885 acceptance audit [automapal-orcie-be-3]: hideArgSecrets' three gaps from QA of #191, as fixed by PR #887. One test per
+// case of the issue; each gap is an it.fails, so closing it turns the test red until it becomes a plain it.
+// Gaps (it.fails):
+// - 1c: short flags are hidden only through the opt-in list `secretShortFlags`, and no view passes one (the server's found and
+//   installed connector views, the web's command line), so `-p hunter2` and `-k sk-live-xxx` still show where args are shown.
+// - 2e: the issue's own path examples (`…/services/T000/B000/XXXX`, `…/botTOKEN/getMe`) still show: PATH_TOKEN needs 20+
+//   characters with a letter and a digit, so only real-shaped Slack/Telegram/Discord tokens are hidden.
+// - 2f: a bare token with no well-known prefix (a random 28-character string) still shows; only ghp_, sk-, xox?-, AKIA, a JWT
+//   and the like are hidden on their own.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { ARG_HIDDEN as H, argSecretValues, hideArgSecrets } from "../src/index.js";
+
+const repo = join(import.meta.dirname, "../../..");
+const src = (p: string) => readFileSync(join(repo, p), "utf8");
+/** Each line of a file that hides an args list (not a URL) with `hideArgSecrets(`. */
+const calls = (p: string) => src(p).split("\n").filter((l) => /hideArgSecrets\((?:[\w.]+\.)?args\b/.test(l));
+const VIEWS = ["packages/server/src/domain/mcp-connectors.ts", "packages/server/src/adapters/http/server.ts", "apps/web/src/ConnectorsSection.tsx"];
+
+describe("#885 audit: hideArgSecrets", () => {
+  it("1a. -p 5432 stays as it is by default, and so does a short flag's value", () => {
+    expect(hideArgSecrets(["-p", "5432", "-p", "hunter2", "-k", "v"])).toEqual(["-p", "5432", "-p", "hunter2", "-k", "v"]);
+  });
+
+  it("1b. a short flag on the opt-in list has its value hidden (-k v, -k=v), and other short flags stay", () => {
+    expect(hideArgSecrets(["-p", "5432", "-k", "sk-live-xxx", "-k=sk-live-xxx"], { secretShortFlags: ["-k"] })).toEqual(["-p", "5432", "-k", H, `-k=${H}`]);
+    expect(hideArgSecrets(["-p", "hunter2"], { secretShortFlags: ["-p"] })).toEqual(["-p", H]);
+    expect(argSecretValues(["-k", "sk-live-xxx", "-k=sk-live-yyy"], { secretShortFlags: ["-k"] })).toEqual(expect.arrayContaining(["sk-live-xxx", "sk-live-yyy"]));
+  });
+
+  it.fails("1c. gap: no view passes a short-flag list, so -p hunter2 and -k sk-live-xxx still show", () => {
+    const all = VIEWS.flatMap(calls);
+    expect(all.length).toBe(3);
+    for (const l of all) expect(l).toMatch(/secretShortFlags|hideArgSecrets\([^)]*,\s*\w/);
+  });
+
+  it("2a. a real-shaped token in a URL's path is hidden (Slack webhook, Telegram bot), short or all-letter segments stay", () => {
+    expect(hideArgSecrets(["https://hooks.example.com/services/T0123ABCD/B0123ABCD/abcdEFGH1234ijklMNOP5678"]))
+      .toEqual([`https://hooks.example.com/services/T0123ABCD/B0123ABCD/${H}`]);
+    expect(hideArgSecrets(["https://api.example.com/bot123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11/getMe"])).toEqual([`https://api.example.com/${H}/getMe`]);
+    expect(hideArgSecrets(["https://api.example/v1/repos/acme/some-quite-long-repository-name"])).toEqual(["https://api.example/v1/repos/acme/some-quite-long-repository-name"]);
+  });
+
+  it("2b. a URL with no scheme has its login hidden and its host kept; git@ and npm @scope args stay", () => {
+    expect(hideArgSecrets(["user:pw@db.example.com", "--db=app:hunter2@10.0.0.5:5432/app"])).toEqual([`${H}@db.example.com`, `--db=${H}@10.0.0.5:5432/app`]);
+    expect(hideArgSecrets(["git@github.com:acme/repo.git", "@acme/mcp@1"])).toEqual(["git@github.com:acme/repo.git", "@acme/mcp@1"]);
+  });
+
+  it('2c. a JSON arg has its values under secret keys hidden ({"apiKey":"..."}), other keys as written', () => {
+    expect(hideArgSecrets(['{"apiKey":"...","region":"eu","api_key": 123}'])).toEqual([`{"apiKey":"${H}","region":"eu","api_key": "${H}"}`]);
+  });
+
+  it("2d. a bare well-known token is hidden on its own; other bare words stay", () => {
+    expect(hideArgSecrets(["ghp_" + "a1".repeat(18), "sk-proj-abcdefghijklmnop", "mcp-server-github", "sk-short"])).toEqual([H, H, "mcp-server-github", "sk-short"]);
+  });
+
+  it.fails("2e. gap: the issue's own path examples (…/T000/B000/XXXX, …/botTOKEN/getMe) still show", () => {
+    expect(hideArgSecrets(["https://hooks.example.com/services/T000/B000/XXXX"])).not.toEqual(["https://hooks.example.com/services/T000/B000/XXXX"]);
+    expect(hideArgSecrets(["https://api.example.com/botTOKEN/getMe"])).not.toEqual(["https://api.example.com/botTOKEN/getMe"]);
+  });
+
+  it.fails("2f. gap: a bare token with no well-known prefix still shows", () => {
+    expect(hideArgSecrets(["abcd1234efgh5678ijkl9012mnop"])).toEqual([H]);
+  });
+
+  it("3. --api-key -abc123 hides the value; what reads as the next flag (--verbose, -v, --port=1) stays", () => {
+    expect(hideArgSecrets(["--api-key", "-abc123", "--port", "8080"])).toEqual(["--api-key", H, "--port", "8080"]);
+    expect(hideArgSecrets(["--token", "--verbose", "--token", "-v", "--token", "--port=1"])).toEqual(["--token", "--verbose", "--token", "-v", "--token", "--port=1"]);
+    expect(argSecretValues(["--api-key", "-abc123"])).toContain("-abc123");
+  });
+
+  it("4. hiding twice changes nothing for every case above, as the web hides again what the server hid", () => {
+    const args = ["-p", "5432", "-k", "sk-live-xxx", "-k=v", "https://hooks.example.com/services/T0123ABCD/B0123ABCD/abcdEFGH1234ijklMNOP5678",
+      "user:pw@db.example.com", '{"apiKey":"...","api_key": 123}', "ghp_" + "a1".repeat(18), "--api-key", "-abc123", "--token", "--verbose"];
+    for (const o of [{}, { secretShortFlags: ["-k"] }]) {
+      const once = hideArgSecrets(args, o);
+      expect(hideArgSecrets(once, o)).toEqual(once);
+      expect(argSecretValues(once, o)).toEqual([]);
+    }
+  });
+});
