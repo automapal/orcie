@@ -25,7 +25,7 @@ import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.
 import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type DoctorFacts, type LanTlsFacts, type ReachFacts, type VmFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
-import { FILE_ID_PATTERN, ROOM_POLICY_LIMITS } from "@orcie/contract";
+import { FILE_ID_PATTERN, ROOM_POLICY_LIMITS, type SessionEndedCode } from "@orcie/contract";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, PLUGIN_AGENT_LIMITS, PLUGIN_TOOL_ERROR_CODE, type PluginToolDecl, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint, ROOM_NOTE_MAX, MAX_PINS } from "@orcie/contract";
@@ -711,6 +711,8 @@ export const CODE_HOST_CONTAINER_PROVIDERS = ["claude", "openai", "deepseek"] as
 export const C1_FRESH_CLAIM_MS = 60_000;
 export const C1_FRESH_RETRY_MS = 10_000;
 const MAX_SESSIONS = 10; // spec 04 section 1: the oldest end first
+/** #1660 §6 [automapal-orcie-be-3]: how many ended sign-ins remember why they ended (oldest forgotten first). */
+const MAX_ENDED_KEYS = 10_000;
 const DEFAULT_SESSION_IDLE_MS = 14 * 24 * 3600_000; // D33 (lead): configurable defaults, 00.4.9
 const DEFAULT_SESSION_MAX_MS = 30 * 24 * 3600_000;
 const TEST_LOGIN: RoutePolicy = { method: "POST", pattern: "/api/test/login", access: "local" };
@@ -3563,6 +3565,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Cookies a browser keeps only over https: the public and Tailscale listeners. */
   const secureReq = (req: IncomingMessage) => isPub(req) || isTs(req);
   const cookieToken = (req: IncomingMessage) => readCookie(req.headers.cookie, sidOf(req));
+  /**
+   * #1660 §6 [automapal-orcie-be-3]: why a cookie's sign-in ended, by key hash, so its next request answers 401 {code} and the
+   * web signs out at once instead of re-checking a bare 401. In memory and bounded: after a restart (or once forgotten) the
+   * 401 is bare again, which the web already treats as "check GET /api/session first".
+   */
+  const endedKeys = new Map<string, SessionEndedCode>();
+  const markEnded = (keys: readonly string[], code: SessionEndedCode) => {
+    for (const k of keys) { endedKeys.delete(k); endedKeys.set(k, code); }
+    while (endedKeys.size > MAX_ENDED_KEYS) endedKeys.delete(endedKeys.keys().next().value as string);
+  };
+  /** The 401 for a request without a live session: {code} when its cookie's sign-in ended, else bare. */
+  const noSession = (req: IncomingMessage, res: ServerResponse) => {
+    const t = cookieToken(req);
+    const code = t ? endedKeys.get(hash(t)) : undefined;
+    return code ? send(res, 401, { error: code, code }) : send(res, 401);
+  };
   const sessionOf = (req: IncomingMessage) => {
     const t = cookieToken(req);
     if (!t) return undefined;
@@ -3581,10 +3599,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const idleMs = lan ? Math.min(p.idleMs, LAN_SESSION_IDLE_MS) : p.idleMs, maxMs = lan ? Math.min(p.maxMs, LAN_SESSION_MAX_MS) : p.maxMs;
     const expired = lanTls ? now - s.last > LAN_TLS_REMEMBER_MS
       : now - (p.renew ? s.last : s.created) > idleMs || now - s.created > maxMs;
-    if (expired) { sessions.delete(key); return undefined; }
+    if (expired) { sessions.delete(key); markEnded([key], "session_expired"); return undefined; }
     // A disabled or removed person has no session (spec 04 section 1).
     const person = people.get(s.personId);
-    if (!person || person.state === "disabled") { sessions.delete(key); return undefined; }
+    if (!person || person.state === "disabled") { sessions.delete(key); markEnded([key], "signed_out"); return undefined; }
     const touched = now - s.last >= Math.min(60_000, Math.floor(p.idleMs / 100)); // "last used" is written at most this often
     if (touched) { sessions.touch(key, now, clientAddress(req)); people.seen(person.id, clock.now()); }
     return { ...s, key, person, touched };
@@ -4844,6 +4862,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** Ends sign-ins and cuts their live streams at once (spec 04 section 1: within 5 seconds; this is immediate). */
   const cutStreams = (keys: readonly string[]) => {
+    markEnded(keys, "signed_out"); // #1660 §6: the cookie's next request answers 401 {code: "signed_out"}
     for (const k of keys) for (const r of streamsByKey.get(k) ?? []) { r.end(); r.destroy(); }
     // ...and every WebSocket of those sign-ins (B3 live views and any later kind): 1008 "signed_out", which the
     // web client reads as "do not reconnect" (D1660 §5, §6).
@@ -5167,7 +5186,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         req.resume();
         return send(res, 403, { error: "2fa_required" });
       }
-      if (!hit) return session ? notFound(res) : send(res, 401);
+      if (!hit) return session ? notFound(res) : noSession(req, res);
 
       const local = !pub && !lan && !ts && isLocalRequest({
         remoteAddress: req.socket.remoteAddress, host: hostHeader, headers: req.headers,
@@ -5176,7 +5195,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const { access } = hit.policy;
       if (access !== "health" && access !== "public") {
         const allowed = access === "local" ? local || (!!session && session.person.role === "owner") : !!session;
-        if (!allowed) return send(res, 401);
+        if (!allowed) return session ? send(res, 401) : noSession(req, res);
       }
       if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== LISTENERS && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code" || hit.policy.pattern === "/api/2fa/local-enroll" || hit.policy.pattern === "/api/2fa/local-confirm" || hit.policy.pattern === "/api/2fa/local-status" || hit.policy.pattern.startsWith("/api/cloud/device/") || hit.policy.pattern === "/api/local/stop" || hit.policy.pattern === "/api/local/drain" || hit.policy.pattern === "/api/owner/password/reset" || PASSWORD_PUBLIC_POSTS.has(hit.policy.pattern)))) {
         const tok = req.headers["x-csrf-token"];
