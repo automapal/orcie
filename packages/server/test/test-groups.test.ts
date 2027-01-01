@@ -71,6 +71,7 @@ describe("server test groups", () => {
     expect(groups.units.some((f) => /^test\/win-/.test(f))).toBe(false);
     // Slice 7 [automapal-orcie-be]: the 10 agent-* files are in test/agent/ and nowhere in the flat test/.
     expect(groups.agent.filter((f) => /^test\/agent\/agent-/.test(f))).toHaveLength(10);
+    expect(groups.agent).toContain("test/agent/d1717-audit.test.ts"); // #1717 acceptance audit [automapal-orcie-be-3]
     expect(groups.units.some((f) => /^test\/agent-/.test(f))).toBe(false);
     // Slice 8 [automapal-orcie-be]: the 8 d114-* (host agent) files are in test/host/ and nowhere in the flat test/.
     expect(groups.host.filter((f) => /^test\/host\/d114-/.test(f))).toHaveLength(8);
