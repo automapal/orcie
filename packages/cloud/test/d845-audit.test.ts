@@ -56,12 +56,14 @@ describe("#845 audit: the download section after a release", () => {
     expect(brew).toMatch(/"\$work\/src\/tools\/release-site\.sh" "\$ver" "\$work\/src" 2>&1 \| shown \|\| site_failed=1/);
     expect(brew).toMatch(/^set -euo pipefail$/m); // so the step's exit survives the pipe into `shown`
     expect(brew).toMatch(/if \[ "\$site_failed" = 1 \] \|\| \[ "\$mirror_failed" = 1 \]; then exit 1; fi/);
-    // A generator whose --check fails: the step exits 1, says so, and deploys nothing.
-    const src = checkout("0.0.1", "if (process.argv.includes('--check')) process.exit(1);\n");
+    // A generator whose --check fails: the step exits 1, says so, and deploys nothing. The checkout already shows the released
+    // version, so the heading check after --check would pass: only the --check failure can stop the step (lead, #8670).
+    const src = checkout("0.0.2", "if (process.argv.includes('--check')) process.exit(1);\n");
     const dest = join(t, "site"); mkdirSync(dest);
     const r = siteStep(src, "0.0.2", "0.0.2", dest);
     expect(r.status).toBe(1);
     expect(r.stdout).toContain("site/index.html failed its check");
+    expect(r.stdout).not.toContain("isn't orcie 0.0.2 yet");
     expect(() => readFileSync(join(dest, "index.html"))).toThrow();
   });
 
