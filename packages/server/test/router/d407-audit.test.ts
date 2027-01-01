@@ -119,16 +119,18 @@ describe("#407 acceptance audit", () => {
     expect(q.prompt).toContain(SENSE);
   });
 
-  // Gap: agentRun() reads back only AGENT_RUN_SENSE + 1 messages, so from the 5th agent-only message on it finds no person and the
-  // note says "no person has spoken here", although the owner spoke earlier in this room; the time is lost.
-  it.fails("criterion 2 (gap): past the threshold the note still gives the time a person last spoke", async () => {
+  // Was a gap (Q88): agentRun() read back only AGENT_RUN_SENSE + 1 messages, so from the 5th agent-only message on the note said "no
+  // person has spoken here" and lost the time. It now reads back page by page; 60 messages crosses its first 50-message page.
+  it("criterion 2: past the threshold, and past a page of agent-only messages, the note still gives the time a person last spoke", async () => {
     const { ada, bo, room } = world();
     owner(room.id, "hi all"); await router.idle();
     const spoke = store.messages(room.id, {})!.at(-1)!.createdAt.slice(0, 16).replace("T", " ");
-    for (let i = 0; i < AGENT_RUN_SENSE; i++) agentSays(room.id, ada.id, "Ada", `note ${i}`);
-    calls.length = 0;
-    agentSays(room.id, ada.id, "Ada", "@Bo"); await router.idle();
-    expect(calls.find((c) => c.agentId === bo.id)!.prompt).toContain(`no person has spoken since ${spoke} UTC`);
+    for (const run of [AGENT_RUN_SENSE, 60]) {
+      while (texts(room.id).length - 1 < run) agentSays(room.id, ada.id, "Ada", `note ${texts(room.id).length}`);
+      await router.idle(); calls.length = 0;
+      agentSays(room.id, ada.id, "Ada", "@Bo"); await router.idle();
+      expect(calls.find((c) => c.agentId === bo.id)!.prompt).toContain(`The last ${run + 1} messages were between agents, and no person has spoken since ${spoke} UTC`);
+    }
   });
 
   it("criterion 3 (as amended by owner #468, D146): a long agent-only run is never paused, no notice is posted, and a person is never limited", async () => {

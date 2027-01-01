@@ -3,7 +3,7 @@
 //  1a the cooldown honours retry-after and the reset headers         1b one cooldown for the whole account (every agent)
 //  1c one notice per room: "<provider> usage limit reached, resumes at HH:MM"
 //  1d queued turns wake at the reset, once                              1e agent-to-agent and scheduled turns make no call meanwhile
-//  2a repeated 429 rows of one agent collapse into one row with a count, per agent
+//  2a repeated 429 rows of one agent collapse into one row with a count, per agent (Q111)
 //  2b model calls are not listed under Changes                          2c they are listed under Tool calls
 //  3  tests exist with the fake provider_limit and a stubbed 429 with retry-after
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -201,9 +201,11 @@ describe("#1007 audit: 2 fewer audit rows", () => {
     expect(rows[0]!.detail).toMatch(/\(\+3 more\)$/);
   });
 
-  it.fails("2a gap: the collapse key is the cooldown, not the agent — another agent's 429s fold into the first agent's row", async () => {
+  // Closed by Q111 [automapal-orcie-fe-3]
+  it("2a another agent's 429s in the same cooldown get their own row with their own count", async () => {
     const rows = await rowsAfter429s(["a1", "a1", "a2", "a2"]);
     expect(rows.map((r) => r.agentId).sort()).toEqual(["a1", "a2"]);
+    expect(rows.every((r) => /\(\+1 more\)$/.test(r.detail))).toBe(true);
   });
 
   it("2b Changes (\"Everything\") asks the server to leave model calls out, and the server does", () => {
@@ -219,7 +221,8 @@ describe("#1007 audit: 2 fewer audit rows", () => {
     } finally { log.close(); }
   });
 
-  it.fails("2c gap: model calls are an area filter of the Changes tab; the Tool calls tab (ActivityFeed) does not show them", () => {
+  // Closed by Q110 [automapal-orcie-fe-3]: the Tool calls tab has Show → Model calls (model.* audit rows).
+  it("2c model calls are listed under Tool calls (ActivityFeed's Model calls view)", () => {
     const feed = readFileSync(join(WEB, "ActivityFeed.tsx"), "utf8");
     expect(feed).toMatch(/model\.call|kind: "model\./);
   });
