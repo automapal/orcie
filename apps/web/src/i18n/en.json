@@ -935,7 +935,7 @@
  "settings.section.skills": "Skills",
  "settings.section.skills.hint": "Your Claude Code skills and MCP servers, and which agents use them",
  "settings.section.connectors": "Plugins",
- "settings.section.connectors.hint": "MCP servers and which agents use them",
+ "settings.section.connectors.hint": "Tools for your agents, and which agents use them",
  "settings.section.browser": "Browser",
  "settings.section.browser.hint": "The largest file an agent's browser may download",
  "settings.browser.heading": "Browser downloads",

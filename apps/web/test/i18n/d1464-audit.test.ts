@@ -31,7 +31,8 @@ describe("1. Settings → Connectors is Settings → Plugins, en and zh-CN, with
     expect(en["connectors.settings.lead"]).toBe(HINT_EN);
     expect(zh["connectors.settings.lead"]).toMatch(/^插件/);
   });
-  it.fails("GAP: the section's nav hint, shown under its name in Settings, still names it by MCP (\"MCP servers and which agents use them\")", () => {
+  // Met (Q90) [automapal-orcie-fe-2]: the hint is "Tools for your agents, and which agents use them" (zh-CN 给智能体用的工具…).
+  it("the section's nav hint, shown under its name in Settings, does not name it by MCP", () => {
     for (const s of [en["settings.section.connectors.hint"], zh["settings.section.connectors.hint"]]) expect(s).not.toMatch(/MCP/);
   });
 });
@@ -67,7 +68,9 @@ describe("4. help and site docs use the same words", () => {
     expect(all).toContain("Settings → Plugins");
     expect(all).not.toContain("Settings → Connectors");
   });
-  it.fails("GAP: the user guides' prose still says connector (channels.md \"plugin or connector tools\" and its zh-CN 连接器工具, expose-mcp-endpoint.md \"Removing a connector\", \"each tool of a connector\")", () => {
+  // Met (Q90) [automapal-orcie-fe-2]: channels.md (en + zh-CN) and expose-mcp-endpoint.md say plugin; the server's agent-facing
+  // error is quoted as code, since its text comes from packages/server and is not prose.
+  it("the user guides' prose says plugin, not connector", () => {
     const hits = USER_DOCS.flatMap((f) => prose(read(f)).split("\n").filter((l) => WORD.test(l)).map((l) => `${f}: ${l.trim().slice(0, 60)}`));
     expect(hits).toEqual([]);
   });
