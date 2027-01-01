@@ -4,6 +4,7 @@ import { createHash, createPublicKey, generateKeyPairSync, randomBytes, sign, ve
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Names, SIGN_CLAIM } from "../src/names.js";
 import { Registry } from "../src/registry.js";
@@ -214,6 +215,27 @@ describe("D2038: pairing a space", () => {
     expect((await a.post("/api/v1/chat/codes", SIGN_CHAT_UNBIND, { code_hash: "0".repeat(64), exp: w.now + 60 })).status).toBe(404);
     expect((await a.post("/api/v1/chat/codes", SIGN_CHAT_CODE, { code_hash: "0".repeat(64), exp: w.now + 60, iat: w.now - 60 })).status).toBe(401);
     expect((await a.post("/api/v1/chat/codes", SIGN_CHAT_CODE, { code_hash: "1".repeat(64), exp: w.now + 60, nonce: "n".repeat(16) })).status).toBe(429);
+  });
+  it("refuses a replayed nonce with 409, on its own instance only", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one"), b = w.enroll("bravo-two");
+    const nonce = "replayed-nonce-0001";
+    expect(await a.post("/api/v1/chat/codes", SIGN_CHAT_CODE, { code_hash: "2".repeat(64), exp: w.now + 60, nonce })).toEqual({ status: 200, body: { ok: true } });
+    expect(await a.post("/api/v1/chat/codes", SIGN_CHAT_CODE, { code_hash: "3".repeat(64), exp: w.now + 60, nonce })).toEqual({ status: 409, body: { error: "refused" } });
+    expect(await a.post("/api/v1/chat/spaces/delete", SIGN_CHAT_UNBIND, { space: SPACE, nonce })).toEqual({ status: 409, body: { error: "refused" } });
+    expect((await b.post("/api/v1/chat/codes", SIGN_CHAT_CODE, { code_hash: "4".repeat(64), exp: w.now + 60, nonce })).status).toBe(200);
+  });
+  it("refuses a bind from a second instance while another holds the space (409 space_taken)", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one"), b = w.enroll("bravo-two");
+    await w.pair(a);
+    // B can't get a pending pairing through Chat while A holds the space (the hook answers alreadyPaired), so plant a leftover one.
+    const db = new DatabaseSync(join(w.dir, "cloud.db"));
+    db.prepare("INSERT INTO chat_pending (provider, space, instance_id, until) VALUES ('google', ?, ?, ?)").run(SPACE, b.id, w.now + 600);
+    db.close();
+    expect(await b.post("/api/v1/chat/spaces", SIGN_CHAT_BIND, { space: SPACE, binding_ref: "r" })).toEqual({ status: 409, body: { error: "space_taken" } });
+    expect(w.chat.spacesOf(a.id)).toEqual([{ space: SPACE, binding_ref: "ref-1" }]);
+    expect(w.chat.spacesOf(b.id)).toEqual([]);
   });
 });
 
