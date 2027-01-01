@@ -13,6 +13,7 @@ import type { Router, TypingCard } from "../../domain/conversation-router.js";
 import { EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
 import type { Claim, DeviceHello, ExternalStore } from "../sqlite-external.js";
 import { estimateTokens, utcDay } from "../../domain/budget.js";
+import { scrubTokens } from "../../domain/scrub-tokens.js";
 
 /** Loopback or a private-network address only (07.5): never 0.0.0.0, ::, or a public address. */
 export function allowedExternalHost(h: string): boolean {
@@ -365,11 +366,15 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if (pr.length >= EXTERNAL_LIMITS.progressPerMinute) { refuse(agentId, "progress rate limited"); return out(429, { error: `at most ${EXTERNAL_LIMITS.progressPerMinute} progress calls a minute`, code: "rate_limited" }); }
       pr.push(t); progressCalls.set(agentId, pr);
       if (d.external.containsLiveToken(st) || (typeof note === "string" && d.external.containsLiveToken(note))) { refuse(agentId, "a progress step holding a live agent token; nothing was stored"); return out(400, { error: "the step holds a live agent token; nothing was stored", code: "contains_token" }); }
-      const row: MessageStep = { step: st, status: status as MessageStep["status"], ...(ms !== undefined ? { ms: ms as number } : {}), ...(typeof note === "string" && note.length > 0 ? { publicNote: note } : {}) };
+      // #1631 gap 6 [automapal-orcie-fe-3]: any other secret (a GitHub or API key, a private key, a Bearer value) in the step or its
+      // note is stored and shown redacted ("[token:github]"), never as sent. Redaction never lengthens the text; the cut is a guard.
+      const step = scrubTokens(st).slice(0, EXTERNAL_LIMITS.stepMax);
+      const pub = typeof note === "string" ? scrubTokens(note).slice(0, EXTERNAL_LIMITS.publicNoteMax) : "";
+      const row: MessageStep = { step, status: status as MessageStep["status"], ...(ms !== undefined ? { ms: ms as number } : {}), ...(pub.length > 0 ? { publicNote: pub } : {}) };
       const r = d.external.addStep(cl.claimId, row, now());
       if (r === "closed") return out(404, { error: "no open claim with that id here", code: "not_found" });
       if (r === "full") return out(429, { error: `at most ${EXTERNAL_LIMITS.stepsPerClaim} steps under one claim`, code: "too_many_steps" });
-      if (!blocked(agentId)) { const after = d.external.getClaim(cl.claimId); d.router.externalStep(agentId, c, st, after && cardWith(after)); }
+      if (!blocked(agentId)) { const after = d.external.getClaim(cl.claimId); d.router.externalStep(agentId, c, step, after && cardWith(after)); }
       return out(200, { ok: true });
     }
     if (req.method === "POST" && route === "/ask" && d.ask) {

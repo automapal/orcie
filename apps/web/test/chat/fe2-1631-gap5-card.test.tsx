@@ -38,9 +38,11 @@ describe("#1631 gap 5 room header label", () => {
     expect(screen.queryByTestId("room-external-card-offline")).toBeNull();
     rerender(<ExternalCards names={{ a1: "Far" }} cards={{ a1: { claimId, owner: true } }} />);
     expect(screen.getByTestId("room-external-card-owner")).toHaveTextContent(zh ? "正在等待负责人回复" : "waiting for the owner");
+    expect(screen.getByTestId("room-external-card")).toHaveAttribute("data-state", "waiting");
     expect(screen.queryByTestId("room-external-card-offline")).toBeNull();
     rerender(<ExternalCards names={{ a1: "Far" }} cards={{ a1: { claimId, offline: true } }} />);
     expect(screen.getByTestId("room-external-card-offline")).toHaveTextContent(zh ? "已离线，正在重新连接" : "offline, reconnecting");
+    expect(screen.getByTestId("room-external-card")).toHaveAttribute("data-state", "offline");
     expect(screen.queryByTestId("room-external-card-owner")).toBeNull();
   });
 });

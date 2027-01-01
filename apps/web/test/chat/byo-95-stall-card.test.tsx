@@ -27,7 +27,7 @@ describe("§9.5 stalled card state", () => {
     expect(s.externalCards?.c1?.a1?.stalled).toBeUndefined();
     s = applyEvent(s, typing({ on: true, claimId, claimAt: iso(T), progressAt: iso(T), stalled: true }));
     s = applyEvent(s, { type: "message", message: { id: "m1", conversationId: "c1", senderId: "a1", senderName: "Far", senderRole: "agent", text: "done", createdAt: iso(T + 7 * 60_000) } } as never);
-    expect(s.externalCards?.c1?.a1).toBeUndefined();
+    expect(s.externalCards?.c1?.a1).toEqual({ claimId, claimAt: iso(T), done: { steps: [], at: iso(T + 7 * 60_000) } }); // #1631 gap 6: folds to done
   });
 });
 

@@ -1,6 +1,6 @@
 // byo-agents §9.7 [automapal-orcie-fe-3]: the external agent's status card. Its times count from the server's claimAt and
 // stepAt (a reload shows the same times), "task" and the claim id's first 8 characters, "waiting for the session" and
-// "queued (N waiting)"; the state keeps one card per agent and conversation and drops it when the agent stops or posts.
+// "queued (N waiting)"; the state keeps one card per agent and conversation and (#1631 gap 6, in external-card-1631) keeps it off or done when the agent stops or posts.
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExternalCards, cardTime } from "../../src/ExternalCard";
@@ -16,7 +16,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 describe("§9.7 card state", () => {
   const typing = (extra: Record<string, unknown>) => ({ type: "typing", conversationId: "c1", agentId: "a1", ...extra }) as never;
 
-  it("keeps the server's fields, replaces them on the next line with a claim, and drops them on off", () => {
+  it("keeps the server's fields, replaces them on the next line with a claim, and marks them off on off (#1631 gap 6)", () => {
     let s = applyEvent(initialState(), typing({ on: true, claimId, claimAt: iso(T), step: "reading", stepAt: iso(T + 60_000) }));
     expect(s.externalCards?.c1?.a1).toEqual({ claimId, claimAt: iso(T), step: "reading", stepAt: iso(T + 60_000) });
     s = applyEvent(s, typing({ on: true, claimId, claimAt: iso(T), step: "reading", stepAt: iso(T + 60_000), waiting: "session", queued: 2 }));
@@ -27,7 +27,7 @@ describe("§9.7 card state", () => {
     s = applyEvent(s, typing({ on: true, claimId, claimAt: iso(T) }));
     expect(s.externalCards?.c1?.a1).toEqual({ claimId, claimAt: iso(T) });
     s = applyEvent(s, typing({ on: false }));
-    expect(s.externalCards?.c1?.a1).toBeUndefined();
+    expect(s.externalCards?.c1?.a1).toEqual({ claimId, claimAt: iso(T), off: true });
   });
 
   it("drops bad values: no card without a hex claim id, no bad times, queued at least 0", () => {
