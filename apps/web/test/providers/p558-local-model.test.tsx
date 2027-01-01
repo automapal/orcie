@@ -36,6 +36,18 @@ describe("#558 Local model card", () => {
     expect(screen.getByTestId("local-chip-acct_a-tiny").textContent).toBe("no tool calls");
     expect(screen.getByTestId("local-badnote-acct_a")).toBeTruthy();
   });
+  it("#558 7b: a model the probe has not judged reads 'not verified', not 'tools OK' (en + zh-CN) [automapal-orcie-fe-2]", async () => {
+    const e = { ...ep("acct_a", "Office", ["qwen", "new"]), toolsOk: { qwen: true } };
+    mount(fakeApi([e]));
+    expect(await screen.findByTestId("local-endpoint-acct_a")).toBeTruthy();
+    expect(screen.getByTestId("local-chip-acct_a-qwen").textContent).toBe("tools OK");
+    const chip = screen.getByTestId("local-chip-acct_a-new");
+    expect(chip.textContent).toBe("not verified");
+    expect(chip.className).toContain("unverified");
+    expect(screen.queryByTestId("local-badnote-acct_a")).toBeNull();
+    act(() => setLocale("zh-CN"));
+    expect(screen.getByTestId("local-chip-acct_a-new").textContent).toBe(zh["local.toolsUnverified"]);
+  });
   it("check again calls the check route and reloads", async () => {
     const a = fakeApi([ep("acct_a", "Office", ["qwen"])]);
     mount(a);

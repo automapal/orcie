@@ -80,6 +80,25 @@ describe("#183 notice reasons on the web", () => {
     expect(systemText({ text: SERVER, noticeReason: "agent.web_browser_default_on", noticeParams: { names: "Ada, Bo", more: 3 } }, true)).toContain("Ada, Bo 等，另有 3 个");
   });
 
+  // Q80 #1007 1c [automapal-orcie-be-3]: a limit notice names its provider; one stored before the provider param keeps the plain sentence.
+  it("a usage-limit notice names the provider; an older one without it says \"AI 服务商\"", () => {
+    act(() => setLocale("zh-CN"));
+    expect(reasonText({ noticeReason: "turn.provider_limit_until", noticeParams: { at: "10:05 UTC", provider: "claude" } })).toBe("Claude 已达到用量上限。智能体将在 10:05 UTC 恢复并回复，无需重新发送。");
+    expect(reasonText({ noticeReason: "turn.provider_limit", noticeParams: { agent: "Ada", provider: "claude" } })).toBe("Ada 无法回复：它的 Claude 已达到用量上限。请稍后再试。");
+    expect(reasonText({ noticeReason: "turn.provider_limit", noticeParams: { agent: "Ada", provider: "some-new" } })).toBe("Ada 无法回复：它的 some-new 已达到用量上限。请稍后再试。");
+    expect(reasonText({ noticeReason: "turn.provider_limit_until", noticeParams: { at: "10:05 UTC" } })).toBe("AI 服务商已达到用量上限。智能体将在 10:05 UTC 恢复并回复，无需重新发送。");
+    expect(reasonText({ noticeReason: "turn.provider_limit", noticeParams: { agent: "Ada" } })).toBe("Ada 无法回复：它的 AI 服务商已达到用量上限。请稍后再试。");
+  });
+
+  // #210 (3) [automapal-orcie-be-3]: the build notice says the message is kept; in a room it names no agent (one for all of them).
+  it("a build notice says the message is kept, and in a room names no agent", () => {
+    act(() => setLocale("zh-CN"));
+    expect(reasonText({ noticeReason: "turn.images_building", noticeParams: { agent: "Ada" } })).toBe("Ada 将在几分钟后回复：Orcie 更新后仍在构建智能体镜像。你的消息已保留，构建完成后 Ada 会回复。");
+    expect(reasonText({ noticeReason: "turn.images_building", noticeParams: {} })).toBe("这里的智能体将在几分钟后回复：Orcie 更新后仍在构建智能体镜像。你的消息已保留，构建完成后它们会回复。");
+    // English shows the server's own words; its catalog sentence matches them.
+    expect((catalogs.en as Record<string, unknown>)["notice.reason.turn.images_building.room"]).toBe("The agents here will answer in a few minutes: Orcie is still building its agent images after an update. Your message is kept, and they answer it once the build is done.");
+  });
+
   it("names stay plain text, never markup", () => {
     act(() => setLocale("zh-CN"));
     expect(reasonText({ noticeReason: "room.agent_joined", noticeParams: { agent: "<img src=x onerror=1>" } })).toBe("<img src=x onerror=1> 加入了房间。");

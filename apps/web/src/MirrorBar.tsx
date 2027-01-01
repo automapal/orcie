@@ -41,7 +41,9 @@ export function MirrorBar({ mirror, composer }: { mirror: MirrorView; composer?:
           </>
         )}
       </p>
-      {!ended && composer ? <div className="mirror-composer">{composer}</div> : null}
+      {!ended && composer ? <div className="mirror-composer">{composer}
+        {/* #484 5b [automapal-orcie-fe]: the guest's composer is text only (D105), so say so. */}
+        <p className="mirror-sub" data-testid="mirror-text-only">{tr("mirror.textOnly")}</p></div> : null}
     </div>
   );
 }

@@ -555,22 +555,28 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     }
   }
   /**
-   * #1469 (doctor): containers of ours that are not running and still mount an agent's host-block marker volume, other than
-   * that agent's own container. Each one keeps the volume in use, so the next start of that agent fails "volume is in use".
+   * #1469 (doctor): containers of ours that still mount an agent's host-block marker volume, other than that agent's own
+   * container. Each one keeps the volume in use, so the next start of that agent fails "volume is in use". A stopped one
+   * (Created, Exited, Dead) that start removes itself; a running one it never removes (the start fails closed), so it is listed
+   * with `running: true` for the doctor to name [automapal-orcie-be-4]. The agent's own helper while it runs is not listed: it
+   * is a one-shot `--rm` run of the start in progress.
    */
-  async function hostBlockOrphans(): Promise<Array<{ name: string; image: string; volume: string }>> {
+  async function hostBlockOrphans(): Promise<Array<{ name: string; image: string; volume: string; running?: true }>> {
     const r = await exec(["ps", "--all", "--filter", `label=${label}`, "--format", "{{.ID}}"]);
     if (r.code !== 0) return [];
-    const out: Array<{ name: string; image: string; volume: string }> = [];
+    const out: Array<{ name: string; image: string; volume: string; running?: true }> = [];
     for (const id of r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x))) {
       const i = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}|{{.Name}}|{{.Config.Image}}|{{range .Mounts}}{{.Name}}={{.Destination}}\t{{end}}|{{.State.Status}}`, id]);
       if (i.code !== 0) continue;
       const [ws, rawName = "", image = "", mounts = "", state = ""] = i.stdout.trim().split("|");
-      if (ws !== opts.workspaceId || !["created", "exited", "dead"].includes(state.trim())) continue;
+      if (ws !== opts.workspaceId) continue;
+      const running = !["created", "exited", "dead"].includes(state.trim());
       const name = rawName.replace(/^\//, "");
       const vol = mounts.split("\t").map((m) => m.split("=")[0] ?? "").find((v) => v.endsWith("-hostblock"));
-      if (!vol || name === vol.slice(0, -"-hostblock".length)) continue;
-      out.push({ name, image, volume: vol });
+      if (!vol) continue;
+      const agent = vol.slice(0, -"-hostblock".length);
+      if (name === agent || (running && name === `${agent}.hostblock`)) continue;
+      out.push(running ? { name, image, volume: vol, running: true } : { name, image, volume: vol });
     }
     return out;
   }
@@ -926,12 +932,12 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * one is reused only from the same image, with the same HMAC label, at its fixed address.
    */
   async function ensureConnectorsNow(spec: ConnectorStartSpec, user: string) {
-    if (!IMAGE_REF.test(spec.image) || !IMAGE_REF.test(spec.egressImage)) throw new Error("invalid connectors image reference");
+    if (!IMAGE_REF.test(spec.image) || !IMAGE_REF.test(spec.egressImage)) throw new Error("invalid plugins image reference");
     const base = nameOf(spec.agentId), sc = `${base}-connectors`, net = `${base}-connectors-net`, vol = `${base}-connectors-cache`;
     const l = await lookup(spec.agentId, "-connectors");
     if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
     const want = await exec(["image", "inspect", "--format", "{{.Id}}", spec.image]);
-    if (want.code !== 0) throw new Error("connectors image not found; run setup again to build it");
+    if (want.code !== 0) throw new Error("plugins image not found; run setup again to build it");
     const wantId = want.stdout.trim();
     const hmac = envLabel(envKey, wantId, spec.fingerprint);
     const fixed = await sidecarAddr(net);
@@ -951,9 +957,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       await serial("egress", () => exec(["network", "disconnect", "--force", net, egressName]));
       await must(["network", "rm", net]);
     }
-    if (!good) await createSidecarNet(net, "connector sidecar");
+    if (!good) await createSidecarNet(net, "plugin sidecar");
     const addr = await sidecarAddr(net);
-    if (!addr) throw new Error("the connector sidecar's network has no fixed address for it");
+    if (!addr) throw new Error("the plugin sidecar's network has no fixed address for it");
     await ensureEgress(spec.egressImage, user, net);
     if ((await exec(["volume", "inspect", vol])).code !== 0) await must(["volume", "create", "--label", label, vol]);
     await must([
@@ -969,7 +975,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     const started = await lookup(spec.agentId, "-connectors");
     if (started.kind !== "ours" || started.j.State?.Running !== true) {
       if (started.kind === "ours") { forget(started.j.Id); await exec(["rm", "--force", started.j.Id ?? sc]); }
-      throw new Error("the connector sidecar stopped right after it started; see its log");
+      throw new Error("the plugin sidecar stopped right after it started; see its log");
     }
     await connectorsUnhold(addr);
   }
@@ -980,7 +986,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     const r = await exec(["exec", "-i", e.j.Id!, "node", "/app/src/ctl.mjs", "egress"], `${JSON.stringify({ cmd: "unhold", addr })}\n`, 10_000);
     let ok = false;
     try { ok = (JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { held?: unknown }).held === false; } catch { /* no answer */ }
-    if (!ok) throw new Error("the egress proxy didn't take the connector sidecar's address");
+    if (!ok) throw new Error("the egress proxy didn't take the plugin sidecar's address");
   }
   async function removeConnectorsNow(agentId: string) {
     const base = nameOf(agentId);

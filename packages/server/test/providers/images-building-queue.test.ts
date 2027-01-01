@@ -85,4 +85,28 @@ describe("#210 turns during an image rebuild", () => {
     router.tick(); await router.idle();
     expect(fake.turns).toHaveLength(1);
   });
+
+  // [automapal-orcie-be-4] #210 gap (1): the build replaces the container, so a container_down then is queued too.
+  it("a container that is down during the build is queued like any failure, not told to restart and send again", async () => {
+    const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+    fake.script([{ fail: "container_down" }, "back up"]);
+    await ownerSays(a.dmId, "are you there?");
+    expect(texts(a.dmId).some((t) => /Restart it|send the message again/i.test(t))).toBe(false);
+    expect(texts(a.dmId).find((t) => t.includes("building its agent images"))).toContain("Your message is kept");
+    building = false;
+    router.tick(); await router.idle();
+    expect(fake.turns).toHaveLength(2);
+    expect(fake.turns[1]!.prompt).toContain("are you there?");
+    expect(texts(a.dmId)).toContain("back up");
+  });
+
+  it("with no build a container that is down gets the Restart notice, and tick runs nothing", async () => {
+    building = false;
+    const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+    fake.script([{ fail: "container_down" }, "should not run"]);
+    await ownerSays(a.dmId, "hi");
+    expect(texts(a.dmId).some((t) => t.includes("Restart it, then send the message again"))).toBe(true);
+    router.tick(); await router.idle();
+    expect(fake.turns).toHaveLength(1);
+  });
 });

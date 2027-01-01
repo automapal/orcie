@@ -40,7 +40,8 @@ test.describe("#1444 Settings → Notifications", () => {
 
   /** Tab from the page title until the switch has focus, as someone using only the keyboard would. */
   async function tabToSwitch(page: Page) {
-    const sw = page.getByTestId("notifications-switch");
+    // The inbox row's switch: since #2011 a default server also lists the web push channel.
+    const sw = page.locator('[data-testid="notifications-row"][data-channel="inbox"]').getByTestId("notifications-switch");
     for (let i = 0; i < 40 && !(await sw.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Tab");
     await expect(sw).toBeFocused();
     return sw;

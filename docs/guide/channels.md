@@ -160,7 +160,7 @@ Binding a group is your consent that the agent's answers in those threads leave 
 
 A turn that a guest line started is always **tainted**, and the binding's grant decides the rest:
 
-- **Discuss** (the default). The agent answers in text only. It gets no plugin or connector tools, and gated platform tools are
+- **Discuss** (the default). The agent answers in text only. It gets no plugin tools, and gated platform tools are
   refused, even in relaxed mode. Agents on your own machine run with their tools off. The agent is told "tools are off for
   questions from chat guests".
 - **Use tools**. Only an owner sets it, with two-step, after the warning "Anyone in this group can try to make the agent use its

@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { hideArgSecrets, type ConnectorFailedCode, type McpServerRefusedCode } from "@orcie/contract";
+import { hideArgSecrets, VIEW_SECRET_SHORT_FLAGS, type ConnectorFailedCode, type McpServerRefusedCode } from "@orcie/contract";
 import { CONNECTOR_SERVER, CONNECTOR_TOOL, RESERVED_CONNECTORS, TOOL_NAME_MAX } from "./activity.js";
 
 export const MCP_LIMITS = { configBytes: 4 * 1024 * 1024, answerBytes: 4 * 1024 * 1024, tools: 500, pages: 10, schemaBytes: 32 * 1024, descriptionMax: 1024, outputChars: 100_000, headers: 8 } as const;
@@ -49,11 +49,11 @@ export const STDIO_COMMANDS: ReadonlySet<string> = new Set(["npx", "uvx", "uv", 
 export const STDIO_LIMITS = { args: 32, argChars: 512, envNames: 16 } as const;
 export const STDIO_REFUSED = {
   noCommand: "it has no command to run",
-  commandPath: "the command is a path on your machine: Orcie runs only npx, uvx, uv, node or python from its own connector image",
-  commandUnknown: "Orcie runs only npx, uvx, uv, node or python from its own connector image",
-  pathArg: "an argument is a path on your machine, and the connector sidecar can't see your files",
-  filesystem: "a filesystem server needs your files, and connectors that read your files aren't supported",
-  git: "a git server needs your repositories, and connectors that read your files aren't supported",
+  commandPath: "the command is a path on your machine: Orcie runs only npx, uvx, uv, node or python from its own plugin image",
+  commandUnknown: "Orcie runs only npx, uvx, uv, node or python from its own plugin image",
+  pathArg: "an argument is a path on your machine, and the plugin sidecar can't see your files",
+  filesystem: "a filesystem server needs your files, and plugins that read your files aren't supported",
+  git: "a git server needs your repositories, and plugins that read your files aren't supported",
   tooManyArgs: `more than ${STDIO_LIMITS.args} arguments, or an argument over ${STDIO_LIMITS.argChars} characters`,
   tooManyEnv: `more than ${STDIO_LIMITS.envNames} env values`,
 } as const;
@@ -173,7 +173,7 @@ export function discoverMcp(src: { claudeJson?: string; folders?: readonly strin
 }
 
 /** The view of a found server: without its URL, and its args with their secrets hidden (#191; the pin is of the real args). */
-export const foundView = ({ url: _url, ...f }: FoundMcpFull): FoundMcp => (f.args ? { ...f, args: hideArgSecrets(f.args) } : f);
+export const foundView = ({ url: _url, ...f }: FoundMcpFull): FoundMcp => (f.args ? { ...f, args: hideArgSecrets(f.args, { secretShortFlags: VIEW_SECRET_SHORT_FLAGS }) } : f);
 
 // ---- the client ----
 
@@ -197,7 +197,7 @@ async function readCapped(res: Response): Promise<string> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MCP_LIMITS.answerBytes) { void reader.cancel(); throw new McpError("the connector's answer is too large", "too_large"); }
+    if (size > MCP_LIMITS.answerBytes) { void reader.cancel(); throw new McpError("the plugin's answer is too large", "too_large"); }
     parts.push(value);
   }
   return Buffer.concat(parts).toString("utf8");
@@ -212,12 +212,12 @@ function pickAnswer(text: string, eventStream: boolean, id: number): Record<stri
       if (data) { try { msgs.push(JSON.parse(data)); } catch { /* not JSON: skipped */ } }
     }
   } else {
-    try { const j = JSON.parse(text) as unknown; msgs.push(...(Array.isArray(j) ? j : [j])); } catch { throw new McpError("the connector's answer is not JSON", "not_json"); }
+    try { const j = JSON.parse(text) as unknown; msgs.push(...(Array.isArray(j) ? j : [j])); } catch { throw new McpError("the plugin's answer is not JSON", "not_json"); }
   }
   const m = msgs.map(obj).find((x) => x !== undefined && x["id"] === id);
-  if (!m) throw new McpError("the connector sent no answer", "no_answer");
+  if (!m) throw new McpError("the plugin sent no answer", "no_answer");
   const err = obj(m["error"]);
-  if (err) throw new McpError(`the connector refused: ${typeof err["message"] === "string" ? err["message"].slice(0, 200) : "error"}`, "rpc_error");
+  if (err) throw new McpError(`the plugin refused: ${typeof err["message"] === "string" ? err["message"].slice(0, 200) : "error"}`, "rpc_error");
   return obj(m["result"]) ?? {};
 }
 
@@ -235,11 +235,11 @@ export async function openMcp(fetchFn: Fetch, url: string, headers: Readonly<Rec
     if (payload["method"] !== "initialize") h["mcp-protocol-version"] = MCP_PROTOCOL;
     let res: Response;
     try { res = await fetchFn(url, { method: "POST", headers: h, body: JSON.stringify({ jsonrpc: "2.0", ...payload }), redirect: "error", ...(signal ? { signal } : {}) }); } catch (e) {
-      if (signal?.aborted) throw new McpError("the connector timed out", "timeout");
-      throw new McpError(`the connector can't be reached${e instanceof Error && /redirect/i.test(e.message) ? " (it redirected)" : ""}`, "unreachable");
+      if (signal?.aborted) throw new McpError("the plugin timed out", "timeout");
+      throw new McpError(`the plugin can't be reached${e instanceof Error && /redirect/i.test(e.message) ? " (it redirected)" : ""}`, "unreachable");
     }
-    if (res.status === 401 || res.status === 403) throw new McpError(`the connector refused the secret (HTTP ${res.status})`, "secret_refused");
-    if (res.status >= 300) throw new McpError(`the connector answered HTTP ${res.status}`, "http_error");
+    if (res.status === 401 || res.status === 403) throw new McpError(`the plugin refused the secret (HTTP ${res.status})`, "secret_refused");
+    if (res.status >= 300) throw new McpError(`the plugin answered HTTP ${res.status}`, "http_error");
     return res;
   };
   const request = async (method: string, params: unknown) => {
@@ -302,7 +302,7 @@ export async function callToolOn(s: McpSession, tool: string, args: unknown): Pr
   let text = parts.join("\n");
   if (!text && r["structuredContent"] !== undefined) text = JSON.stringify(r["structuredContent"]);
   text = cutChars(text, MCP_LIMITS.outputChars);
-  if (r["isError"] === true) throw new McpError(`the connector's tool failed: ${cutChars(text, 500) || "no detail"}`, "tool_failed");
+  if (r["isError"] === true) throw new McpError(`the plugin's tool failed: ${cutChars(text, 500) || "no detail"}`, "tool_failed");
   return text;
 }
 
@@ -339,19 +339,19 @@ export function openStdioMcp(pipe: McpPipe, signal?: AbortSignal): Promise<McpSe
     if (!w) return;
     waiting.delete(m["id"]);
     const err = obj(m["error"]);
-    if (err) w.fail(new McpError(`the connector refused: ${typeof err["message"] === "string" ? err["message"].slice(0, 200) : "error"}`, "rpc_error"));
+    if (err) w.fail(new McpError(`the plugin refused: ${typeof err["message"] === "string" ? err["message"].slice(0, 200) : "error"}`, "rpc_error"));
     else w.ok(obj(m["result"]) ?? {});
   };
   pipe.onData((d) => {
     if (dead) return;
     total += d.byteLength;
     buf += d.toString("utf8");
-    if (total > MCP_LIMITS.answerBytes * 2 || buf.length > MCP_LIMITS.answerBytes) { die(new McpError("the connector's answer is too large", "too_large")); return; }
+    if (total > MCP_LIMITS.answerBytes * 2 || buf.length > MCP_LIMITS.answerBytes) { die(new McpError("the plugin's answer is too large", "too_large")); return; }
     let i: number;
     while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) onLine(line); }
   });
-  pipe.onEnd(() => die(new McpError("the connector stopped before it answered", "no_answer")));
-  const onAbort = () => die(new McpError("the connector timed out", "timeout"));
+  pipe.onEnd(() => die(new McpError("the plugin stopped before it answered", "no_answer")));
+  const onAbort = () => die(new McpError("the plugin timed out", "timeout"));
   if (signal?.aborted) onAbort(); else signal?.addEventListener("abort", onAbort, { once: true });
   const send = (payload: Record<string, unknown>) => { if (!dead) pipe.write(`${JSON.stringify({ jsonrpc: "2.0", ...payload })}\n`); };
   const request = (method: string, params: unknown) => new Promise<Record<string, unknown>>((ok, fail) => {

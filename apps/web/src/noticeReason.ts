@@ -37,11 +37,19 @@ function sentence(reason: NoticeReason, p: NoticeParams): { key: TKey; vars: Rec
       key = `notice.reason.limit.daily_reached.${p["kind"]}`;
       if (typeof p["limit"] === "number") vars["limit"] = p["limit"].toLocaleString(getLocale());
       break;
+    // Q80 #1007 1c [automapal-orcie-be-3]: the limit notices name the provider; older ones carry none and keep the plain sentence.
+    case "turn.provider_limit": case "turn.provider_limit_until":
+      if (typeof p["provider"] === "string") { key = `${key}.named`; vars["provider"] = providerName(p["provider"])!; }
+      break;
     case "turn.container_down": // older notices carry no cause: they keep the plain sentence
       if (typeof p["cause"] === "string" && ["not_running", "no_port", "no_connect", "http"].includes(p["cause"])) key = `notice.reason.turn.container_down.${p["cause"]}`;
       break;
     case "agent.web_browser_default_on":
       if (typeof p["names"] === "string" && typeof p["more"] === "number") vars["names"] = t("notice.reason.agent.web_browser_default_on.more", { names: p["names"], more: p["more"] });
+      break;
+    // #210 (3) [automapal-orcie-be-3]: in a room the build notice names no agent (one for all of them there).
+    case "turn.images_building":
+      if (p["agent"] === undefined) key = "notice.reason.turn.images_building.room";
       break;
     case "room.agent_removed_by_host":
       if (p["agent"] === undefined) key = "notice.reason.room.agent_removed_by_host.anon";

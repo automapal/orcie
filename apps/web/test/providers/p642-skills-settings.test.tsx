@@ -90,6 +90,15 @@ describe("#642 Settings → Skills", () => {
     for (const l of ["hunter2", "sslmode", "BSAsecret123", "tok-9"]) expect(document.body.textContent).not.toContain(l);
   });
 
+  it("hides -k's value in a stdio server's command line and keeps -p 5432", async () => {
+    // #885 1c [automapal-orcie-fe-3]: commandLine() passes VIEW_SECRET_SHORT_FLAGS, as the server's views do.
+    const { api } = fakeApi((u) => u === "/api/local/mcp" ? json({ servers: [server("pay", { transport: "stdio", host: undefined, command: "npx", args: ["pay-mcp", "-p", "5432", "-k", "sk-live-xxx", "-k=sk-live-yyy"] })], connectors: [] }) : happy(u));
+    await mount(api);
+    const pay = await rowOf("skills-settings-mcp-row", "pay");
+    expect(within(pay).getByTestId("skills-settings-mcp-meta").querySelector("code")!.textContent).toBe("npx pay-mcp -p 5432 -k *** -k=***");
+    for (const l of ["sk-live-xxx", "sk-live-yyy"]) expect(document.body.textContent).not.toContain(l);
+  });
+
   it("says so when no agent can load skills, and doesn't ask the server for them", async () => {
     const { api, urls } = fakeApi((u) => {
       if (u === "/api/agents") return json({ agents: [{ id: "h1", name: "Hal", kind: "container", providerId: "openai", dmId: "dm-h1", profile: {}, org: {} }] });

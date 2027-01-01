@@ -26,6 +26,8 @@ export {
 export { validateManifest, manifestPorts, isNetHost, isJwtIssuer, isJwksUrl, type ManifestCheck, type ManifestProblem } from "./manifest.js";
 export { isSemver, parseApiRange, apiSatisfies, type ApiRange } from "./semver.js";
 export { safePath } from "./paths.js";
+// #1632 [automapal-orcie-be-3]: the signin.complete reply (d1632 §2-§4).
+export { signinRefusal, SIGNIN_REFUSAL_CODE, SIGNIN_REFUSAL_MAX_CHARS, type SigninCompleteResult, type SigninIdentity, type SigninRefusal } from "./signin.js";
 export { readTar, type PackageFile, type TarRead, type TarRefusal } from "./tar.js";
 export {
   verifyPackageSignatures, signPackage, countersignPackage, parseSignatureFile, encodeSignatureFile, sha256Hex,

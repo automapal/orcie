@@ -197,7 +197,7 @@ describe("#1364 MCP OAuth: refresh", () => {
     as.failRefresh(400);
     as.fetch.mockClear();
     const err = await o.refresh("notes", done.auth).catch((e: unknown) => e as McpOAuthError);
-    expect(err).toMatchObject({ code: "needs_sign_in", message: "connector needs sign-in" });
+    expect(err).toMatchObject({ code: "needs_sign_in", message: "plugin needs sign-in" });
     expect(as.fetch).toHaveBeenCalledTimes(1);
     const { refreshEntry: _r, ...noRefresh } = done.auth;
     await expect(o.refresh("notes", noRefresh as OAuthAuth)).rejects.toMatchObject({ code: "needs_sign_in" });

@@ -29,6 +29,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/2fa/verify", access: "session" },
   /** Sign-in methods and Google sign-in (spec 04 section 1, L2.2): open, also signed out. The callback always redirects to "/". */
   { method: "GET", pattern: "/api/auth/methods", access: "public" },
+  /** d1632 §4 [automapal-orcie-be-3]: a plugin's refusal for the sign-in page, once, by the one-use `outcome` id of its redirect (2 minutes). */
+  { method: "GET", pattern: "/api/auth/signin-outcome/:id", access: "public" },
   { method: "GET", pattern: "/api/auth/google/start", access: "public" },
   { method: "GET", pattern: "/api/auth/google/callback", access: "public" },
   { method: "GET", pattern: "/api/auth/cloud/callback", access: "public" },
@@ -47,6 +49,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/me/notifications/:id", access: "session" },
   { method: "POST", pattern: "/api/me/notifications/:id/link", access: "session" },
   { method: "DELETE", pattern: "/api/me/notifications/:id/link", access: "session" },
+  { method: "GET", pattern: "/api/me/push", access: "session" },
+  { method: "PUT", pattern: "/api/me/push", access: "session" },
+  { method: "DELETE", pattern: "/api/me/push", access: "session" },
   /** #1639 [automapal-orcie-be-4]: the person's own pinned conversations, in their order (MePins). Per person; PUT replaces the whole list. */
   { method: "GET", pattern: "/api/me/pins", access: "session" },
   { method: "PUT", pattern: "/api/me/pins", access: "session" },

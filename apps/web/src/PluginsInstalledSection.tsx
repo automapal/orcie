@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { ApiError, SignedOutError, type Api, type PluginPackage, type PluginRow, type PluginState, type PluginsView } from "./api";
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
+import { lanPowerText } from "./notEncrypted";
 import { PluginManage, type PluginNote } from "./PluginManage";
 import { PluginActivity } from "./PluginActivity";
 import type { ConversationView } from "./contract";
@@ -182,7 +183,8 @@ export function PluginsInstalledSection({ api, onSignedOut, onSetUpTwoFactor, tw
       put(row);
       if (signedOut(e)) { markBusy(row.id, false); return; }
       if (on && e instanceof ApiError && e.code !== undefined && NEEDS_2FA.has(e.code)) setNeeds2fa(true);
-      setNote({ id: row.id, text: tr(on ? "plugins.switch.failedOn" : "plugins.switch.failedOff", { name: row.name }), alert: true });
+      // #671 Q104 [automapal-orcie-frontend]: an owner-power refusal over the home network says why and where, not "Try again".
+      setNote({ id: row.id, text: lanPowerText(e) ?? tr(on ? "plugins.switch.failedOn" : "plugins.switch.failedOff", { name: row.name }), alert: true });
     }
     markBusy(row.id, false);
   };

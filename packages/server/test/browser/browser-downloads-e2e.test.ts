@@ -22,14 +22,15 @@ const MB = 1024 * 1024;
 let dir = ""; let srv: RunningServer | undefined; let svc: Server | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; svc?.close(); svc = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
 
-/** A sidecar holding saved files, answering the hand-off commands the way packages/browser/src/main.mjs does. */
-function sidecar(files: Map<string, Buffer>, urls = new Map<string, string>()) {
+/** A sidecar holding saved files, answering the hand-off commands the way packages/browser/src/main.mjs does. Each name in
+ * `liars` is listed with `size: 10`, whatever its real size (#596). */
+function sidecar(files: Map<string, Buffer>, urls = new Map<string, string>(), liars = new Set<string>()) {
   const cmds: string[] = []; const limits: Array<Record<string, unknown>> = [];
   const answer = async (c: Record<string, unknown>): Promise<Record<string, unknown> | undefined> => {
     cmds.push(String(c["cmd"]));
     const name = String(c["name"]);
     switch (c["cmd"]) {
-      case "downloads": return { files: [...files].map(([n, b]) => ({ name: n, size: b.length, ...(urls.has(n) ? { url: urls.get(n) } : {}) })), refused: [] };
+      case "downloads": return { files: [...files].map(([n, b]) => ({ name: n, size: liars.has(n) ? 10 : b.length, ...(urls.has(n) ? { url: urls.get(n) } : {}) })), refused: [] };
       case "download_limits": limits.push(c); return { maxBytes: c["maxBytes"], allowed: (c["allow"] as unknown[]).length };
       case "download_read": {
         const b = files.get(name); if (!b) return { error: "unknown file" };
@@ -170,5 +171,53 @@ describe("browser downloads land in the agent's storage as untrusted files (#568
     files.set("big2.iso", iso); urls.set("big2.iso", src); await turn();
     expect(existsSync(join(storage, "downloads", "big2.iso"))).toBe(false);
     // (This rig never starts the sidecar through the registry, so no download_limits push reaches it: the server's own check let the file in.)
+  });
+
+  it("#596: a file the sidecar reports as size 10 but is over the cap goes through the server's PUT, is refused part way, and the next file still lands", async () => {
+    dir = mkdtempSync(join(realpathSync(tmpdir()), "orcie-dle2e-"));
+    const storage = join(dir, "agent-storage"); mkdirSync(storage);
+    const runner: TurnFn = async function* () { /* no turns run here */ };
+    svc = createAgentService({ token: TOKEN, runner: withDecide(runner, toolAllowed), downloadsDir: join(storage, "downloads") });
+    await new Promise<void>((r) => svc!.listen(0, "127.0.0.1", r));
+    const agentPort = (svc.address() as AddressInfo).port;
+    const files = new Map<string, Buffer>();
+    const sc = sidecar(files, new Map(), new Set(["a-liar.bin"]));
+    const containers = { useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
+      startBrowser: async () => undefined, removeBrowser: async () => undefined, freeMemoryMb: async () => 8192, egressHold: async () => true,
+      token: () => TOKEN, inspect: async () => ({ hostPort: agentPort }), inspectBrowser: async () => ({ state: "running" }),
+      browserControl: async (_id: string, c: Record<string, unknown>) => sc.answer(c) } as unknown as AgentContainers;
+    const providers = createProviderRegistry(); const fake = new FakeProvider("fake"); providers.register(fake);
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "fake", containers, browserAvailable: true, serverKeyPath: keyPath() });
+    const { cookie, csrf } = await ownerSession(srv.url, dir, true);
+    const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const cy = (await (await call("POST", "/api/agents", { name: "Cy", providerId: "fake", browser: true })).json()) as { id: string; dmId: string };
+    // Cap 3 MB, file 5 MB: the first chunk read is under the cap, so the PUT (sent with the reported content-length: 10) has started
+    // when a later chunk takes the read past it.
+    expect((await call("PUT", "/api/browser/download-cap", { maxMb: 3 })).status).toBe(200);
+    const ok = Buffer.from("fine");
+    files.set("a-liar.bin", Buffer.alloc(5 * MB, 1)); files.set("b.txt", ok);
+    fake.script([{ text: "done", tools: [{ name: "browser_navigate", args: {}, end: "ok" }] }]);
+    expect((await call("POST", `/api/conversations/${cy.dmId}/messages`, { text: "go", clientMessageId: "m1" })).status).toBe(201);
+    await srv.idle(); await srv.idle();
+
+    // Nothing of the liar is written (no partial file either); the honest file lands whole; the sidecar has dropped both.
+    expect(readdirSync(join(storage, "downloads"))).toEqual(["b.txt"]);
+    expect(readFileSync(join(storage, "downloads", "b.txt")).equals(ok)).toBe(true);
+    expect(files.size).toBe(0);
+    expect(sc.cmds.filter((c) => c === "download_read").length).toBeGreaterThan(1); // it was read, not refused on its reported size
+
+    const list = (await (await call("GET", `/api/agents/${cy.id}/browser/downloads`)).json()) as { files: Array<{ name: string }> };
+    expect(list.files.map((f) => f.name)).toEqual(["b.txt"]);
+    const log = JSON.stringify(await (await call("GET", "/api/audit")).json());
+    expect(log).toContain("browser.download_refused"); expect(log).toContain("browser.download_saved");
+    const texts = ((await (await call("GET", `/api/conversations/${cy.dmId}/messages`)).json()) as { messages: Array<{ text: string }> }).messages.map((m) => m.text);
+    expect(texts.some((t) => t.includes(`download refused, file name "a-liar.bin"`) && t.includes("over the 3 MB per-file cap"))).toBe(true);
+
+    // Nothing is left to retry: a second turn reads nothing more of it.
+    const reads = sc.cmds.length;
+    fake.script([{ text: "done", tools: [{ name: "browser_navigate", args: {}, end: "ok" }] }]);
+    expect((await call("POST", `/api/conversations/${cy.dmId}/messages`, { text: "go", clientMessageId: "m2" })).status).toBe(201);
+    await srv.idle(); await srv.idle();
+    expect(sc.cmds.slice(reads)).not.toContain("download_read");
   });
 });

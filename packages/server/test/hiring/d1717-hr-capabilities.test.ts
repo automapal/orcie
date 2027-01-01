@@ -21,10 +21,11 @@ describe("#1717 the capabilities section in the frame", () => {
     expect(worker).toBe(normalFrame("Pia", "worker", profile, undefined, ["a note"]));
     expect(roleFrame("worker")).toBe("");
   });
-  it("has one item per guide doc, each with what it does and what turns it on, under 1.5k tokens", () => {
+  // #1717 gap 7 [automapal-orcie-fe-2]: a design doc with an hr-capability line is listed too, citing docs/design.
+  it("has one item per guide doc (and per design doc with a line), each with what it does and what turns it on, under 1.5k tokens", () => {
     expect(CAPABILITIES_SECTION.startsWith("What Orcie can do now")).toBe(true);
     expect(items.length).toBeGreaterThanOrEqual(5);
-    for (const l of items) expect(l).toMatch(/^- .+\. Turn on: .+\. \(docs\/guide\/[a-z0-9-]+\.md\)$/);
+    for (const l of items) expect(l).toMatch(/^- .+\. Turn on: .+\. \(docs\/(guide|design)\/[a-z0-9-]+\.md\)$/);
     expect(CAPABILITIES_SECTION.length / 3).toBeLessThan(1500);
   });
 });
