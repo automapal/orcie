@@ -94,9 +94,8 @@ describe("#372 acceptance audit", () => {
     expect(mcp(r).mcpServers).toEqual({});
   });
 
-  // GAP: the note is 824 characters, about 206 tokens at 4 characters a token (more, as the snake_case names split into
-  // several tokens each), over the "≤ ~150 tokens" box. It lists every command instead of pointing at `orcie-tool` for them.
-  it.fails("4. GAP: the CLI note appended to the system prompt is compact (≤ ~150 tokens)", () => {
+  // Closed by Q91 [automapal-orcie-fe-3]: the note names a few commands and points at `orcie-tool` for the rest (328 characters).
+  it("4. the CLI note appended to the system prompt is compact (≤ ~150 tokens)", () => {
     expect(CLI_TOOLS_NOTE).toMatch(/orcie-tool/);
     expect(Math.ceil(CLI_TOOLS_NOTE.length / 4)).toBeLessThanOrEqual(150);
   });

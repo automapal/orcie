@@ -95,13 +95,17 @@ describe("#1795 acceptance audit", () => {
     expect(grantsWithin(requestedGrants(b.manifest), requestedGrants(a.manifest))).toBe(false);
   });
 
-  it.fails("2. GAP: the install card doesn't show the jwt issuer/jwksUrl or the oauth tokenUrl and scopes (d1662 §14.4 not built, §14.8 item 1)", () => {
-    const card = read("apps/web/src/PluginInstall.tsx");
-    expect(card).toMatch(/jwksUrl|\.jwt\b/);
-    expect(card).toMatch(/tokenUrl|\.oauth\b/);
+  // Met (Q109) [automapal-orcie-fe-2]: PR 1912 built the §14.4 lines in PluginApproveForm.tsx, the card PluginInstall.tsx renders,
+  // so the audit reads that file. It shows the issuer and the jwksUrl host on a channel entry, and the tokenUrl host and scopes.
+  it("2. the install card shows the jwt issuer and jwksUrl host, and the oauth tokenUrl host and scopes, in en and zh-CN (d1662 §14.4)", () => {
+    expect(read("apps/web/src/PluginInstall.tsx")).toMatch(/<PluginApproveForm\b/);
+    const card = read("apps/web/src/PluginApproveForm.tsx");
+    expect(card).toMatch(/tr\("plugins\.grant\.channelJwt"\), \{[^}]*issuer: code\(e\.jwt\.issuer\)[^}]*new URL\(e\.jwt\.jwksUrl\)\.host/);
+    expect(card).toMatch(/tr\("plugins\.grant\.oauth"\), \{\s*host: code\(new URL\(m\.oauth\.tokenUrl\)\.host\), scopes: m\.oauth\.scopes\.map/);
     for (const lang of ["en", "zh-CN"]) {
-      const keys = Object.keys(JSON.parse(read(`apps/web/src/i18n/${lang}.json`)) as Record<string, string>);
-      expect(keys.some((k) => /^plugins\..*(jwt|oauth)/i.test(k)), lang).toBe(true);
+      const cat = JSON.parse(read(`apps/web/src/i18n/${lang}.json`)) as Record<string, string>;
+      expect([cat["plugins.grant.channelJwt"], lang]).toEqual([expect.stringMatching(/\{label\}[\s\S]*\{issuer\}[\s\S]*\{host\}/), lang]);
+      expect([cat["plugins.grant.oauth"], lang]).toEqual([expect.stringMatching(/\{host\}[\s\S]*\{scopes\}/), lang]);
     }
   });
 

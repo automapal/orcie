@@ -97,7 +97,8 @@ describe("#393 acceptance audit [automapal-orcie-fe-4]", () => {
 
   // Gap: the issue asks for Work done "for the same range" as the usage (today, 7d and 30d, and the endpoint takes all three), but
   // the page asks GET /api/agents/activity for range=7d only and labels it "Last 7 days": there are no today or 30-day counts.
-  it.fails("3. Work done follows the usage ranges: the page asks the activity endpoint for today, 7d and 30d", async () => {
+  // Closed by Q103 [automapal-orcie-fe-3]
+  it("3. Work done follows the usage ranges: the page asks the activity endpoint for today, 7d and 30d", async () => {
     const { api } = setup();
     await screen.findByTestId("overview-work-text-a1");
     expect(api.agentActivity.mock.calls.map((c) => (c as unknown[])[0]).sort()).toEqual(["30d", "7d", "today"]);
