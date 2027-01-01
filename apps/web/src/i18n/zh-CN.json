@@ -915,7 +915,7 @@
  "settings.section.skills": "技能",
  "settings.section.skills.hint": "你的 Claude Code 技能和 MCP 服务器，以及使用它们的智能体",
  "settings.section.connectors": "插件",
- "settings.section.connectors.hint": "MCP 服务器及使用它们的智能体",
+ "settings.section.connectors.hint": "给智能体用的工具，以及使用它们的智能体",
  "settings.section.browser": "浏览器",
  "settings.section.browser.hint": "智能体浏览器可下载的最大文件",
  "settings.browser.heading": "浏览器下载",
