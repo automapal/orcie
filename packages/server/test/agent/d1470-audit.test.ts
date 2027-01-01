@@ -59,6 +59,7 @@ describe("#1470 acceptance audit", () => {
     repo("work/dirty"); mk("work/dirty/coverage"); writeFileSync(at("work/dirty/README"), "edited");
     repo("work/new"); mk("work/new/test-results"); writeFileSync(at("work/new/draft.md"), "not yet added");
     mk(".claude/projects/p/memory"); mk("notes/memory");
+    repo("work/mem"); mk("work/mem/coverage/memory"); // memory inside ignored output in a clean checkout: only PROTECTED_NAMES keeps it
     const removed = await cleanAgentDisk(exec);
     for (const o of ["test-results", "playwright-report", "coverage", "dist"]) expect(existsSync(at(`work/clean/${o}`)), o).toBe(false);
     expect(existsSync(at(".npm/_cacache"))).toBe(false);
@@ -67,6 +68,7 @@ describe("#1470 acceptance audit", () => {
     expect(existsSync(at("work/new/test-results"))).toBe(true); // an untracked file is uncommitted work too
     expect(existsSync(at(".claude/projects/p/memory/x"))).toBe(true);
     expect(existsSync(at("notes/memory/x"))).toBe(true);
+    expect(existsSync(at("work/mem/coverage/memory/x"))).toBe(true);
     expect(removed.every((p) => !p.includes("memory") && !p.startsWith("/data/work/dirty"))).toBe(true);
     expect(git("work/clean", "status", "--porcelain").toString()).toBe("");
   });
