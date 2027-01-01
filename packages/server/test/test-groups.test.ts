@@ -153,6 +153,7 @@ describe("server test groups", () => {
     expect(groups.connectors).toContain("test/connectors/connected-agents.test.ts");
     expect(groups.external).toContain("test/external/d203-scenario43.test.ts");
     expect(groups.host).toContain("test/host/d195-tmux-link.test.ts");
+    expect(groups.host).toContain("test/host/d194-audit.test.ts"); // #194 acceptance audit [automapal-orcie-be-3]
     expect(groups.units.some((f) => /^test\/(archived-rooms|d105-|d106-|d119-|d85-room|d91-|new-agent-room|trust-room|c2-lan|connected-agents|d203-|d195-|sqlite-setup)/.test(f))).toBe(false);
     // Slice 24 [automapal-orcie-be-2]: the leftovers (docs/walks/680-leftovers.md) for providers/ (sign-in, switch, images, model proxy),
     // runtime/ (engine, Colima VM, disk, sudo) and instance/ (listeners the owner switches) are in those folders.
