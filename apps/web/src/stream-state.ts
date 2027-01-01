@@ -117,6 +117,8 @@ export interface ExternalCardView {
   readonly done?: { readonly steps: readonly MessageStep[]; readonly at: string };
   /** The typing line went off without a message: the server paused the agent, or it went away. Shown only while the agent is blocked; dropped once it is not (dropOffCards). */
   readonly off?: true;
+  /** The id of the event that turned it off: the app decides it lapsed only from an agent list read after it (#8502). */
+  readonly offEvent?: number;
 }
 
 const isTime = (v: unknown): v is string => typeof v === "string" && v.length <= 40 && Number.isFinite(Date.parse(v));
@@ -260,7 +262,7 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       // §9.7: a line with a claim id replaces the agent's card; one without keeps it (a plain renewal). #1631 gap 6: off keeps
       // the card marked `off` (the app shows it only while the agent is blocked or offline); a done card stays done.
       const had = state.externalCards?.[ev.conversationId]?.[ev.agentId];
-      const card = ev.on ? cardOf(ev) : had && !had.done && !had.off ? { ...had, off: true as const } : undefined;
+      const card = ev.on ? cardOf(ev) : had && !had.done && !had.off ? { ...had, off: true as const, offEvent: ev.id } : undefined;
       const externalCards = card ? setCard(state, ev.conversationId, ev.agentId, card) : state.externalCards;
       // A turn that ends clears its live calls; the finished ones are in the message's work log.
       return { ...base, typing, externalCards, activity: ev.on ? state.activity : setCalls(state, ev.conversationId, ev.agentId, []) };

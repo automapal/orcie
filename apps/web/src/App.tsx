@@ -86,7 +86,7 @@ import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
 import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
-import { ExternalCards, lapsedOffCards, visibleCards } from "./ExternalCard";
+import { ExternalCards, lapsedOffCards, newestOffEvent, visibleCards } from "./ExternalCard";
 import { unsentReason } from "./unsent";
 import { applyEvent, clearLive, dropOffCards, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
@@ -282,6 +282,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // #1639 [automapal-orcie-frontend]: the signed-in person's pinned rooms (GET/PUT /api/me/pins; this browser until the server has them).
   const pins = usePins(api, ready ? api.personId : undefined, ready);
   const [state, dispatch] = useReducer(reducer, undefined, initialState);
+  const lastEventRef = useRef(0); // #1631 gap 6 (#8502): the newest stream event, for loadAgents
+  lastEventRef.current = state.lastEventId;
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   // D125: a member who manages agents may add them to rooms they post in. Read once per session (and after an add); empty for anyone else.
   // #279 [automapal-orcie-frontend]: read again each time a member opens the org chart, which draws the same list.
@@ -373,6 +375,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const threadBack = useRef<number | undefined>(undefined); // set by an explicit close: return focus to that message
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
   const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
+  // #1631 gap 6 (#8502): the last stream event before the newest finished GET /api/agents started; see lapsedOffCards.
+  const [agentsReadFrom, setAgentsReadFrom] = useState(0);
   const [retiredNames, setRetiredNames] = useState<Readonly<Record<string, string>>>({});
   const [agentsLoaded, setAgentsLoaded] = useState(false);
   // U10: Attach shows once this server stores files (the route answers 501 until then).
@@ -882,12 +886,26 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const typingNow = liveTyping(typingHere, typingSeen, now, typingTimeoutMs);
   // §9.7 [automapal-orcie-fe-3]: the status cards of external agents working here (a stale one drops with its typing line).
   // #1631 gap 6: also a done card, and one whose agent is blocked or offline, with the reason (visibleCards).
-  // #1631 gap 6: an off card stays only while its agent is blocked. Once it is not (or was not at the off), the claim has
-  // lapsed: drop the card, so a Pause all or a disconnect later cannot bring back its old task and clock.
+  // #1631 gap 6: an off card stays only while its agent is blocked. Once it is not, by an agent list (and Pause all) read after
+  // the off event, the claim has lapsed: drop the card, so a Pause all or a disconnect later cannot bring back its old task and
+  // clock. A pause or a limit reaches GET /api/agents after the off, so an off reads the agents again first (#8502). A member
+  // has no agent list: nothing can block for them, so their off cards lapse at once.
+  const offRead = useRef(0);
   useEffect(() => {
-    const which = lapsedOffCards(state.externalCards, allAgents, pause.paused);
+    const need = newestOffEvent(state.externalCards);
+    if (!isOwner || need <= agentsReadFrom || need <= offRead.current) return;
+    offRead.current = need;
+    const from = state.lastEventId;
+    void Promise.all([api.agents(), api.scopedOwner ? undefined : api.pauseState().catch(() => undefined)]).then(([list, p]) => {
+      setAllAgents(list); setAgentsLoaded(true);
+      if (p && !pauseEventSeen.current) setPause(p);
+      setAgentsReadFrom((r) => Math.max(r, from));
+    }).catch((e) => { if (e instanceof SignedOutError) goSignedOut(); });
+  }, [state.externalCards, agentsReadFrom]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const which = lapsedOffCards(state.externalCards, allAgents, pause.paused, isOwner ? agentsReadFrom : Number.MAX_SAFE_INTEGER);
     if (which.length) dispatch({ type: "cards-lapse", which });
-  }, [state.externalCards, allAgents, pause.paused]);
+  }, [state.externalCards, allAgents, pause.paused, agentsReadFrom, isOwner]);
   const cardsHere = useMemo(() => visibleCards(selectedId ? state.externalCards?.[selectedId] ?? {} : {}, allAgents, pause.paused, typingNow, Date.now()),
     [selectedId, state.externalCards, typingNow.join("|"), allAgents, pause.paused, now]); // eslint-disable-line react-hooks/exhaustive-deps
   // An invited person has no agent list: the agents of their rooms, by name, are the @names shown as chips.
@@ -1254,7 +1272,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   }
   async function loadAgents() {
     if (!isOwner) return; // #492 [automapal-orcie-fe-4]: GET /api/agents is an owner route, a member gets 404
-    try { setAllAgents(await api.agents()); setAgentsLoaded(true); }
+    const from = lastEventRef.current;
+    try { setAllAgents(await api.agents()); setAgentsLoaded(true); setAgentsReadFrom((r) => Math.max(r, from)); }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
   }
   loadAgentsRef.current = loadAgents;

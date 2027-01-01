@@ -61,8 +61,8 @@ export function cardBlock(agents: readonly CardAgent[], pauseAll: boolean, id: s
  * is done, and while the agent is blocked (Pause all, paused, over a limit) or offline. Offline is a live card whose typing line
  * timed out, with nothing heard from the agent for EXTERNAL_CONNECTED_MS. A card whose line the server turned off (`off`) shows
  * only while the agent is blocked: the off came from the agent's own call (a release, NO_REPLY, a renewal refused because it is
- * blocked), so it was connected then. An off card that is not blocked has lapsed, and the app drops it (lapsedOffCards), so a
- * Pause all or a disconnect later does not bring it back.
+ * blocked), so it was connected then. An off card that is not blocked, by an agent list read after the off, has lapsed, and the
+ * app drops it (lapsedOffCards), so a Pause all or a disconnect later does not bring it back.
  */
 export function visibleCards(all: Readonly<Record<string, ExternalCardView>>, agents: readonly CardAgent[], pauseAll: boolean, typing: readonly string[], now: number): { cards: Record<string, ExternalCardView>; holds: Record<string, ExternalCardHold> } {
   const cards: Record<string, ExternalCardView> = {}, holds: Record<string, ExternalCardHold> = {};
@@ -82,12 +82,24 @@ export function visibleCards(all: Readonly<Record<string, ExternalCardView>>, ag
   return { cards, holds };
 }
 
-/** #1631 gap 6: the off cards, in every conversation, whose agent is not blocked now: their claim has lapsed. */
-export function lapsedOffCards(all: Readonly<Record<string, Readonly<Record<string, ExternalCardView>>>> | undefined, agents: readonly CardAgent[], pauseAll: boolean): { conversationId: string; agentId: string }[] {
+/**
+ * #1631 gap 6: the off cards, in every conversation, whose agent is not blocked now: their claim has lapsed. Only a card turned
+ * off at or before `readFrom` counts: the agent list and Pause all are known to be fresh only from a read started after the off
+ * event (a pause or a limit reaches the list later than the off, #8502).
+ */
+export function lapsedOffCards(all: Readonly<Record<string, Readonly<Record<string, ExternalCardView>>>> | undefined, agents: readonly CardAgent[], pauseAll: boolean, readFrom: number): { conversationId: string; agentId: string }[] {
   const out: { conversationId: string; agentId: string }[] = [];
   for (const [conversationId, here] of Object.entries(all ?? {}))
-    for (const [agentId, c] of Object.entries(here)) if (c.off && !c.done && !cardBlock(agents, pauseAll, agentId)) out.push({ conversationId, agentId });
+    for (const [agentId, c] of Object.entries(here))
+      if (c.off && !c.done && (c.offEvent ?? 0) <= readFrom && !cardBlock(agents, pauseAll, agentId)) out.push({ conversationId, agentId });
   return out;
+}
+
+/** The newest event that turned a card off and is not done (0 if none): the app reads the agents again once it is past. */
+export function newestOffEvent(all: Readonly<Record<string, Readonly<Record<string, ExternalCardView>>>> | undefined): number {
+  let n = 0;
+  for (const here of Object.values(all ?? {})) for (const c of Object.values(here)) if (c.off && !c.done) n = Math.max(n, c.offEvent ?? 0);
+  return n;
 }
 
 export function ExternalCards({ cards, names, holds = {} }: { cards: Readonly<Record<string, ExternalCardView>>; names: Readonly<Record<string, string>>; holds?: Readonly<Record<string, ExternalCardHold>> }) {

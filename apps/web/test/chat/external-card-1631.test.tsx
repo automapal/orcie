@@ -3,7 +3,7 @@
 // disclosure that shows the published steps and their publicNote as plain text. In English and zh-CN.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ExternalCards, cardState, lapsedOffCards, visibleCards, type CardAgent } from "../../src/ExternalCard";
+import { ExternalCards, cardState, lapsedOffCards, newestOffEvent, visibleCards, type CardAgent } from "../../src/ExternalCard";
 import { applyEvent, dropOffCards, initialState, type ExternalCardView, type StreamState } from "../../src/stream-state";
 import { setLocale } from "../../src/i18n";
 
@@ -27,7 +27,7 @@ describe("card state (stream-state)", () => {
     s = applyEvent(s, typing("a2", { on: true, claimId, claimAt: iso(T) }));
     s = applyEvent(s, typing("a3", { on: true, claimId, claimAt: iso(T) }));
     s = applyEvent(s, typing("a3", { on: false }));
-    expect(s.externalCards?.c1?.a3).toEqual({ claimId, claimAt: iso(T), off: true });
+    expect(s.externalCards?.c1?.a3).toEqual({ claimId, claimAt: iso(T), off: true, offEvent: s.lastEventId });
     s = applyEvent(s, message("a1", { steps }));
     expect(s.externalCards?.c1?.a1).toEqual({ claimId, claimAt: iso(T), done: { steps, at: iso(T + 90_000) } });
     expect(s.externalCards?.c1?.a2?.done).toBeUndefined();
@@ -95,7 +95,7 @@ describe("an off card lapses (#8498)", () => {
   const ext = (extra: Partial<CardAgent> = {}): CardAgent => ({ id: "a1", kind: "external", ...extra });
   const now = T + 10 * 60_000;
   // What App does on each change of the cards, the agents or Pause all: drop the off cards whose agent is not blocked.
-  const lapse = (s: StreamState, agents: readonly CardAgent[], pauseAll: boolean) => dropOffCards(s, lapsedOffCards(s.externalCards, agents, pauseAll));
+  const lapse = (s: StreamState, agents: readonly CardAgent[], pauseAll: boolean, readFrom = s.lastEventId) => dropOffCards(s, lapsedOffCards(s.externalCards, agents, pauseAll, readFrom));
   const released = () => applyEvent(applyEvent(initialState(), typing("a1", { on: true, claimId })), typing("a1", { on: false }));
 
   it("NO_REPLY or a release, then Pause all later: the card does not come back as blocked", () => {
@@ -115,6 +115,16 @@ describe("an off card lapses (#8498)", () => {
     expect(s.externalCards?.c1?.a1).toBeUndefined();
     s = lapse(s, [ext()], true);
     expect(visibleCards(s.externalCards?.c1 ?? {}, [ext()], true, [], now).cards).toEqual({});
+  });
+  it("a stale list (read before the off) does not drop the card; a fresh one that says paused shows it blocked (#8502)", () => {
+    const on = applyEvent(initialState(), typing("a1", { on: true, claimId }));
+    const off = applyEvent(on, typing("a1", { on: false }));
+    expect(newestOffEvent(off.externalCards)).toBe(off.lastEventId);
+    const stale = lapse(off, [ext()], false, on.lastEventId); // read before the off: the pause is not in it yet
+    expect(stale).toBe(off);
+    const fresh = lapse(stale, [ext({ paused: true })], false, off.lastEventId);
+    expect(visibleCards(fresh.externalCards?.c1 ?? {}, [ext({ paused: true })], false, [], now).holds).toEqual({ a1: { kind: "blocked", why: "paused" } });
+    expect(lapse(fresh, [ext()], false, off.lastEventId).externalCards?.c1?.a1).toBeUndefined();
   });
   it("a live or done card never lapses, and nothing to drop keeps the same state", () => {
     const live = applyEvent(initialState(), typing("a1", { on: true, claimId }));
