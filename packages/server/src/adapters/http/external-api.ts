@@ -58,7 +58,8 @@ export interface ExternalApiDeps {
    * #2036 gap 2 [automapal-orcie-be-4]: vault_list and vault_get for an external agent, through the agent tools' own checks (grants,
    * provider, taint, audit). `tainted`: one of its conversations holds a member message not yet handled (as read_room). Absent: 404.
    */
-  vault?(agentId: string, tool: "vault_list" | "vault_get", args: Record<string, unknown>, tainted: boolean): Promise<{ status: number; body: unknown }>;
+  /** `tainted` is the agent's conversations that hold an unhandled member message (the taint rule reads each one's relaxed mode). */
+  vault?(agentId: string, tool: "vault_list" | "vault_get", args: Record<string, unknown>, tainted: readonly string[]): Promise<{ status: number; body: unknown }>;
   /** #1661: the client versions hello checks; EXTERNAL_CLIENT unless a test raises them. */
   client?: { readonly minVersion: string; readonly recommendedVersion: string };
 }
@@ -150,6 +151,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
   const mine = (agentId: string) => d.store.conversations().filter((c) => visible(agentId, c.id));
   const blocked = (agentId: string): "pause_all" | "paused" | "tokens" | "actions" | undefined => (d.control.paused() ? "pause_all" : d.router.blocked(agentId));
   const anyTainted = (agentId: string) => mine(agentId).some((c) => d.delivery.unhandledMember(agentId, c.id));
+  const taintedIn = (agentId: string) => mine(agentId).filter((c) => d.delivery.unhandledMember(agentId, c.id)).map((c) => c.id);
   /** byo-agents §9.2: the open claim that has not lapsed. A lapsed one stays open until it is claimed again or answered. */
   const live = (cl: Claim | undefined) => (cl && Date.parse(cl.expiresAt) > now().getTime() ? cl : undefined);
   /** d1659 §9 [automapal-orcie-be]: unseen messages less the ones withdrawn when a share was revoked. A leading run of withdrawn
@@ -407,7 +409,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if (get && (!closed(["service"], ["service"]) || typeof body["service"] !== "string")) return out(400, { error: "send {service}", code: "bad_body" });
       const b = blocked(agentId);
       if (b) { refuse(agentId, `${get ? "vault_get" : "vault_list"} while ${b}`); return out(423, { error: `this agent is stopped (${b})`, code: "blocked" }); }
-      const r = await d.vault(agentId, get ? "vault_get" : "vault_list", get ? { service: body["service"] } : {}, anyTainted(agentId));
+      const r = await d.vault(agentId, get ? "vault_get" : "vault_list", get ? { service: body["service"] } : {}, taintedIn(agentId));
       return out(r.status, r.body);
     }
     // byo-agents §9.7 [automapal-orcie-be-4]: what became of a claim, for a runner that restarted mid-turn. Its own claims only.

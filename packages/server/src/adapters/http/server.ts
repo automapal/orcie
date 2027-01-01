@@ -4205,11 +4205,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return t?.createdBy ? t.id : undefined;
   };
   // #2036 gap 2 [automapal-orcie-be-4]: an external agent's vault_list / vault_get run the agent tools (grants, vaultProviderOk,
-  // the taint rule, audit), in its DM's context. Relaxed mode is read now, as a turn reads it at its start.
-  const externalVault = async (agentId: string, tool: "vault_list" | "vault_get", args: Record<string, unknown>, tainted: boolean): Promise<{ status: number; body: unknown }> => {
+  // the taint rule, audit), in its DM's context. Relaxed mode is read now, as a turn reads it at its start. The call is in no one
+  // conversation, so it is tainted while any of the agent's holds an unhandled member message, and relaxed only if every such one
+  // runs relaxed (D108: a chat set "off" or a member DM stays guarded even with the switch on).
+  const externalVault = async (agentId: string, tool: "vault_list" | "vault_get", args: Record<string, unknown>, tainted: readonly string[]): Promise<{ status: number; body: unknown }> => {
     const a = store.agent(agentId);
     if (!a) return { status: 404, body: { error: "not found", code: "not_found" } };
-    const ctx: Parameters<typeof vaultTools.call>[0] = { agentId, conversationId: a.dmId, tainted, relaxed: control.relaxedSince() !== undefined };
+    const relaxed = control.relaxedSince() !== undefined && tainted.every((c) => relaxedFor(c, agentId));
+    const ctx: Parameters<typeof vaultTools.call>[0] = { agentId, conversationId: tainted[0] ?? a.dmId, tainted: tainted.length > 0, relaxed };
     try { return { status: 200, body: JSON.parse(await vaultTools.call(ctx, tool, args)) as unknown }; }
     catch (e) { return { status: 403, body: { error: e instanceof Error ? e.message : "refused", code: "vault_refused" } }; }
   };

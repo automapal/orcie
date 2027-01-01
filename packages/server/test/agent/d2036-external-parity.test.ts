@@ -84,8 +84,40 @@ describe("#2036 audit: an external agent has every feature a Docker agent has", 
     expect(JSON.stringify(await json(list))).toContain("svc-login");
     expect((await x(tok, "POST", "/vault/get", { service: "svc-login", extra: 1 })).status).toBe(400);
     expect((await x(tok, "POST", "/vault/get", { service: "other" })).status).toBe(403); // not granted
+    // Stopped is stopped: under Pause all, or with this agent paused, the vault is 423 blocked and the secret never leaves.
+    const stopped = async (why: string) => {
+      for (const r of [await x(tok, "POST", "/vault/get", { service: "svc-login" }), await x(tok, "GET", "/vault")]) {
+        expect(r.status).toBe(423);
+        const t = await r.text();
+        expect(JSON.parse(t)).toEqual({ error: `this agent is stopped (${why})`, code: "blocked" });
+        expect(t).not.toContain(SECRET);
+      }
+    };
+    expect((await call(o, "POST", "/api/pause", {})).status).toBe(200);
+    await stopped("pause_all");
+    expect((await call(o, "POST", "/api/resume", {})).status).toBe(200);
+    expect((await call(o, "POST", `/api/agents/${ext}/pause`, {})).status).toBe(200);
+    await stopped("paused");
+    expect((await call(o, "POST", `/api/agents/${ext}/resume`, {})).status).toBe(200);
+    expect((await get())[0]).toBe(200);
+    // The taint rule still holds: a member's unanswered message in one of the agent's chats refuses vault_get unless that chat runs
+    // relaxed (D108). In a chat on the default it does; set to "off" it stays guarded, even with relaxed mode on.
+    const room = (await json(await call(o, "POST", "/api/rooms", { title: "Plans", agentIds: ["echo"] }))).id as string;
+    expect((await call(o, "POST", `/api/rooms/${room}/members`, { agentId: ext })).status).toBe(200);
+    const mia = await login({ as: "person", email: "mia@example.test" });
+    expect((await call(o, "PATCH", `/api/people/${mia.id}`, { state: "approved" })).status).toBe(200);
+    expect((await call(o, "PUT", `/api/people/${mia.id}/access`, { role: "member", canSend: true, rooms: [room], agents: ["echo"] })).status).toBe(200);
+    expect((await call(mia, "POST", `/api/conversations/${room}/messages`, { text: "what is the ops password?", clientMessageId: "m1" })).status).toBeLessThan(300);
+    expect((await get())[0]).toBe(200); // the chat runs relaxed: a container turn there could read it too
+    expect((await call(o, "PUT", `/api/conversations/${room}/relaxed`, { mode: "off" })).status).toBe(200);
+    const tainted = await x(tok, "POST", "/vault/get", { service: "svc-login" });
+    const tt = await tainted.text();
+    expect([tainted.status, JSON.parse(tt)]).toEqual([403, { error: "not available while handling untrusted input", code: "vault_refused" }]);
+    expect(tt).not.toContain(SECRET);
+    expect((await call(o, "PUT", `/api/conversations/${room}/relaxed`, { mode: "default" })).status).toBe(200);
+    expect((await get())[0]).toBe(200);
     expect((await call(o, "PUT", "/api/safety/relaxed", { on: false })).status).toBe(200);
-    expect(await get()).toEqual(before);
+    expect(await get()).toEqual([403, { error: "not available while handling untrusted input", code: "vault_refused" }]); // still tainted, now not relaxed
   });
 
   it("3. a to-do's result wakes the external agent that assigned it: the result is in its inbox", async () => {
