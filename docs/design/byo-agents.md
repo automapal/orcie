@@ -44,7 +44,11 @@ Three ways in, all through the existing external listener (`/x/v1`, private-netw
    command line (`cmd`, `args`, `resumeArgs` with `{session}`, how to read the answer; the prompt always goes on standard input, so there is no `{prompt}` placeholder), so Orcie ships no code per CLI.
 2. **MCP server (slice 3).** For an interactive session that the owner keeps open: `orcie-external mcp` exposes
    `orcie_inbox`, `orcie_read_room`, `orcie_send_message` and `orcie_working` over stdio to the session. Nothing is pushed;
-   the agent reads when it chooses to. This is the only mode where Orcie cannot cause a turn. Owners run `orcie-external link` once (the token is saved privately,
+   the agent reads when it chooses to. It also offers the container agent's tool set (Q147, #2036 row 1) as `orcie_<name>`: each
+   call names its conversation and goes to `POST /x/v1/tools/<name>`, where the server runs the same handler behind the same gate,
+   so a tainted turn is refused as a container agent's would be (`GET /x/v1/tools` lists them). Kept out: the browser tools (the
+   agent's own machine has one), the file tools (they need the container's storage) and the tools with their own route above.
+   This is the only mode where Orcie cannot cause a turn. Owners run `orcie-external link` once (the token is saved privately,
    mode 600) and register just `orcie-external mcp` with the session; do not put ORCIE_TOKEN in the session's MCP config, where the agent can read it.
 3. **Host session (D114, already there).** When the agent should live in tmux on the same Mac under Orcie's hooks, the
    owner hires it as a host agent instead. Not changed here.
@@ -54,7 +58,7 @@ Three ways in, all through the existing external listener (`/x/v1`, private-netw
 `orcie link` trades it for the agent token over the listener, writes the token to its state folder (mode 700, file 600) and
 never prints it. The token is the same kind D43 describes (random, hashed, header-only, revocable). Today's socket trick stays:
 the CLI the runner starts never sees the token, only a local mode-600 socket that forwards `read` and `send` for this one
-agent. Attempts to redeem a code are rate limited like failed auth (10 per address, 60 s lockout) and audited.
+agent, plus the shared tools under `/tools`. Attempts to redeem a code are rate limited like failed auth (10 per address, 60 s lockout) and audited.
 
 **Reaching another machine.** The listener binds to loopback or a private address only (07.5), so a laptop elsewhere uses
 Tailscale or the C2 link. Linking from *another person's* machine is the C3 shared-agent route, not this one (see §4).

@@ -2,9 +2,10 @@
 // can; only the compute is elsewhere. One test per row of the issue (row 7, connected agents, stays out of scope and is checked as
 // kept). A gap is an it.fails, so closing it turns the test red until it becomes a plain it. Kept by design: no container-side
 // web, browser, sudo, resources or image switches (the agent's own machine has those).
-// Gaps: 1 (the remote client lists 6 tools, not the platform set), 2 (vault refused even in relaxed mode), 5 (peer budget and
-// peer conversations hidden), 6a (an external HR can't hire). Met: 3 (a to-do result reaches the external inbox, its wake),
-// 4 (the owner turns shared rooms on), 6b (an external agent can have a manager once shared rooms are on), 7 (kept).
+// Gaps: 2 (vault refused even in relaxed mode), 5 (peer budget and peer conversations hidden), 6a (an external HR can't hire).
+// Met: 1 (the client offers the container tool set through /x/v1/tools, Q147; the file tools stay out, they need the container's
+// storage), 3 (a to-do result reaches the external inbox, its wake), 4 (the owner turns shared rooms on), 6b (an external agent
+// can have a manager once shared rooms are on), 7 (kept).
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,13 +53,22 @@ async function world() {
 const agentView = async (s: S, id: string) => ((await json(await call(s, "GET", "/api/agents"))).agents as any[]).find((a) => a.id === id);
 
 describe("#2036 audit: an external agent has every feature a Docker agent has", () => {
-  it.fails("1. the remote client lists the platform tool set a container agent gets (less the browser-only tools)", () => {
-    // Gap: orcie-external.mjs offers orcie_inbox, _working, _progress, _ask_owner, _read_room and _send_message only.
+  it("1. the remote client offers the platform tool set a container agent gets (less the browser and file tools)", async () => {
+    // Met (Q147): GET /x/v1/tools lists the container tools the server runs for an external agent (POST /x/v1/tools/<name>, the same
+    // handlers and gate), and orcie-external mcp offers each as orcie_<name>. read_room, send_message and ask_owner keep their own
+    // routes. Kept out: the browser is the agent's own machine's, and the file tools need the container's storage.
     const container = [...src("packages/server/src/domain/agent-tools.ts").matchAll(/case "([a-z_]+)":/g)].map((m) => m[1]!)
-      .filter((t) => !["request_browser_help", "vault_fill"].includes(t)); // the browser is the agent's own machine's (kept by design)
-    expect(container).toEqual(expect.arrayContaining(["remember", "remind_me", "task_next", "promise_add", "fetch_file", "vault_get", "hire_agent", "runbook_read", "assign_todo"]));
+      .filter((t) => !["request_browser_help", "vault_fill", "fetch_file", "share_file"].includes(t));
+    expect(container).toEqual(expect.arrayContaining(["remember", "remind_me", "task_next", "promise_add", "vault_get", "hire_agent", "runbook_read", "assign_todo"]));
+    const w = await world();
+    const listed = await x(w.tok, "GET", "/tools");
+    expect(listed.status).toBe(200);
+    const offered = new Set([...((await json(listed)).tools as any[]).map((t) => t.name as string), "read_room", "send_message", "ask_owner"]);
+    expect(container.filter((t) => !offered.has(t))).toEqual([]);
     const client = src("tools/orcie-external.mjs");
-    expect(container.filter((t) => !client.includes(`"orcie_${t}"`))).toEqual([]);
+    for (const t of ["read_room", "send_message", "ask_owner"]) expect(client).toContain(`"orcie_${t}"`);
+    const r = await x(w.tok, "POST", "/tools/remember", { conversationId: w.room, args: { text: "the MR is in review" } });
+    expect(r.status).toBe(200);
   });
 
   it.fails("2. the vault: relaxed mode opens it to every provider, external included", () => {
