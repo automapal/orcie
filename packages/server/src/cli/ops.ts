@@ -826,10 +826,21 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   if (link) d.log(`Sign in with this one-time link (works once, within 10 minutes, on this machine only):\n${link}`);
   // #192: on a named stack every hint carries --stack=<name>, or following it would act on the main Orcie.
   d.log(`Later: ${["status", "down", "up", "signin"].map((c) => `\`${localCmd(d, c)}\``).join(", ")}.`);
+  // #643 item 3 [automapal-orcie-be]: the optional cloud link, offered and never run (setup asks nothing more); it comes before
+  // the provider line so that one stays last (#234). A linked Orcie names its cloud address instead. A named stack gets no
+  // hint: `orcie connect` takes no --stack and would link the main Orcie.
+  let cloud: string | undefined;
+  try { cloud = d.cloudName?.(); } catch { cloud = undefined; } // a failed read only drops the line, as in status
+  if (cloud) d.log(`Cloud: linked as ${cloud} (\`${localCmd(d, "status")}\` shows it).`);
+  else if (!d.stack) d.log(setupCloudNext(d));
   // #234 (owner 2026-12-18): setup never signs in to an AI provider; the page does (or `orcie provider signin <name>`).
   if (mode === "docker") d.log(SETUP_PROVIDER_NEXT);
   return 0;
 }
+
+/** #643 item 3: setup's closing hint for the optional cloud link (D86 `orcie connect`, or Settings → Connections). */
+export const setupCloudNext = (d: { prebuilt?: boolean }): string =>
+  `Optional: to reach Orcie away from this machine, link it to your Automapal account with \`${d.prebuilt ? "orcie" : "./orcie"} connect\` (or in Settings → Connections).`;
 
 /** D142: polls /api/health until the server answers (up to `ms`). The settings port is the one `up` started it on. */
 export async function awaitServer(d: Deps, ms = 60_000): Promise<boolean> {

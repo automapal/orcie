@@ -32,9 +32,10 @@ export const PLUGIN_UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200
 /**
  * The plugin API this host serves (§4 `initialize.api`). One major version; `orcieApi` must name it. #1660 slice 5
  * [automapal-orcie-be-4]: 1.1.0 adds `signin.check`; a plugin's `initialize` answers the api it speaks, and core asks
- * `signin.check` only of a plugin that answered 1.1 or later.
+ * `signin.check` only of a plugin that answered 1.1 or later. #1632 (d1632 §2-§4) [automapal-orcie-be-3]: 1.2.0 adds `tenant` and
+ * `groups` to the `signin.complete` identity and its refusal reply `{error, message?}`; a 1.1 plugin's reply still works unchanged.
  */
-export const PLUGIN_API_VERSION = "1.1.0";
+export const PLUGIN_API_VERSION = "1.2.0";
 /** #1660 §3: the reasons a plugin may give for `signin.check` answering `{valid: false}`. */
 export const PLUGIN_SIGNIN_CHECK_REASONS = ["unknown", "disabled", "revoked"] as const;
 export type PluginSigninCheckReason = (typeof PLUGIN_SIGNIN_CHECK_REASONS)[number];
@@ -469,7 +470,7 @@ export interface PluginHostCalls {
   "initialize": [{ api: string; pluginId: string; grants: PluginGrants }, { api?: string }];
   "notify.send": [{ id: string; personRef: string; notice: PluginNotice }, { ok: true }];
   "signin.begin": [{ id: string; state: string; redirect: string }, { url: string }];
-  "signin.complete": [{ id: string; query: string }, { sub: string; email?: string; name?: string }];
+  "signin.complete": [{ id: string; query: string }, { sub: string; tenant?: string; email?: string; name?: string; groups?: string[] } | { error: string; message?: { en?: string; "zh-CN"?: string } }];
   /** #1660 §3: is the person behind this core session still good at the source? Asked only when `initialize` gave api ≥ 1.1. */
   "signin.check": [{ id: string; personRef: string; sub: string }, { valid: true } | { valid: false; reason?: PluginSigninCheckReason }];
   "signin.linked": [{ id: string; personRef: string; sub: string }, { ok: true }];

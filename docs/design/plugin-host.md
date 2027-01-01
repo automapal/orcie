@@ -164,13 +164,21 @@ code. For a `register {port: "signin", id, label}`, the host builds an adapter t
 
 - `signin.begin {state, redirect}` returns `{url}`. The host checks the URL is `https` and that its host is in `net`, then redirects
   the browser there. The host makes `state` and `redirect`. The callback is `/plugins/<id>/signin/callback`, which core owns.
-- `signin.complete {query}` returns `{sub, email?, name?}`. `query` is the callback's query string. The plugin turns it into an
+- `signin.complete {query}` returns `{sub, tenant?, email?, name?, groups?}` (api 1.2, #1632), or a refusal `{error, message?}`.
+  `query` is the callback's query string. The plugin turns it into an
   identity, normally with `fetch` calls to its IdP. Core then does everything else: it checks `state`, the replay set, people linking
   (refused unless the owner granted `people: ["link"]`), 2FA, the session and cookies. A plugin never sets a cookie and never sees one.
   It gets `signin.linked {id, sub, personRef}` back, a notification with the `sub` it returned and the person core linked it to, so it
   can fill its address book. Several sign-ins can be in flight at once, so the `sub` is what tells them apart.
-  Proposed extensions (`tenant`, `groups`, a refusal `{error, message}`, `signin.unlinked`), the join policy and the link table are
-  in [d1632-signin-plugins.md](d1632-signin-plugins.md). [automapal-orcie-be]
+  Core keys the person by (source, `tenant`, `sub`), never by email; a plugin that serves one directory leaves `tenant` out. `groups`
+  are the source's group names, which the owner's group → role map reads on every sign-in. A refusal's `error` is a code matching
+  `^[a-z][a-z0-9_]{0,31}$` (any other is `bad_reply`) and `message` is `{en?, "zh-CN"?}`: plain text, at most 200 characters each,
+  controls dropped. The audit gets `plugin.signin <id> refused <code>`, the code only. The browser lands on
+  `/?signin=failed&outcome=<id>`, and the sign-in page reads `GET /api/auth/signin-outcome/:id` (public, one use, 2 minutes) and
+  shows "‹label› said:" with the message in the person's language, else en, as text. A 1.1 reply still works unchanged. The SDK
+  types the reply and builds a refusal with `signinRefusal(code, message?)`. [automapal-orcie-be-3]
+  The join policy, the link table and the still-proposed `signin.unlinked` are in [d1632-signin-plugins.md](d1632-signin-plugins.md).
+  [automapal-orcie-be]
 
 **Hooks.** `POST /plugins/<id>/hook/<path>` is mounted through `route-registry.ts`, with the manifest's `maxBody` (64 KB by default,
 1 MB at most). The host sends `hook.request {path, headers, body}` with the body as base64, and the plugin returns `{status, body?}`.

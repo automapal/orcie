@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { copyText } from "./copyText";
 import { isJoinToken, signinStartHref, type Api, type JoinInfo } from "./api";
-import type { MemberSessionState, SigninOutcome, SigninSourceView } from "./contract";
+import type { MemberSessionState, SigninOutcome, SigninOutcomeView, SigninSourceView } from "./contract";
 import { Logo } from "./Icons";
 import { PasswordJoinForm, PasswordSignIn } from "./Password";
-import { t, type TKey, useT } from "./i18n";
+import { t, type TKey, useLocale, useT } from "./i18n";
 import { LanguagePicker } from "./i18n/LanguagePicker";
 import { rich } from "./i18n/rich";
 import { serverForm } from "./commands";
@@ -34,6 +34,33 @@ export function takeSigninOutcome(): Outcome | undefined {
   return Object.prototype.hasOwnProperty.call(OUTCOME_KEY, code) ? (code as Outcome) : "failed";
 }
 
+/**
+ * d1632 §4 [automapal-orcie-be-3]: a sign-in plugin's refusal lands on `/?signin=failed&outcome=<id>`. Read the one-use id and take
+ * it out of the address (the server forgets it once read, so a reload only shows the generic text).
+ */
+export function takePluginOutcomeId(): string | undefined {
+  const params = new URLSearchParams(window.location.search);
+  const id = params.get("outcome");
+  if (id === null) return undefined;
+  params.delete("outcome");
+  const rest = params.toString();
+  window.history.replaceState(window.history.state, "", window.location.pathname + (rest ? `?${rest}` : "") + window.location.hash);
+  return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : undefined;
+}
+
+/** The plugin's own words, in the page's language, else English: always a text node, never markup. */
+function PluginOutcome({ view, id }: { view: SigninOutcomeView; id: string }) {
+  const tr = useT();
+  const locale = useLocale();
+  const text = (locale === "zh-CN" ? view.message?.["zh-CN"] : undefined) ?? view.message?.en;
+  return (
+    <div className="error" role="alert" data-testid="signin-outcome" id={id}>
+      <p data-testid="signin-plugin-said">{tr("signin.outcome.pluginSaid", { label: view.source })}</p>
+      <p data-testid="signin-plugin-message">{text ?? tr("signin.outcome.pluginRefused")}</p>
+    </div>
+  );
+}
+
 const SIGNED_IN_BEFORE = "orcie.signedInBefore";
 const SIGNED_OUT_BY_HAND = "orcie.signedOutByHand";
 /** Remember this browser has been signed in, so a later signed-out screen can say "ended" instead of "welcome". */
@@ -56,7 +83,7 @@ type CopyWhich = "brew" | "folder" | "server" | "lan" | "lanMac";
 const COPY_TEXT: Readonly<Record<CopyWhich, string>> = { brew: SIGNIN_COMMAND, folder: SIGNIN_COMMAND_FOLDER, server: SIGNIN_COMMAND_SERVER, lan: LAN_LINK_COMMAND, lanMac: LAN_LINK_COMMAND_MAC };
 
 /** Signed out: what Orcie is (first visit) or what happened, then how to get in, step by step (spec 04 section 1). */
-export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Outcome | undefined; onSignedIn?: () => void }) {
+export function SignedOut({ api, outcome, pluginOutcome, onSignedIn }: { api: Api; outcome?: Outcome | undefined; pluginOutcome?: string | undefined; onSignedIn?: () => void }) {
   const [google, setGoogle] = useState(false);
   const [lan, setLan] = useState(false);
   const [automapal, setAutomapal] = useState(false);
@@ -67,6 +94,15 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
   const kind = signedOutKind();
   const tr = useT();
   const outcomeId = useId();
+  // d1632 §4: a plugin's refusal, fetched once by its outcome id; the generic "failed" text until (or unless) it arrives.
+  const [refusal, setRefusal] = useState<SigninOutcomeView | undefined>(undefined);
+  const refusalId = outcome === "failed" ? pluginOutcome : undefined;
+  useEffect(() => {
+    if (!refusalId) return;
+    let live = true;
+    Promise.resolve().then(() => api.signinOutcome(refusalId)).then((v) => { if (live) setRefusal(v); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [api, refusalId]);
   useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => { setGoogle(m.google); setLan(m.lan === true); setAutomapal(m.automapal === true); setSources(m.sources); }).catch(() => undefined); }, [api]);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(copyTimer.current), []);
@@ -105,7 +141,8 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
       <div className="so-top"><p className="so-brand"><Logo />Orcie</p><LanguagePicker /></div>
       <h1>{tr(kind === "first" ? "signin.title.first" : kind === "by-hand" ? "signin.title.byHand" : "signin.title.ended")}</h1>
       {/* #450 [automapal-orcie-fe-4]: the failed sign-in is the description of the button that tries it again. */}
-      {outcome ? <p className="error" role="alert" data-testid="signin-outcome" id={outcomeId}>{tr(OUTCOME_KEY[outcome])}</p>
+      {refusal && refusalId ? <PluginOutcome view={refusal} id={outcomeId} />
+        : outcome ? <p className="error" role="alert" data-testid="signin-outcome" id={outcomeId}>{tr(OUTCOME_KEY[outcome])}</p>
         : <p className="so-lead">{tr(kind === "first" ? "signin.lead.first" : kind === "by-hand" ? "signin.lead.byHand" : "signin.lead.ended")}</p>}
       {/* D149 PR 2: on the https home-network address through the cloud, one Automapal button (the cloud's page has Google and
           email), and the password form only for members, behind a toggle. */}

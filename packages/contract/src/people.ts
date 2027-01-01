@@ -50,6 +50,15 @@ export type GoogleSettings = Omit<Wire<GoogleSettingsJson>, "clientId"> & { read
 export type GoogleSettingsUpdate = Wire<GoogleSettingsUpdateJson>;
 /** The `?signin=` code a failed Google callback adds to its redirect to "/". */
 export type SigninOutcome = SigninOutcomeSignin;
+/**
+ * d1632 §4 [automapal-orcie-be-3]: GET /api/auth/signin-outcome/:id, a sign-in plugin's refusal (404 once taken or after 2 minutes).
+ * `source` is the button's label, `code` the plugin's code; each `message` text is plain text of at most 200 characters, shown as text.
+ */
+export interface SigninOutcomeView {
+  readonly source: string;
+  readonly code: string;
+  readonly message?: { readonly en?: string; readonly "zh-CN"?: string };
+}
 export type PeopleRefusal = PeopleRefusalError;
 
 /**
