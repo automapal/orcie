@@ -221,11 +221,15 @@ describe("#1631 acceptance audit", () => {
     expect(src("packages/server/src/domain/room-policy.ts")).not.toMatch(/\b(lead|manager|worker)Role\b/);
   });
 
-  it.fails("14. GAP: one protocol and adapter format for Codex, DeepSeek and Claude, but no test that an agent connects from the docs alone", () => {
+  it("14. one protocol and adapter format for Codex, DeepSeek and Claude, and local CI checks an agent connects from the docs alone", () => {
     for (const v of ["claude", "codex", "deepseek"]) expect(JSON.parse(src(`tools/adapters/${v}.json`)).version).toBe(1);
     expect(existsSync(join(ROOT, "tools/check-no-vendor.mjs"))).toBe(true);
+    // [automapal-orcie-frontend] tools/check-connect-from-docs.mjs runs the page's "Connect yourself" steps against a test server.
     const ci = src("tools/local-ci.sh");
-    expect(ci).toMatch(/docs-alone|connect-from-docs|self-connect/);
+    expect(ci).toMatch(/node tools\/check-connect-from-docs\.mjs \|\| fail/);
+    expect(ci).toMatch(/node --test tools\/check-connect-from-docs\.test\.mjs/);
+    expect(src("tools/check-connect-from-docs.mjs")).toContain("docs/ops/external-agents-protocol.md");
+    for (const r of ["/me", "/inbox", "/claim", "/working", "/progress", "/reply"]) expect(src("docs/ops/external-agents-protocol.md")).toContain(`$ORCIE_URL/x/v1${r}`);
   });
 
   it("15. /x/v1 changes are tested and the protocol docs exist in English and zh-CN, checked in CI", () => {
