@@ -19,7 +19,7 @@ describe("#955 acceptance audit (server)", () => {
   });
 
   it("3b. the wait the Dismiss wakes comes back with the agent holding its browser, no help pending", async () => {
-    const { t } = mk();
+    const { t, calls } = mk();
     let held: (() => void) | undefined;
     const sent: string[] = [];
     const help = createBrowserHelp({
@@ -30,9 +30,15 @@ describe("#955 acceptance audit (server)", () => {
     const p = help({ agentId: "a1", conversationId: "c1" } as never, "sign in");
     await new Promise((r) => setTimeout(r, 20));
     t.declining("a1"); t.ownerDeclined("a1", true); held?.();
-    const out = await p;
-    expect(typeof out).toBe("string");
-    expect(sent).toContain("wait");
+    const out = String(await p);
+    // The wait only returns "declined" when it read holder "agent" and pending false; a held or still-pending browser reads otherwise.
+    expect(out).toMatch(/^The owner declined/);
+    expect(out).not.toMatch(/taken control|hasn't answered/);
+    // The browser stays the agent's: nothing stopped or released it, and no help is left open.
+    expect(sent).toEqual(["state", "request", "state", "wait"]);
+    const before = calls.length;
+    t.declining("a1"); t.ownerDeclined("a1", true);
+    expect(calls).toHaveLength(before);
   });
 
   it("4. the agent is told the owner declined and did not do it, in the wait and in the ended-turn wake, never that it was done", async () => {
