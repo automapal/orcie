@@ -82,3 +82,12 @@ export const OFFLINE_CSP = "default-src 'none'; style-src 'unsafe-inline'";
 export function offlineHeaders(body: string): Record<string, string> {
   return { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": OFFLINE_CSP, "x-content-type-options": "nosniff", "content-language": body.includes('lang="zh-CN"') ? "zh-CN" : "en", vary: "accept-language", "content-length": String(Buffer.byteLength(body)) };
 }
+/**
+ * #388: the instance's mark on its answers while cloud access is off (TLS ended at the relay). The relay then doesn't count the
+ * answer against its allowance for traffic without a session (the off page stays a 503, never the relay's 429); it sends its own
+ * copy of the off page, never the instance's bytes, and strips the mark. [automapal-orcie-fe-3]
+ */
+export const OFF_MARK = "orcie-state";
+export const OFF_MARK_VALUE = "off";
+/** A WebSocket upgrade while off: the same 503 on both paths (raw TLS to the instance, and TLS ended at the relay). */
+export const OFF_UPGRADE_RESPONSE = "HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\n\r\n";
