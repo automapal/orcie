@@ -1,6 +1,6 @@
 // #1659 acceptance audit [automapal-orcie-be] (lead #628; docs/design/d1659-agent-sharing.md §14). One test per open criterion
-// in issue 1659. A plain `it` is a criterion main meets; `it.fails` marks a gap, with its reason in the title. Gap on this base:
-// - the web shows a DM refused with agent_rooms_only / agent_not_shared as just "Not sent." (unsent.ts has no case for them).
+// in issue 1659. A plain `it` is a criterion main meets; `it.fails` marks a gap, with its reason in the title. No gaps left:
+// test 2's (a refused DM said only "Not sent.") closed with unsent.ts's agent_rooms_only / agent_not_shared cases (GOAL #1659).
 import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -95,7 +95,7 @@ describe("#1659 acceptance audit", () => {
     await answers(bo, ann, ops, "all green, Ann");
   });
 
-  it.fails("2. shared with named rooms only: answers there, refuses a DM with a clear message — gap: the web says only 'Not sent.' (unsent.ts has no agent_rooms_only case)", async () => {
+  it("2. shared with named rooms only: answers there, refuses a DM with a clear message", async () => {
     const { owner, call, person, agent, inbox, put, dmOf, post, messages } = await boot();
     const ada = await agent("Ada");
     const ops = (await j(await call(owner, "POST", "/api/rooms", { title: "Ops", agentIds: [ada.id] }))).id as string;

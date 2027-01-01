@@ -593,13 +593,15 @@ describe("clock control and session expiry", () => {
     expect(await alive(s.cookie)).toBe(false);
   });
 
-  it("answers an expired session like an unknown one", async () => {
+  // #1660 §6 [automapal-orcie-be-3]: an expired session says so (401 {code: session_expired}); an unknown cookie stays a bare 401.
+  it("answers an expired session 401 session_expired, an unknown one a bare 401", async () => {
     const s = await login();
     await advance(15 * DAY);
     const expired = await fetch(`${srv.url}/api/session`, { headers: { cookie: s.cookie } });
     const unknown = await fetch(`${srv.url}/api/session`, { headers: { cookie: "sid=nope" } });
-    expect(expired.status).toBe(401);
-    expect(await expired.text()).toBe(await unknown.text());
+    expect([expired.status, unknown.status]).toEqual([401, 401]);
+    expect(await expired.json()).toEqual({ error: "session_expired", code: "session_expired" });
+    expect(await unknown.text()).not.toMatch(/session_expired|signed_out/);
   });
 
   it("does not exist without the test flag, and the real clock is untouched", async () => {

@@ -247,6 +247,8 @@
  "unsent.http_403": "你不能在这里发言。",
  "unsent.too_many_pending": "等待主办方接收的消息太多。请等它们发送完成。",
  "unsent.not_retriable": "这条无法再次发送。请删除它。",
+ "unsent.agent_rooms_only": "该智能体仅共享给部分房间，请在那里与它对话。",
+ "unsent.agent_not_shared": "该智能体已不再共享给你。",
  "day.today": "今天",
  "day.yesterday": "昨天",
  "notice.paused-fan-out": "回复已在此暂停，以免智能体之间循环互答。",

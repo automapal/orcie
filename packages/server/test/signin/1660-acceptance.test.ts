@@ -1,6 +1,6 @@
 // #1660 acceptance audit [automapal-orcie-be-3]: one test per acceptance criterion of issue #1660 (docs/design/d1660-sessions.md
 // §7), against main as it is. A plain `it` is a criterion main meets; each `it.fails` marks a gap, with the reason on the line
-// above it. The web half (the three messages in en and zh-CN) is apps/web/test/app/1660-acceptance.test.tsx.
+// above it. The two §6 session-ended codes were gaps and are met now (be3/1660-codes). The web half (the three messages in en and zh-CN) is apps/web/test/app/1660-acceptance.test.tsx.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
@@ -214,9 +214,8 @@ describe("#1660 acceptance: device list", () => {
 });
 
 describe("#1660 acceptance: the three errors (server answers)", () => {
-  // Gap: an idle- or absolute-expired session answers a bare 401 (sessionOf drops the row, so the route sees no session);
-  // d1660 §6 wants 401 {code: "session_expired"} so the web can sign out at once without the bare-401 re-check.
-  it.fails("an expired session answers 401 {code: session_expired}", async () => {
+  // d1660 §6: 401 {code: "session_expired"} lets the web sign out at once without the bare-401 re-check.
+  it("an expired session answers 401 {code: session_expired}", async () => {
     const w = await boot();
     expect((await w.api(w.owner, "PUT", "/api/settings/sessions", { workspace: W })).status).toBe(200);
     w.clock.ms += 8 * DAY;
@@ -225,15 +224,54 @@ describe("#1660 acceptance: the three errors (server answers)", () => {
     expect(await r.json()).toMatchObject({ code: "session_expired" });
   });
 
-  // Gap: a forced sign-out also answers a bare 401 on the next request (the row is gone before sessionOf runs); §6 wants
-  // 401 {code: "signed_out"}.
-  it.fails("a signed-out session answers 401 {code: signed_out}", async () => {
+  it("a signed-out session answers 401 {code: signed_out}", async () => {
     const w = await boot();
     const mia = await w.member("mia@example.com");
     expect((await w.api(w.owner, "POST", `/api/people/${mia.id}/signout`)).status).toBe(204);
     const r = await fetch(`${w.url}/api/session`, { headers: { cookie: mia.cookie } });
     expect(r.status).toBe(401);
     expect(await r.json()).toMatchObject({ code: "signed_out" });
+  });
+
+  // #1660 §6 [automapal-orcie-be-3]: the code also on later requests, on non-GET routes, after an absolute expiry, a
+  // deactivation and a revoked device; a cookie the server never issued (or no cookie) stays a bare 401.
+  it("the code holds on later and non-GET requests, and for absolute expiry", async () => {
+    const w = await boot();
+    expect((await w.api(w.owner, "PUT", "/api/settings/sessions", { workspace: W })).status).toBe(200);
+    const start = w.clock.ms;
+    for (let d = 6; d <= 30; d += 6) { w.clock.ms = start + d * DAY; expect(await w.alive(w.owner)).toBe(200); }
+    w.clock.ms = start + 31 * DAY;
+    for (let i = 0; i < 2; i++) {
+      const r = await fetch(`${w.url}/api/session`, { headers: { cookie: w.owner.cookie } });
+      expect([r.status, await r.json()]).toEqual([401, { error: "session_expired", code: "session_expired" }]);
+    }
+    const p = await w.api(w.owner, "PUT", "/api/settings/sessions", { workspace: W });
+    expect([p.status, await p.json()]).toEqual([401, { error: "session_expired", code: "session_expired" }]);
+  });
+
+  it("deactivation and a revoked device answer 401 {code: signed_out}", async () => {
+    const w = await boot();
+    const mia = await w.member("mia@example.com");
+    expect((await w.api(w.owner, "PATCH", `/api/people/${mia.id}`, { state: "disabled" })).status).toBe(200);
+    const r = await fetch(`${w.url}/api/session`, { headers: { cookie: mia.cookie } });
+    expect([r.status, await r.json()]).toMatchObject([401, { code: "signed_out" }]);
+    const a = await w.login({ as: "person", email: "ana@example.com" });
+    expect((await w.api(w.owner, "PATCH", `/api/people/${a.id}`, { state: "approved" })).status).toBe(200);
+    const b = await w.login({ as: "person", email: "ana@example.com" });
+    const list = ((await (await w.api(a, "GET", "/api/me/sessions")).json()) as { sessions: Array<{ id: string; current: boolean }> }).sessions;
+    expect((await w.api(a, "DELETE", `/api/me/sessions/${list.find((s) => !s.current)!.id}`)).status).toBeLessThan(300);
+    const rb = await fetch(`${w.url}/api/session`, { headers: { cookie: b.cookie } });
+    expect([rb.status, await rb.json()]).toMatchObject([401, { code: "signed_out" }]);
+    expect(await w.alive(a)).toBe(200);
+  });
+
+  it("a cookie the server never issued, or none, answers a bare 401", async () => {
+    const w = await boot();
+    for (const headers of [{ cookie: w.owner.cookie.replace(/=([^;]*)/, "=nope0000000000000000000000000000000000000000") }, {}] as Array<Record<string, string>>) {
+      const r = await fetch(`${w.url}/api/session`, { headers });
+      expect(r.status).toBe(401);
+      expect(await r.text()).not.toMatch(/session_expired|signed_out/);
+    }
   });
 
   it("no permission answers 403 {code: forbidden_perm, perm} and the person stays signed in", async () => {

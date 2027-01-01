@@ -218,7 +218,7 @@ describe("#1660 slice 5: the identity re-check", { timeout: 60_000 }, () => {
     expect(mine().checkTriedAt).toBeUndefined();
     expect(mine().checkedAt).toBe(w.clock.ms);
 
-    // Invalid: 401 signed_out, the row is gone, audited once with the reason; the next request is just signed out. The plugin
+    // Invalid: 401 signed_out, the row is gone, audited once with the reason; the next request answers signed_out too, without a new ask. The plugin
     // answers slowly, so both parallel requests are waiting on the one ask they share.
     answer = () => new Promise((res) => setTimeout(() => res({ valid: false, reason: "revoked" }), 150));
     w.clock.ms += 16 * MIN;
@@ -233,7 +233,7 @@ describe("#1660 slice 5: the identity re-check", { timeout: 60_000 }, () => {
     expect((await w.audit()).filter((e) => e.kind === "session.ended" && e.detail === `${publicId} plugin_check revoked`)).toHaveLength(1);
     const after = await w.get("/api/session", sid);
     expect(after.status).toBe(401);
-    expect(await after.text()).not.toContain("signed_out");
+    expect(await after.json()).toEqual({ error: "signed_out", code: "signed_out" }); // #1660 §6 [automapal-orcie-be-3]: still says why
     expect(w.calls("signin.check")).toHaveLength(5);
   });
 

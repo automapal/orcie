@@ -134,7 +134,7 @@ describe("D91 point 4 over real turns", () => {
     // The agent's line changed the note: the next turn (same session) gets it again, with the line.
     const t2 = await say("again", 2);
     expect(t2.sessionRef).toBeDefined();
-    expect(t2.prompt).toContain("| 2026-");
+    expect(t2.prompt).toMatch(/\| \d{4}-\d{2}-\d{2}/); // the line's date, any year [automapal-commander]
     expect(t2.prompt).toContain("Ada posts the weekly summary");
     // Unchanged: not sent again in the resumed session.
     const t3 = await say("and again", 3);
