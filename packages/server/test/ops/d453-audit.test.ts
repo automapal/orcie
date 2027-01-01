@@ -122,13 +122,15 @@ describe("#453 audit: upgrade drains", () => {
     expect(orcie).toMatch(/drainTimeoutMs: secs \* 1000/);
   });
 
-  it.fails("(2) GAP: the auto-install path (`orcie update` on npm runs `orcie restart`) does not drain: it only polls /api/fleet, so new turns start while it waits, and nothing is audited or shown", async () => {
+  // Closed by Q118 [automapal-orcie-fe-3]
+  it("(2) the auto-install path (`orcie update` on npm runs `orcie restart`) drains first, as `orcie up` does: no new turn starts while it waits, and the wait is shown and audited", async () => {
     const c = cli([["working"], ["idle"]]);
     expect(await restart(c.deps, { pollMs: 1000 })).toBe(0);
     expect(c.posts.some((p) => p.startsWith("/local/drain {\"on\":true"))).toBe(true);
   });
 
-  it.fails("(2) GAP: at the cap `orcie restart` cuts nothing and restarts nothing (\"Nothing was restarted\"), so `orcie update` leaves the old server up instead of restarting and letting recover() retry", async () => {
+  // Closed by Q118 [automapal-orcie-fe-3]
+  it("(2) at the cap `orcie restart` still restarts (never \"Nothing was restarted\"), so `orcie update` doesn't leave the old server up and recover() retries the cut turn", async () => {
     const c = cli([["working"]]);
     expect(await restart(c.deps, { waitMs: 3000, pollMs: 1000 })).toBe(0);
     expect(c.out.join("\n")).not.toMatch(/Nothing was restarted/);
