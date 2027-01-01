@@ -105,7 +105,10 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PATCH", pattern: "/api/vault/:id", access: "owner" },
   { method: "DELETE", pattern: "/api/vault/:id", access: "owner" },
   { method: "PUT", pattern: "/api/vault/:id/grants", access: "owner" },
+  /** #1633 gap 7: ?q= (name or email prefix, any case), ?limit= (1 to 200) and ?cursor= (PeopleListBody.nextCursor). */
   { method: "GET", pattern: "/api/people", access: "owner" },
+  /** #1633 gap 7: one role for many people (PeopleBulkAccess), all or nothing; each keeps their rooms and agents. */
+  { method: "PUT", pattern: "/api/people/access", access: "owner", perm: "people.manage" },
   { method: "PATCH", pattern: "/api/people/:id", access: "owner" },
   /** L2.3: role (member or viewer), can-send, and the rooms and agents a member is granted. The owner's record is never changed. */
   { method: "PUT", pattern: "/api/people/:id/access", access: "owner" },

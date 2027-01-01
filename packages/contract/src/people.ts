@@ -25,7 +25,11 @@ export type PersonView = Omit<Wire<PersonViewJson>, "state" | "role" | "lastSeen
   /** D125 (proposed): owner's list only, for a person who manages agents; absent otherwise. */
   readonly manages?: PersonManages;
 };
-export interface PeopleListBody { readonly people: readonly PersonView[] }
+/** GET /api/people. #1633 gap 7: `nextCursor` is there only when ?limit= cut the list short; pass it back as ?cursor=. */
+export interface PeopleListBody { readonly people: readonly PersonView[]; readonly nextCursor?: string }
+/** #1633 gap 7: PUT /api/people/access. `role` is member, viewer or a custom role's name; at most 500 ids, no owner. */
+export interface PeopleBulkAccess { readonly ids: readonly string[]; readonly role: string }
+export interface PeopleBulkAccessBody { readonly people: ReadonlyArray<{ readonly id: string; readonly role: PersonViewRole; readonly customRole?: string; readonly canSend: boolean }> }
 export type PersonPatch = Omit<Wire<PersonPatchJson>, "state"> & { readonly state: PersonPatchState };
 export type SessionView = Wire<SessionViewJson>;
 export interface SessionListBody { readonly sessions: readonly SessionView[] }
