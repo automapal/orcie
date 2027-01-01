@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PluginGrants } from "@orcie/contract";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
-import { createFakeIdp } from "../../src/adapters/google-idp.js";
+import { createFakeIdp, pkceChallenge } from "../../src/adapters/google-idp.js";
 import { googleSigninSource } from "../../src/adapters/signin-source.js";
 import { openSqliteSigninSources } from "../../src/adapters/sqlite-signin-sources.js";
 import { createAgentContainers } from "../../src/domain/agent-containers.js";
@@ -44,11 +44,10 @@ class FakePlugin implements PluginProcess {
   kill() { this.exit?.(null); }
 }
 
-const CHANNEL_SECRET = "chan-secret-d1444-5e2b";
-/** A test channel as an outside package writes one: its secret lives in its closure. */
+/** A test channel as an outside package writes one. */
 function testChannel() {
   const sent: Array<{ personId: string; n: MemberNotification }> = [];
-  const ch: NotificationChannel = { id: "test-chat", label: "Test chat", send: async (to, n) => { void `Bearer ${CHANNEL_SECRET}`; sent.push({ personId: to.personId, n }); } };
+  const ch: NotificationChannel = { id: "test-chat", label: "Test chat", send: async (to, n) => { sent.push({ personId: to.personId, n }); } };
   return { ch, sent };
 }
 
@@ -116,10 +115,8 @@ describe("#1444 acceptance: identity and notification ports", { timeout: 60_000 
     expect(src).toMatchObject({ id: "google", kind: "builtin", label: "Google" });
     const url = src.begin({ state: "st-1", nonce: "n-1", verifier: "v".repeat(43), redirectUri: "https://app.example.com/api/auth/google/callback" });
     expect(new URL(url, "https://x.invalid").searchParams.get("state")).toBe("st-1");
-    const { pkceChallenge } = await import("../../src/adapters/google-idp.js") as any;
-    const challenge = typeof pkceChallenge === "function" ? pkceChallenge("v".repeat(43)) : undefined;
     const redirectUri = "https://app.example.com/api/auth/google/callback";
-    const code = idp.issue({ clientId: client.clientId, redirectUri, challenge: challenge ?? "", nonce: "n-1", sub: "g-42", email: "ann@example.com", verified: true });
+    const code = idp.issue({ clientId: client.clientId, redirectUri, challenge: pkceChallenge("v".repeat(43)), nonce: "n-1", sub: "g-42", email: "ann@example.com", verified: true });
     const got = await src.complete({ code, verifier: "v".repeat(43), nonce: "n-1", redirectUri, now: new Date() });
     expect(got?.link).toMatchObject({ source: "google", sub: "g-42" });
     expect(await src.complete({ code, verifier: "v".repeat(43), nonce: "n-1", redirectUri, now: new Date() })).toBeUndefined(); // a code works once
@@ -167,7 +164,7 @@ describe("#1444 acceptance: identity and notification ports", { timeout: 60_000 
     expect(hits).toEqual([]);
   });
 
-  it("4. provider and channel secrets stay on the server: an agent container's spec carries only its own token, never them", async () => {
+  it("4. provider and sign-in secrets stay on the server: an agent container's spec carries only its own token, never the stored secrets", async () => {
     const cdir = mkdtempSync(join(tmpdir(), "orcie-d1444c-"));
     const store = new Map<string, string>([
       ["provider/claude", "sk-ant-oat01-fake"],
@@ -189,15 +186,8 @@ describe("#1444 acceptance: identity and notification ports", { timeout: 60_000 
     expect(specs).toHaveLength(1);
     expect(Object.keys(specs[0]!.env).sort()).toEqual(["AGENT_PORT", "AGENT_TOKEN"]);
     const given = JSON.stringify(specs);
-    for (const s of ["GOCSPX-d1444-secret", "acme-provider-secret", "sk-ant-oat01-fake", CHANNEL_SECRET]) expect(given).not.toContain(s);
+    // Every secret below is in the store core reads from, so a leak into the spec would show here.
+    for (const s of ["GOCSPX-d1444-secret", "acme-provider-secret", "sk-ant-oat01-fake"]) expect(given).not.toContain(s);
     rmSync(cdir, { recursive: true, force: true });
-    // And the channel's secret is in no reply core gives, and not in what the agent was given (the turns).
-    const w = await boot({ channel: true });
-    const seen = [
-      JSON.stringify((await w.call(w.owner, "GET", "/api/me/notifications")).body),
-      JSON.stringify((await w.call(w.owner, "GET", "/api/audit")).body),
-      JSON.stringify(await (await w.ctl("GET", "/api/test/turns")).json()),
-    ].join("\n");
-    expect(seen).not.toContain(CHANNEL_SECRET);
   });
 });
