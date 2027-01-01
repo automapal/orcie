@@ -190,10 +190,9 @@ describe("#1632 acceptance audit", { timeout: 60_000 }, () => {
     expect(await ann()).toMatchObject({ role: "member" });
   });
 
-  // Gap: signin.complete has no refusal reply. `{error, message}` (d1632 §4) is read as an identity without a sub, so it is refused
-  // as bad_identity and lands on the generic /?signin=failed. There is no outcome id, no endpoint that hands the page the plugin's
-  // text, and SignedOut shows only core's fixed texts.
-  it.fails("5. a plugin error shows its own message in en and zh-CN; HTML in it is shown as text", async () => {
+  // Closed [automapal-orcie-be-3]: `{error, message}` is a refusal (d1632 §4) with a one-use outcome id; the page's side (en and
+  // zh-CN, markup as text) is apps/web/test/access/d1632-plugin-refusal.test.tsx.
+  it("5. a plugin error shows its own message in en and zh-CN; HTML in it is shown as text", async () => {
     const w = await boot();
     await w.joinPolicy({ joinPolicy: "auto", joinRole: "member" });
     const r = await w.signIn({ error: "no_access", message: { en: "Ask <b>IT</b> for access", "zh-CN": "请联系 <b>IT</b>" } });
@@ -206,19 +205,28 @@ describe("#1632 acceptance audit", { timeout: 60_000 }, () => {
     const lines = (await w.audit()).filter((e) => e.kind === "plugin.signin").map((e) => e.detail);
     expect(lines).toContain("acme refused no_access");
     expect(lines.join(" ")).not.toContain("IT");
+    // The page reads the plugin's words once by the outcome id; a second read is a 404.
+    const get = () => fetch(`${w.s.url}/api/auth/signin-outcome/${encodeURIComponent(outcome ?? "")}`);
+    const first = await get();
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ source: "Acme", code: "no_access", message: { en: "Ask <b>IT</b> for access", "zh-CN": "请联系 <b>IT</b>" } });
+    const again = await get();
+    expect(again.status).toBe(404);
+    expect(await again.json()).toEqual({ error: "not_found" });
+    // A code outside ^[a-z][a-z0-9_]{0,31}$ is a bad reply, not the plugin's code.
+    await w.signIn({ error: "No Access!", message: { en: "x" } });
+    expect((await w.audit()).filter((e) => e.kind === "plugin.signin").map((e) => e.detail)).toContain("acme refused bad_reply");
   });
 
-  // Gap: the server reads tenant and groups, and an old-SDK reply still works, but the contract type of signin.complete still says
-  // {sub, email?, name?} (packages/contract/src/plugins.ts), PLUGIN_API_VERSION is the 1.1.0 of #1660's signin.check, and
-  // @orcie/plugin-sdk is unversioned (0.0.0) with no signin types: no SDK version bump carries the change.
-  // [automapal-orcie-be-3] The met half of 6 is a plain test, so a regression shows before the gap closes.
+  // Closed [automapal-orcie-be-3]: the signin.complete type has tenant?, groups? and the refusal, PLUGIN_API_VERSION is 1.2.0 and
+  // @orcie/plugin-sdk is 0.1.0 with its signin types (src/signin.ts).
   it("6a. plugins on the old SDK still work: a reply with no tenant and no groups signs in", async () => {
     const w = await boot();
     await w.joinPolicy({ joinPolicy: "auto", joinRole: "member" });
     expect((await w.signIn({ sub: "u-1", email: "ann@acme.example", name: "Ann" })).sid).toBeDefined();
   });
 
-  it.fails("6b. the signin.complete contract change (tenant, groups) ships with an SDK version bump", () => {
+  it("6b. the signin.complete contract change (tenant, groups) ships with an SDK version bump", () => {
     const contract = readFileSync(join(REPO, "packages/contract/src/plugins.ts"), "utf8");
     const complete = contract.split("\n").find((l) => l.includes('"signin.complete":')) ?? "";
     expect(complete).toMatch(/\btenant\?:/);
@@ -253,16 +261,14 @@ describe("#1632 acceptance audit", { timeout: 60_000 }, () => {
     expect(links()).toEqual(first);
   });
 
-  // Gap: the vendor check passes, but the contract is not documented: plugin-host.md §4 still gives signin.complete as
-  // {sub, email?, name?} and only points to d1632 for "proposed extensions", and the SDK says signin.* is not covered yet.
-  // [automapal-orcie-be-3] The met half of 8 is a plain test, so a regression shows before the gap closes.
+  // Closed [automapal-orcie-be-3]: plugin-host.md §4 documents tenant, groups and the refusal; the SDK types them.
   it("8a. no vendor code in core", () => {
     const files = srcFiles(join(__dirname, "../../src"), /signin|plugin-routes/);
     expect(files.length).toBeGreaterThan(2);
     for (const f of files) expect(readFileSync(f, "utf8")).not.toMatch(/\b(okta|auth0|entra|azure ?ad|keycloak|authentik|onelogin|ping ?identity|jumpcloud|feishu|lark|dingtalk|wecom)\b/i);
   });
 
-  it.fails("8b. the contract is documented in plugin-host.md and the SDK", () => {
+  it("8b. the contract is documented in plugin-host.md and the SDK", () => {
     const host = readFileSync(join(REPO, "docs/design/plugin-host.md"), "utf8");
     const line = host.split("\n").find((l) => l.includes("`signin.complete {query}`")) ?? "";
     expect(line).toMatch(/tenant/);

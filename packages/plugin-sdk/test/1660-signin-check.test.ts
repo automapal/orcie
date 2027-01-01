@@ -12,7 +12,7 @@ describe("#1660 signin.check in the SDK", () => {
     await h.start();
     const r = await h.call("initialize", { api: PLUGIN_API_VERSION, pluginId: "p1", grants });
     expect(r).toEqual({ api: PLUGIN_API_VERSION });
-    expect(PLUGIN_API_VERSION).toBe("1.1.0");
+    expect(PLUGIN_API_VERSION).toBe("1.2.0");
     expect(pluginApiHasSigninCheck((r as { api?: string }).api)).toBe(true);
   });
 
