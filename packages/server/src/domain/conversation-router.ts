@@ -1274,9 +1274,11 @@ export function createRouter(d: RouterDeps): Router {
       const k = pkey(agentId, conversationId);
       waitForLimit(agentId, conversationId, lastAsked.get(k) ?? false, e.resumeAt);
       const at = resumeLabel(e.resumeAt, d.clock.now().getTime());
-      return notice(conversationId, ["turn.provider_limit_until", { at }], `The AI provider's usage limit was reached. Agents resume at ${at} and answer then; nothing needs to be sent again.`, "provider-limit");
+      // #1007 1c [automapal-orcie-be-3]: the notice names the provider ("Claude usage limit reached"); one per room and provider.
+      const pname = PROVIDERS[agent.providerId]?.name ?? agent.providerId;
+      return notice(conversationId, ["turn.provider_limit_until", { at, provider: agent.providerId }], `${pname} usage limit reached. Agents resume at ${at} and answer then; nothing needs to be sent again.`, "provider-limit");
     }
-    if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, ["turn.provider_limit", { agent: agent.name }], `${agent.name} could not answer: its AI provider's usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
+    if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, ["turn.provider_limit", { agent: agent.name, provider: agent.providerId }], `${agent.name} could not answer: its ${PROVIDERS[agent.providerId]?.name ?? agent.providerId} usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
     // #195: a linked tmux session the turn can't safely use; the owner is told which and what to do (the agent view shows the same as attention).
     if (e instanceof ProviderTurnError && e.code === "host_folder_shared") return notice(conversationId, ["turn.host_folder_shared", { agent: agent.name }], `${agent.name} could not answer: another tmux session runs Claude Code in the same folder as its session, so their replies can't be told apart. Nothing was sent. Close the other session or unlink the agent, then send the message again.`, "agent-failed", true, agent.id);
     if (e instanceof ProviderTurnError && e.code === "host_not_claude") return notice(conversationId, ["turn.host_not_claude", { agent: agent.name }], `${agent.name} could not answer: its tmux session is not running Claude Code any more. Nothing was sent. Start claude in it or unlink the agent, then send the message again.`, "agent-failed", true, agent.id);

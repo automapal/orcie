@@ -71,7 +71,7 @@ describe("#183 turn notices over HTTP", () => {
     for (const [kind, reason, text] of [["container_down", "turn.container_down", /its container isn't running\. Restart it.*orcie doctor/], ["provider_limit", "turn.provider_limit", /usage limit/], ["host_folder_shared", "turn.host_folder_shared", /same folder.*Nothing was sent/], ["host_not_claude", "turn.host_not_claude", /not running Claude Code any more/], ["transient", "turn.failed", /^Ada could not answer\. Send/], ["stopped_vault", "turn.stopped_vault", /another turn signed in/]] as const) {
       fake.script([{ fail: kind }]); await send();
       const last = (await notices()).at(-1)!;
-      expect([kind, last.noticeReason, last.noticeParams]).toEqual([kind, reason, kind === "container_down" ? { agent: "Ada", cause: "not_running" } : { agent: "Ada" }]);
+      expect([kind, last.noticeReason, last.noticeParams]).toEqual([kind, reason, kind === "container_down" ? { agent: "Ada", cause: "not_running" } : kind === "provider_limit" ? { agent: "Ada", provider: "fake" } : { agent: "Ada" }]); // Q80: + provider [automapal-orcie-be-3]
       expect(last.text).toMatch(text);
       want.push([kind, reason, text]);
     }
