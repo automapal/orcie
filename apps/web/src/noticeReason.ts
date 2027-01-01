@@ -37,6 +37,10 @@ function sentence(reason: NoticeReason, p: NoticeParams): { key: TKey; vars: Rec
       key = `notice.reason.limit.daily_reached.${p["kind"]}`;
       if (typeof p["limit"] === "number") vars["limit"] = p["limit"].toLocaleString(getLocale());
       break;
+    // Q80 #1007 1c [automapal-orcie-be-3]: the limit notices name the provider; older ones carry none and keep the plain sentence.
+    case "turn.provider_limit": case "turn.provider_limit_until":
+      if (typeof p["provider"] === "string") { key = `${key}.named`; vars["provider"] = providerName(p["provider"])!; }
+      break;
     case "turn.container_down": // older notices carry no cause: they keep the plain sentence
       if (typeof p["cause"] === "string" && ["not_running", "no_port", "no_connect", "http"].includes(p["cause"])) key = `notice.reason.turn.container_down.${p["cause"]}`;
       break;

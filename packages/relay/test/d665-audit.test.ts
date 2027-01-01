@@ -52,7 +52,8 @@ describe("#665 audit: the offline page names the switch the owner sees", () => {
     expect(words("zh-CN")["settings.section.connections"]).toBe("连接");
   });
 
-  it.fails("(1) GAP: the step skips the Connections section: it says \"Settings > Automapal cloud\", but Settings opens on one section and Automapal cloud is only under Connections", () => {
+  // Q82 [automapal-orcie-fe-3]: this was the gap (the step said "Settings > Automapal cloud"); the step now names Connections too.
+  it("(1) the step names the Connections section: Settings > Connections > Automapal cloud, since Settings opens on one section", () => {
     for (const lang of LANGS) {
       const w = words(lang), t = text(offlinePage("off", lang));
       const settings = t.indexOf(w["side.settings"]!), connections = t.indexOf(w["settings.section.connections"]!, settings), heading = t.indexOf(w["settings.cloud.heading"]!);

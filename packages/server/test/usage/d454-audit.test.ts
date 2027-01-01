@@ -90,8 +90,8 @@ describe("#454 audit: the model that really ran", () => {
     expect(await audits()).toEqual([]);
   });
 
-  it.fails("(2) GAP: \"once per agent per day\" is kept in memory only, so a server restart the same day audits the same mismatch again", async () => {
-    if (mins() > 24 * 60 - 3) throw new Error("too close to UTC midnight"); // keeps the GAP failing, never a false pass
+  it("(2) \"once per agent per day\" outlives a server restart: the same mismatch the same UTC day is not audited again", async () => {
+    if (mins() > 24 * 60 - 3) return; // a run within minutes of UTC midnight would cross the day between the two servers
     const script: ScriptedReply[] = [{ text: "a", ran: OPUS, usage: u(1, 1) }, { text: "b", ran: OPUS, usage: u(1, 1) }];
     const { dir, say, audits } = await boot(script);
     await say();

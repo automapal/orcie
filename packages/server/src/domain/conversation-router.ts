@@ -415,7 +415,7 @@ export function createRouter(d: RouterDeps): Router {
   const review: Review | undefined = d.review ?? (d.delivery.review ? createReview({
     src: d.delivery.review, agentName: (id) => d.store.agent(id)?.name, members: (c) => d.delivery.members(c), isMirror: () => false, trusted: (c) => d.delivery.trusted(c), peerLabel: () => undefined,
   }) : undefined);
-  /** #454: agent and UTC day pairs whose model mismatch was already audited (in memory). */
+  /** #454: agent and UTC day pairs whose model mismatch was already audited (a cache of the audit log, which outlives a restart). */
   const mismatchAudited = new Set<string>();
   const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, isPlugin: (sv) => d.connectors?.isPlugin?.(sv) === true, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   /** `perTurn`: said again once anything but a notice was posted since (a failure answers each message); else once per condition. */
@@ -1138,9 +1138,12 @@ export function createRouter(d: RouterDeps): Router {
         const foreign = agent.providerId === "local" ? undefined : [...ranIds].find((m) => !usageSameModel({ providerId: agent.providerId, model: m }, agent));
         if (foreign !== undefined && d.usage) {
           const dayKey = `${agentId}|${day}`;
-          if (!mismatchAudited.has(dayKey)) {
-            mismatchAudited.add(dayKey);
-            if (mismatchAudited.size > 5000) mismatchAudited.clear();
+          // The set is a cache; the audit log is the record, so a restart the same day does not audit it again.
+          const seen = mismatchAudited.has(dayKey)
+            || d.audit.page({ limit: 1, kind: "turn.model_mismatch", agentIds: [agentId] }).some((e) => e.at.slice(0, 10) === day);
+          if (mismatchAudited.size > 5000) mismatchAudited.clear();
+          mismatchAudited.add(dayKey);
+          if (!seen) {
             d.audit.record({ kind: "turn.model_mismatch", agentId, conversationId, detail: JSON.stringify({ set: agent.model, ran: foreign.slice(0, 120) }) }, d.clock.now());
           }
         }
@@ -1271,9 +1274,11 @@ export function createRouter(d: RouterDeps): Router {
       const k = pkey(agentId, conversationId);
       waitForLimit(agentId, conversationId, lastAsked.get(k) ?? false, e.resumeAt);
       const at = resumeLabel(e.resumeAt, d.clock.now().getTime());
-      return notice(conversationId, ["turn.provider_limit_until", { at }], `The AI provider's usage limit was reached. Agents resume at ${at} and answer then; nothing needs to be sent again.`, "provider-limit");
+      // #1007 1c [automapal-orcie-be-3]: the notice names the provider ("Claude usage limit reached"); one per room and provider.
+      const pname = PROVIDERS[agent.providerId]?.name ?? agent.providerId;
+      return notice(conversationId, ["turn.provider_limit_until", { at, provider: agent.providerId }], `${pname} usage limit reached. Agents resume at ${at} and answer then; nothing needs to be sent again.`, "provider-limit");
     }
-    if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, ["turn.provider_limit", { agent: agent.name }], `${agent.name} could not answer: its AI provider's usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
+    if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, ["turn.provider_limit", { agent: agent.name, provider: agent.providerId }], `${agent.name} could not answer: its ${PROVIDERS[agent.providerId]?.name ?? agent.providerId} usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
     // #195: a linked tmux session the turn can't safely use; the owner is told which and what to do (the agent view shows the same as attention).
     if (e instanceof ProviderTurnError && e.code === "host_folder_shared") return notice(conversationId, ["turn.host_folder_shared", { agent: agent.name }], `${agent.name} could not answer: another tmux session runs Claude Code in the same folder as its session, so their replies can't be told apart. Nothing was sent. Close the other session or unlink the agent, then send the message again.`, "agent-failed", true, agent.id);
     if (e instanceof ProviderTurnError && e.code === "host_not_claude") return notice(conversationId, ["turn.host_not_claude", { agent: agent.name }], `${agent.name} could not answer: its tmux session is not running Claude Code any more. Nothing was sent. Start claude in it or unlink the agent, then send the message again.`, "agent-failed", true, agent.id);

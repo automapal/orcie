@@ -157,8 +157,8 @@ describe("#644 audit: the two steps", () => {
     c.cloud.set("ann", { tunnelSeen: null });
     const pEn = words((await get("ann")).body);
     const pZh = words((await get("ann", { lang: "zh-CN" })).body);
-    expect(pEn).toContain(`go to ${en["side.settings"]} > ${en["settings.cloud.heading"]}, and click “${en["settings.cloud.access.expose"]}”`);
-    expect(pZh).toContain(`进入“${zh["side.settings"]}”>“${zh["settings.cloud.heading"]}”，点击“${zh["settings.cloud.access.expose"]}”`);
+    expect(pEn).toContain(`go to ${en["side.settings"]} > ${en["settings.section.connections"]} > ${en["settings.cloud.heading"]}, and click “${en["settings.cloud.access.expose"]}”`);
+    expect(pZh).toContain(`进入“${zh["side.settings"]}”>“${zh["settings.section.connections"]}”>“${zh["settings.cloud.heading"]}”，点击“${zh["settings.cloud.access.expose"]}”`);
     // Two steps (an ordered list of two) on the relay's pages; the "off" page needs only step 1.
     const html = (await get("ann")).body;
     expect(html.match(/<li>/g)?.length).toBe(2);

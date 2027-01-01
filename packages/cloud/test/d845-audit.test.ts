@@ -4,6 +4,7 @@
 // tools/test-release-site.sh does (the real release needs a Mac, gh and the release keys). Author: [automapal-orcie-be]
 // Q44 follow-up [automapal-orcie-be-4], base 6b3cf879: gaps 1b (the page commit is a manual step outside the release) and
 // docs (docs/ops/cloud-vm.md still says the release opens a pull request with the page, pre-#1002), as it.fails.
+// Q84 [automapal-orcie-fe], base 9545c12f7: the docs gap is fixed (cloud-vm.md no longer says the release opens a pull request), now a plain it.
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -111,7 +112,7 @@ describe("#845 audit: the download section after a release", () => {
     expect(status, "the page should be committed by the release, not left for a manual PR").toBe("");
   });
 
-  it.fails("docs (gap: docs/ops/cloud-vm.md says the release opens a pull request with the page, which #1002 removed; tools/release-site.sh opens none)", () => {
+  it("docs: docs/ops/cloud-vm.md says the release opens no pull request (#1002) and commander lands the page (#271)", () => {
     const doc = read("docs/ops/cloud-vm.md");
     expect(doc).toContain("ORCIE_SITE_DEST=<vm>:/opt/orcie/cloud/site"); // the section is still there
     expect(doc).not.toMatch(/opens a pull request with the page|still opens the pull request/);

@@ -637,7 +637,12 @@ const SECRET_HEADER = new RegExp(`^((?:-{1,2}[A-Za-z0-9_.-]+=)?[A-Za-z0-9_-]*(?:
 const FLAG_LIKE = /^(?:--[A-Za-z][A-Za-z-]*[A-Za-z]|-[A-Za-z])(?:=.*)?$/;
 const URL_IN_ARG = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#\s]*@)?([^?#\s]*)(\?[^#\s]*)?(#\S*)?/g;
 const PATH_TOKEN = /^(?=[^/]*[0-9])(?=[^/]*[A-Za-z])[A-Za-z0-9_\-:~%]{20,}$/;
-const hidePath = (rest: string) => rest.split("/").map((seg, i) => (i > 0 && PATH_TOKEN.test(seg) ? ARG_HIDDEN : seg)).join("/");
+// #885 2e: two well-known places a secret sits whatever its shape: a Telegram bot path (`/bot<token>/`, "bot" then a digit, a
+// capital or ":", so /bottles stays) and a Slack webhook's last part (`/services/T…/B…/<secret>`).
+const BOT_SEG = /^bot(?=[0-9A-Z:])[A-Za-z0-9_\-:]+$/;
+const pathSecret = (segs: readonly string[], i: number) => i > 0 && (PATH_TOKEN.test(segs[i]!) || (i === 1 && BOT_SEG.test(segs[i]!))
+  || (i >= 4 && segs[i - 3] === "services" && /^T[A-Z0-9]+$/.test(segs[i - 2]!) && /^B[A-Z0-9]+$/.test(segs[i - 1]!) && segs[i] !== ""));
+const hidePath = (rest: string) => rest.split("/").map((seg, i, segs) => (pathSecret(segs, i) ? ARG_HIDDEN : seg)).join("/");
 const hideUrls = (a: string) => a.replace(URL_IN_ARG, (_m, scheme: string, user: string | undefined, rest: string, q: string | undefined, frag: string | undefined) =>
   `${scheme}${user ? `${ARG_HIDDEN}@` : ""}${hidePath(rest)}${q ? `?${ARG_HIDDEN}` : ""}${frag ? `#${ARG_HIDDEN}` : ""}`);
 // `user:pw@host` with no scheme, at the start or after `=`: the login goes, the host stays. `://` never matches (no "/" before "@").
@@ -713,7 +718,7 @@ export function argSecretValues(args: readonly string[], opts: HideArgSecretsOpt
     if (inner) return add(kv![2]!.slice(inner[1]!.length));
     for (const m of a.matchAll(URL_IN_ARG)) {
       if (m[2]) login(m[2].slice(0, -1));
-      m[3]!.split("/").forEach((seg, j) => { if (j > 0 && PATH_TOKEN.test(seg)) out.push(seg); });
+      m[3]!.split("/").forEach((seg, j, segs) => { if (pathSecret(segs, j)) out.push(seg); });
       if (m[4]) { out.push(m[4].slice(1)); for (const kv of m[4].slice(1).split("&")) out.push(kv, kv.slice(kv.indexOf("=") + 1)); }
       if (m[5]) out.push(m[5].slice(1));
     }

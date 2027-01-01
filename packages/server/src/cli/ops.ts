@@ -1082,7 +1082,8 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
       d.log("run orcie reset again when this machine is online. Or run orcie reset --offline to delete everything anyway; the name is then NOT released.");
       return 1;
     }
-    done.push("cloud not reached (--offline): the name was NOT released; it stays held for 30 days, then can be claimed again");
+    // #386 (5) [automapal-orcie-be-4]: the cloud was never told, so the name stays this old instance's with no expiry (cloud audit (4)).
+    done.push("cloud not reached (--offline): the name was NOT released; it stays linked to this old Orcie until you unlink it on your account page");
   } else if (cloud !== "none") done.push(cloud === "deleted" ? "cloud name released" : "the cloud had no record of it");
   const ws = await d.runtime.removeWorkspace?.().catch(() => undefined);
   await unloadShared(engineIo(d, false), d.dataDir).catch(() => "failed"); // before the data folder (and its consent record) goes

@@ -89,7 +89,8 @@ describe("#386 audit: orcie reset releases the cloud name", () => {
     expect(w.logs.join("\n")).not.toContain("cloud name released");
   });
 
-  it.fails("(5) GAP: --offline says the name 'stays held for 30 days, then can be claimed again', but the cloud was never told: the name stays the old instance's with no expiry (cloud audit (4)), and the text never says to release or unlink it on the account page", async () => {
+  // Q95 [automapal-orcie-be-4]: gap fixed; the text no longer promises a 30-day hold and points to unlinking on the account page.
+  it("(5) --offline says the name was NOT released and stays the old instance's until the owner unlinks it on the account page (no 30-day promise)", async () => {
     const w = world({ retry: "cloud_unreachable" });
     expect(await reset(w.d, w.r, { offline: true })).toBe(0);
     const out = w.logs.join("\n");
