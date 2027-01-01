@@ -51,7 +51,8 @@ process.stdin.on("data", (c) => process.stdout.write("echo:" + c));
       expect(first.cwd).toBe(dir);
       expect(first.id).toBe("acme-chat");
       expect(first.api).toBe(PLUGIN_API_VERSION);
-      expect(first.env.filter((k) => !["PATH", "ORCIE_PLUGIN_ID", "ORCIE_API"].includes(k) && !/^(PWD|SHLVL|_)$/.test(k))).toEqual([]);
+      // PWD/SHLVL/_ come from a shell; macOS adds __CF_USER_TEXT_ENCODING to every process it starts.
+      expect(first.env.filter((k) => !["PATH", "ORCIE_PLUGIN_ID", "ORCIE_API"].includes(k) && !/^(PWD|SHLVL|_|__CF_USER_TEXT_ENCODING)$/.test(k))).toEqual([]);
       expect(out).not.toContain(SECRET);
       p.write("hello\n");
       await seen("echo:hello");
