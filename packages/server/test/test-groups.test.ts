@@ -150,8 +150,8 @@ describe("server test groups", () => {
     expect(groups.hiring).toEqual(expect.arrayContaining(["test/hiring/hiring.test.ts", "test/hiring/hire-plan.test.ts", "test/hiring/d206-hr-org.test.ts", "test/hiring/d125-manager-limits.test.ts", "test/hiring/d125-manager-self-edit.test.ts", "test/hiring/d125-manager-requests.test.ts", "test/hiring/d125-manager-readonly.test.ts"]));
     expect(groups.files).toHaveLength(3);
     expect(groups.files).toEqual(expect.arrayContaining(["test/files/files.test.ts", "test/files/file-tools.test.ts", "test/files/d85-orphan-file-bytes.test.ts"]));
-    expect(groups.usage).toHaveLength(4);
-    expect(groups.usage).toEqual(expect.arrayContaining(["test/usage/d120-usage.test.ts", "test/usage/d374-usage-buckets.test.ts", "test/usage/d454-by-model.test.ts"]));
+    expect(groups.usage).toHaveLength(5);
+    expect(groups.usage).toEqual(expect.arrayContaining(["test/usage/d120-usage.test.ts", "test/usage/d374-usage-buckets.test.ts", "test/usage/d454-by-model.test.ts", "test/usage/d454-audit.test.ts"]));
     expect(groups.support).toHaveLength(3);
     expect(groups.support).toEqual(expect.arrayContaining(["test/support/test-rsa.test.ts", "test/support/fake-provider-turns-cap.test.ts", "test/support/fake-provider-script-for-agent.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d125-managers|d206-hr-org|hire-plan|hiring|d85-orphan|file-tools|files|d120-usage|d374-usage|d454-by-model|fake-provider-|test-rsa)[.-]/.test(f))).toBe(false);
