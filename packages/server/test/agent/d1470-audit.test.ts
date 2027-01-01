@@ -1,6 +1,6 @@
 // #1470 acceptance audit [automapal-orcie-fe-3]: one test per box of issue 1470 (agent disks: 40 GB and a weekly cleanup), on main
 // as it stands. A box main meets is a plain test; a box it misses is `it.fails` with its reason. Item 1 and the resize in item 2
-// are one-time steps on the owner's machine: what the repo can show is that the code does the same safe deletes and offers the
+// are one-time steps on the owner's machine: what the repo can show is that the code does the same per-agent safe deletes and offers the
 // 40 GB size; the run itself is not in the repo. The cleanup rules run against a real `find` and `git` in a temp folder standing
 // in for the container's /data, as in test/agent/disk-cleanup.test.ts.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -71,12 +71,8 @@ describe("#1470 acceptance audit", () => {
     expect(git("work/clean", "status", "--porcelain").toString()).toBe("");
   });
 
-  // Item 1 also prunes docker images no agent uses and the builder cache. The weekly cleanup runs inside each agent's container,
-  // so it never does either; if item 3's "the same safe deletes" is meant to include them, this is the gap.
-  it.fails("1b. the weekly cleanup also prunes unused docker images and the builder cache (gap: nothing in the server does)", () => {
-    const code = [src("src/domain/disk-cleanup.ts"), src("src/adapters/http/server.ts"), src("src/domain/agent-containers.ts")].join("\n");
-    expect(code).toMatch(/image prune|builder prune/);
-  });
+  // Item 1's docker image and builder prunes were a one-time host step. Item 3's "same safe deletes" covers only the per-agent
+  // /data deletes (lead ruling on PR 1906): an automatic image prune could remove dev-<sha> images, which needs the owner's OK.
 
   it("2. an agent's /data can grow to 40 GB, sparse and live", () => {
     expect(checkResourceChange({ diskGb: 40 }, { cpus: 8, memoryMb: 16384 }, [])).toEqual({ ok: true, value: { diskGb: 40 } });
