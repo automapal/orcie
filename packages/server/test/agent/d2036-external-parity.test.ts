@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
 import { agentShareable } from "../../src/domain/shareable.js";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -37,7 +39,7 @@ const x = (tok: string, method: string, path: string, body?: unknown) =>
   fetch(`${srv!.externalUrl}${path}`, { method, headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
 
 /** The owner, an external agent "far" in room "Plans", and mia (an approved member who may send there). */
-async function world(o: { hrProviderId?: string } = {}) {
+async function world(o: { hrProviderId?: string; providers?: ReturnType<typeof createProviderRegistry> } = {}) {
   dir = mkdtempSync(join(tmpdir(), "orcie-2036-"));
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, external: { host: "127.0.0.1", port: 0 }, ...o });
   const owner = await login({ as: "owner" });
@@ -124,6 +126,27 @@ describe("#2036 audit: an external agent has every feature a Docker agent has", 
     expect(orbit.kind).toBe("container"); // a runnable agent, not a second external one with no client
     expect([orbit.providerId, orbit.model]).toEqual([nova.providerId, nova.model]); // the one signed-in container provider here
     expect(orbit.org).toMatchObject({ managerPerson: w.mia.id });
+  });
+
+  // VERDICT #9209 [automapal-orcie-fe-3]: the hire still refuses when there is nothing to hire on.
+  it("6a. HR: a host HR, or an external HR with no signed-in container provider, still gets 409 no_default_provider", async () => {
+    const fake = new FakeProvider(); const reg = createProviderRegistry(); reg.register(fake);
+    const w = await world({ hrProviderId: "fake", providers: reg });
+    const first = await call(w.owner, "PATCH", "/api/agents/echo", { org: { managerPerson: w.mia.id } });
+    const confirmAgents = first.status === 409 ? ((await json(first)).agents as Array<{ id: string }>).map((a) => a.id) : undefined;
+    if (confirmAgents) expect((await call(w.owner, "PATCH", "/api/agents/echo", { org: { managerPerson: w.mia.id }, confirmAgents })).status).toBe(200);
+    const setHr = (pid: string) => { const db = new DatabaseSync(join(dir, "orcie.db")); db.prepare("UPDATE agents SET provider_id=?, model=? WHERE id='hr'").run(pid, pid); db.close(); };
+    const refused = async (name: string) => {
+      const r = await call(w.mia, "POST", "/api/org/agents", { name, reportsTo: "me" });
+      expect([r.status, (await json(r)).code]).toEqual([409, "no_default_provider"]);
+    };
+    setHr("host");
+    await refused("Hosty"); // a host HR's hire has no container provider to take (fake is signed in here)
+    setHr("external");
+    fake.login = "missing";
+    await refused("Orphan"); // an external HR, and no container provider signed in
+    fake.login = "ok";
+    expect((await call(w.mia, "POST", "/api/org/agents", { name: "Orbit", reportsTo: "me" })).status).toBe(201); // signing in again is enough
   });
 
   it("6b. managers: an external agent can have a D125 manager once the owner turns shared rooms on", async () => {
