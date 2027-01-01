@@ -35,6 +35,9 @@ plugin ──cloud.call──> Orcie core ──signed POST──> cloud /api/v1
   audit (§8). Bodies are held in memory only for the one forward or the one outbound call, and never logged.
 - **The service-account key lives only in the cloud secret store** (`keystore.ts`, file mode 600, never in the repo or in
   operations notes that reach GitHub). No Orcie and no plugin ever sees it, nor an access token made from it.
+- **The cloud is a single point of failure for this mode.** When the cloud or the relay is down, Chat in Orcie-app mode stops
+  (Google retries a little, then gives up; nothing is queued). Own-app mode doesn't depend on the cloud's Chat path and is the
+  fallback (D148). The install form's notice says so, and `orcie doctor` reports the cloud's Chat path as its own check.
 - **Core stays vendor-free** (d1662 rule). Everything Google-specific (the JWT issuer, the event shape, the API path list) is in
   `packages/cloud`. Core only knows "a channel binding whose events come from the cloud" and a generic `cloud.call`.
 
@@ -57,8 +60,11 @@ plugin ──cloud.call──> Orcie core ──signed POST──> cloud /api/v1
    - **`REMOVED_FROM_SPACE`:** drop the map row, forward the event (so the Orcie can revoke the binding, d1662 §9), answer `200`.
    - **Paired, the Orcie online:** forward (§5) and answer `200 {}` at once; the reply comes later through §6. The cloud never
      waits on the Orcie inside Google's 30 s window.
-   - **Paired, the Orcie offline** (no tunnel, or the push not acknowledged in 5 s): answer synchronously "This Orcie is offline
+   - **Paired, the Orcie offline** (no tunnel, or the instance refused the push): answer synchronously "This Orcie is offline
      right now; this message wasn't delivered. Try again when it's back." Nothing is queued (choice 1). Audited as `offline`.
+     This answer is given only when the message is known not to have been delivered (§5 "Delivery is decided once").
+   - **Paired, no answer in 5 s:** the relay resets the stream (§5), so the instance drops the push. The answer is "This Orcie
+     didn't answer in time; your message may not have been delivered." Audited as `timeout`.
 
 ## 3. The space map
 
@@ -103,14 +109,27 @@ public listener's owner-only rules would refuse it anyway. So it gets its own fr
   signed with the cloud's key over `orcie-c1-push\n` + body; the relay pins that public key in its config (the mirror of the
   relay key pinned in the cloud, never fetched). No tunnel: `404 no_tunnel` at once, which is §2's offline answer.
 - **Relay → instance:** new frames `PUSH` (relay → instance, its own stream: `{envelope}`) and `PUSH_ACK` (instance → relay:
-  `{ok}` or `{code}`). They work beside both `REQUEST` and `OPEN_TLS`, so terminated and passthrough tunnels both carry them.
+  `{ok}` or `{code}`), then `PUSH_DONE` (relay → instance). They work beside both `REQUEST` and `OPEN_TLS`, so terminated and passthrough tunnels both carry them.
   The relay counts the bytes against the name's share and the global cap like any other; a push over the cap is refused as
   offline with `cap_reached` in the audit.
+- **Delivery is decided once, by the relay's clock** (no reliance on the two clocks agreeing):
+  1. the instance checks the envelope and the binding, then sends `PUSH_ACK {ok}` and holds the event, not delivered yet;
+  2. if that ack reaches the relay within 5 s of the `PUSH`, the relay sends `PUSH_DONE` and tells the cloud `delivered`;
+     otherwise it sends `RESET` and tells the cloud `timeout`;
+  3. the instance hands the event to the plugin only on `PUSH_DONE`. A `RESET`, a tunnel drop, or no `PUSH_DONE` within 10 s of
+     its ack drops the event, and a `jti` already seen is refused, so a late or repeated push is never delivered.
+  The one case left is a tunnel that drops after the relay sent `PUSH_DONE` but before it arrives. The sender heard nothing
+  (Google got `200 {}`), so the event is lost without a false claim. It is audited on both sides (`done_lost` on the instance
+  when it reconnects with a held event).
 - **The envelope** is a compact JWS, `typ: orcie-chat-push+jwt`, `alg` EdDSA only, `kid` required, signed with the **C0 cloud
   signing keys** the instance already trusts through the root-signed list (no new key to pin on the instance). Claims: `iss` the
   cloud, `aud` the instance id, `jti`, `iat`, `exp` at most 60 s, `kind` (`event` or `pair`), `provider`, `space`,
   `binding_ref` (absent for `pair`) and `body_sha256`; the body itself rides next to it. The relay can read it (the cloud can
   anyway) but can't change or replay it: used `jti`s are kept until they expire, as for sign-in.
+- **No shared-mode binding, no inbound path:** an instance with no binding in shared mode refuses every `PUSH` with
+  `PUSH_ACK {code: "no_binding"}` before looking at the body (a `pair` push is accepted only while that instance has a live code
+  registered under §4). So an owner who never uses the Orcie app, in private mode (D97a) or not, gets no new way in: the frame
+  exists, but nothing behind it takes an event.
 - **On the instance:** core checks the envelope, then finds the binding by `binding_ref` and checks the binding is in shared mode
   and its stored space equals `space`. It then runs the normal `hook.request {path, bindingRef, requestId, headers, body}` to the
   plugin, with `headers` holding only `content-type` and `orcie-via: cloud`.
@@ -172,7 +191,8 @@ A new optional top-level manifest field, generic in the SDK, that the install fo
 
 | Where | Limit | Past it |
 |---|---|---|
-| `/hooks/google-chat`, before the JWT check | 600 a minute in all | `429`, no body |
+| `/hooks/google-chat`, before the JWT check | 60 a minute per source address (Google's senders are many addresses, so a real flood from Google spreads out) | `429`, no body |
+| `/hooks/google-chat`, after the JWT check | 600 a minute in all | `429`, no body (Google retries) |
 | per space, after the check | 30 events a minute | synchronous "Slow down, this space is sending too fast"; not forwarded |
 | per instance, pushes | 120 a minute | as per space, audited `rate_limited` |
 | pairing | §4 (5 per space per hour, 20 per sender per day) | "Too many tries" |
@@ -184,7 +204,7 @@ counter. The install form's notice links to the cap explanation.
 
 ## 8. Audit
 
-- **Cloud** (new table, 30 days, no bodies): time, provider, space, instance id, event kind, result (`forwarded`, `offline`,
+- **Cloud** (new table, 30 days, no bodies): time, provider, space, instance id, event kind, result (`forwarded`, `offline`, `timeout`, `no_binding`,
   `unpaired`, `rate_limited`, `cap_reached`, `paired`, `pair_failed`, `call:<status>`), bytes. The owner sees their own rows on
   the account page (C3 follow-up, not in these slices).
 - **Instance:** d1662 §10 lines as today, each with `via: "cloud"` or `via: "hook"`, plus `channel.cloud_code`,
@@ -194,11 +214,11 @@ counter. The install form's notice links to the cap explanation.
 
 - **S1 cloud** (`packages/cloud`, `packages/relay`): `/hooks/google-chat` with the JWT check (fixture keys, wrong `aud` / `iss` /
   `alg` / expired / unknown `kid`), the four routes of §2 and their synchronous answers, `chat_spaces` and codes with the signed
-  register / bind / unbind / delete and the disconnect cascade, the relay push listener and `PUSH` / `PUSH_ACK` frames (terminated
+  register / bind / unbind / delete and the disconnect cascade, the relay push listener and `PUSH` / `PUSH_ACK` / `PUSH_DONE` frames, the 5 s reset and late-ack drop (terminated
   and passthrough tunnels), `cloud.call` with the allow list (paths outside the space refused), the §7 limits, the metadata audit
   (a test asserts no body text reaches the DB or logs). The service account is mocked.
 - **S2 core + plugin + manifest:** SDK `validateManifest` for `settings` and `channels[].cloud` with error codes, envelope checks
-  (bad `kid`, wrong `aud`, expired, replayed `jti`, body hash mismatch, `binding_ref` of another binding, own-mode binding),
+  (bad `kid`, wrong `aud`, expired, replayed `jti`, body hash mismatch, no shared-mode binding (`no_binding`), no delivery without `PUSH_DONE`, `binding_ref` of another binding, own-mode binding),
   `hook.verify` scheme `cloud`, `cloud.call` scope, the pairing flow end to end against a fake cloud, unpair retries, and the
   audience migration. The Google Chat plugin (in its own repo) gets the transport switch.
 - **S3 web:** the install form draws `settings` (mode choice, the notice, the not-linked state and link, `when` fields). New
