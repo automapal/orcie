@@ -210,6 +210,7 @@ import { openSqliteSelfEdit } from "../sqlite-self-edit.js";
 import { createSelfEdit } from "../../domain/self-edit.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
 import { openSqliteNotificationPrefs } from "../sqlite-notification-prefs.js";
+import { badSubscription, fromB64u, guardedPushPost, loadVapidKeys, openSqlitePushSubscriptions, webPushChannel, WEB_PUSH_CHANNEL_ID } from "../web-push.js";
 import { openSqlitePolicies } from "../sqlite-policies.js";
 import { BUILTIN_DEFAULTS, evaluate, denied, explicitlyAllowed, matching, type PolicyRow, type Subject, type Target } from "../../domain/policies.js";
 import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
@@ -1803,6 +1804,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const notifier = createNotifier({ prefs: notifyPrefs, audit, now: () => clock.now() });
   notifier.register({ id: "inbox", label: "In Orcie", defaultOn: true,
     send: (to, n) => { store.publishEvent({ type: "notify", personId: to.personId, title: n.title, text: n.text, ...(n.link ? { link: n.link } : {}) }); } });
+  // Q102 #1444 1b [automapal-orcie-be-4]: web push (adapters/web-push.ts). It is on every server, off for a member until they
+  // subscribe a browser (PUT /api/me/push) or turn it on. The VAPID private key stays in the data folder.
+  const pushSubs = openSqlitePushSubscriptions(opts.dataDir, workspaceId);
+  const vapid = loadVapidKeys(opts.dataDir);
+  notifier.register(webPushChannel({ subs: pushSubs, keys: vapid, post: guardedPushPost(mcpResolve, opts.mcpTls), now: () => clock.now(),
+    ...(opts.ownerEmail?.trim() ? { contact: `mailto:${opts.ownerEmail.trim()}` } : {}) }));
   for (const ch of opts.notificationChannels ?? []) notifier.register(ch);
   // #1440 slice 5: the plugin host (domain/plugins.ts). Secrets are sealed with a key derived from the server key, only when one is set.
   const pluginStore = openPluginStore(opts.dataDir, workspaceId, () => derive(serverKey.load(true)!, "plugin-secrets"));
@@ -2412,7 +2419,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const id = people.removePending(sub);
     if (!id) return;
     notifyPrefs.forget(id);
-    void pluginHost.forgetPerson(id);
+    void pluginHost.forgetPerson(id); pushSubs.forget(id);
     signinSourceStore.dropPersonGroups(id);
     cutStreams(sessions.deletePerson(id));
     audit.record({ kind: "owner.took_over_request", detail: `${id}, by the cloud sign-in` }, clock.now());
@@ -2421,7 +2428,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
-    for (const id of gone) { notifyPrefs.forget(id); void pluginHost.forgetPerson(id); signinSourceStore.dropPersonGroups(id); cutStreams(sessions.deletePerson(id)); }
+    for (const id of gone) { notifyPrefs.forget(id); void pluginHost.forgetPerson(id); pushSubs.forget(id); signinSourceStore.dropPersonGroups(id); cutStreams(sessions.deletePerson(id)); }
     if (gone.length) publishAccess();
   };
   /**
@@ -2432,7 +2439,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const r = people.bindOwner(sub, email);
     if (r.ok && r.tookOver) {
       notifyPrefs.forget(r.tookOver);
-      void pluginHost.forgetPerson(r.tookOver);
+      void pluginHost.forgetPerson(r.tookOver); pushSubs.forget(r.tookOver);
       signinSourceStore.dropPersonGroups(r.tookOver);
       cutStreams(sessions.deletePerson(r.tookOver));
       audit.record({ kind: "owner.took_over_request", detail: `${r.tookOver}, by ${path}` }, clock.now());
@@ -4030,7 +4037,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** #1317 decision 6: audit kinds a scoped owner never reads, even about an in-scope agent: people, invites, sign-in, secrets, the vault. */
   const SCOPED_AUDIT_HIDDEN = ["vault.", "codehost.", "secret", "2fa.", "person.", "invite.", "member.", "member_dm.", "access.", "grant.", "password.", "signin.", "session.", "owner.", "external.token_", "external.link_code"];
   const SCOPED_OPEN_ROUTES = new Set([
-    "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "POST /api/me/notifications/:id/link", "DELETE /api/me/notifications/:id/link", "GET /api/me/pins", "PUT /api/me/pins", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
+    "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "GET /api/me/push", "PUT /api/me/push", "DELETE /api/me/push", "POST /api/me/notifications/:id/link", "DELETE /api/me/notifications/:id/link", "GET /api/me/pins", "PUT /api/me/pins", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
     "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
     "GET /api/usage", "GET /api/agents/activity", "GET /api/audit",
     // #1661 [automapal-orcie-fe-2]: the handler lists only the devices of in-scope agents (external agents are never in a scope today, so the list is empty).
@@ -5791,6 +5798,37 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "plugin.link", detail: `${id} forgot` }, clock.now());
           return send(res, 200, { id, linked: false });
         }
+        // Q102 #1444 1b [automapal-orcie-be-4]: this member's browser push subscriptions. GET gives the VAPID public key a browser
+        // needs to subscribe (never the private key) and how many browsers are subscribed; the endpoints are not listed back.
+        case "GET /api/me/push": {
+          req.resume();
+          if (session!.person.state !== "approved") return send(res, 404, { error: "not_found", code: "not_found" });
+          return send(res, 200, { publicKey: vapid.publicKey, count: pushSubs.count(session!.person.id) });
+        }
+        case "PUT /api/me/push": {
+          // The browser's PushSubscription.toJSON(), minus expirationTime: {endpoint, keys: {p256dh, auth}}. Subscribing turns the channel on.
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (session!.person.state !== "approved") return send(res, 404, { error: "not_found", code: "not_found" });
+          const k = b && typeof b === "object" && !Array.isArray(b) ? (b["keys"] as Record<string, unknown> | undefined) : undefined;
+          const keysOk = k && typeof k === "object" && !Array.isArray(k) && Object.keys(k).sort().join() === "auth,p256dh";
+          const shapeOk = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).filter((x) => x !== "expirationTime").sort().join() === "endpoint,keys" && (b["expirationTime"] === undefined || b["expirationTime"] === null);
+          if (!shapeOk || !keysOk || badSubscription(b!["endpoint"], k!["p256dh"], k!["auth"])) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const pid = session!.person.id;
+          pushSubs.put(pid, { endpoint: b!["endpoint"] as string, p256dh: fromB64u(k!["p256dh"] as string), auth: fromB64u(k!["auth"] as string) }, clock.now());
+          notifier.setOn(pid, WEB_PUSH_CHANNEL_ID, true);
+          audit.record({ kind: "push.subscribed", detail: `${pid} ${new URL(b!["endpoint"] as string).host}` }, clock.now());
+          return send(res, 200, { count: pushSubs.count(pid) });
+        }
+        case "DELETE /api/me/push": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (session!.person.state !== "approved") return send(res, 404, { error: "not_found", code: "not_found" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "endpoint" || typeof b["endpoint"] !== "string" || b["endpoint"].length > 1024) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const pid = session!.person.id;
+          if (pushSubs.drop(b["endpoint"], pid)) audit.record({ kind: "push.unsubscribed", detail: pid }, clock.now());
+          return send(res, 200, { count: pushSubs.count(pid) });
+        }
         case "PUT /api/me/notifications/:id": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
@@ -6757,6 +6795,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "person.state", detail: `${person.id}: ${person.state} -> ${b["state"]}` }, clock.now());
           { const g = people.grants(person.id).rooms; reportWidening(session!, person, { state: person.state, canSend: person.canSend, rooms: g }, { state: b["state"], canSend: person.canSend, rooms: g }); }
           if (b["state"] === "disabled") cutStreams(sessions.deletePerson(person.id));
+          if (b["state"] === "disabled") pushSubs.forget(person.id); // Q102: a disabled member's browsers get no more pushes
           if (b["state"] === "disabled") recheckTodos(person.id); else recheckTodos();
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt, ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null });
@@ -11645,7 +11684,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         delivery.close();
         audit.close();
         reminders.close(); tasks.close(); selfEditStore.close(); notices.close(); skillStore.close(); mcpStore.close();
-        requests.close(); notifyPrefs.close(); policiesStore.close(); pluginRuntimeStore.close();
+        requests.close(); notifyPrefs.close(); pushSubs.close(); policiesStore.close(); pluginRuntimeStore.close();
         control.close();
         activity.close();
         turns.close();
