@@ -201,9 +201,11 @@ export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api
                   <ul className="local-models" data-testid={`local-models-${e.id}`}>
                     {e.models.map((m) => (
                       <li key={m}><code>{m}</code>{" "}
-                        {e.toolsOk[m] === false
-                          ? <span className="local-chip warn" data-testid={`local-chip-${e.id}-${m}`}>{tr("local.toolsNo")}</span>
-                          : <span className="local-chip ok" data-testid={`local-chip-${e.id}-${m}`}>{tr("local.toolsOk")}</span>}</li>
+                        {/* [automapal-orcie-fe-2] #558 7b: toolsOk[m] === undefined (the probe has not judged it) reads "not verified", never "tools OK". */}
+                        {(() => {
+                          const [cls, key] = e.toolsOk[m] === false ? ["warn", "local.toolsNo"] as const : e.toolsOk[m] === undefined ? ["unverified", "local.toolsUnverified"] as const : ["ok", "local.toolsOk"] as const;
+                          return <span className={`local-chip ${cls}`} data-testid={`local-chip-${e.id}-${m}`}>{tr(key)}</span>;
+                        })()}</li>
                     ))}
                   </ul>
                 ) : <p className="admin-sub">{tr("local.noModels")}</p>}

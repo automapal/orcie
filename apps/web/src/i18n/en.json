@@ -3909,6 +3909,7 @@
  "local.removeWarn": "Agents using its models will need another model.",
  "local.toolsOk": "tools OK",
  "local.toolsNo": "no tool calls",
+ "local.toolsUnverified": "not verified",
  "local.toolsNote": "Models marked \"no tool calls\" can chat but can't use tools, so agents on them can't edit files or run commands.",
  "local.noModels": "This endpoint lists no models.",
  "local.noteAdded": "Added {label}.",
