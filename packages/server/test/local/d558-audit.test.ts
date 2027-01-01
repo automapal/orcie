@@ -207,12 +207,15 @@ describe("#558 acceptance audit", () => {
     for (const l of ["en", "zh-CN"]) for (const k of ["local.toolsOk", "local.toolsNo", "local.toolsWarn", "local.toolsNote"]) expect(strings(l)[k], `${l} ${k}`).toBeTruthy();
   });
 
-  // The box's "not verified" state has no UI: a model is "tools OK" or "no tool calls", and a model the probe hasn't judged
-  // (toolsOk[m] undefined) shows as "tools OK". And the docs list no tested real server that passed.
-  it.fails("7b. gap: no 'not verified' mark (an unprobed model shows 'tools OK') and the docs list no real server and model that passed", () => {
+  // [automapal-orcie-fe-2] Q21: the UI half of 7b is fixed: a model the probe hasn't judged (toolsOk[m] undefined) reads "not verified".
+  it("7b. a model the probe hasn't judged shows 'not verified', never 'tools OK'", () => {
     const card = src("LocalModelCard.tsx");
-    expect(card).toMatch(/toolsOk\[m\] === undefined/);
-    expect(Object.keys(strings("en")).some((k) => /^local\..*(unverified|notVerified)/i.test(k))).toBe(true);
+    expect(card).toMatch(/toolsOk\[m\] === undefined[\s\S]{0,80}local\.toolsUnverified/);
+    for (const l of ["en", "zh-CN"]) expect(strings(l)["local.toolsUnverified"], l).toBeTruthy();
+  });
+
+  // The docs half stays open with gap 4: no real server has passed (tested-servers.md: Ollama FAIL, vLLM not run).
+  it.fails("7c. gap: the docs list no real server and model that passed (tested-servers.md)", () => {
     expect(doc().split("\n").some((l) => /^\| *(vLLM|Ollama)/.test(l) && /\*\*PASS/.test(l))).toBe(true);
   });
 
