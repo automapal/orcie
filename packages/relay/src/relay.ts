@@ -16,7 +16,7 @@ import { hashedAsset, type TrafficCap } from "./cap.js";
 import type { Lookups, NameRecord } from "./lookup.js";
 
 /** Filled in by routeName when a linked name has no open tunnel. */
-type Offline = { rec?: NameRecord };
+type Offline = { rec?: NameRecord; name?: string };
 import { rawOf, tunnelMessage, verifyWith } from "./proof.js";
 import { ALERT_UNRECOGNIZED_NAME, HELLO_MAX, parseClientHello } from "./sni.js";
 
@@ -100,6 +100,8 @@ export const PRE_SESSION_WAIT_MS = 10_000;
 export const PRE_SESSION_STREAMS_PER_IP = 8;
 /** Tunnel connections from one address that haven't finished their handshake, open at once. */
 export const HANDSHAKES_PER_IP = 8;
+/** #644 C1: names whose last tunnel time this relay keeps, oldest dropped first. */
+export const SEEN_HERE_MAX = 10_000;
 type TlsStream = { kind: "tls"; sock: Socket; ip: string };
 type Stream = HttpStream | UpStream | TlsStream;
 
@@ -132,14 +134,20 @@ export function createRelay(o: RelayOptions): Relay {
   const domain = o.domain ?? NAME_DOMAIN;
   const log = o.log ?? ((l) => console.log(JSON.stringify({ t: new Date().toISOString(), ...l })));
   const tunnels = new Map<string, Tunnel>();
+  // #644 C1: when this relay last saw each name's tunnel go (ms). The cloud's tunnel_seen only moves on the seen report (every
+  // 10 min), so an Orcie that connected and dropped in between would otherwise be worded "never connected". [automapal-orcie-fe-3]
+  const seenHere = new Map<string, number>();
+  const sawTunnel = (name: string) => { seenHere.delete(name); seenHere.set(name, Date.now()); if (seenHere.size > SEEN_HERE_MAX) seenHere.delete(seenHere.keys().next().value!); };
   // Per-address counters of things still open: requests not yet known to be a session's, and unfinished tunnel handshakes.
   const preOpen = new Map<string, number>();
   const shakes = new Map<string, number>();
   const cloudOpen = new Map<string, number>();
   const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
   const drop = (m: Map<string, number>, k: string) => { const n = (m.get(k) ?? 0) - 1; if (n > 0) m.set(k, n); else m.delete(k); };
-  const offline = (res: ServerResponse, rec: NameRecord, acceptLanguage: unknown, head: boolean) => {
-    const body = offlinePage(rec.tunnelSeenMs === undefined ? "never" : "offline", pickLang(acceptLanguage), rec.tunnelSeenMs);
+  const offline = (res: ServerResponse, rec: NameRecord, name: string | undefined, acceptLanguage: unknown, head: boolean) => {
+    // The cloud's day first; this relay's own record only when the cloud has none yet (the seen report hasn't run since).
+    const seen = rec.tunnelSeenMs ?? (name === undefined ? undefined : seenHere.get(name));
+    const body = offlinePage(seen === undefined ? "never" : "offline", pickLang(acceptLanguage), seen);
     if (!res.headersSent) res.writeHead(RELAY_ERRORS.instance_offline.status, { ...offlineHeaders(body), "x-orcie-relay-error": "instance_offline" });
     res.end(head ? undefined : body);
   };
@@ -184,8 +192,8 @@ export function createRelay(o: RelayOptions): Relay {
     // The cap before the tunnel: reaching it closes the tunnel, and the visitor should see why.
     if (!o.cap.open(name)) return "cap_reached";
     const t = tunnels.get(name);
-    if (!t) { if (why) why.rec = l.rec; return "instance_offline"; }
-    if (t.instanceId !== l.rec.instanceId || t.key !== rawOf(l.rec.publicKey)) { closeTunnel(name, "key_changed"); if (why) why.rec = l.rec; return "instance_offline"; }
+    if (!t) { if (why) Object.assign(why, { rec: l.rec, name }); return "instance_offline"; }
+    if (t.instanceId !== l.rec.instanceId || t.key !== rawOf(l.rec.publicKey)) { closeTunnel(name, "key_changed"); if (why) Object.assign(why, { rec: l.rec, name }); return "instance_offline"; }
     return { t, name };
   }
 
@@ -259,7 +267,7 @@ export function createRelay(o: RelayOptions): Relay {
     if (typeof r === "string") {
       stopReading(req, res);
       // #644: a linked name with no tunnel says whether it has ever connected, and since when it hasn't, and how to connect it.
-      if (r === "instance_offline" && off.rec) return offline(res, off.rec, req.headers["accept-language"], req.method === "HEAD");
+      if (r === "instance_offline" && off.rec) return offline(res, off.rec, off.name, req.headers["accept-language"], req.method === "HEAD");
       return page(res, r);
     }
     const { t } = r;
@@ -460,8 +468,11 @@ export function createRelay(o: RelayOptions): Relay {
       try { frames = dec.push(c); } catch { sock.destroy(); return; }
       for (const f of frames) void onTunnelFrame(t, f, timer);
     });
+    // #644 C1: an Orcie whose server stopped sends a FIN; the tunnel is gone then, not at some later timeout. [automapal-orcie-fe-3]
+    sock.on("end", () => sock.destroy());
     sock.on("close", () => {
       clearTimeout(timer); shaken();
+      if (t.ready) sawTunnel(t.name);
       if (t.ready && tunnels.get(t.name) === t) { tunnels.delete(t.name); log({ ev: "tunnel_gone", name: t.name }); }
       for (const [, s] of t.streams) { if (s.kind === "http") { if (!s.res.headersSent) page(s.res, "instance_offline"); else s.res.destroy(); } else s.sock.destroy(); }
       t.streams.clear();
