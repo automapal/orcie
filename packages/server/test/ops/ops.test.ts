@@ -222,7 +222,8 @@ describe("setup", () => {
       ask: async (q, f) => { asked.push(q); return f; },
     });
     expect(await setup(w.deps)).toBe(0);
-    expect(asked).toEqual([]);
+    // #385 item 1 [automapal-orcie-fe-3]: only the up-front questions (cloud link, name, port); the engine is started without one.
+    expect(asked.map((q) => /automapal account/i.test(q) ? "cloud" : /^Name for this Orcie/.test(q) ? "name" : /^Local web port/.test(q) ? "port" : q)).toEqual(["cloud", "name", "port"]);
     expect(ran).toContainEqual(["/opt/homebrew/bin/colima", "start", "orcie", "--cpu", "4", "--memory", "8", "--disk", "60", "--vm-type", "vz"]);
     expect(ran.flat().join(" ")).not.toMatch(/\bsudo\b/);
     expect(w.logs.join("\n")).toMatch(/Orcie's engine is running/);
