@@ -148,9 +148,7 @@ describe("#596 audit", () => {
     expect(pump).toContain('"browser.download_refused", "browser.download_saved"');
   });
 
-  // Gap: the issue asks for the size-10 test in browser-downloads-e2e.test.ts; it was added to the pump's unit test instead, whose
-  // fake put reads every byte and never goes through the server's PUT with `content-length: 10`. This file covers that path for now.
-  it.fails("#596: browser-downloads-e2e.test.ts has a sidecar reporting size 10 for a file over the cap", () => {
+  it("#596: browser-downloads-e2e.test.ts has a sidecar reporting size 10 for a file over the cap", () => {
     expect(here("./browser-downloads-e2e.test.ts")).toMatch(/size: 10\b|: 10 : b\.length/);
   });
 });
