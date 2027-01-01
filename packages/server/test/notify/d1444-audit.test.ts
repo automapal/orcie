@@ -123,13 +123,17 @@ describe("#1444 acceptance: identity and notification ports", { timeout: 60_000 
     await expect(googleSigninSource(idp, () => undefined).complete({ code: "x", verifier: "v", nonce: "n", redirectUri, now: new Date() })).resolves.toBeUndefined();
   });
 
-  // Gap: Orcie has no web push at all (no service worker, VAPID keys or push subscriptions in server or web), so there was nothing
-  // to move behind NotificationChannel. A default server's channels are only the built-in in-app "inbox".
-  it.fails("1b. web push is delivered through the NotificationChannel port: a default server lists a push channel", async () => {
+  // Q102 [automapal-orcie-be-4]: web push is a NotificationChannel (adapters/web-push.ts) on every server, off until a member
+  // subscribes a browser. Only the VAPID public key leaves the server.
+  it("1b. web push is delivered through the NotificationChannel port: a default server lists a push channel", async () => {
     const w = await boot();
-    const ids = ((await w.call(w.owner, "GET", "/api/me/notifications")).body.channels as Array<{ id: string }>).map((c) => c.id);
-    expect(ids).toContain("inbox");
-    expect(ids.some((id) => /push/.test(id))).toBe(true);
+    const channels = (await w.call(w.owner, "GET", "/api/me/notifications")).body.channels as Array<{ id: string; on: boolean }>;
+    expect(channels.map((c) => c.id)).toContain("inbox");
+    expect(channels.find((c) => /push/.test(c.id))).toMatchObject({ id: "web-push", on: false });
+    const push = await w.call(w.owner, "GET", "/api/me/push");
+    expect(push.status).toBe(200);
+    expect(Object.keys(push.body).sort()).toEqual(["count", "publicKey"]);
+    expect(Buffer.from(push.body.publicKey as string, "base64url")).toHaveLength(65);
   });
 
   it("2. a test provider and a test channel, registered through the ports only, work end to end: the provider's person gets the channel's notice", async () => {
@@ -142,7 +146,7 @@ describe("#1444 acceptance: identity and notification ports", { timeout: 60_000 
     const first = await w.call(w.owner, "PATCH", "/api/agents/echo", { org: { managerPerson: ann.id } });
     if (first.status === 409) expect((await w.call(w.owner, "PATCH", "/api/agents/echo", { org: { managerPerson: ann.id }, confirmAgents: (first.body.agents as Array<{ id: string }>).map((a) => a.id) })).status).toBe(200);
     else expect(first.status).toBe(200);
-    expect((await w.call(ann, "GET", "/api/me/notifications")).body.channels).toEqual([{ id: "inbox", label: "In Orcie", on: true }, { id: "test-chat", label: "Test chat", on: false }]);
+    expect((await w.call(ann, "GET", "/api/me/notifications")).body.channels).toEqual([{ id: "inbox", label: "In Orcie", on: true }, { id: "web-push", label: "Browser notifications", on: false }, { id: "test-chat", label: "Test chat", on: false }]);
     expect((await w.call(ann, "PUT", "/api/me/notifications/test-chat", { on: true })).status).toBe(200);
     await w.ctl("POST", "/api/test/script", { replies: [{ text: "asking", tools: [{ name: "ask_owner", args: { kind: "decision", title: "Pick one", options: ["Red", "Blue"] } }] }] });
     expect((await w.call(w.owner, "POST", "/api/conversations/dm-echo/messages", { text: "ask", clientMessageId: "q1" })).status).toBe(201);

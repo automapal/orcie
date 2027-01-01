@@ -9,7 +9,7 @@ export type DoctorLevel = "ok" | "warn" | "fail";
 
 /** Stable ids: key rows and buttons on these, never on `name` (display text). Not every id is in every answer. */
 export const DOCTOR_CHECK_IDS = [
-  "setup", "server", "server-build", "server-log", "providers", "agents", "agents-localhost", "agents-reach", "containers-stray", "containers-hostblock-orphan", "browser-sandbox", "browser-consent", "disk", "agent-disks", "lan-https", "vm",
+  "setup", "server", "server-build", "server-log", "providers", "agents", "agents-localhost", "agents-reach", "containers-stray", "containers-hostblock-orphan", "containers-hostblock-busy", "browser-sandbox", "browser-consent", "disk", "agent-disks", "lan-https", "vm",
 ] as const;
 export type DoctorCheckId = (typeof DOCTOR_CHECK_IDS)[number];
 

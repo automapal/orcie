@@ -12,12 +12,17 @@ const guide = (docs) => {
   return d;
 };
 
-test("the committed file is what the guide docs give, with one line per English guide doc", () => {
+test("the committed file is what the docs give: one line per English guide doc, then one per design doc that has a line", () => {
   assert.equal(readFileSync(OUT, "utf8"), renderModule(capabilitiesSection()));
   const english = readdirSync(join(ROOT, "docs/guide")).filter((f) => f.endsWith(".md") && !f.includes(".zh-CN."));
+  // #1717 gap 7 [automapal-orcie-fe-2]: design docs are listed only when they carry the line.
+  const design = readdirSync(join(ROOT, "docs/design")).filter((f) => f.endsWith(".md") && !f.includes(".zh-CN.")
+    && /^<!-- hr-capability: /m.test(readFileSync(join(ROOT, "docs/design", f), "utf8")));
   const text = capabilitiesSection();
   for (const f of english) assert.match(text, new RegExp(`\\(docs/guide/${f.replace(".", "\\.")}\\)$`, "m"), f);
-  assert.equal(text.split("\n").length, english.length + 1);
+  for (const f of design) assert.match(text, new RegExp(`\\(docs/design/${f.replace(".", "\\.")}\\)$`, "m"), f);
+  assert.ok(design.includes("d1632-signin-plugins.md") && design.includes("d1660-sessions.md"));
+  assert.equal(text.split("\n").length, english.length + design.length + 1);
   assert.ok(text.length <= MAX_CHARS);
 });
 
@@ -40,4 +45,15 @@ test("a section over the budget fails", () => {
   for (let i = 0; i < 40; i++) docs[`d${i}.md`] = `<!-- hr-capability: ${"x".repeat(100)}; Settings -->\n`;
   const d = guide(docs);
   try { assert.throws(() => capabilitiesSection(d), /over 4500/); } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test("#1717 gap 7 [automapal-orcie-fe-2]: a design doc's line is optional, comes after the guide docs, and fails when malformed", () => {
+  const g = guide({ "a.md": "<!-- hr-capability: Does A; Settings → A -->\n" });
+  const d = guide({ "x.md": "# X, no line\n", "y.md": "<!-- hr-capability: Does Y; Settings → Y -->\n", "y.zh-CN.md": "<!-- hr-capability: bad -->\n" });
+  try {
+    assert.deepEqual(capabilitiesSection(g, d).split("\n").slice(1),
+      ["- Does A. Turn on: Settings → A. (docs/guide/a.md)", "- Does Y. Turn on: Settings → Y. (docs/design/y.md)"]);
+    writeFileSync(join(d, "z.md"), "<!-- hr-capability: no how part -->\n");
+    assert.throws(() => capabilitiesSection(g, d), /: z\.md$/);
+  } finally { for (const x of [g, d]) rmSync(x, { recursive: true, force: true }); }
 });

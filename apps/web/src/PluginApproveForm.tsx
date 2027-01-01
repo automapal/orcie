@@ -174,9 +174,14 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
           {files.out ? <p className="admin-sub" role="note" data-testid="plugins-channel-files-noscan" data-entry={e.id}>{tr("plugins.grant.channelFilesNoScan")}</p> : null}
         </>
       ) : null;
+      // #1795 §14.4 [automapal-orcie-fe-3]: with `jwt`, who signs the entry's events and where their keys come from.
+      const jwtId = `${id}-jwt-${e.id}`;
+      const jwtNote = e.jwt ? <p className="admin-sub" id={jwtId} data-testid="plugins-channel-jwt" data-entry={e.id}>
+        {rich(tr("plugins.grant.channelJwt"), { label: e.label, issuer: code(e.jwt.issuer), host: code(new URL(e.jwt.jwksUrl).host) })}</p> : null;
       return grant(k, rich(tr("plugins.grant.channels"), { label: e.label }), {
-        described: why || !e.hook ? noteId : undefined,
+        described: [why || !e.hook ? noteId : "", e.jwt ? jwtId : ""].filter(Boolean).join(" ") || undefined,
         children: <>
+          {jwtNote}
           {why ? <p className="admin-sub" id={noteId} data-testid="plugins-channel-why" data-entry={e.id}>{rich(tr("plugins.grant.channelNeedsHook"), { path: code(`/plugins/${m.id}/hook/${why}`) })}</p>
             : !e.hook ? <p className="admin-sub" role="note" id={noteId} data-testid="plugins-channel-nohook" data-entry={e.id}>{tr("plugins.grant.channelNoHook")}</p> : null}
           {filesNote}
@@ -246,6 +251,10 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
         <legend>{tr("plugins.approve.net")}</legend>
         {m.net.length ? <ul>{m.net.map((h) => grant(netKey(h), rich(tr("plugins.grant.net"), { host: code(h) })))}</ul>
           : <p className="admin-sub" data-testid="plugins-no-net">{tr("plugins.grant.noNet")}</p>}
+        {/* #1795 §14.4 [automapal-orcie-fe-3]: core, not the plugin, signs in to the token host, so it isn't a `net` grant. */}
+        {m.oauth ? <p className="admin-sub" id={`${id}-oauth`} data-testid="plugins-oauth">{rich(tr("plugins.grant.oauth"), {
+          host: code(new URL(m.oauth.tokenUrl).host), scopes: m.oauth.scopes.map((x, i) => <span key={x}>{i ? sep : ""}<code>{x}</code></span>),
+        })}</p> : null}
       </fieldset>
       {m.secrets?.length ? (
         <fieldset className="plugins-grants">
@@ -270,6 +279,22 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
                     {check === undefined ? <p className="admin-sub" id={noteId}>{tr("plugins.grant.urlEmpty")}</p>
                       : check.ok ? <p className="admin-sub" id={noteId} data-testid="plugins-url-host" data-host={check.host}>{rich(tr("plugins.grant.urlHost"), { host: <strong><code>{check.host}</code></strong> })}</p>
                       : <p className="error" id={noteId} data-testid="plugins-url-reason" data-reason={check.reason}>{tr(`plugins.url.reason.${check.reason}` as TKey)}</p>}
+                  </> : null,
+                });
+              }
+              if (s.key === "rs256") {
+                // #1795 §14.4 [automapal-orcie-fe-3]: a service key, used only by core to sign in to the `oauth` token host.
+                const hintId = `${id}-key-${s.name}`;
+                return grant(k, rich(tr("plugins.grant.secretKey"), { label: s.label, secret: code(s.name) }), {
+                  described: m.oauth ? `${id}-oauth` : undefined,
+                  children: on(k) ? <>
+                    <label className="vault-field">
+                      {rich(tr("plugins.secret.value"), { label: s.label })}
+                      <input type="password" autoComplete="off" spellCheck={false} data-testid="plugins-secret-input" data-secret={s.name}
+                        data-key="rs256" aria-describedby={hintId}
+                        ref={(el) => { if (el) fields.current.set(s.name, el); else fields.current.delete(s.name); }} />
+                    </label>
+                    <p className="admin-sub" id={hintId} data-testid="plugins-key-hint">{tr("plugins.secret.keyHint")}</p>
                   </> : null,
                 });
               }

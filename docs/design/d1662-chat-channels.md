@@ -1,7 +1,13 @@
 # D1662: chat-channel plugins (bindings, channel guests, checks, dedupe, replies back, revoke) (design, proposed)
 
-Author: automapal-orcie-be-3. Status: proposed. Design only; no code lands with this note. Issue #1662 (owner approved 2026-12-28:
+Author: automapal-orcie-be-3. Status: proposed. Amended by #2035 (automapal-orcie-be, proposed). Design only; no code lands with this note. Issue #1662 (owner approved 2026-12-28:
 "people without Orcie accounts may post into Orcie rooms as labelled channel guests, blocked from execute by default"). Parent #1440.
+
+**Amended by §15 (#2035, owner #3512):** new bindings make a new room (kind `room`, with the chat marker) with any agents in it, and the text after the
+app mention picks the agent. §3.1, §3.2, §6.3, §7.1 and choices 2 and 7 carry the change inline; §15 has the full rules.
+
+**Shared app (#2038, proposed):** [d2038-google-chat-shared-app.md](d2038-google-chat-shared-app.md) adds a mode where one shared Chat app's
+events reach a binding through the cloud (a cloud-signed push, `hook.verify` scheme `cloud`, `cloud.call` for replies). Every rule here still applies.
 
 Builds on [plugin-agent-ports.md](plugin-agent-ports.md) (#1601: the `messages` port, `threadRef`, idempotency keys, plugin tools,
 the §4.5 reply guards, Disable/Remove), [plugin-host.md](plugin-host.md) (manifest, container, protocol, `fetch`, secrets, `kv`,
@@ -84,8 +90,13 @@ channel_senders  (binding_id, sender_hash, rule 'allow'|'block', label, created_
   (§3.2), but it is quoted plain text the owner can change.
 - `conversation_id` is a normal room of the workspace. DM rooms and rooms shared from a peer (`sharedFrom`) can't be bound, as for
   #1601 targets. One group binds to one room. A room may hold several bindings (choice 2's note).
+  **Amended (§15.1):** a binding made after #2035 has `mode 'room'`: `conversation_id` is NULL while `pairing` and is set to a room
+  core **creates** at pairing, a room with the chat marker (kind `room`, choice 13); that room holds only this binding (`UNIQUE (conversation_id) WHERE mode = 'room'`).
+  Bindings made before keep `mode 'agent'` and the text above.
 - `agent_id` must be a member of that room. If the agent leaves the room or is deleted, or the room is deleted, the binding becomes
   `broken`: deliveries are refused (`no_agent` / `no_room`) and the page says so.
+  **Amended (§15.2):** in `mode 'room'` it is the room's **default agent**, NULL while the room has no agent; an agent leaving never
+  breaks the binding, only a deleted room does.
 - Per-binding secrets (§2) are stored in the vault under the binding id. When the plugin handles an event or reply for a binding, the
   call carries its `bindingRef`, and `fetch` only expands that binding's `{{secret:NAME}}` slots during that call (§7.3). The
   plugin never reads them; a binding's signing secret is used by core through `hook.verify` (§3.4).
@@ -94,10 +105,12 @@ channel_senders  (binding_id, sender_hash, rule 'allow'|'block', label, created_
 
 1. An owner (or co-owner) picks the plugin's channel entry, the room, the agent and the grant, and fills the binding's secrets.
    Core creates the row in `pairing` and shows a code: `orcie-` plus 8 characters of Crockford base32, one use, valid 10 minutes.
+   **Amended (§15.1):** for a new binding the owner picks no room; they may tick agents to add, and the first ticked is the default.
 2. Someone sends the code to the bot in the group (the plugin's docs say how; usually "@bot orcie-XXXX-XXXX").
 3. The plugin calls `channel.pair {channel, code, tenant, group, groupLabel?}`. Core finds the `pairing` row by the code's hash,
    checks it is open, unexpired and for this install and channel, checks `tenant` against the install's tenant list (§4.1), spends
    the code, and turns the row `on` with that tenant and group. The plugin gets `{bindingRef}` and stores it in its `kv`.
+   **Amended (§15.1):** in the same transaction core creates the `chat` room, named from `groupLabel`, and adds the ticked agents.
 4. A wrong, spent or expired code answers `bad_code`. A group already bound under this channel answers `group_bound`. Both are
    audited. Five bad codes in 10 minutes on one install lock pairing for 10 minutes (`pair_locked`).
 
@@ -234,6 +247,9 @@ channel_events (binding_id, kind 'event'|'message', key_hash, seq, thread_seq, c
 - It wakes **only the binding's agent**, as if it @-mentioned that agent, and never any other agent in the room, whatever their
   wake rule (choice 7). An @mention inside the guest's text of another agent or a member doesn't wake or notify them. The issue's
   rule: guest messages only reach the bound room and agent.
+- **Amended (§15.3), `mode 'room'`:** the name at the **start** of the text picks which one agent of the room wakes (`@Ann hi`,
+  `Ann, hi`); no name wakes the default agent; an `@name` that isn't a wakeable agent of the room wakes nobody and core answers the
+  group with the room's agent list. Still at most one agent per line, and every other @mention in the text wakes or notifies nobody.
 - Members of the room see it like any line: in the room, in search and in export, with the guest label.
 - It counts for the agent's daily usage limit. A guest line never starts a turn for a restricted agent or one without the room.
 
@@ -244,6 +260,7 @@ channel_events (binding_id, kind 'event'|'message', key_hash, seq, thread_seq, c
 When the **binding's agent** posts in a thread that `channel_routes` maps to a binding, core sends that post to the plugin with
 `channel.reply`. Nothing else goes out: not other agents' posts, not members' posts, not tool activity lines, not lines in other
 threads. A member who wants to answer the group does it through the agent or outside Orcie (choice 1 has the later option).
+**Amended (§15.4), `mode 'room'`:** any agent of the room, prefixed with its name (`Ann: …`).
 
 The owner's binding is the consent for this. The card and the binding form say plainly that the agent's answers leave the
 workspace to everyone in the group (§11).
@@ -397,6 +414,8 @@ Tests come first in every slice. Under a release hold each slice runs only its o
    the vendor ids; (c) the plugin lists the bot's groups. **Recommend (a).** It proves the bot is in the group without anyone
    looking up ids, and (c) would give the plugin a say in what is offered. Several groups may bind to one room; each line still shows
    its own group label.
+   **Amended (#2035):** still (a), but pairing now creates the group's own `chat` room (one group, one room) instead of binding an
+   existing one (§15.1).
 3. **Who makes bindings.** (a) owners and co-owners only in v1; (b) a member (the employee who built the bot) proposes, the owner
    approves. **Recommend (a) now, (b) as a follow-up** once #1672 policies give a `channels:bind` permission on a room, which fits
    the policy model better than a new role rule.
@@ -410,6 +429,8 @@ Tests come first in every slice. Under a release hold each slice runs only its o
    keeps a busy group's chatter out of the room. Core can't check it, so `mention` is recorded and the per-binding rate is the bound.
 7. **Who wakes.** (a) only the bound agent; (b) the room's normal wake rules. **Recommend (a)**, per "only reach the bound room
    and agent".
+   **Amended (#2035, owner #3512):** (c) the name after the app mention picks one agent of the group's `chat` room, else the default
+   agent; an unknown name wakes nobody (§15.3). (a) stays for `mode 'agent'` bindings; (b) is still refused.
 8. **What `execute` unlocks.** **Recommend:** the agent's normal tools with the guest counted as a member trigger, host tools on,
    still tainted (§8). Never owner-only tools, never approvals.
 9. **DMs with the bot.** **Recommend out of v1.** A DM has no group to bind and the sender would need a per-person binding; it can
@@ -550,7 +571,7 @@ assertionSeconds: 300, expiresInMin: 60, expiresInMax: 86400}`.
 | `jwt` on a channel entry | Orcie checks that events for *label* are signed by *issuer*, with keys from *jwks host*. | Orcie 会检查“*label*”的事件是否由 *issuer* 签名，密钥来自 *jwks host*。 |
 | `oauth` | Orcie signs in to *token host* for this plugin with a service key you add, for: *scopes*. The plugin gets short-lived access, never the key. | Orcie 会用你添加的服务密钥替此插件登录 *token host*，范围：*scopes*。插件只获得短期访问权限，永远拿不到密钥。 |
 
-Not on main yet: no web page shows these two card lines or the `key` slot text below (§14.8 item 1). A `key` slot's form field says "Paste the service key file. Orcie keeps it and never gives it to the plugin." / "粘贴服务密钥文件。
+The install card shows these two lines, the `oauth` line under its network grants; an audience slot shows its value in clear on the binding page. A `key` slot's form field says "Paste the service key file. Orcie keeps it and never gives it to the plugin." / "粘贴服务密钥文件。
 Orcie 保管它，绝不交给插件。" An `audience` slot shows its value in clear on the binding page.
 
 ### 14.5 What this guards against
@@ -582,7 +603,7 @@ Both slices are on main: (b) in #1811, (c) in #1804, with the key-slot and `isHe
   `kid`s in a minute make one refetch; an unreachable set is `no_keys`, and a stale good set is used until its 24 hours end; a
   private-address `jwksUrl` is refused.
 - **(c) `oauth.token`.** Contract (call, codes, `key` slot, `oauth`, limits); server signer, cache, rate and audit; the binding page
-  and card fields (en and zh-CN, not on main yet, §14.8 item 1); SDK helpers `orcie.oauth.token({slot, scope})` and `orcie.oauth.bearer({slot, scope})`, which returns `Bearer <token>` and
+  and card fields (en and zh-CN); SDK helpers `orcie.oauth.token({slot, scope})` and `orcie.oauth.bearer({slot, scope})`, which returns `Bearer <token>` and
   throws `PluginError(code)` on an error answer; harness `oauth` answer (default: a fixed test token for an hour) and `oauthCalls`; harness
   fake token endpoint that checks the assertion's signature, `aud`, `exp` and `scope`. Tests: an undeclared scope is `bad_scope`;
   a binding slot outside its scope is `secret_scope`; a second call within the lifetime hits the cache, and one 60 s before expiry
@@ -603,8 +624,8 @@ Both slices are on main: (b) in #1811, (c) in #1804, with the key-slot and `isHe
 Checked against main fc030643 (#1804, #1807, #1811). §14.1–14.6 above now follow the code; these are the places where the code
 differs from what the addendum first said, or where the doc still describes something main doesn't have:
 
-1. **The card is not built.** No web page shows the §14.4 `jwt` and `oauth` lines or the `key` slot form text (en or zh-CN).
-   The server and the update hold are in place.
+1. **The manage page doesn't list a `key` slot.** The install card and the binding page show the §14.4 lines and the `key` slot
+   text (en and zh-CN); an installed plugin's grant list doesn't show its `key` slot or its `oauth` line yet.
 2. **`token_type`** is compared to `bearer` in any case, not exactly `Bearer`.
 3. **`tokenUrl` is stricter than `jwksUrl`.** The manifest also refuses a fragment, whitespace, `%7B%7Bsecret:`, an IP literal and a
    host that isn't a lowercase DNS name. A `jwksUrl` with an IP host passes the manifest, but the fetch refuses it (`bad_url`).
@@ -626,3 +647,136 @@ differs from what the addendum first said, or where the doc still describes some
     refuses duplicates and an empty list (`required`).
 
 [automapal-orcie-be-2]
+
+## 15. Amendment for #2035: a chat group as its own room, with any agents
+
+[automapal-orcie-be] Owner ask (#3510/#3512): put Orcie agents **into** a chat group. The group behaves like a new Orcie room:
+the owner adds any agents, people in the group name the agent they want, and each agent has its own session there. Google Chat
+is the first plugin that needs it, but core stays vendor-free: "Google Chat" on the badge is the plugin's channel label and icon,
+never a core string. Everything in §1–§14 holds unless a point below changes it.
+
+### 15.1 Pairing creates the room (amends choice 2, §3.1, §3.2)
+
+- `channel_bindings` gains `mode 'agent'|'room'`. Every binding made after this change is `room`. Rows already on main become
+  `agent` in the migration and keep §3.1, §6.3 and §7 as written (choice 15). `agent_id` becomes nullable, for `room` only.
+- "Add a binding" asks for the grant, senders and the binding's secrets, and lets the owner tick agents (none is allowed). It asks
+  for no room. The `pairing` row has `conversation_id` NULL.
+- On a good `channel.pair`, **one transaction** turns the row `on` and creates the room: a room with the chat marker (kind `room`, choice 13), named from
+  `groupLabel` (the plugin's suggestion, §3.1; "Chat group" plus a number when absent), creator = the binding's creator, with the
+  ticked agents as members in tick order. The first one is the default agent (§15.2). If any step fails, nothing is kept and the code
+  is not spent.
+- One group maps to one room, and that room holds no other binding (`UNIQUE (conversation_id) WHERE mode = 'room'`). "Pair
+  again" on an expired code keeps the same row. Revoking keeps the room and its lines (§9), and the room shows
+  "(channel removed)". Binding the group again makes a new room.
+- A `chat` room is a normal room in every other way: members, search, export, sharing rules, archive and delete. Deleting it makes
+  the binding `broken no_room` as before. It can't be shared to a peer (`sharedFrom`), the same as any bound room.
+
+### 15.2 Agents in the room
+
+- The owner adds and removes agents with the room's normal member UI. Each agent has its own session for the room, as in any room.
+- **The default agent** is stored on the binding (`agent_id`). It is the first agent added and the owner can change it on the room
+  or binding page (audited `channel.binding … default <agentId>`). When it leaves, the earliest-added remaining agent becomes the
+  default. With no agents left it is NULL. An agent leaving never makes a `room` binding `broken`.
+- **The wakeable agents** are the room's agent members that a guest line may start a turn for: not restricted, not paused or
+  deleted, and able to run a tools-off turn under `discuss` (§8). The roster (§15.3) lists only these, so it never names an
+  agent the guest can't reach.
+- The `discuss` / `execute` grant is per binding and covers every agent in the room. The `execute` warning says "any agent in this
+  room", and adding an agent to an `execute` room asks for two-step.
+
+### 15.3 Who wakes (amends choice 7, §6.3)
+
+The plugin strips only its own app mention and passes the rest of the text unchanged in `channel.deliver` (`text`). Core picks the
+agent. Vendor mention markup that is not the app itself is passed as the display text (`@Ann`). The plugin never picks an agent
+and never sees the room's roster except in the core-made roster reply below.
+
+Core reads the **start** of `text`, after leading spaces:
+
+| Text starts with | Result |
+|---|---|
+| `@Name` (then a space, `,`, `:` or the end) and Name is a wakeable agent | that agent wakes; the line is posted as sent |
+| `Name,` or `Name:`, and Name is a wakeable agent | that agent wakes |
+| `@Word` where no wakeable agent is named Word | **nobody** wakes; core sends the roster reply |
+| anything else, including `Word,` that isn't an agent name ("Hello, …") | the default agent wakes (in a thread, the last answerer if still wakeable, choice 14) |
+
+- Names match the agent's display name case-insensitively after Unicode NFKC. The comparison covers the whole name, spaces
+  included (`@Sales Helper`), and the longest match wins. Two wakeable agents whose names match the same text are refused when
+  the second one is added or renamed (`name_taken_in_chat`), so the match is never ambiguous.
+- At most **one** agent wakes per line. `@Ann @Bo hi` wakes Ann, and `@Bo` is plain text. Every other @mention in the text, of an
+  agent or a member, wakes and notifies nobody, as in §6.3.
+- The line is always posted into the room with its guest label (§6.1), so members see every guest line, including unanswered ones.
+  The picked agent is recorded on the line (`channel.wake`: an agent id, `none` or `unknown`).
+- With no default agent and no name, nobody wakes and core sends the roster reply.
+- **The roster reply** is core's text, never an agent's, sent with `channel.reply` to the same thread: "No agent by that name
+  here. Agents in this room: Ann (default), Bo. Start with a name, like \"@Bo your question\"." With no agents: "No agents in this
+  room yet." It doesn't repeat the guest's word. It follows the workspace language (en or zh-CN), counts toward the §7.3 reply
+  limits, is sent at most once a minute per thread (later ones are skipped), and is audited `channel.reply … roster`.
+
+### 15.4 Replies (amends §7.1)
+
+- In a `room` binding, a post by **any agent of the room** in a thread that `channel_routes` maps to the binding goes back to the
+  group, as a reply in the same thread (§7.2), with text `<agent name>: <post>`. The prefix is core's, made from the agent's
+  display name (plain text, at most 40 characters). The 4000-character cut counts the prefix.
+- Members' posts, tool lines and posts in threads that didn't come from the group still never go out (§7.1). An agent posting in a
+  routed thread that no guest line woke (for example, a member @-mentioned it there) is still an agent of the room, so its post goes
+  out. The binding form and card say so.
+- `key`, retries, revoke-wins, limits and the secret scope are unchanged (§7.2, §7.3). The limits are per binding, so more agents
+  don't mean more replies.
+
+### 15.5 Unchanged
+
+Guest identity and taint (§6.1: `senderRole: "guest"`, always tainted, never a linked person); the plugin reads no room (§7.3);
+per-binding secrets and hooks (§3.4); the §4 checks, dedupe (§5) and rate limits; `discuss` with tools off by default (§8); each
+woken agent's daily usage limit; restricted agents never woken by a guest; members see guest lines; revoke within 5 s (§9).
+
+### 15.6 Audit, card and page (amends §10, §11)
+
+- `channel.paired` gains the created room: `<pluginId> <bindingId> <conversationId> room <grant> t:… g:…`.
+- `channel.delivered` gains the woken agent: `<pluginId> <bindingId> <conversationId> <seq> <agentId|none|unknown>`.
+- `channel.binding` gains `default <agentId>` and `default none`.
+- `channel.reply` gains `roster`.
+- Card row (en): "Connect *label* as new rooms. People in a connected group can write to the agents you add to that room, as guests
+  without an Orcie account, and the agents' answers are sent back to the group." zh-CN: "把“*label*”连接为新的聊天室。已连接群里的人无需
+  Orcie 账号即可作为访客给你加入该聊天室的智能体发消息，智能体的回答会发回该群。"
+- In the room, the header shows the channel badge (the plugin's icon and channel label) with the §11 binding menu. The members panel
+  marks the default agent and has "Make default". Spec 08 §1.2 gains `chat-room-badge`, `chat-default-agent` (the mark, with
+  `data-id`), `chat-make-default`, `binding-agents` (the ticks on the binding form) and `chat-roster-note`. The web slice adds
+  them.
+
+### 15.7 Slices
+
+Each slice writes its tests first and runs its own tests and the typecheck.
+
+1. **Core.** The `mode` column and migration; create-room-on-pair in one transaction; default agent and its fallback; the §15.3
+   picker; replies from any room agent with the name prefix; the roster reply; audit. Tests:
+   - pairing makes one `chat` room with the ticked agents, and a failed pair leaves no room;
+   - `@Ann hi` and `Ann, hi` wake Ann only, and no name wakes the default;
+   - `@Zed hi` (not in the room) and `@Rita hi` (a restricted agent in the room) wake nobody, post the line and send a roster
+     without Rita;
+   - `Hello, there` wakes the default;
+   - `@Ann @Bo hi` wakes only Ann;
+   - a woken turn is tainted and tools-off under `discuss`;
+   - Bo's answer goes back as `Bo: …` and a member's post doesn't;
+   - a `mode 'agent'` binding behaves exactly as before;
+   - revoke still drops an in-flight reply.
+2. **Web.** The binding form without a room picker and with agent ticks; the room badge; the default mark and "Make default";
+   en and zh-CN; the §15.6 testids.
+3. **Plugin (official plugin repo, Google Chat).** Strip only the app mention and pass the rest unchanged; README update.
+4. **A real Google Chat run** needs the owner's cloud project and is tracked separately.
+
+### 15.8 Open choices, each with a recommendation
+
+13. **How a room with the chat marker is stored.** Approved (a) in review. (a) `ConversationKind` stays `room`, and the room gets
+    `channel: {pluginId, bindingId}` that the UI shows with a chat badge; (b) a new `ConversationKind` `"chat"`. **Recommend
+    (a).** The server and web have about 77 `kind === "room"` checks (members, wake rules, permissions, search, unread, the
+    `/x/v1` view). A new kind must be added to each, and any check that gets missed silently treats the room as not a room. With
+    (a), a chat room is a room everywhere without code changes, and a `chat` marker is enough for the badge, the member panel and
+    the binding link. The API shows it as `kind: "room", channel: {…}`.
+14. **No name in a thread.** Approved (b) in review. (a) always the default agent, as the issue says; (b) in a thread, the agent
+    that last answered in that thread if it is still wakeable (§15.2), else the default agent, and at the top level the default.
+    **Recommend (b).** A follow-up "and what about Friday?" under Bo's answer should go to Bo, not switch agents. A name still
+    overrides it. If review wants the issue's letter, (a) is a one-line change in the picker.
+15. **Bindings made before #2035.** Approved (a) in review. (a) keep them as `mode 'agent'` with the old rules until the owner
+    revokes and pairs again; (b) migrate them to `room`. **Recommend (a).** Their rooms are existing rooms with other agents and
+    members in them. Under (b), guests could suddenly wake agents the owner never exposed to the group.
+
+[automapal-orcie-be]

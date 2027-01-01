@@ -52,10 +52,11 @@ describe("#1538 acceptance audit", () => {
   });
 
   it.fails("3. the orcie-plugins store release lists its plugins: it lists 0, as webhook-notify and hello-notify have no author.json/releases/*.sig", async () => {
+    // The index lists manifest ids: "webhook" (fixtures/webhook-notify) and "hello" (docs/guide/examples/hello-notify), not folder names.
     const c = await liveIndex();
     expect(c.ok).toBe(true);
     if (!c.ok) return;
-    expect(c.index.plugins.map((p) => p.id)).toEqual(expect.arrayContaining(["webhook-notify", "hello-notify"]));
+    expect(c.index.plugins.map((p) => p.id)).toEqual(expect.arrayContaining(["webhook", "hello"]));
   }, 40_000);
 
   it("4. the web app has the Browse tab with search, categories, badge, install and update, in both languages", () => {

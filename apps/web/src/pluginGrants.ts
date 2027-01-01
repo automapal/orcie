@@ -77,6 +77,33 @@ export function setGrant(m: PluginManifest, s: GrantState, key: GrantKey, tick: 
   return { on, autoOff };
 }
 
+/**
+ * #1518 [automapal-orcie-fe-2]: the same host → slot rule on an update card, where only the new grants (`keys`) have checkboxes.
+ * Unticking a new host unticks the new slots that send to it; ticking such a slot ticks its hosts again when they are new too
+ * (a host already approved stays granted, so there is nothing to tick).
+ */
+export function setNewGrant(keys: readonly GrantKey[], slots: readonly { name: string; hosts?: readonly string[] }[], s: GrantState, key: GrantKey, tick: boolean): GrantState {
+  if (!keys.includes(key)) return s;
+  const on = new Set(s.on);
+  const autoOff = new Map(s.autoOff);
+  autoOff.delete(key);
+  if (tick) {
+    on.add(key);
+    const slot = slots.find((x) => secretKey(x.name) === key);
+    for (const h of slot?.hosts ?? []) if (keys.includes(netKey(h))) on.add(netKey(h));
+  } else {
+    on.delete(key);
+    if (key.startsWith("net:")) {
+      const host = key.slice(4);
+      for (const x of slots) {
+        const k = secretKey(x.name);
+        if (keys.includes(k) && x.hosts?.includes(host) && on.has(k)) { on.delete(k); autoOff.set(k, host); }
+      }
+    }
+  }
+  return { on, autoOff };
+}
+
 /** The approval's `grants`: only what is ticked; a port kind with nothing ticked is left out. */
 export function toGrants(m: PluginManifest, s: GrantState): PluginGrants {
   const signin = (m.ports.signin ?? []).filter((e) => s.on.has(portKey("signin", e.id)));

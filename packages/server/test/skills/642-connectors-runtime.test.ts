@@ -1,4 +1,4 @@
-// #642 slice 3: the connector sidecar in the Docker runtime: its own --internal network where only the egress proxy joins, the
+// #642 slice 3: the plugin sidecar in the Docker runtime: its own --internal network where only the egress proxy joins, the
 // hardening, the HMAC label (never a value), reuse and recreate, the D34 refusals, the label-checked remove and the pipe.
 // Author: [automapal-orcie-be-2]
 import { PassThrough } from "node:stream";
@@ -64,7 +64,7 @@ function world(o: { images?: Record<string, string>; unhold?: string; runStops?:
   return { rt, calls, boxes, nets, vols, subnets, runs, spawned };
 }
 
-describe("#642 slice 3: the connector sidecar's container", () => {
+describe("#642 slice 3: the plugin sidecar's container", () => {
   it("runs hardened on its own --internal network at a fixed address, with no env and no /data", async () => {
     const w = world();
     await w.rt.startConnectors!(SPEC);
@@ -86,7 +86,7 @@ describe("#642 slice 3: the connector sidecar's container", () => {
     const ex = w.calls.find((c) => c.argv[0] === "exec")!;
     expect(ex.argv).toEqual(["exec", "-i", w.boxes.get(EGRESS)!.Id, "node", "/app/src/ctl.mjs", "egress"]);
     expect(JSON.parse(ex.input!)).toEqual({ cmd: "unhold", addr: w.boxes.get(SC)!.NetworkSettings.Networks[NET]!.IPAddress });
-    await expect(world({ unhold: JSON.stringify({ held: true }) }).rt.startConnectors!(SPEC)).rejects.toThrow("the egress proxy didn't take the connector sidecar's address");
+    await expect(world({ unhold: JSON.stringify({ held: true }) }).rt.startConnectors!(SPEC)).rejects.toThrow("the egress proxy didn't take the plugin sidecar's address");
     await expect(world({ unhold: "nope" }).rt.startConnectors!(SPEC)).rejects.toThrow("the egress proxy didn't take");
   });
   it("the label holds only the HMAC: no fingerprint part or value is in its args, its env or docker inspect", async () => {
@@ -124,8 +124,8 @@ describe("#642 slice 3: the connector sidecar's container", () => {
     await expect(n.rt.startConnectors!(SPEC)).rejects.toThrow("a network with this name is not ours (D34)");
     expect(n.calls.some((c) => c.argv[0] === "network" && c.argv[1] === "rm")).toBe(false);
 
-    await expect(world({ images: {} }).rt.startConnectors!(SPEC)).rejects.toThrow("connectors image not found; run setup again to build it");
-    await expect(world().rt.startConnectors!({ ...SPEC, image: "bad ref" })).rejects.toThrow("invalid connectors image reference");
+    await expect(world({ images: {} }).rt.startConnectors!(SPEC)).rejects.toThrow("plugins image not found; run setup again to build it");
+    await expect(world().rt.startConnectors!({ ...SPEC, image: "bad ref" })).rejects.toThrow("invalid plugins image reference");
     await expect(world().rt.startConnectors!({ ...SPEC, user: "root; x" })).rejects.toThrow("invalid container user");
   });
   it("our own network that isn't --internal is replaced, never used", async () => {
@@ -137,7 +137,7 @@ describe("#642 slice 3: the connector sidecar's container", () => {
   });
   it("one that stops right after it starts is removed and reported", async () => {
     const w = world({ runStops: true });
-    await expect(w.rt.startConnectors!(SPEC)).rejects.toThrow("the connector sidecar stopped right after it started; see its log");
+    await expect(w.rt.startConnectors!(SPEC)).rejects.toThrow("the plugin sidecar stopped right after it started; see its log");
     expect(w.boxes.has(SC)).toBe(false);
   });
   it("remove takes the container, the proxy's join, and only our network and volume", async () => {
@@ -157,7 +157,7 @@ describe("#642 slice 3: the connector sidecar's container", () => {
     expect(f.nets.has(NET)).toBe(true);
     expect(f.vols.has(VOL)).toBe(true);
   });
-  it("the pipe is an exec into the checked container, by id; none if it isn't ours, running and a connector sidecar", async () => {
+  it("the pipe is an exec into the checked container, by id; none if it isn't ours, running and a plugin sidecar", async () => {
     const w = world();
     expect(await w.rt.connectorPipe!("alice")).toBeUndefined();
     await w.rt.startConnectors!(SPEC);
