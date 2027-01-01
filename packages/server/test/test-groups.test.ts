@@ -73,6 +73,7 @@ describe("server test groups", () => {
     expect(groups.agent.filter((f) => /^test\/agent\/agent-/.test(f))).toHaveLength(10);
     expect(groups.agent).toContain("test/agent/d1717-audit.test.ts"); // #1717 acceptance audit [automapal-orcie-be-3]
     expect(groups.agent).toContain("test/agent/d393-audit.test.ts"); // #393 acceptance audit [automapal-orcie-fe-4]
+    expect(groups.agent).toContain("test/agent/d2036-external-parity.test.ts"); // #2036 external-agent parity audit [automapal-orcie-be]
     expect(groups.units.some((f) => /^test\/agent-/.test(f))).toBe(false);
     // Slice 8 [automapal-orcie-be]: the 8 d114-* (host agent) files are in test/host/ and nowhere in the flat test/.
     expect(groups.host.filter((f) => /^test\/host\/d114-/.test(f))).toHaveLength(8);
