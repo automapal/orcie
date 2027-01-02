@@ -6,7 +6,8 @@ import { ApiError, type Api, type InviteLinkRow, type InviteRow } from "../../sr
 import type { PersonView, SessionView, VaultEntryView } from "../../src/contract";
 import { setLocale } from "../../src/i18n";
 import { LINK_TEXT, roomsWord, usesLine } from "../../src/InviteLinks";
-import { PeoplePage } from "../../src/PeoplePage";
+import { managesLine, PeoplePage } from "../../src/PeoplePage";
+import type { GrantAgent } from "../../src/GrantsPicker";
 import { codeHostWho, PasswordsPage, vaultErrorText, type VaultAgent } from "../../src/PasswordsPage";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
@@ -19,7 +20,7 @@ const future = new Date(Date.now() + 6 * 86_400_000).toISOString();
 describe("D140 People page in Chinese", () => {
   const api = {
     firstOwner: true,
-    people: vi.fn(async () => [person("owner", { role: "owner", displayName: "Lin" }), person("mia", { state: "pending" }), person("bo", { googleLinked: false })]),
+    people: vi.fn(async () => [person("owner", { role: "owner", displayName: "Lin" }), person("mia", { state: "pending" }), person("bo", { googleLinked: false, manages: { agents: ["a"], via: [] } })]),
     sessions: vi.fn(async () => [session("s1", "owner", { current: true }), session("s2", "bo", { secondFactorPassed: false })]),
     invites: vi.fn(async () => [{ id: "i1", email: "kim@example.com", status: "open", expiresAt: future } as InviteRow]),
     inviteLinks: vi.fn(async () => [{ id: "l1", uses: 10, used: 3, expiresAt: future, letInWithoutAsking: false, role: "viewer", rooms: [] } as InviteLinkRow]),
@@ -27,12 +28,14 @@ describe("D140 People page in Chinese", () => {
 
   it("heading, lead, rows, invites, invite links and sign-ins", async () => {
     act(() => setLocale("zh-CN"));
-    render(<PeoplePage api={api} onSignedOut={() => undefined} onBack={() => undefined} onOpenNeeds={() => undefined} rooms={[]} />);
+    render(<PeoplePage api={api} onSignedOut={() => undefined} onBack={() => undefined} onOpenNeeds={() => undefined} rooms={[]} agents={[{ id: "a", name: "Ada" } as GrantAgent]} />);
     expect(await screen.findByTestId("people-pending-note")).toHaveTextContent("有 1 位成员在等待你的批准。");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("成员");
     expect(screen.getByTestId("back").getAttribute("aria-label")).toBe("返回对话");
     expect(screen.getAllByTestId("person-role").map((e) => e.textContent)).toEqual(["所有者", "成员", "成员"]);
     expect(screen.getByTestId("person-answer").textContent).toBe("在“待你处理”中回复");
+    // D125: the row still says what a member manages (lead #9600).
+    expect(screen.getByTestId("person-manages").textContent).toBe("管理 1 个智能体：Ada。可以给它们发消息。可在组织结构图的“汇报给”中更改。");
     expect(screen.getAllByTestId("person-rooms")[0]!.textContent).toBe("暂无房间");
     expect(screen.getByTestId("person-reset").textContent).toBe("密码重置链接");
     expect(screen.getAllByTestId("person-disable")[0]!.textContent).toBe("停用");
@@ -62,6 +65,7 @@ describe("D140 People page in Chinese", () => {
 
   it("the helpers read the current language", () => {
     act(() => setLocale("zh-CN"));
+    expect(managesLine(["a", "b"], [{ id: "a", name: "Ada" }, { id: "b", name: "Bo" }])).toBe("管理 2 个智能体：Ada、Bo。可以给它们发消息。可在组织结构图的“汇报给”中更改。");
     expect(usesLine({ uses: 1, used: 0 })).toBe("单次使用");
     expect(roomsWord(3)).toBe("3 个房间");
     expect(LINK_TEXT.once).toBe("请现在复制：你不会再看到这个链接。任何拿到它的人都可以使用，直到用完、过期或被你撤销。");

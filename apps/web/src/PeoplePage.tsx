@@ -69,6 +69,15 @@ function refusalText(e: unknown): string {
   return tryAgainText(e);
 }
 
+/** D125: what a person manages, named from the agent list (an agent it can't name is counted, never shown by id). */
+export function managesLine(ids: readonly string[], agents: readonly { id: string; name: string }[] | undefined): string {
+  const names = ids.flatMap((id) => { const a = agents?.find((x) => x.id === id); return a ? [a.name] : []; });
+  const shown = names.slice(0, 5), rest = ids.length - shown.length;
+  if (shown.length === 0) return t("people.manages.unnamed", { count: ids.length });
+  const list = shown.join(t("people.listSep"));
+  return t("people.manages.named", { count: ids.length, names: rest > 0 ? t("people.manages.more", { names: list, count: rest }) : list });
+}
+
 /** D3667 §4 (Q195) [automapal-orcie-fe-4]: each person's name, role (owner or member), rooms count and last seen. Owners see the
  *  controls: Make owner / Make member and Remove from space, and Invite person (email or link) at the top. A person's own page
  *  (opened from the row) shows their role and rooms. No policy rows. `readOnly` is the members' list (no controls). */
@@ -208,6 +217,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                   <span className="admin-sub">{p.email || tr("people.localOnly")} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">{tr("people.denied", { when: until(p.deniedUntil) })}</span> : STATE_WORD[p.state]}
                     {" · "}<span data-testid="person-rooms">{roomsWord(pr.length)}</span>
                     {" · "}<span data-testid="person-seen">{p.lastSeenAt ? tr("people.seen", { when: ago(p.lastSeenAt) }) : tr("people.neverSeen")}</span></span>
+                  {!isOwner(p) && p.manages && p.manages.agents.length > 0 ? <span className="admin-sub" data-testid="person-manages">{managesLine(p.manages.agents, agents)}</span> : null}
                   {/* #1632 slice 4 [automapal-orcie-frontend] (d1632 §3): a role set by hand is left alone by the sign-in group maps. */}
                   {!readOnly && !isOwner(p) && p.roleByHand === true ? <span className="admin-sub" data-testid="person-role-by-hand">{tr("people.roleByHand")}</span> : null}
                 </div>
