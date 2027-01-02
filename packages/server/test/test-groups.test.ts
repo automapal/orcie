@@ -123,7 +123,7 @@ describe("server test groups", () => {
     expect(groups.tools).toEqual(expect.arrayContaining(["test/tools/memory.test.ts", "test/tools/self-edit-flow.test.ts", "test/tools/sqlite-activity.test.ts"]));
     expect(groups.units.some((f) => /^test\/(activity-|d124-|gpt-dm-ids|memory|profile|requests|search|self-edit|sqlite-activity|tasks)/.test(f))).toBe(false);
     // Slice 16 [automapal-orcie-be]: the 12 conversation router files (routing, wake cap, D87, D140, notices, reply last block, recall) are in test/router/.
-    expect(groups.router).toHaveLength(15); // + 1662-guest-wake (#1662 s2) [automapal-orcie-be-2], + d407-audit (#407 acceptance audit) [automapal-orcie-fe-4]; + d373-audit (#373) [automapal-orcie-fe-2]
+    expect(groups.router).toHaveLength(16); // + d183-audit (#183 acceptance audit) [automapal-orcie-be-3], + 1662-guest-wake (#1662 s2) [automapal-orcie-be-2], + d407-audit (#407 acceptance audit) [automapal-orcie-fe-4]; + d373-audit (#373) [automapal-orcie-fe-2]
     expect(groups.router).toEqual(expect.arrayContaining(["test/router/routing.test.ts", "test/router/wake-cap.test.ts", "test/router/d87-claim.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d140-locale|d140d-language|d87-claim|d87-history|fake-echo-no-mention|notice-codes|notice-gate|notice-reasons|recall-full-history|reply-last-block|routing|wake-cap)\.test\.ts$/.test(f))).toBe(false);
     // Slice 20 [automapal-orcie-be-4]: the 20 install files (install.sh, launcher, server install, update, #643 SEA CLI, #643's release binaries, #213 launcher PATH [automapal-orcie-be-2]) are in test/install/.
