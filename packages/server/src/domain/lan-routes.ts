@@ -12,6 +12,7 @@ export const LAN_SECRET: ReadonlySet<string> = new Set([
   "PUT /api/me/push", // Q102 [automapal-orcie-be-4]: carries a browser's push endpoint and auth secret
   "POST /api/plugins/:id/approve", // #1440: carries the plugin's secret slot values
   "PUT /api/plugins/:id/secrets/:name", // #1440: carries a secret slot's value
+  "PUT /api/plugins/:id/settings", // #2038 §6.2 [automapal-orcie-be]: the install form can carry secret slot values
   "POST /api/plugins/:id/channels/bindings", // #1662 [automapal-orcie-be-2]: carries binding secrets, answers a pairing code
   "POST /api/plugins/:id/channels/bindings/:bid/pair", // #1662: answers a pairing code
   "POST /api/plugins/:id/channels/bindings/:bid/hook-key", // #1662: answers the hook address with its key
@@ -205,6 +206,7 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/plugins", // #1440: no secret values in these three
   "GET /api/plugins/packages/:pendingId",
   "GET /api/plugins/:id/audit",
+  "GET /api/plugins/:id/settings", // #2038 §6.2 [automapal-orcie-be]: choices, audiences, reach and which secret fields are set; no values
   "GET /api/plugins/:id/channels", // #1662 [automapal-orcie-be-2]: no secret values, no hook keys
   "GET /api/conversations/:id/channels",
   "GET /api/channels/bindings/:bid/held-files", // #1794 [automapal-orcie-fe-3]: names, types and senders of held files, no contents
