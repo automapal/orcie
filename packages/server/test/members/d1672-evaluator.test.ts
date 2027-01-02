@@ -217,7 +217,7 @@ describe("#1672 §12 over HTTP", () => {
     const owner = await login({ as: "owner" });
     const roles = (await json(await call(owner, "GET", "/api/roles"))).roles;
     expect(roles[1].perms).toEqual(["rooms.read", "rooms.post", "agents.view"]);
-    expect(roles[2].perms).toEqual(["agents.view"]);
+    expect(roles).toHaveLength(2); // D3667 slice 1 (Q192) [automapal-orcie-fe]: the viewer deny migrates, but viewer is not on the wire
     await srv!.stop(); srv = undefined;
     await boot();
     expect(rows()).toMatchObject({ version: 1, off: 2 });

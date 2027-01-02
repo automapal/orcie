@@ -43,7 +43,8 @@ test("access requests at 390: choices start empty, targets are 44 px, approve se
 
   await page.getByTestId("access-approve-confirm").click();
   await expect(page.getByTestId("access-card")).toHaveCount(1);
-  expect(sent).toEqual([{ path: "/api/people/p_ann/approve", body: { role: "viewer", rooms: [] } }]);
+  // D3667 slice 1 (Q192) [automapal-orcie-fe]: "read only" goes out as a member without canSend (no viewer role on the wire)
+  expect(sent).toEqual([{ path: "/api/people/p_ann/approve", body: { role: "member", rooms: [] } }]);
 
   await page.getByTestId("access-deny").click();
   await expect(page.getByTestId("access-deny-box")).toContainText("7 days");

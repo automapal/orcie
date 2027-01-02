@@ -43,6 +43,8 @@ import { LEGACY_KEY, type Permission } from "@orcie/contract"; // #1672 slice 2 
 import { SHARER_WRITABLE_VERBS, SHARING_ERRORS, addsExecute, parseAgentSharingUpdate, type AgentSharing, type AgentSharingUpdate, type CheckContext, type Grants, type SharedWithMe, type SharedWithMeAgent } from "@orcie/contract";
 import { IMPLICIT_ONLY_VERBS, OWNER_ONLY_VERBS, PERMISSION_VERBS, PERMISSIONS, isPermission, parsePrincipal, parseResource, resourceFits } from "@orcie/contract"; // #1672 slice 3 [automapal-orcie-be-3]
 import { BUILTIN_ROLES, isCustomRoleName, type CustomRole } from "@orcie/contract"; // #1672 slice 4 [automapal-orcie-be-3]
+// D3667 slice 1 (Q192) [automapal-orcie-fe]: viewer left the contract but people still hold it until Q193, so its name stays reserved.
+const RESERVED_ROLES: readonly string[] = [...BUILTIN_ROLES, "viewer"];
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
@@ -6659,7 +6661,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return send(res, 200, { perDay: people.dmCap(person.id) });
         }
         // #1633 [automapal-orcie-be-4] (d1632 §5): Settings → People → Roles. Owner routes, so two-step and scoped owners are the gate's.
-        case "GET /api/roles": return send(res, 200, { roles: roles.list(), custom: policiesStore.customRoles(), defaultRole: policiesStore.defaultRole() });
+        // D3667 slice 1 (Q192) [automapal-orcie-fe]: the contract has no viewer; a legacy viewer-based role is sent as member-based.
+        case "GET /api/roles": return send(res, 200, { roles: roles.list(), custom: policiesStore.customRoles().map((r) => ({ ...r, base: "member" as const })), defaultRole: policiesStore.defaultRole() });
         // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12 item 4): custom roles, each on a base level (member or viewer), and the
         // role a newly approved person gets. Owner routes behind the second step, as PUT /api/roles/:role. Built-in roles stay.
         case "POST /api/roles":
@@ -6677,7 +6680,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (method === "DELETE") {
             req.resume();
             const name = hit.params["role"] ?? "";
-            if ((BUILTIN_ROLES as readonly string[]).includes(name)) return err(409, "builtin_role");
+            if (RESERVED_ROLES.includes(name)) return err(409, "builtin_role");
             if (!policiesStore.customRoles().some((r) => r.name === name)) return notFound(res);
             const holders = people.list().filter((p) => p.customRole === name).map((p) => p.id);
             const groups = signinSources.list().flatMap((src) => signinSourceStore.groupRoles(src.id).filter((g) => g.role === name).map((g) => ({ source: src.id, group: g.group })));
@@ -6703,10 +6706,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "base,label,name") return err(400, "bad_request", { detail: "exactly {name, label, base}" });
           const name = b["name"], label = b["label"], base = b["base"];
-          if (typeof name === "string" && (BUILTIN_ROLES as readonly string[]).includes(name)) return err(409, "builtin_role");
+          if (typeof name === "string" && RESERVED_ROLES.includes(name)) return err(409, "builtin_role");
           if (!isCustomRoleName(name)) return err(400, "bad_request", { detail: "name is /^[a-z][a-z0-9-]{1,30}$/" });
           if (typeof label !== "string" || label.trim().length === 0 || label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) return err(400, "bad_request", { detail: "label is 1-60 characters" });
-          if (base !== "member" && base !== "viewer") return err(400, "bad_request", { detail: "base is member or viewer" });
+          if (base !== "member") return err(400, "bad_request", { detail: "base is member" }); // D3667 (Q192): no viewer base
           const made: CustomRole = { name, label: label.trim(), base };
           if (!policiesStore.addCustomRole(made, clock.now())) return err(409, "exists");
           audit.record({ kind: "role.create", detail: `${name} base=${base}` }, clock.now());
@@ -6769,7 +6772,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           };
           if (method === "GET") {
             const wantP = url.searchParams.get("principal"), wantR = url.searchParams.get("resource");
-            const builtin = (["member", "viewer"] as const).flatMap((role) => BUILTIN_DEFAULTS[role].map((d) => ({ principal: `role:${role}`, effect: "allow", perm: d.perm, resource: d.resource as string, builtin: true as const })));
+            const builtin = (["member"] as const).flatMap((role) => BUILTIN_DEFAULTS[role].map((d) => ({ principal: `role:${role}`, effect: "allow", perm: d.perm, resource: d.resource as string, builtin: true as const })));
             const rows = [...builtin, ...policiesStore.rows().map(shown)];
             return send(res, 200, { policies: rows.filter((r) => (wantP === null || r.principal === wantP) && (wantR === null || r.resource === wantR)), version: policiesStore.version() });
           }
@@ -7375,7 +7378,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const deniedUntil = !isOwner && me.state === "pending" ? people.denial(me.id, clock.now()) : undefined;
           const status: MemberStatus | undefined = isOwner ? undefined : deniedUntil ? "denied" : me.state !== "approved" ? "pending" : "approved";
           const body: SessionBody = {
-            personId: me.id, displayName: me.displayName, role: me.role, csrfToken: session!.csrf,
+            // D3667 slice 1 (Q192) [automapal-orcie-fe]: a legacy viewer is sent as a member; canSend below stays false for them.
+            personId: me.id, displayName: me.displayName, role: me.role === "viewer" ? "member" : me.role, csrfToken: session!.csrf,
             secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: mine ? mine.enrolled() : false,
             personState: me.state,
             ...(me.locale ? { locale: me.locale } : {}),
@@ -7394,7 +7398,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             via: viaOf(req),
             // D94: who is signed in, for everyone; who owns this Orcie and how it is connected, for the owner only. A member's or
             // viewer's body carries no address but their own (the keys are left out, never sent empty).
-            ...(me.email ? { me: { email: me.email, role: me.role } } : {}),
+            ...(me.email ? { me: { email: me.email, role: me.role === "viewer" ? "member" : me.role } } : {}),
             ...(isOwner ? accountOf() : {}),
           };
           return send(res, 200, body);

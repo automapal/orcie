@@ -55,7 +55,8 @@ export interface Target {
  * one member route under room.manage (POST /api/rooms/:id/agents) keeps reaching a granted room through the room grant itself.
  * `agent.view agent:granted` is list-only (the org chart); the per-agent owner routes stay `agent:managed`.
  */
-export const BUILTIN_DEFAULTS: Readonly<Record<EditableRole, ReadonlyArray<{ readonly perm: Permission; readonly resource: Resource }>>> = {
+/** D3667 slice 1 (Q192) [automapal-orcie-fe]: `viewer` is server-side legacy until Q193 (see role-perms.ts LegacyRole). */
+export const BUILTIN_DEFAULTS: Readonly<Record<EditableRole | "viewer", ReadonlyArray<{ readonly perm: Permission; readonly resource: Resource }>>> = {
   member: [
     { perm: "room.read", resource: "room:granted" }, { perm: "room.post", resource: "room:granted" },
     { perm: "agent.view", resource: "agent:managed" }, { perm: "agent.view", resource: "agent:granted" },

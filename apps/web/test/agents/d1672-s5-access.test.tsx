@@ -130,7 +130,7 @@ describe("AccessTable", () => {
   it("owner adds a person's verb here", async () => {
     const { api, calls } = await fakeApi((m, u) => {
       if (u.startsWith("/api/access?")) return json(tableRows);
-      if (u === "/api/people") return json({ people: [person("p1", "Ann"), person("p2", "Bo", "viewer")] });
+      if (u === "/api/people") return json({ people: [person("p1", "Ann"), person("p2", "Bo", "member")] });
       if (m === "POST") return json({ id: "n" }, 201);
       return json({}, 500);
     });

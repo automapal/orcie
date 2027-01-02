@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from orcie.v1 import options_pb2 as orcie_dot_v1_dot_options__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15orcie/v1/people.proto\x12\x08orcie.v1\x1a\x16orcie/v1/options.proto\"\xb6\x03\n\nPersonView\x12-\n\x02id\x18\x01 \x01(\tB\x1d\x8a\xb5\x18\x19\x12\x15^[A-Za-z0-9_-]{1,64}$ \x01R\x02id\x12)\n\x0c\x64isplay_name\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x0b\x64isplayName\x12\x1c\n\x05\x65mail\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x05\x65mail\x12\x39\n\x05state\x18\x04 \x01(\tB#\x8a\xb5\x18\x1f\n\x07pending\n\x08\x61pproved\n\x08\x64isabled \x01R\x05state\x12\x31\n\x04role\x18\x05 \x01(\tB\x1d\x8a\xb5\x18\x19\n\x05owner\n\x06member\n\x06viewer \x01R\x04role\x12%\n\ncreated_at\x18\x06 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\tcreatedAt\x12%\n\x0clast_seen_at\x18\x07 \x01(\tH\x00R\nlastSeenAt\x88\x01\x01\x12+\n\rgoogle_linked\x18\x08 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x0cgoogleLinked\x12%\n\x0crole_by_hand\x18\t \x01(\x08H\x01R\nroleByHand\x88\x01\x01\x42\x0f\n\r_last_seen_atB\x0f\n\r_role_by_hand\":\n\nPeopleList\x12,\n\x06people\x18\x01 \x03(\x0b\x32\x14.orcie.v1.PersonViewR\x06people\"?\n\x0bPersonPatch\x12\x30\n\x05state\x18\x01 \x01(\tB\x1a\x8a\xb5\x18\x16\n\x08\x61pproved\n\x08\x64isabled \x01R\x05state\"\xa6\x02\n\x0bSessionView\x12.\n\x02id\x18\x01 \x01(\tB\x1e\x8a\xb5\x18\x1a\x12\x16^[A-Za-z0-9_-]{16,64}$ \x01R\x02id\x12:\n\tperson_id\x18\x02 \x01(\tB\x1d\x8a\xb5\x18\x19\x12\x15^[A-Za-z0-9_-]{1,64}$ \x01R\x08personId\x12%\n\ncreated_at\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\tcreatedAt\x12(\n\x0clast_used_at\x18\x04 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\nlastUsedAt\x12 \n\x07\x63urrent\x18\x05 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x07\x63urrent\x12\x38\n\x14second_factor_passed\x18\x06 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x12secondFactorPassed\"@\n\x0bSessionList\x12\x31\n\x08sessions\x18\x01 \x03(\x0b\x32\x15.orcie.v1.SessionViewR\x08sessions\"\xf5\x01\n\x0b\x41uthMethods\x12\x1e\n\x06google\x18\x01 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x06google\x12\x15\n\x03lan\x18\x02 \x01(\x08H\x00R\x03lan\x88\x01\x01\x12!\n\tautomapal\x18\x03 \x01(\x08H\x01R\tautomapal\x88\x01\x01\x12,\n\x0fmember_password\x18\x04 \x01(\x08H\x02R\x0ememberPassword\x88\x01\x01\x12\x34\n\x07sources\x18\x05 \x03(\x0b\x32\x1a.orcie.v1.SigninSourceViewR\x07sourcesB\x06\n\x04_lanB\x0c\n\n_automapalB\x12\n\x10_member_password\"\xad\x01\n\x10SigninSourceView\x12\x16\n\x02id\x18\x01 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x02id\x12\x34\n\x04kind\x18\x02 \x01(\tB \x8a\xb5\x18\x1c\n\x06google\n\x08password\n\x06plugin \x01R\x04kind\x12\x1c\n\x05label\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x05label\x12-\n\x05state\x18\x04 \x01(\tB\x17\x8a\xb5\x18\x13\n\x02ok\n\x0bunavailable \x01R\x05state\"I\n\x0eSigninSettings\x12\x37\n\x07sources\x18\x01 \x03(\x0b\x32\x1d.orcie.v1.SigninSourceSettingR\x07sources\"\xff\x01\n\x13SigninSourceSetting\x12\x16\n\x02id\x18\x01 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x02id\x12\x34\n\x04kind\x18\x02 \x01(\tB \x8a\xb5\x18\x1c\n\x06google\n\x08password\n\x06plugin \x01R\x04kind\x12\x1c\n\x05label\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x05label\x12 \n\x07\x65nabled\x18\x04 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x07\x65nabled\x12-\n\x05state\x18\x05 \x01(\tB\x17\x8a\xb5\x18\x13\n\x02ok\n\x0bunavailable \x01R\x05state\x12+\n\rreaches_owner\x18\x06 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x0creachesOwner\"6\n\x12SigninSourceUpdate\x12 \n\x07\x65nabled\x18\x01 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x07\x65nabled\"K\n\x0fSigninGroupRole\x12\x1c\n\x05group\x18\x01 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x05group\x12\x1a\n\x04role\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x04role\"E\n\x10SigninGroupRoles\x12\x31\n\x06groups\x18\x01 \x03(\x0b\x32\x19.orcie.v1.SigninGroupRoleR\x06groups\"\x93\x01\n\x0eGoogleSettings\x12&\n\nconfigured\x18\x01 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\nconfigured\x12 \n\tclient_id\x18\x02 \x01(\tH\x00R\x08\x63lientId\x88\x01\x01\x12)\n\x0credirect_uri\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x0bredirectUriB\x0c\n\n_client_id\"\x9b\x01\n\x14GoogleSettingsUpdate\x12<\n\tclient_id\x18\x01 \x01(\tB\x1f\x8a\xb5\x18\x1b\x12\x17^[A-Za-z0-9._-]{8,200}$ \x01R\x08\x63lientId\x12\x45\n\rclient_secret\x18\x02 \x01(\tB \x8a\xb5\x18\x1c\x12\x18^[A-Za-z0-9._~-]{8,200}$ \x01R\x0c\x63lientSecret\"O\n\rSigninOutcome\x12>\n\x06signin\x18\x01 \x01(\tB&\x8a\xb5\x18\"\n\x06\x66\x61iled\n\x0crate_limited\n\x08\x64isabled \x01R\x06signin\"\\\n\rPeopleRefusal\x12K\n\x05\x65rror\x18\x01 \x01(\tB5\x8a\xb5\x18\x31\n\x07pending\n\tnot_found\n\x0cowner_record\n\x0b\x62\x61\x64_request \x01R\x05\x65rrorb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15orcie/v1/people.proto\x12\x08orcie.v1\x1a\x16orcie/v1/options.proto\"\xae\x03\n\nPersonView\x12-\n\x02id\x18\x01 \x01(\tB\x1d\x8a\xb5\x18\x19\x12\x15^[A-Za-z0-9_-]{1,64}$ \x01R\x02id\x12)\n\x0c\x64isplay_name\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x0b\x64isplayName\x12\x1c\n\x05\x65mail\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x05\x65mail\x12\x39\n\x05state\x18\x04 \x01(\tB#\x8a\xb5\x18\x1f\n\x07pending\n\x08\x61pproved\n\x08\x64isabled \x01R\x05state\x12)\n\x04role\x18\x05 \x01(\tB\x15\x8a\xb5\x18\x11\n\x05owner\n\x06member \x01R\x04role\x12%\n\ncreated_at\x18\x06 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\tcreatedAt\x12%\n\x0clast_seen_at\x18\x07 \x01(\tH\x00R\nlastSeenAt\x88\x01\x01\x12+\n\rgoogle_linked\x18\x08 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x0cgoogleLinked\x12%\n\x0crole_by_hand\x18\t \x01(\x08H\x01R\nroleByHand\x88\x01\x01\x42\x0f\n\r_last_seen_atB\x0f\n\r_role_by_hand\":\n\nPeopleList\x12,\n\x06people\x18\x01 \x03(\x0b\x32\x14.orcie.v1.PersonViewR\x06people\"?\n\x0bPersonPatch\x12\x30\n\x05state\x18\x01 \x01(\tB\x1a\x8a\xb5\x18\x16\n\x08\x61pproved\n\x08\x64isabled \x01R\x05state\"\xa6\x02\n\x0bSessionView\x12.\n\x02id\x18\x01 \x01(\tB\x1e\x8a\xb5\x18\x1a\x12\x16^[A-Za-z0-9_-]{16,64}$ \x01R\x02id\x12:\n\tperson_id\x18\x02 \x01(\tB\x1d\x8a\xb5\x18\x19\x12\x15^[A-Za-z0-9_-]{1,64}$ \x01R\x08personId\x12%\n\ncreated_at\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\tcreatedAt\x12(\n\x0clast_used_at\x18\x04 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\nlastUsedAt\x12 \n\x07\x63urrent\x18\x05 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x07\x63urrent\x12\x38\n\x14second_factor_passed\x18\x06 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x12secondFactorPassed\"@\n\x0bSessionList\x12\x31\n\x08sessions\x18\x01 \x03(\x0b\x32\x15.orcie.v1.SessionViewR\x08sessions\"\xf5\x01\n\x0b\x41uthMethods\x12\x1e\n\x06google\x18\x01 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x06google\x12\x15\n\x03lan\x18\x02 \x01(\x08H\x00R\x03lan\x88\x01\x01\x12!\n\tautomapal\x18\x03 \x01(\x08H\x01R\tautomapal\x88\x01\x01\x12,\n\x0fmember_password\x18\x04 \x01(\x08H\x02R\x0ememberPassword\x88\x01\x01\x12\x34\n\x07sources\x18\x05 \x03(\x0b\x32\x1a.orcie.v1.SigninSourceViewR\x07sourcesB\x06\n\x04_lanB\x0c\n\n_automapalB\x12\n\x10_member_password\"\xad\x01\n\x10SigninSourceView\x12\x16\n\x02id\x18\x01 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x02id\x12\x34\n\x04kind\x18\x02 \x01(\tB \x8a\xb5\x18\x1c\n\x06google\n\x08password\n\x06plugin \x01R\x04kind\x12\x1c\n\x05label\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x05label\x12-\n\x05state\x18\x04 \x01(\tB\x17\x8a\xb5\x18\x13\n\x02ok\n\x0bunavailable \x01R\x05state\"I\n\x0eSigninSettings\x12\x37\n\x07sources\x18\x01 \x03(\x0b\x32\x1d.orcie.v1.SigninSourceSettingR\x07sources\"\xff\x01\n\x13SigninSourceSetting\x12\x16\n\x02id\x18\x01 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x02id\x12\x34\n\x04kind\x18\x02 \x01(\tB \x8a\xb5\x18\x1c\n\x06google\n\x08password\n\x06plugin \x01R\x04kind\x12\x1c\n\x05label\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x05label\x12 \n\x07\x65nabled\x18\x04 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x07\x65nabled\x12-\n\x05state\x18\x05 \x01(\tB\x17\x8a\xb5\x18\x13\n\x02ok\n\x0bunavailable \x01R\x05state\x12+\n\rreaches_owner\x18\x06 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x0creachesOwner\"6\n\x12SigninSourceUpdate\x12 \n\x07\x65nabled\x18\x01 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x07\x65nabled\"K\n\x0fSigninGroupRole\x12\x1c\n\x05group\x18\x01 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x05group\x12\x1a\n\x04role\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x04role\"E\n\x10SigninGroupRoles\x12\x31\n\x06groups\x18\x01 \x03(\x0b\x32\x19.orcie.v1.SigninGroupRoleR\x06groups\"\x93\x01\n\x0eGoogleSettings\x12&\n\nconfigured\x18\x01 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\nconfigured\x12 \n\tclient_id\x18\x02 \x01(\tH\x00R\x08\x63lientId\x88\x01\x01\x12)\n\x0credirect_uri\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x0bredirectUriB\x0c\n\n_client_id\"\x9b\x01\n\x14GoogleSettingsUpdate\x12<\n\tclient_id\x18\x01 \x01(\tB\x1f\x8a\xb5\x18\x1b\x12\x17^[A-Za-z0-9._-]{8,200}$ \x01R\x08\x63lientId\x12\x45\n\rclient_secret\x18\x02 \x01(\tB \x8a\xb5\x18\x1c\x12\x18^[A-Za-z0-9._~-]{8,200}$ \x01R\x0c\x63lientSecret\"O\n\rSigninOutcome\x12>\n\x06signin\x18\x01 \x01(\tB&\x8a\xb5\x18\"\n\x06\x66\x61iled\n\x0crate_limited\n\x08\x64isabled \x01R\x06signin\"\\\n\rPeopleRefusal\x12K\n\x05\x65rror\x18\x01 \x01(\tB5\x8a\xb5\x18\x31\n\x07pending\n\tnot_found\n\x0cowner_record\n\x0b\x62\x61\x64_request \x01R\x05\x65rrorb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -41,7 +41,7 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_PERSONVIEW'].fields_by_name['state']._loaded_options = None
   _globals['_PERSONVIEW'].fields_by_name['state']._serialized_options = b'\212\265\030\037\n\007pending\n\010approved\n\010disabled \001'
   _globals['_PERSONVIEW'].fields_by_name['role']._loaded_options = None
-  _globals['_PERSONVIEW'].fields_by_name['role']._serialized_options = b'\212\265\030\031\n\005owner\n\006member\n\006viewer \001'
+  _globals['_PERSONVIEW'].fields_by_name['role']._serialized_options = b'\212\265\030\021\n\005owner\n\006member \001'
   _globals['_PERSONVIEW'].fields_by_name['created_at']._loaded_options = None
   _globals['_PERSONVIEW'].fields_by_name['created_at']._serialized_options = b'\212\265\030\002 \001'
   _globals['_PERSONVIEW'].fields_by_name['google_linked']._loaded_options = None
@@ -101,35 +101,35 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_PEOPLEREFUSAL'].fields_by_name['error']._loaded_options = None
   _globals['_PEOPLEREFUSAL'].fields_by_name['error']._serialized_options = b'\212\265\0301\n\007pending\n\tnot_found\n\014owner_record\n\013bad_request \001'
   _globals['_PERSONVIEW']._serialized_start=60
-  _globals['_PERSONVIEW']._serialized_end=498
-  _globals['_PEOPLELIST']._serialized_start=500
-  _globals['_PEOPLELIST']._serialized_end=558
-  _globals['_PERSONPATCH']._serialized_start=560
-  _globals['_PERSONPATCH']._serialized_end=623
-  _globals['_SESSIONVIEW']._serialized_start=626
-  _globals['_SESSIONVIEW']._serialized_end=920
-  _globals['_SESSIONLIST']._serialized_start=922
-  _globals['_SESSIONLIST']._serialized_end=986
-  _globals['_AUTHMETHODS']._serialized_start=989
-  _globals['_AUTHMETHODS']._serialized_end=1234
-  _globals['_SIGNINSOURCEVIEW']._serialized_start=1237
-  _globals['_SIGNINSOURCEVIEW']._serialized_end=1410
-  _globals['_SIGNINSETTINGS']._serialized_start=1412
-  _globals['_SIGNINSETTINGS']._serialized_end=1485
-  _globals['_SIGNINSOURCESETTING']._serialized_start=1488
-  _globals['_SIGNINSOURCESETTING']._serialized_end=1743
-  _globals['_SIGNINSOURCEUPDATE']._serialized_start=1745
-  _globals['_SIGNINSOURCEUPDATE']._serialized_end=1799
-  _globals['_SIGNINGROUPROLE']._serialized_start=1801
-  _globals['_SIGNINGROUPROLE']._serialized_end=1876
-  _globals['_SIGNINGROUPROLES']._serialized_start=1878
-  _globals['_SIGNINGROUPROLES']._serialized_end=1947
-  _globals['_GOOGLESETTINGS']._serialized_start=1950
-  _globals['_GOOGLESETTINGS']._serialized_end=2097
-  _globals['_GOOGLESETTINGSUPDATE']._serialized_start=2100
-  _globals['_GOOGLESETTINGSUPDATE']._serialized_end=2255
-  _globals['_SIGNINOUTCOME']._serialized_start=2257
-  _globals['_SIGNINOUTCOME']._serialized_end=2336
-  _globals['_PEOPLEREFUSAL']._serialized_start=2338
-  _globals['_PEOPLEREFUSAL']._serialized_end=2430
+  _globals['_PERSONVIEW']._serialized_end=490
+  _globals['_PEOPLELIST']._serialized_start=492
+  _globals['_PEOPLELIST']._serialized_end=550
+  _globals['_PERSONPATCH']._serialized_start=552
+  _globals['_PERSONPATCH']._serialized_end=615
+  _globals['_SESSIONVIEW']._serialized_start=618
+  _globals['_SESSIONVIEW']._serialized_end=912
+  _globals['_SESSIONLIST']._serialized_start=914
+  _globals['_SESSIONLIST']._serialized_end=978
+  _globals['_AUTHMETHODS']._serialized_start=981
+  _globals['_AUTHMETHODS']._serialized_end=1226
+  _globals['_SIGNINSOURCEVIEW']._serialized_start=1229
+  _globals['_SIGNINSOURCEVIEW']._serialized_end=1402
+  _globals['_SIGNINSETTINGS']._serialized_start=1404
+  _globals['_SIGNINSETTINGS']._serialized_end=1477
+  _globals['_SIGNINSOURCESETTING']._serialized_start=1480
+  _globals['_SIGNINSOURCESETTING']._serialized_end=1735
+  _globals['_SIGNINSOURCEUPDATE']._serialized_start=1737
+  _globals['_SIGNINSOURCEUPDATE']._serialized_end=1791
+  _globals['_SIGNINGROUPROLE']._serialized_start=1793
+  _globals['_SIGNINGROUPROLE']._serialized_end=1868
+  _globals['_SIGNINGROUPROLES']._serialized_start=1870
+  _globals['_SIGNINGROUPROLES']._serialized_end=1939
+  _globals['_GOOGLESETTINGS']._serialized_start=1942
+  _globals['_GOOGLESETTINGS']._serialized_end=2089
+  _globals['_GOOGLESETTINGSUPDATE']._serialized_start=2092
+  _globals['_GOOGLESETTINGSUPDATE']._serialized_end=2247
+  _globals['_SIGNINOUTCOME']._serialized_start=2249
+  _globals['_SIGNINOUTCOME']._serialized_end=2328
+  _globals['_PEOPLEREFUSAL']._serialized_start=2330
+  _globals['_PEOPLEREFUSAL']._serialized_end=2422
 # @@protoc_insertion_point(module_scope)

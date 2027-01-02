@@ -88,13 +88,12 @@ describe("#1633 role perms over HTTP", () => {
     expect((await sessionOf(w.mia.cookie)).perms).toEqual(["rooms.read", "agents.view"]);
   });
 
-  it("GET /api/roles lists owner (fixed), member and viewer; a member gets 404", async () => {
+  it("GET /api/roles lists owner (fixed) and member (D3667: no viewer); a member gets 404", async () => {
     const w = await world();
     const r = await json(await call(w.owner, "GET", "/api/roles"));
     expect(r.roles).toEqual([
       { role: "owner", perms: [...PERMISSION_KEYS], ceiling: [...PERMISSION_KEYS], fixed: true },
       { role: "member", perms: ROLE_DEFAULTS.member, ceiling: ROLE_DEFAULTS.member, fixed: false },
-      { role: "viewer", perms: ROLE_DEFAULTS.viewer, ceiling: ROLE_DEFAULTS.viewer, fixed: false },
     ]);
     expect((await call(w.mia, "GET", "/api/roles")).status).toBe(404);
     expect((await call(w.mia, "PUT", "/api/roles/member", { perms: [] })).status).toBe(404);
@@ -158,7 +157,7 @@ describe("#1633 role perms over HTTP", () => {
     await bad("member", { perms: "rooms.read" }, "bad_request");
     const roles = (await json(await call(w.owner, "GET", "/api/roles"))).roles;
     expect(roles[1].perms).toEqual(ROLE_DEFAULTS.member);
-    expect(roles[2].perms).toEqual(ROLE_DEFAULTS.viewer);
+    expect(roles).toHaveLength(2); // D3667 slice 1 (Q192) [automapal-orcie-fe]: no viewer row
   });
 
   it("editing roles needs the owner's second step", async () => {

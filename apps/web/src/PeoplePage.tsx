@@ -49,7 +49,7 @@ function ResetLink({ url, onDone }: { url: string; onDone: () => void }) {
 export function scopeLine(p: PersonView, rooms: readonly RoomOpt[]): string {
   const g = p.grants ?? { rooms: [], agents: [] };
   const rn = g.rooms.map((id) => rooms.find((r) => r.id === id)?.title).filter((t): t is string => !!t);
-  return [rn.length ? rn.join(t("people.listSep")) : t("people.scope.noRooms"), t(p.role === "viewer" || !p.canSend ? "people.scope.readOnly" : "people.scope.canPost")].join(" · ");
+  return [rn.length ? rn.join(t("people.listSep")) : t("people.scope.noRooms"), t(!p.canSend ? "people.scope.readOnly" : "people.scope.canPost")].join(" · ");
 }
 function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError, errorId }: { /** #251 [automapal-orcie-fe]: the page's failed-save message, while it shows. */ errorId?: string | undefined; p: PersonView; api: Api; rooms: readonly RoomOpt[]; agents?: readonly GrantAgent[] | undefined; onDone: () => void; onCancel: () => void; onError: (e: unknown) => void }) {
   const tr = useT();
