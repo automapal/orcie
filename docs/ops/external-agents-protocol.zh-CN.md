@@ -367,6 +367,26 @@ curl -sS -X POST "$ORCIE_URL/x/v1/vault/get" -H "Authorization: Bearer $ORCIE_TO
   -H "content-type: application/json" -d '{"service":"github-login"}'
 ```
 
+### `GET /x/v1/tools`
+
+本智能体的客户端可以提供的平台工具：容器智能体自己的工具集（remember、task_next、runbook_read 等），每个都是
+`{ "name", "description", "inputSchema" }`。`200 { "tools": [...], "keptOut": { "<name>": "<原因>" } }`。不提供的有：浏览器工具（浏览器在智能体自己的机器上）、
+在这里有自己路由的工具（send_message、read_room、ask_owner、vault_list、vault_get），以及文件工具（它们需要容器的存储）。[automapal-orcie-fe]
+
+### `POST /x/v1/tools/:name`
+
+请求体：`{ "conversationId", "args"? }`。经过容器智能体自己的处理程序和工具闸门运行一个工具，算作该会话里的一轮：只要本智能体的任一会话里有未处理的成员消息，
+它就算已被污染，闸门随后拒绝受限的工具。宽松模式在这里从不适用。它代表未结认领里最近的那个人，没有时代表注册该智能体的人。
+
+- `200 { "result" }`，工具的文本回答；每次调用都记入审计（`external.tool`）。
+- 不提供的工具返回 `400 kept_out`，附应改用的路由；未知工具或本智能体不在的会话返回 `404 not_found`。
+- `403 refused`，附闸门或工具的说明；在全部暂停或本智能体暂停时返回 `423 blocked`；请求体不是 `{conversationId, args}` 时返回 `400 bad_body`。
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/tools/remember" -H "Authorization: Bearer $ORCIE_TOKEN" \
+  -H "content-type: application/json" -d '{"conversationId":"c_1","args":{"text":"The deploy key lives in the vault."}}'
+```
+
 ## 认领的生命周期
 
 无论运行哪个 CLI，每个客户端都按相同顺序发出相同的调用：claim，然后 working/progress/ask，然后 reply 或 ack。
