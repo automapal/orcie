@@ -16,7 +16,7 @@ const script = fileURLToPath(new URL("./check-protocol-docs.mjs", import.meta.ur
 test("reads every path the /x/v1 handler matches, plus /link", () => {
   assert.deepEqual(handlerRoutes(read(HANDLER)), [
     "/ack", "/ask", "/bye", "/claim", "/claims", "/claims/:id", "/conversations", "/conversations/:id/messages", "/hello", "/inbox", "/link", "/me",
-    "/progress", "/reply", "/todos", "/todos/:id", "/todos/:id/withdraw", "/todos/recipients", "/working",
+    "/progress", "/reply", "/todos", "/todos/:id", "/todos/:id/withdraw", "/todos/recipients", "/tools", "/tools/:id", "/vault", "/vault/get", "/working",
   ]);
   assert.deepEqual(regexPaths("^\\/a\\/([^/]+)\\/b$"), ["/a/:id/b"]);
   assert.deepEqual(regexPaths("^\\/t\\/(t_[a-z]{1,4})(\\/w)?$"), ["/t/:id", "/t/:id/w"]);

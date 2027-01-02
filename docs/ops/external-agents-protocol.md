@@ -362,6 +362,51 @@ Query: `?taskId=`. This agent's claims made under that task, newest first, at mo
 curl -sS "$ORCIE_URL/x/v1/claims?taskId=t_42" -H "Authorization: Bearer $ORCIE_TOKEN"
 ```
 
+### `GET /x/v1/vault`
+
+This agent's vault entries: `vault_list`, the same tool a container agent calls. `200 { "entries": [...] }` with names and
+accounts only, never a secret. Like `vault/get` below, an external agent gets it only in relaxed mode; otherwise
+`403 vault_refused`. [automapal-orcie-be-4]
+
+### `POST /x/v1/vault/get`
+
+Body: `{ "service" }`. One granted entry's secret: `vault_get`, with the agent tools' checks (the owner's grant, the
+provider rule, the taint rule, the audit). An external agent gets it only while relaxed mode is on (D102), and not while one of
+its chats holds an unhandled member message, unless that chat runs relaxed (D108). The answer is never cached.
+
+- `200 { "service", "account", "secret", "url"? }`.
+- `403 vault_refused` with the tool's message: outside relaxed mode, not granted, tainted (an unhandled member message), or an entry with no sign-in site.
+- `403 tainted` while a peer's DM waits for its answer (answer it with `reply` first), in relaxed mode too. [automapal-orcie-be-4]
+- `423 blocked` under Pause all or with this agent paused; `400 bad_body` for a body other than `{service}`.
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/vault/get" -H "Authorization: Bearer $ORCIE_TOKEN" \
+  -H "content-type: application/json" -d '{"service":"github-login"}'
+```
+
+### `GET /x/v1/tools`
+
+The platform tools this agent's client can offer: the container agent's own tool set (remember, task_next, runbook_read and the
+rest), each as `{ "name", "description", "inputSchema" }`. `200 { "tools": [...], "keptOut": { "<name>": "<why>" } }`. Kept
+out: the browser tools (the agent's own machine has the browser), the tools with their own route here (send_message, read_room,
+ask_owner, vault_list, vault_get) and the file tools (they need the container's storage). [automapal-orcie-fe]
+
+### `POST /x/v1/tools/:name`
+
+Body: `{ "conversationId", "args"? }`. Runs one tool through the container agents' own handler and tool gate, as a turn in that
+conversation: it counts as tainted while any of this agent's conversations holds an unhandled member message, and the gate then
+refuses the gated tools. Relaxed mode never applies here. It acts on behalf of the latest person in the open claim, or the person
+who registered the agent.
+
+- `200 { "result" }`, the tool's text answer; each call is audited (`external.tool`).
+- `400 kept_out` for a kept-out tool, with where to go instead; `404 not_found` for an unknown tool or a conversation this agent is not in.
+- `403 refused` with the gate's or the tool's message; `423 blocked` under Pause all or with this agent paused; `400 bad_body` for a body other than `{conversationId, args}`.
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/tools/remember" -H "Authorization: Bearer $ORCIE_TOKEN" \
+  -H "content-type: application/json" -d '{"conversationId":"c_1","args":{"text":"The deploy key lives in the vault."}}'
+```
+
 ## The claim life cycle
 
 Every client, whatever CLI it runs, makes the same calls in the same order: claim, then working/progress/ask, then reply

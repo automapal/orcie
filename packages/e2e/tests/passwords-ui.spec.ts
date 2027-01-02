@@ -65,7 +65,7 @@ test.describe("Passwords page (D57)", () => {
       await expect(page.getByTestId(`vault-who-${service}`)).toHaveText("No agent can use it.");
       expect(await leaks(page, lines)).toEqual(none);
 
-      // Give it to the agent with its switch in the row's panel, which saves at once; external agents aren't offered.
+      // Give it to the agent with its switch in the row's panel, which saves at once; connected agents aren't offered.
       await page.getByTestId(`vault-open-${service}`).click();
       await expect(page.getByTestId(`vault-open-${service}`)).toHaveAttribute("aria-expanded", "true");
       await page.getByTestId(`vault-grant-${service}-${agentName}`).check();

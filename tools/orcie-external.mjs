@@ -92,7 +92,8 @@ function viaSocket(method, path, body) {
 }
 
 /**
- * Forwards only read_room, send_message, progress and ask for this agent; everything else is 404. The socket file is mode 600 in a
+ * Forwards only read_room, send_message, progress, ask and the shared tools (GET /tools, POST /tools/<name>) for this agent;
+ * everything else is 404. The socket file is mode 600 in a
  * 700 folder. `claimFor(conversationId)` is the runner's open claim there: progress goes under it (whatever claimId the turn sent),
  * and is 404 when no turn is running in that conversation. An ask goes under it when there is one (byo-agents §9.4).
  */
@@ -101,7 +102,8 @@ async function openSocket(agentId, claimFor = () => undefined) {
   const path = join(stateDir(), `${agentId}.sock`);
   rmSync(path, { force: true });
   const allowed = (method, p) => (method === "GET" && (/^\/conversations(\?.*)?$/.test(p) || /^\/conversations\/[^/?]+\/messages(\?.*)?$/.test(p)))
-    || (method === "POST" && (/^\/conversations\/[^/?]+\/messages$/.test(p) || p === "/progress" || p === "/ask"));
+    || (method === "POST" && (/^\/conversations\/[^/?]+\/messages$/.test(p) || p === "/progress" || p === "/ask"))
+    || (method === "GET" && p === "/tools") || (method === "POST" && /^\/tools\/[a-z_]{1,64}$/.test(p)); // Q147: the shared container tools
   const server = createServer(async (req, res) => {
     const reply = (status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
     if (!allowed(req.method, req.url ?? "")) { req.resume(); return reply(404, { error: "only read and send are available here", code: "not_found" }); }
@@ -811,7 +813,26 @@ export async function mcpTool(name, args, shown = new Map()) {
     const r = await ask(id, a.kind, title, a.body, a.options, a.urgency);
     return `Asked as request #${r.requestId} (${r.state}); the answer will come as a message in this conversation.`;
   }
+  // Q147: every other orcie_<name> is one of the container agent's tools, run by the server's own handler (POST /tools/<name>),
+  // so it is refused exactly as it would be for a container agent in the same turn.
+  if (typeof name === "string" && /^orcie_[a-z_]{1,64}$/.test(name)) {
+    const { conversationId: _c, ...rest } = a; const id = str("conversationId");
+    return (await api("POST", `/tools/${name.slice("orcie_".length)}`, { conversationId: id, args: rest })).result;
+  }
   throw new Error(`unknown tool: ${name}`);
+}
+
+/** Q147: the container agent's tools the server offers here (GET /tools), each as orcie_<name> with a conversationId added.
+ *  An older server without the route offers none. */
+export async function sharedTools() {
+  let listed; try { listed = await api("GET", "/tools"); } catch { return []; }
+  const own = new Set(MCP_TOOLS.map((t) => t.name));
+  return (Array.isArray(listed?.tools) ? listed.tools : []).filter((t) => typeof t?.name === "string" && !own.has(`orcie_${t.name}`)).map((t) => {
+    const s = t.inputSchema && typeof t.inputSchema === "object" ? t.inputSchema : { type: "object" };
+    return { name: `orcie_${t.name}`, description: String(t.description ?? ""),
+      inputSchema: { ...s, type: "object", properties: { conversationId: { type: "string", description: "the conversation this is for (the turn's conversation)" }, ...(s.properties ?? {}) },
+        required: ["conversationId", ...(Array.isArray(s.required) ? s.required.filter((r) => r !== "conversationId") : [])] } };
+  });
 }
 
 /** byo-agents §9.4: POST /ask, with the token or through the runner's socket (which adds the turn's claim). */
@@ -833,7 +854,7 @@ export async function mcpHandle(msg, shown) {
   if (id === undefined) return null; // a notification (initialized, cancelled ...): no reply
   if (method === "initialize") return ok({ protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "orcie", version: "1" } });
   if (method === "ping") return ok({});
-  if (method === "tools/list") return ok({ tools: MCP_TOOLS });
+  if (method === "tools/list") return ok({ tools: [...MCP_TOOLS, ...await sharedTools()] });
   if (method === "tools/call") {
     try { return ok({ content: [{ type: "text", text: await mcpTool(params?.name, params?.arguments, shown) }] }); }
     catch (e) { return ok({ isError: true, content: [{ type: "text", text: e instanceof Refused ? `refused: ${e.message}` : String(e?.message ?? e) }] }); }

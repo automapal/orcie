@@ -346,6 +346,47 @@ curl -sS "$ORCIE_URL/x/v1/claims/cl_8f2a" -H "Authorization: Bearer $ORCIE_TOKEN
 curl -sS "$ORCIE_URL/x/v1/claims?taskId=t_42" -H "Authorization: Bearer $ORCIE_TOKEN"
 ```
 
+### `GET /x/v1/vault`
+
+本智能体的 vault 条目：`vault_list`，与容器智能体调用的工具相同。`200 { "entries": [...] }`，只含名称和账号，从不含密钥。与下面的 `vault/get`
+一样，外部智能体只在宽松模式下能拿到，否则返回 `403 vault_refused`。[automapal-orcie-be-4]
+
+### `POST /x/v1/vault/get`
+
+请求体：`{ "service" }`。一个已授权条目的密钥：`vault_get`，经过智能体工具的同样检查（所有者的授权、服务商规则、污染规则、审计）。
+外部智能体只在宽松模式开启时（D102）才能拿到；若它的某个聊天里有未处理的成员消息，除非该聊天以宽松模式运行（D108），否则也拿不到。
+响应从不缓存。
+
+- `200 { "service", "account", "secret", "url"? }`。
+- `403 vault_refused`，附工具的说明：不在宽松模式、未授权、已被污染（有未处理的成员消息），或条目没有登录网站。
+- `403 tainted`：对端的私信仍在等待回答（先用 `reply` 回答），宽松模式下也一样。[automapal-orcie-be-4]
+- 在全部暂停或本智能体暂停时返回 `423 blocked`；请求体不是 `{service}` 时返回 `400 bad_body`。
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/vault/get" -H "Authorization: Bearer $ORCIE_TOKEN" \
+  -H "content-type: application/json" -d '{"service":"github-login"}'
+```
+
+### `GET /x/v1/tools`
+
+本智能体的客户端可以提供的平台工具：容器智能体自己的工具集（remember、task_next、runbook_read 等），每个都是
+`{ "name", "description", "inputSchema" }`。`200 { "tools": [...], "keptOut": { "<name>": "<原因>" } }`。不提供的有：浏览器工具（浏览器在智能体自己的机器上）、
+在这里有自己路由的工具（send_message、read_room、ask_owner、vault_list、vault_get），以及文件工具（它们需要容器的存储）。[automapal-orcie-fe]
+
+### `POST /x/v1/tools/:name`
+
+请求体：`{ "conversationId", "args"? }`。经过容器智能体自己的处理程序和工具闸门运行一个工具，算作该会话里的一轮：只要本智能体的任一会话里有未处理的成员消息，
+它就算已被污染，闸门随后拒绝受限的工具。宽松模式在这里从不适用。它代表未结认领里最近的那个人，没有时代表注册该智能体的人。
+
+- `200 { "result" }`，工具的文本回答；每次调用都记入审计（`external.tool`）。
+- 不提供的工具返回 `400 kept_out`，附应改用的路由；未知工具或本智能体不在的会话返回 `404 not_found`。
+- `403 refused`，附闸门或工具的说明；在全部暂停或本智能体暂停时返回 `423 blocked`；请求体不是 `{conversationId, args}` 时返回 `400 bad_body`。
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/tools/remember" -H "Authorization: Bearer $ORCIE_TOKEN" \
+  -H "content-type: application/json" -d '{"conversationId":"c_1","args":{"text":"The deploy key lives in the vault."}}'
+```
+
 ## 认领的生命周期
 
 无论运行哪个 CLI，每个客户端都按相同顺序发出相同的调用：claim，然后 working/progress/ask，然后 reply 或 ack。

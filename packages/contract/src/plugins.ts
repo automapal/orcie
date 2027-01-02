@@ -395,6 +395,8 @@ export interface PluginChatChannelEntry {
   readonly secrets?: readonly (PluginHostSecretSlot | PluginKeySecretSlot | PluginAudienceSlot)[];
   /** #1794 §2: without it, the entry carries text only. */
   readonly files?: PluginChatChannelFiles;
+  /** #2038 §6.2: the cloud provider that may feed this entry (an opaque label to core). Needs `hook`. */
+  readonly cloud?: string;
 }
 /** #1795 §14.1: true for an audience slot. */
 export const isPluginAudienceSlot = (s: object): s is PluginAudienceSlot => (s as { readonly audience?: unknown }).audience === true;
@@ -417,13 +419,17 @@ export const PLUGIN_CLOUD_CALL_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE
 /** Q165 [automapal-orcie-be-3]: with `saveTo`, also `save_used` (the saveRef is gone or used), `too_large` (over the slot's cap) and `revoked`. */
 export const PLUGIN_CLOUD_CALL_CODES = ["bad_params", "not_shared", "rate_limited", "path_not_allowed", "cloud_refused", "cloud_unreachable", "bad_response", "save_used", "too_large", "revoked"] as const;
 export type PluginCloudCallCode = (typeof PLUGIN_CLOUD_CALL_CODES)[number];
+/** Q163 [automapal-orcie-be-2]: a file to upload: `data` is base64 (as a download gives it) or base64url, at most `mediaBytes` decoded. */
+export interface PluginCloudCallUpload { content_type: string; data: string }
 /**
- * `path` is relative to the provider's API root (`spaces/…`, `media/…`); `body` is JSON text; `media` asks for the body as base64.
+ * `path` is relative to the provider's API root (`spaces/…`, `media/…`); `body` is the text of a JSON object; `media` asks for the
+ * answer's body as base64 (a download). Q163: `upload` sends a file with a `POST` (the cloud allows it on the upload path only),
+ * `body` then being its metadata. An upload counts its size toward `mediaBytesPerDay`.
  * Q165 [automapal-orcie-be-3]: `saveTo` (a `channel.file_get` saveRef, with GET and `media: true` only) writes the file into that
  * slot instead, and the answer has `size` and no `body`. The scope is then the saveRef's own binding.
  */
 export interface PluginCloudCallRequest {
-  method: (typeof PLUGIN_CLOUD_CALL_METHODS)[number]; path: string; query?: Record<string, string>; body?: string; media?: boolean; saveTo?: string;
+  method: (typeof PLUGIN_CLOUD_CALL_METHODS)[number]; path: string; query?: Record<string, string>; body?: string; media?: boolean; upload?: PluginCloudCallUpload; saveTo?: string;
 }
 export type PluginCloudCallResult = { status: number; headers: Record<string, string>; body: string } | { status: number; headers: Record<string, string>; size: number } | { error: { code: PluginCloudCallCode } };
 
@@ -444,7 +450,27 @@ export interface PluginManifest {
   readonly tools?: readonly PluginToolDecl[];
   /** #1795 §14.1: the token endpoint `oauth.token` mints at, one per plugin. */
   readonly oauth?: PluginOAuthDecl;
+  /** #2038 §6.2: the install form's fields. */
+  readonly settings?: readonly PluginSetting[];
 }
+
+// ---- Install settings (#2038 §6.2) [automapal-orcie-fe-3] ----
+
+export const PLUGIN_SETTINGS_LIMITS = { entries: 8, optionsMin: 2, optionsMax: 4, noticeChars: 200 } as const;
+export const PLUGIN_SETTING_TYPES = ["choice", "audience", "secret"] as const;
+export type PluginSettingType = (typeof PLUGIN_SETTING_TYPES)[number];
+/** `needs: "cloud"`: the option is usable only while this Orcie is registered with the cloud (C0). */
+export const PLUGIN_SETTING_NEEDS = ["cloud"] as const;
+export type PluginSettingNeed = (typeof PLUGIN_SETTING_NEEDS)[number];
+/** `ports.channels[].cloud`: a provider label the cloud understands. */
+export const PLUGIN_CLOUD_PROVIDER = /^[a-z][a-z0-9-]{0,31}$/;
+export interface PluginSettingOption { readonly value: string; readonly label: string; readonly needs?: PluginSettingNeed; readonly notice?: string }
+/** `when` maps an earlier choice's id to one of its values: the field is drawn and required only for that choice. */
+export type PluginSettingWhen = Readonly<Record<string, string>>;
+export type PluginSetting =
+  | { readonly id: string; readonly type: "choice"; readonly label: string; readonly options: readonly PluginSettingOption[] }
+  | { readonly id: string; readonly type: "audience"; readonly label: string; readonly when?: PluginSettingWhen }
+  | { readonly id: string; readonly type: "secret"; readonly label: string; readonly slot: string; readonly when?: PluginSettingWhen };
 
 // ---- Signatures (§8) ----
 

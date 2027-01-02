@@ -83,14 +83,25 @@ describe("#635 audit: the owner's sign-in holds after hand-back", () => {
   it("done-when: an e2e test signs in during help on a cookie-session test site, hands back, and the next navigate is signed in the first time", () => {
     const spec = read("packages/e2e/tests/p635-signin-holds.spec.ts");
     expect(spec).toMatch(/"set-cookie": `\$\{COOKIE\}=owner-signed-in; Path=\/; HttpOnly; SameSite=Lax`/); // a session cookie (no Expires)
-    expect(spec).toContain("chromium.launchPersistentContext(profile");
-    expect(spec).toMatch(/busy = true;[\s\S]*owner\.goto\(`\$\{siteUrl\}\/login`\)[\s\S]*busy = false;\s*sidecars\.touch\("a"\);/);
-    expect(spec).toMatch(/await agent\.goto\(siteUrl\);\s*await expect\(agent\.locator\("h1"\)\)\.toHaveText\("Signed in", \{ timeout: 2_000 \}\)/);
+    const harness = read("packages/e2e/fixtures/p635-browser-server.mjs"); // the spec's server and its Chromium sidecar (Q158)
+    expect(harness).toContain("chromium.launchPersistentContext(profile");
+    expect(spec).toMatch(/\/browser\/take`[\s\S]*await s\.goto\(`\$\{siteUrl\}\/login`\)\)\.toBe\("Signed in"\)[\s\S]*await s\.release\(\);/);
+    expect(spec).toMatch(/await s\.release\(\);[\s\S]*await s\.turnNow\(\);[\s\S]*expect\(await s\.goto\(siteUrl\)\)\.toBe\("Signed in"\)/);
+    expect(harness).toMatch(/locator\("h1"\)\.textContent\(\{ timeout: 2_000 \}\)/); // the first navigate, no retry
     expect(read("packages/e2e/playwright.config.ts")).toMatch(/testDir: "\.\/tests"/); // the desktop project runs every spec
   });
 
-  it.fails("done-when gap: the e2e hand-back is a direct sidecars.touch, not the owner's POST /browser/release", () => {
-    // The spec drives the sidecar manager, not a server: the release route's touch is covered only by the vitest in d62-on-demand.
-    expect(read("packages/e2e/tests/p635-signin-holds.spec.ts")).toContain("/browser/release");
+  it("done-when: the e2e hand-back is the owner's POST /browser/release on a real server, not a direct sidecars.touch (Q158)", () => {
+    // [automapal-orcie-fe] The spec spawns a real server (the built dist, startServer) with a Chromium-backed runtime and makes the
+    // owner's release call on it, so the release route's touch is what keeps the browser the owner signed in on; d62-on-demand
+    // still checks the same route with a fake sidecar.
+    const spec = read("packages/e2e/tests/p635-signin-holds.spec.ts");
+    const harness = read("packages/e2e/fixtures/p635-browser-server.mjs");
+    expect(spec).toMatch(/call\("POST", `\/api\/agents\/\$\{agent\.id\}\/browser\/release`, \{\}\)/);
+    expect(spec).toContain('join(__dirname, "..", "fixtures", "p635-browser-server.mjs")');
+    expect(harness).toMatch(/import \{ startServer \} from "\.\.\/\.\.\/server\/dist\/adapters\/http\/server\.js";[\s\S]*await startServer\(/);
+    expect(harness).not.toMatch(/sidecars\.touch\(|createBrowserSidecars\(|browser\/release/);
+    expect(spec).toMatch(/await s\.advance\(IDLE_MS\);\s*\/\/[^\n]*\n\s*await s\.release\(\);\s*await s\.sweepAfter\(30_000\);/); // only the route's touch can keep it
+    expect(spec).not.toMatch(/sidecars\.touch\(|createBrowserSidecars\(/);
   });
 });

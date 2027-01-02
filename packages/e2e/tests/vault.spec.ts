@@ -179,15 +179,20 @@ test.describe("vault, D37", () => {
     expect(listed).not.toContain(other.service);
   });
 
-  test("no vault for external agents: a grant to one is refused (grant_not_container)", async () => {
+  test("external agents: a sign-in entry can be granted to one (#2036 gap 2), a code-host token is refused (grant_not_container)", async () => {
     // Moved here from external.spec (D56): it writes /api/vault, which now needs an owner that passed 2FA.
+    // #2036 gap 2 [automapal-orcie-be-4]: an external agent reads a granted sign-in entry over /x/v1/vault in relaxed mode, so
+    // that grant is allowed; a code-host token still needs a container to push from, so that grant is still refused.
     const res = await request.post("/api/agents/external", { data: { name: `Ext${uniq()}` }, headers: { [CSRF]: csrf } });
     expect(res.status(), await res.text()).toBe(201);
     const x = (await res.json()) as { agent: { id: string; name: string } };
     try {
       const e = await entry(request, `Canary${uniq()}${uniq()}`);
       expect(e.res.status()).toBe(201);
-      const g = await grant(request, e.body.id, [x.agent.id]);
+      expect((await grant(request, e.body.id, [x.agent.id])).status()).toBe(200);
+      const t = await request.post("/api/vault", { data: { kind: "code_host", service: `gl${uniq()}`, host: "gitlab.example", secret: `glpat-${uniq()}${uniq()}` }, headers: { [CSRF]: csrf } });
+      expect(t.status(), await t.text()).toBe(201);
+      const g = await grant(request, ((await t.json()) as { id: string }).id, [x.agent.id]);
       expect(g.status()).toBe(400);
       expect((await g.json()).code).toBe("grant_not_container");
     } finally {

@@ -76,6 +76,23 @@ describe("the real entry point", () => {
     writeFileSync(good["ORCIE_CLOUD_WRAPPING_KEY"]!, "x"); chmodSync(good["ORCIE_CLOUD_WRAPPING_KEY"]!, 0o644);
     expect(code(() => loadConfig(good))).toBe("secret_mode");
   });
+  // Q157 [automapal-orcie-fe-2]: D2038's Chat settings, on only with the project number, and pushing only to this machine.
+  it("turns the Chat app on only with the project, both key files and a loopback http push address", () => {
+    const d = tmp();
+    const good = env(d, { ORCIE_CLOUD_GOOGLE_CLIENT_ID: "id", ORCIE_CLOUD_GOOGLE_CLIENT_SECRET_FILE: writeSecret(d, "g.txt", "s") });
+    expect(loadConfig(good).chat).toBeUndefined();
+    const sec = tmp(); chmodSync(sec, 0o700);
+    const sa = writeSecret(sec, "sa.json", "{}"), push = writeSecret(sec, "push.pem", "k");
+    const on = { ...good, ORCIE_CLOUD_CHAT_PROJECT: "123456789012", ORCIE_CLOUD_CHAT_SA_KEY_FILE: sa, ORCIE_CLOUD_CHAT_PUSH_KEY_FILE: push, ORCIE_CLOUD_CHAT_PUSH_URL: "http://127.0.0.1:8444/push" };
+    expect(loadConfig(on).chat).toEqual({ project: "123456789012", saKeyPath: sa, pushUrl: "http://127.0.0.1:8444/push", pushKeyPath: push });
+    for (const u of ["http://[::1]:1/x", "http://localhost:1"]) expect(loadConfig({ ...on, ORCIE_CLOUD_CHAT_PUSH_URL: u }).chat?.pushUrl, u).toBe(u);
+    expect(loadConfig({ ...on, ORCIE_CLOUD_CHAT_PROJECT: "1".repeat(20) }).chat?.project).toBe("1".repeat(20));
+    for (const u of ["https://127.0.0.1:8444/push", "http://10.0.0.1/push", "http://example.com/push", "http://127.0.0.1.example.com/push", "not a url", ""]) expect(code(() => loadConfig({ ...on, ORCIE_CLOUD_CHAT_PUSH_URL: u })), u).toBe(u ? "config_invalid" : "config_missing");
+    for (const p of ["abc", "", "1".repeat(21), "12 34", "-1"]) expect(code(() => loadConfig({ ...on, ORCIE_CLOUD_CHAT_PROJECT: p })), p).toBe("config_invalid");
+    for (const k of ["ORCIE_CLOUD_CHAT_SA_KEY_FILE", "ORCIE_CLOUD_CHAT_PUSH_KEY_FILE", "ORCIE_CLOUD_CHAT_PUSH_URL"]) { const rest: Record<string, string | undefined> = { ...on }; delete rest[k]; expect(code(() => loadConfig(rest)), k).toBe("config_missing"); }
+    expect(code(() => loadConfig({ ...on, ORCIE_CLOUD_CHAT_SA_KEY_FILE: writeSecret(sec, "sa-loose", "{}", 0o644) }))).toBe("secret_mode");
+    expect(code(() => loadConfig({ ...on, ORCIE_CLOUD_CHAT_PUSH_KEY_FILE: writeSecret(sec, "push-loose", "k", 0o644) }))).toBe("secret_mode");
+  });
   it("makes the wrapping key at mode 600, prints only the public half, and never replaces an existing key", () => {
     const d = tmp();
     const p = join(d, "wrap.pem");

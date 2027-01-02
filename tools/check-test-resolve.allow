@@ -1,0 +1,9 @@
+# [automapal-commander] Known imports for tools/check-test-resolve.mjs: "<file> <import as written>  # why".
+packages/e2e/fixtures/p635-browser-server.mjs ../../server/dist/adapters/http/server.js  # #2070 Q158: the p635 harness runs the built server (local CI builds dist before e2e)
+packages/e2e/fixtures/p635-browser-server.mjs ../../server/dist/adapters/claude-provider.js  # #2070 Q158: the p635 harness runs the built server (local CI builds dist before e2e)
+packages/e2e/fixtures/p635-browser-server.mjs ../../server/dist/adapters/file-credentials.js  # #2070 Q158: the p635 harness runs the built server (local CI builds dist before e2e)
+packages/e2e/fixtures/p635-browser-server.mjs ../../server/dist/adapters/fake-runtime.js  # #2070 Q158: the p635 harness runs the built server (local CI builds dist before e2e)
+packages/e2e/fixtures/p635-browser-server.mjs ../../server/dist/domain/agent-containers.js  # #2070 Q158: the p635 harness runs the built server (local CI builds dist before e2e)
+packages/e2e/fixtures/p635-browser-server.mjs ../../server/dist/domain/provider-registry.js  # #2070 Q158: the p635 harness runs the built server (local CI builds dist before e2e)
+packages/e2e/fixtures/p635-browser-server.mjs ../../server/dist/domain/totp.js  # #2070 Q158: the p635 harness runs the built server (local CI builds dist before e2e)
+packages/server/test/browser/d635-audit.test.ts \.\.\/\.\.\/server\/dist\/adapters\/http\/server\.js  # a regex literal in the audit that checks the harness import, not an import
