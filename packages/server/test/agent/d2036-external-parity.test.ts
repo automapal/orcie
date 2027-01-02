@@ -2,9 +2,8 @@
 // can; only the compute is elsewhere. One test per row of the issue (row 7, connected agents, stays out of scope and is checked as
 // kept). A gap is an it.fails, so closing it turns the test red until it becomes a plain it. Kept by design: no container-side
 // web, browser, sudo, resources or image switches (the agent's own machine has those).
-// Gaps: 1 (the remote client lists 6 tools, not the platform set), 2 (vault refused even in relaxed mode), 5 (peer budget and
-// peer conversations hidden). Met: 3 (a to-do result reaches the external inbox, its wake),
-// 4 (the owner turns shared rooms on), 6a (an external HR hires for a member; closed by Q145 [automapal-orcie-fe-3]), 6b (an external agent can have a manager once shared rooms are on), 7 (kept).
+// Gaps: 1 (the remote client lists 6 tools, not the platform set), 2 (vault refused even in relaxed mode). Met: 3 (a to-do result reaches the external inbox, its wake),
+// 4 (the owner turns shared rooms on), 6a (an external HR hires for a member; closed by Q145 [automapal-orcie-fe-3]), 6b (an external agent can have a manager once shared rooms are on), 5 (the peer budget and peer conversations show; closed by Q143 [automapal-orcie-fe-3]), 7 (kept).
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -98,8 +97,9 @@ describe("#2036 audit: an external agent has every feature a Docker agent has", 
     expect(agentShareable([w.ext], () => ({ providerId: v.providerId, name: v.name, noSharedRooms: v.sharedRooms === false }))).toEqual({ ok: true });
   });
 
-  it.fails("5. the profile shows the peer budget and peer conversations for an external agent too", () => {
-    // Gap: App.tsx gates both on `profileAgent.kind !== "external"`. (Resources stay hidden: no container, kept by design.)
+  // Closed by Q143 [automapal-orcie-fe-3]: App.tsx no longer gates either panel on the kind; the server routes serve external agents (Q148).
+  it("5. the profile shows the peer budget and peer conversations for an external agent too", () => {
+    // Resources stay hidden: no container, kept by design.
     const app = src("apps/web/src/App.tsx");
     const gate = (prop: string) => app.split("\n").find((l) => l.trimStart().startsWith(`${prop}={`))!;
     expect(gate("peerBudget")).toBeDefined();
