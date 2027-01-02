@@ -82,6 +82,17 @@ describe("D140d doctor rows in Chinese", () => {
     expect(doctorWords({ ...ROWS["agent-disks.full"], params: { agents: ["Ann"], percents: [] } }).detail).toBe("server detail");
     expect(doctorWords(ROWS["vm.resize_failed"]).detail).toBe("上次调整大小没有完成（Orcie's engine didn't stop）");
   });
+  it("Q174 (#181) [automapal-orcie-be]: home-network HTTPS names the end date, the queued time and the wait", () => {
+    zh();
+    expect(doctorWords({ ...ROWS["lan-https.ok"], params: { days: 40, until: ["2027-02-11"] } }).detail).toBe("正在提供服务，证书有效期至 2027年2月11日（还剩 40 天）");
+    expect(doctorWords({ ...ROWS["lan-https.ok"], params: { days: 40, until: ["nonsense"] } }).detail).toBe("正在提供服务，证书还可使用 40 天");
+    expect(doctorWords(ROWS["lan-https.queued"]).detail).toMatch(/^证书正在排队，预计 2027年1月15日 \S+ 就绪（每周有数量限制）/);
+    expect(doctorWords({ ...ROWS["lan-https.queued"], params: {} }).detail).toBe("证书正在排队（每周有数量限制）；同时可以使用普通 http 链接");
+    expect(doctorWords(ROWS["lan-https.waiting"]).detail).toBe("证书正在申请中；同时可以使用普通 http 链接");
+    expect(doctorWords({ ...ROWS["lan-https.waiting"], params: { state: ["renewing"] } }).detail).toBe("证书正在续期；同时可以使用普通 http 链接");
+    expect(doctorWords({ ...ROWS["lan-https.waiting"], params: { state: ["waiting"], error: ["rate_limited"] } }).detail).toBe("证书稍后会重新申请（rate_limited）；同时可以使用普通 http 链接");
+    expect(doctorWords({ ...ROWS["lan-https.waiting"], params: { state: ["waiting"] } }).detail).toBe("证书正在办理中；同时可以使用普通 http 链接");
+  });
   it("each row's exact Chinese name", () => {
     zh();
     const want: Record<string, string> = { providers: "AI 服务商", agents: "智能体", "agents-localhost": "智能体与本机", "browser-sandbox": "浏览器沙箱", disk: "磁盘", "lan-https": "家庭网络 HTTPS", "server-log": "服务器日志", vm: "Docker 虚拟机", "agent-disks": "智能体磁盘" };
