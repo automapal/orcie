@@ -166,9 +166,9 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
   const blocked = (agentId: string): "pause_all" | "paused" | "tokens" | "actions" | undefined => (d.control.paused() ? "pause_all" : d.router.blocked(agentId));
   // #2036 Q148: a peerdm's member line is the peer's; the owner can't answer there (read_only), so it taints only while its DM is open.
   const anyTainted = (agentId: string) => d.peerDm?.open(agentId) === true || mine(agentId).some((c) => c.kind !== "peerdm" && d.delivery.unhandledMember(agentId, c.id));
-  // #2036 gap 2 [automapal-orcie-be-4]: the same rule for the vault, as the conversations it reads: the non-peerdm ones with an
-  // unhandled member message, plus the agent's peerdms while a DM is open (a peer DM never runs relaxed, so the vault is refused).
-  const taintedIn = (agentId: string) => mine(agentId).filter((c) => c.kind === "peerdm" ? d.peerDm?.open(agentId) === true : d.delivery.unhandledMember(agentId, c.id)).map((c) => c.id);
+  // #2036 gap 2 [automapal-orcie-be-4]: the same filter for the vault, as the conversations it reads: the non-peerdm ones with an
+  // unhandled member message (ruling #9287). An open peer DM is refused before this, with 403 tainted, like send_message and /ask.
+  const taintedIn = (agentId: string) => mine(agentId).filter((c) => c.kind !== "peerdm" && d.delivery.unhandledMember(agentId, c.id)).map((c) => c.id);
   /** byo-agents §9.2: the open claim that has not lapsed. A lapsed one stays open until it is claimed again or answered. */
   const live = (cl: Claim | undefined) => (cl && Date.parse(cl.expiresAt) > now().getTime() ? cl : undefined);
   /** d1659 §9 [automapal-orcie-be]: unseen messages less the ones withdrawn when a share was revoked. A leading run of withdrawn
@@ -426,6 +426,8 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if (get && (!closed(["service"], ["service"]) || typeof body["service"] !== "string")) return out(400, { error: "send {service}", code: "bad_body" });
       const b = blocked(agentId);
       if (b) { refuse(agentId, `${get ? "vault_get" : "vault_list"} while ${b}`); return out(423, { error: `this agent is stopped (${b})`, code: "blocked" }); }
+      // ruling #9287: no secret while a peer's message waits, so it can't leak into the peer chat.
+      if (d.peerDm?.open(agentId)) { refuse(agentId, `${get ? "vault_get" : "vault_list"} while a peer's message waits for its answer`); return out(403, { error: "refused: a peer's message waits for your answer; answer it with reply first", code: "tainted" }); }
       const r = await d.vault(agentId, get ? "vault_get" : "vault_list", get ? { service: body["service"] } : {}, taintedIn(agentId));
       return out(r.status, r.body);
     }
