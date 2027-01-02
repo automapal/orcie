@@ -615,6 +615,9 @@ const REPLAY_WINDOW = 1000;
 // `browser` shows what the agent really has: false while the browser is held (browser-flag.ts), whatever is stored.
 /** An agent with no container of its own: an external agent (its own process) or a connected one (a commercial service). */
 const noBox = (a: { readonly providerId: string }): boolean => a.providerId === EXTERNAL_PROVIDER || a.providerId === CONNECTED_PROVIDER;
+// #2036 gap 5 (Q148) [automapal-orcie-fe-3]: who can be shared with a peer. External agents can (their client answers from the inbox);
+// connected agents have no tools and HR's hiring powers stay the owner's.
+const peerShareable = (a: { readonly providerId: string; readonly role?: string }): boolean => a.providerId !== CONNECTED_PROVIDER && a.role !== "hr";
 const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === CONNECTED_PROVIDER ? "connected" : a.providerId === EXTERNAL_PROVIDER ? "external" : a.providerId === HOST_PROVIDER ? "host" : "container", providerId: a.providerId, ...(a.providerAccountId && !noBox(a) && a.providerId !== HOST_PROVIDER ? { providerAccountId: a.providerAccountId } : {}), model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, ...(a.sudo ? { sudo: true } : {}), ...(a.noSharedRooms ? { sharedRooms: false as const } : {}), org: a.org, ...(a.profileBy ? { profileBy: a.profileBy } : {}) });
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
@@ -1717,6 +1720,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       roomLine(cid, `${name} left this room: it is no longer shared here.`, ["sharing.removed_from_room", { agent: name }]);
     } else roomLine(cid, `${name} left the room.`, ["room.agent_left", { agent: name }]);
     pushRoster(cid); // #357: the room's roster changed for every Orcie it is shared with
+    // #2035 §15.1 [automapal-orcie-be]: a chat room's default agent left: the earliest-added one left takes over, or none.
+    channels.agentLeft(cid, agentId, (store.conversation(cid)?.memberIds ?? []).filter((x) => store.agent(x) !== undefined));
     try { todoService?.agentLeft(agentId, cid); } catch (e) { console.error("to-do withdraw failed:", e instanceof Error ? e.message : "unknown error"); } // #1669 §7
     return "ok";
   };
@@ -1754,7 +1759,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, vault: externalVault, taskOf: externalTaskOf, startedBy: externalStartedBy, cardFlags: (aid, cid) => externalCardFlags(aid, cid), assignerCap: externalAssignerCap, todos: () => todoService,
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, peerDm: { // #2036 gap 5 (Q148) [automapal-orcie-fe-3]: a peer's DM to an external agent, as the router's turnCharged and turnEnded hooks do for a container's
+          open: (aid) => store.peerDmsOfAgent(aid).some((x) => peerDms?.busy(x.conversationId) === true),
+          charged: (aid, cid, day, t, n) => { const pd = store.peerDmOf(cid); if (pd) sharedAgents.addPeerUsage(aid, pd.peerId, day, t, n); },
+          ended: (aid, cid) => { if (peerDms?.busy(cid)) queueMicrotask(() => peerDms?.turnEnded(cid, aid)); },
+        }, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, vault: externalVault, taskOf: externalTaskOf, startedBy: externalStartedBy, cardFlags: (aid, cid) => externalCardFlags(aid, cid), assignerCap: externalAssignerCap, todos: () => todoService,
           // #2036 row 1 [automapal-orcie-fe]: a platform tool for an external agent, through the container agents' handlers and the same
           // tool gate (taint, argument size, timeout), one gate turn per call. toolsFor is made further down; it is read at call time.
           tool: async (ctx, name, args) => { const g = externalToolGate.begin(ctx); try { return await g.wrap(toolsFor(ctx))(name, args); } finally { g.end(); } },
@@ -1851,13 +1860,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     isAgentMember: (cid, aid) => store.conversation(cid)?.memberIds.includes(aid) === true,
     checkText: (t) => (findCredential(t) || holdsVaultSecret(t) ? "holds_secret" : t.length > MEMBER_TEXT_MAX ? "too_long" : undefined),
     postGuest: (g) => {
-      const cid = g.binding.conversationId;
+      const cid = g.conversationId;
       const r = store.append({ conversationId: cid, senderId: g.senderId, senderName: g.senderName, senderRole: "guest", text: g.text,
         ...(g.parentSeq !== undefined ? { parentSeq: g.parentSeq } : {}),
         channel: { bindingId: g.binding.bindingId, groupLabel: g.binding.groupLabel, entryLabel: g.entryLabel } });
       if (r.status !== "created") throw new Error(`guest post: ${r.status}`);
-      const wake = () => router.onMessage(cid, { senderId: g.senderId, senderRole: "guest", text: g.text,
-        ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), wakeOnly: g.binding.agentId });
+      // #2035 §15.3 [automapal-orcie-be]: the picker's agent only; none (the roster case) wakes nobody.
+      const wakeOnly = g.wakeAgent;
+      const wake = () => { if (wakeOnly) router.onMessage(cid, { senderId: g.senderId, senderRole: "guest", text: g.text,
+        ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), wakeOnly }); };
       const posted = { seq: r.message.seq, threadSeq: r.thread?.parentSeq ?? r.message.seq };
       if (!g.holdWake) { wake(); return posted; }
       // #1794 §5 [automapal-orcie-be-4]: the turn waits for the line's files to leave `scanning` (waitFor: up to 60 s), then starts.
@@ -1870,6 +1881,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       return Promise.resolve({});
     },
     markChannelRemoved: (bid) => { store.markChannelRemoved?.(bid); },
+    // #2035 §15.2 [automapal-orcie-be]: pairing a chat group makes its room; a failed pair drops it again (archive, then delete).
+    createChatRoom: (r) => {
+      const v = store.createRoom({ title: r.title, agentIds: r.agentIds, createdBy: r.createdBy });
+      return v === "no-agent" ? undefined : v.id;
+    },
+    dropChatRoom: (cid) => { store.updateRoom(cid, { archived: true }); store.deleteRoom?.(cid); },
+    // §15.1: the room's agents in the order they joined; wakeable = live, not paused and not a restricted (connected) agent.
+    roomAgents: (cid) => {
+      const live = new Set(store.agents().map((a) => a.id));
+      return (store.conversation(cid)?.memberIds ?? []).flatMap((aid) => {
+        const a = store.agent(aid);
+        if (!a) return [];
+        return [{ id: aid, name: a.name, wakeable: live.has(aid) && a.providerId !== CONNECTED_PROVIDER && control.agentPausedSince(aid) === undefined }];
+      });
+    },
+    // §15.3: the agent that answered last in the thread (its root counts when an agent wrote it).
+    lastAnswerer: (cid, threadSeq) => {
+      const t = store.thread(cid, threadSeq);
+      if (!t) return undefined;
+      const agents = new Set(store.conversation(cid)?.memberIds ?? []);
+      for (const m of [...t.replies].reverse()) if (m.senderRole === "agent" && agents.has(m.senderId)) return m.senderId;
+      return t.parent.senderRole === "agent" && agents.has(t.parent.senderId) ? t.parent.senderId : undefined;
+    },
+    roster: (pid, bid, cid, threadSeq, text) => { channelReplies.roster(pid, bid, cid, threadSeq, text); },
+    locale: () => people.get(OWNER_ID)?.locale ?? "en",
     pluginInfo: (pid) => {
       const r = pluginStore.get(pid);
       if (!r?.current) return undefined;
@@ -1895,10 +1931,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const id = `f_${randomBytes(16).toString("base64url")}`;
       fileDisk.write(id, f.bytes);
       try {
-        store.addFile({ id, conversationId: f.binding.conversationId, name: f.name, contentType: f.contentType, size: f.bytes.length,
+        // A delivering binding always has its room (§15: a room binding gets it at pair).
+        store.addFile({ id, conversationId: f.binding.conversationId ?? "", name: f.name, contentType: f.contentType, size: f.bytes.length,
           createdAt: clock.now().toISOString(), messageSeq: f.seq });
       } catch (e) { fileDisk.remove(id); throw e; }
-      roomChanged(f.binding.conversationId);
+      roomChanged(f.binding.conversationId ?? "");
       return id;
     },
     on: (pid, bid) => channelStore.get(pid, bid)?.state === "on",
@@ -1987,7 +2024,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // Every saved secret is taken out of a reply, like a connector's output; a vault that can't be read sends nothing.
     redact: (t) => createRedactor(vault?.redactionSecrets("") ?? []).quiet(t),
     mark: (cid, seq, m) => { store.setChannelReply?.(cid, seq, m); },
-    markRemoved: (bid) => { store.markChannelRemoved?.(bid); } });
+    markRemoved: (bid) => { store.markChannelRemoved?.(bid); },
+    // #2035 §15.5 [automapal-orcie-be]: a chat room's agent answers with its name in front.
+    agentName: (cid, aid) => (store.conversation(cid)?.memberIds.includes(aid) ? store.agent(aid)?.name : undefined) });
   /** §2: a binding's sealed secret, for its own plugin only and only while the binding is on (sealed by be-2's owner route). */
   const channelSecret = (pluginId: string, bindingId: string, name: string): string | undefined => channels.bindingSecret(pluginId, bindingId, name);
   /** §8: the grant of a guest line's binding, if it is on and binds this room. */
@@ -9107,8 +9146,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "DELETE /api/peers/:id/shared-agents/:agentId": {
           const peer = peerStore.peer(id!);
           if (!peer || peer.state === "cut") { req.resume(); return send(res, 404, { error: "no such pairing", code: "not_found" }); }
-          // An external agent has no turn here to run, and HR's hiring powers stay the owner's alone: neither can be shared.
-          const shareable = (a: AgentRow) => !noBox(a) && a.role !== "hr";
+          // HR's hiring powers stay the owner's alone, and a connected agent has no tools: neither can be shared. An external agent can
+          // (#2036 gap 5, Q148 [automapal-orcie-fe-3]): its client answers the peer DM from its inbox.
+          const shareable = peerShareable;
           const ownView = (a: AgentRow) => { const sh = sharedAgents.share(peer.id, a.id); return { agentId: a.id, name: a.name, role: a.profile.role ?? "", shared: sh !== undefined, budgetPct: sh?.budgetPct ?? SHARED_AGENT_LIMITS.peerBudgetPctDefault }; };
           if (key === "GET /api/peers/:id/shared-agents") return send(res, 200, { agents: store.agents().filter(shareable).map(ownView) });
           const agentId = hit.params["agentId"];
@@ -9179,7 +9219,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/agents/:id/peer-budget":
         case "PUT /api/agents/:id/peer-budget": {
           const agent = store.agent(id!);
-          if (!agent || agent.providerId === EXTERNAL_PROVIDER) { req.resume(); return notFound(res); }
+          if (!agent) { req.resume(); return notFound(res); } // #2036 Q148 [automapal-orcie-fe-3]: external agents have a peer budget too
           if (key.startsWith("GET")) return send(res, 200, { totalPct: sharedAgents.totalPct(agent.id) });
           const body = await readJson(req);
           const b = body.ok ? body.value as Record<string, unknown> | null : null;
@@ -11443,7 +11483,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     ...(opts.sharedAgentAnswerWaitMs !== undefined ? { answerWaitMs: opts.sharedAgentAnswerWaitMs } : {}),
     sharedWith: (peerId) => sharedAgents.shares(peerId).flatMap((sh) => {
       const a = store.agent(sh.agentId);
-      if (!a || noBox(a) || a.role === "hr") return [];
+      if (!a || !peerShareable(a)) return [];
       const role = (a.profile.role ?? "").trim();
       return [{ ref: sh.ref, name: a.name, role: role.length <= PROFILE_LIMITS.role && isRoomLabel(role) ? role : "" }];
     }),
@@ -11452,7 +11492,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const cancelPeerTurn = (agentId: string, cid: string, why: string) => { router.stopIn(agentId, cid); audit.record({ kind: "peer.dm_cancelled", agentId, detail: `${why}: a running peer turn was cancelled` }, clock.now()); };
   peerDms = createPeerDmDesk({
     register: (t, h) => peers!.register(t, h), send: (peerId, t, body) => peers!.sendFrame(peerId, t, body), peerState: (id) => peerStore.peer(id)?.state,
-    agentOf: (peerId, ref) => { const sh = sharedAgents.byRef(peerId, ref); const a = sh ? store.agent(sh.agentId) : undefined; return a && !noBox(a) && a.role !== "hr" ? a.id : undefined; },
+    agentOf: (peerId, ref) => { const sh = sharedAgents.byRef(peerId, ref); const a = sh ? store.agent(sh.agentId) : undefined; return a && peerShareable(a) ? a.id : undefined; },
     available: (agentId, peerId) => {
       if (control.paused() || control.agentPausedSince(agentId) !== undefined) return false;
       const day = utcDay(clock.now()), lim = effectiveLimits(control.agentLimits(agentId));

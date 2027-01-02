@@ -358,7 +358,8 @@ curl -sS "$ORCIE_URL/x/v1/claims?taskId=t_42" -H "Authorization: Bearer $ORCIE_T
 响应从不缓存。
 
 - `200 { "service", "account", "secret", "url"? }`。
-- `403 vault_refused`，附工具的说明：不在宽松模式、未授权、已被污染，或条目没有登录网站。
+- `403 vault_refused`，附工具的说明：不在宽松模式、未授权、已被污染（有未处理的成员消息），或条目没有登录网站。
+- `403 tainted`：对端的私信仍在等待回答（先用 `reply` 回答），宽松模式下也一样。[automapal-orcie-be-4]
 - 在全部暂停或本智能体暂停时返回 `423 blocked`；请求体不是 `{service}` 时返回 `400 bad_body`。
 
 ```sh

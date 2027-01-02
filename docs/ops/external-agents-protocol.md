@@ -375,7 +375,8 @@ provider rule, the taint rule, the audit). An external agent gets it only while 
 its chats holds an unhandled member message, unless that chat runs relaxed (D108). The answer is never cached.
 
 - `200 { "service", "account", "secret", "url"? }`.
-- `403 vault_refused` with the tool's message: outside relaxed mode, not granted, tainted, or an entry with no sign-in site.
+- `403 vault_refused` with the tool's message: outside relaxed mode, not granted, tainted (an unhandled member message), or an entry with no sign-in site.
+- `403 tainted` while a peer's DM waits for its answer (answer it with `reply` first), in relaxed mode too. [automapal-orcie-be-4]
 - `423 blocked` under Pause all or with this agent paused; `400 bad_body` for a body other than `{service}`.
 
 ```sh

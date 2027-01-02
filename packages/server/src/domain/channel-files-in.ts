@@ -282,7 +282,7 @@ export function createChannelFilesIn(d: ChannelFilesInDeps): ChannelFilesIn {
         if (had) { const r = rows.get(had); if (r) out.push(view(r)); continue; }
         const r: Row = {
           // The held list's `fileId` (contract FILE_ID_PATTERN): f_ and 22 base64url characters.
-          id: `f_${rand()}`, bindingId: b.bindingId, pluginId: b.pluginId, conversationId: b.conversationId, senderLabel: posted.senderLabel ?? "",
+          id: `f_${rand()}`, bindingId: b.bindingId, pluginId: b.pluginId, conversationId: b.conversationId ?? "", senderLabel: posted.senderLabel ?? "",
           seq: posted.seq, name: shownName(f.name),
           size: f.size ?? 0, claimed: f.size, contentType: f.contentType ?? "", state: "scanning", at: d.now(), binding: b, key: f.key,
           cap, letIn: s?.letIn ?? [], attempts: 0, running: false,
