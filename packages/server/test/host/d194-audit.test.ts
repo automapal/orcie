@@ -44,12 +44,12 @@ const verb = (c: string[]) => `${c[c.indexOf("--entrypoint") + 1]} ${c[c.indexOf
 const priv = (calls: string[][]) => calls.filter((c) => c.includes("--privileged"));
 
 describe("#194 audit: the Linux per-agent disk limit", () => {
-  it("1. on by default at 20 GB /data and 2 GB browser; ORCIE_DISK_LIMIT=0 turns it off; ORCIE_DISK_GB/ORCIE_BROWSER_DISK_GB take 1-2000", () => {
+  it("1. on by default at 40 GB /data (owner 2027-01-02; was 20) and 2 GB browser; ORCIE_DISK_LIMIT=0 turns it off; ORCIE_DISK_GB/ORCIE_BROWSER_DISK_GB take 1-2000", () => {
     expect(DISK_DEFAULT_GB).toEqual({ data: 20, browser: 2 });
     expect(DISK_MAX_GB).toBe(2000);
     // main.ts reads the env at start and exports nothing for it, so its two lines are read from the source (as cloud-wiring.test does).
     const main = readFileSync(fileURLToPath(new URL("../../src/main.ts", import.meta.url)), "utf8");
-    expect(main).toContain(`...(env["ORCIE_DISK_LIMIT"] === "0" ? {} : { disks: { dataGb: diskGb(env["ORCIE_DISK_GB"], 20), browserGb: diskGb(env["ORCIE_BROWSER_DISK_GB"], 2) } }),`);
+    expect(main).toContain(`...(env["ORCIE_DISK_LIMIT"] === "0" ? {} : { disks: { dataGb: diskGb(env["ORCIE_DISK_GB"], 40), browserGb: diskGb(env["ORCIE_BROWSER_DISK_GB"], 2) } }),`);
     const body = /^const diskGb = \(v: string \| undefined, dflt: number\) => (.+);$/m.exec(main)?.[1];
     expect(body).toBeDefined();
     const diskGb = new Function("v", "dflt", `return ${body};`) as (v: string | undefined, d: number) => number;

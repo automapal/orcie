@@ -4,8 +4,7 @@
 // <cmd>`) re-run as `orcie` in the launcher script (`orcie`), which reads the same env file.
 // Author: automapal-backend-dev-2.
 import { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
-import { createHash } from "node:crypto";
-import { BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256 } from "./vm-harden.js";
+import { shippedProfile } from "./vm-harden.js";
 import { dirname } from "node:path";
 import { NO_LAN_INTERFACE } from "../domain/lan-net.js";
 import { createDockerRuntime, WORKSPACE_LABEL } from "../adapters/docker-runtime.js";
@@ -45,6 +44,8 @@ export interface ServerIo {
   readonly run: (cmd: string, args: readonly string[], opts?: { inherit?: boolean }) => Promise<{ code: number; stdout: string; stderr: string }>;
   readonly ask: (question: string) => Promise<string>;
   readonly log: (line: string) => void;
+  /** [automapal-orcie-be-3] Q189: tests only, a browser profile other than the one this build carries. */
+  readonly profileText?: string;
 }
 
 /** On a server install only the system unit may start Orcie, so it always runs under the unit's hardening and `systemctl stop` ends it.
@@ -248,14 +249,14 @@ export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Pro
   }))) return 1;
 
   // The agent's browser runs only under the orcie-browser AppArmor profile (D58). On a Linux host with AppArmor, load it now (root, the
-  // file checked against the shipped hash first); the unit reloads it at every start. No AppArmor: nothing to do, doctor says so.
+  // profile checked against the shipped hash first); the unit reloads it at every start. No AppArmor: nothing to do, doctor says so.
   // QA-2 [automapal-orcie-be]: every outcome is a line of its own, so the closing note goes by whether it loaded (step() is true for all).
   let loaded = false;
   if (io.exists("/sys/kernel/security/apparmor") && (await step(`browser AppArmor profile ${APPARMOR_FILE}`, async () => {
-    const src = `${io.root}/${BROWSER_PROFILE_FILE}`;
-    const bytes = io.read(src);
-    if (bytes === undefined) return "missing  (the browser stays off; reinstall Orcie)";
-    if (createHash("sha256").update(bytes).digest("hex") !== BROWSER_PROFILE_SHA256) return "refused  (differs from the shipped profile; reinstall Orcie)";
+    // Q189 [automapal-orcie-be-3]: the profile this build carries, not a file under io.root: a release is one binary and RELEASE.
+    const shipped = shippedProfile(io.profileText);
+    if (shipped === undefined) return "refused  (differs from the shipped profile; reinstall Orcie)";
+    const bytes = shipped.toString("utf8");
     // #190 [automapal-orcie-be]: a kernel with AppArmor but no apparmor package (Debian minimal, some cloud images) has neither
     // apparmor_parser nor /etc/apparmor.d. Say so instead of writing into a missing folder (setup crashed there, the unit written
     // but the service never started).
