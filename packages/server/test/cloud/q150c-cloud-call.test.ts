@@ -44,12 +44,13 @@ describe("cloud.call", () => {
     expect(world({ shared: false }).isShared("chat", SCOPE)).toBe(false);
   });
 
-  it("refuses bad params: method, path shape, dot segments, query, body size, extra fields", async () => {
+  it("refuses bad params: method, path shape, dot segments, query, body size or not a JSON object, extra fields", async () => {
     const w = world();
     const bad: unknown[] = [
       null, [], { ...POST, method: "TRACE" }, { ...POST, path: "/spaces/AAA" }, { ...POST, path: "spaces//AAA" }, { ...POST, path: "spaces/../x" },
       { ...POST, path: "spaces/AAA?x=1" }, { ...POST, path: "a".repeat(PLUGIN_CLOUD_CALL_LIMITS.pathChars + 1) }, { ...POST, query: { "bad key": "v" } },
-      { ...POST, query: { k: 1 } }, { ...POST, body: { text: "hi" } }, { ...POST, body: "x".repeat(PLUGIN_CLOUD_CALL_LIMITS.bodyBytes + 1) },
+      { ...POST, query: { k: 1 } }, { ...POST, body: { text: "hi" } }, { ...POST, body: JSON.stringify({ t: "x".repeat(PLUGIN_CLOUD_CALL_LIMITS.bodyBytes) }) },
+      { ...POST, body: "not json" }, { ...POST, body: "[1]" }, { ...POST, body: "null" }, { ...POST, body: "\"hi\"" },
       { ...POST, media: "yes" }, { ...POST, headers: { authorization: "x" } }, { ...POST, space: "spaces/BBB" },
     ];
     for (const p of bad) expect(await w.call(p), JSON.stringify(p)?.slice(0, 80)).toEqual({ error: { code: "bad_params" } });

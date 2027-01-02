@@ -27,6 +27,10 @@ export function pathTemplate(path: string): string {
   return path.split("/").map((s, i) => (i % 2 === 1 ? "{}" : s)).join("/");
 }
 
+function jsonObject(s: string): boolean {
+  try { const v: unknown = JSON.parse(s); return typeof v === "object" && v !== null && !Array.isArray(v); } catch { return false; }
+}
+
 function checkParams(p: unknown): PluginCloudCallRequest | undefined {
   if (typeof p !== "object" || p === null || Array.isArray(p)) return undefined;
   const o = p as Record<string, unknown>;
@@ -40,6 +44,7 @@ function checkParams(p: unknown): PluginCloudCallRequest | undefined {
     if (e.length > L.queryKeys || e.some(([k, v]) => !QUERY_KEY.test(k) || typeof v !== "string" || v.length > 1024)) return undefined;
   }
   if (body !== undefined && (typeof body !== "string" || Buffer.byteLength(body, "utf8") > L.bodyBytes)) return undefined;
+  if (body !== undefined && !jsonObject(body as string)) return undefined; // the cloud takes only a JSON object as a body
   if (media !== undefined && typeof media !== "boolean") return undefined;
   return { method: method as PluginCloudCallRequest["method"], path, ...(query !== undefined ? { query: { ...(query as Record<string, string>) } } : {}),
     ...(body !== undefined ? { body: body as string } : {}), ...(media !== undefined ? { media } : {}) };
