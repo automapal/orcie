@@ -144,7 +144,7 @@ describe("server test groups", () => {
     // #386 [automapal-orcie-be] adds the reset name-release audit (14);
     // #453 audit [automapal-orcie-be] adds the Q58 audit (15).
     // Q65 [automapal-orcie-be-4]: + d641-audit (#641 acceptance audit), so 16.
-    expect(groups.ops).toHaveLength(17); // plus d385-audit (#385 acceptance audit) [automapal-orcie-be]
+    expect(groups.ops).toHaveLength(18); // plus d385-audit (#385 acceptance audit) [automapal-orcie-be]; Q177 #193 audit [automapal-orcie-be-2]: + d193-audit, so 18
     expect(groups.ops).toEqual(expect.arrayContaining(["test/ops/ops.test.ts", "test/ops/fleet-cli.test.ts", "test/ops/d131-export.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d131-|data-dir-lock|doctor-route|drain-|fleet-|ops\.|stack\.)/.test(f))).toBe(false);
     // Slice 22 [automapal-orcie-be-4]: the 7 http files (route table, static files, keep-alive, test switches) are in test/http/.
