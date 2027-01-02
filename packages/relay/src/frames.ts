@@ -18,6 +18,10 @@ export const FRAME = {
   SESSION: 16,  // instance -> relay, before RESPONSE: this request is a signed-in session's, so its body may go past the
                 // relay's pre-answer limit (the instance's own listener said so, with a 100 Continue only it can send)
   OPEN_TLS: 17, // relay -> instance (D97a): {ip}; a raw TLS stream the relay never decrypts, then DATA both ways, then END or RESET
+  // #2038 §5: a cloud-signed push, on its own stream, beside REQUEST and OPEN_TLS (so terminated and passthrough tunnels carry it).
+  PUSH: 18,      // relay -> instance: {envelope}; then the body as DATA, then END
+  PUSH_ACK: 19,  // instance -> relay: {ok: true}, or {code} to refuse; the instance holds the event, not delivered yet
+  PUSH_DONE: 20, // relay -> instance: the ack came within 5 s, deliver it (else the relay sends RESET)
 } as const;
 export type FrameType = (typeof FRAME)[keyof typeof FRAME];
 

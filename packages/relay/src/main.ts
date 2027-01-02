@@ -13,6 +13,9 @@
 //                             they are still ended here with the certificate above). The relay always routes by the ClientHello's SNI.
 //   ORCIE_RELAY_PORT          default 443;  ORCIE_RELAY_HOST  default 0.0.0.0
 //   ORCIE_RELAY_CAP_MB        default 900; a name's share is a third of it unless ORCIE_RELAY_NAME_SHARE_MB is set
+//   ORCIE_RELAY_CLOUD_PUSH_KEY  #2038 §5: the cloud's push public key (raw Ed25519, base64url), pinned here; with
+//                             ORCIE_RELAY_PUSH_PORT it opens the push listener on 127.0.0.1 only (the cloud's ORCIE_CLOUD_CHAT_PUSH_URL).
+//                             Set both or neither.
 //
 //   node dist/main.js keygen <path>   writes a new relay key (mode 600) and prints its public half for the cloud's config.
 import { createPrivateKey, createPublicKey, generateKeyPairSync, type KeyObject } from "node:crypto";
@@ -21,7 +24,8 @@ import { dirname, join, resolve } from "node:path";
 import { DEFAULT_CAP, MB, TrafficCap } from "./cap.js";
 import { createLookups } from "./lookup.js";
 import { createSeenReporter } from "./seen.js";
-import { rawOf } from "./proof.js";
+import { rawKey, rawOf } from "./proof.js";
+import { createPushListener } from "./push.js";
 import { createRelay, type Relay } from "./relay.js";
 
 const fail = (m: string): never => { console.error(`orcie-relay: ${m}`); process.exit(78); };
@@ -59,6 +63,11 @@ if (apiHost !== undefined && !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]
 if (apiHost && !loopback) fail("ORCIE_RELAY_API_HOST needs ORCIE_RELAY_CLOUD=http://127.0.0.1:<port>");
 const api = apiHost && loopback ? { host: apiHost, port: Number(loopback[1]) } : undefined;
 const globalBytes = mb("ORCIE_RELAY_CAP_MB", DEFAULT_CAP.globalBytes);
+const pushKeyText = process.env["ORCIE_RELAY_CLOUD_PUSH_KEY"], pushPortText = process.env["ORCIE_RELAY_PUSH_PORT"];
+if ((pushKeyText === undefined) !== (pushPortText === undefined)) fail("set both ORCIE_RELAY_CLOUD_PUSH_KEY and ORCIE_RELAY_PUSH_PORT, or neither");
+const pushKey = pushKeyText === undefined ? undefined : rawKey(pushKeyText) ?? fail("ORCIE_RELAY_CLOUD_PUSH_KEY is not a raw Ed25519 public key (base64url)");
+const pushPort = pushPortText === undefined ? undefined : Number(pushPortText);
+if (pushPort !== undefined && (!Number.isInteger(pushPort) || pushPort < 1 || pushPort > 65535)) fail("ORCIE_RELAY_PUSH_PORT must be a port number");
 const cfg = { ...DEFAULT_CAP, globalBytes, perNameBytes: mb("ORCIE_RELAY_NAME_SHARE_MB", Math.floor(globalBytes / 3)) };
 
 let relay: Relay | undefined;
@@ -75,9 +84,12 @@ const tick = setInterval(() => { try { cap.sampleIface(); cap.save(); } catch (e
 const reportSeen = createSeenReporter({ cloud, key: key!, ids: () => relay?.instances() ?? [] });
 const seenTick = setInterval(() => { void reportSeen(); }, 600_000); seenTick.unref();
 setTimeout(() => { void reportSeen(); }, 60_000).unref();
-const stop = () => { clearInterval(tick); clearInterval(seenTick); try { cap.sampleIface(); cap.save(); } catch { /* best effort */ } relay?.close(); setTimeout(() => process.exit(0), 1500).unref(); };
+const pushListener = pushKey ? createPushListener({ key: pushKey, push: relay.push }) : undefined;
+const stop = () => { clearInterval(tick); clearInterval(seenTick); try { cap.sampleIface(); cap.save(); } catch { /* best effort */ } pushListener?.close(); relay?.close(); setTimeout(() => process.exit(0), 1500).unref(); };
 process.on("SIGTERM", stop); process.on("SIGINT", stop);
 const port = Number(process.env["ORCIE_RELAY_PORT"] ?? 443);
 relay.server.listen(port, process.env["ORCIE_RELAY_HOST"] ?? "0.0.0.0", () => {
   console.log(JSON.stringify({ t: new Date().toISOString(), ev: "relay_listening", port, relayKey: rawOf(createPublicKey(key)) }));
 });
+// Loopback only, never a configurable host: the cloud runs on the same VM, and nothing else may post pushes.
+pushListener?.listen(pushPort, "127.0.0.1", () => console.log(JSON.stringify({ t: new Date().toISOString(), ev: "push_listening", port: pushPort })));
