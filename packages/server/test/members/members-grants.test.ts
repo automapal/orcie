@@ -114,17 +114,19 @@ describe("L2.3 member posting (S11, taint)", () => {
     expect((await post(w, w.granted, { text: "x", clientMessageId: "b3", attachmentIds: ["f_" + "A".repeat(22)] })).status).toBe(400);
   });
 
-  it("posting needs every condition: the grant on the room (else 404), the person's can-send, and a member role", async () => {
+  // D3667 slice 2 [automapal-orcie-be-2] (§7 C): "viewer" is read as member, so can-send alone decides.
+  it("posting needs every condition: the grant on the room (else 404) and the person's can-send; viewer means member", async () => {
     const w = await world();
     expect((await post(w, w.hidden, { text: "x", clientMessageId: "c1" })).status).toBe(404);
     expect((await post(w, "nope", { text: "x", clientMessageId: "c2" })).status).toBe(404);
     await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: false, rooms: [w.granted], agents: ["echo"] });
     expect((await post(w, w.granted, { text: "x", clientMessageId: "c3" })).status).toBe(403);
     await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "viewer", canSend: true, rooms: [w.granted], agents: ["echo"] });
-    expect((await post(w, w.granted, { text: "x", clientMessageId: "c4" })).status).toBe(403); // a viewer never sends, even with can-send set
-    expect((await json(await call(w.owner, "GET", "/api/people"))).people.find((p: any) => p.id === w.mia.id)).toMatchObject({ role: "viewer", canSend: false });
-    const nothing = (await json(await call(w.owner, "GET", `/api/conversations/${w.granted}/messages`))).messages.filter((x: any) => x.senderId === w.mia.id);
-    expect(nothing).toEqual([]);
+    expect((await post(w, w.granted, { text: "x", clientMessageId: "c4" })).status).toBe(201);
+    await srv!.idle();
+    expect((await json(await call(w.owner, "GET", "/api/people"))).people.find((p: any) => p.id === w.mia.id)).toMatchObject({ role: "member", canSend: true });
+    const sent = (await json(await call(w.owner, "GET", `/api/conversations/${w.granted}/messages`))).messages.filter((x: any) => x.senderId === w.mia.id);
+    expect(sent.map((x: any) => x.clientMessageId ?? x.text)).toHaveLength(1);
   });
 
   it("a member's session says whether they may post (canSend), never on the owner's", async () => {
@@ -134,7 +136,7 @@ describe("L2.3 member posting (S11, taint)", () => {
     await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: false, rooms: [w.granted], agents: ["echo"] });
     expect(await mine()).toBe(false);
     await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "viewer", canSend: true, rooms: [w.granted], agents: ["echo"] });
-    expect(await mine()).toBe(false);
+    expect(await mine()).toBe(true); // D3667 slice 2 [automapal-orcie-be-2]: "viewer" is read as member
     expect((await json(await call(w.owner, "GET", "/api/session"))).canSend).toBeUndefined();
   });
 

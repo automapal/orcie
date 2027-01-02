@@ -1,6 +1,8 @@
 // #1672 acceptance audit [automapal-orcie-be] (lead #613; docs/design/d1672-policies.md §11, §12): tests for criteria that had
 // none. The ones that pass pin behaviour that is met; the `it.fails` ones mark a gap on main, name who owns the fix, and turn
 // red once it lands (then drop `.fails`).
+// D3667 slice 2 [automapal-orcie-be-2] (lead ruling #9607): stored policies are retired, so the room.manage cases run on room
+// owners (the admins route), agent.configure is the owner's alone, and POST /api/policies keeps one check that it answers 410.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,19 +52,16 @@ async function world() {
   };
   const mia = await member("mia@example.com");
   const nia = await member("nia@example.com");
-  const allow = async (principal: string, perm: string, resource: string) => {
-    const r = await call(owner, "POST", "/api/policies", { principal, effect: "allow", perm, resource });
-    expect(r.status).toBe(201);
-    return (await json(r)).id as string;
-  };
-  return { owner, mia, nia, X, Y, B, C, allow };
+  /** D3667 §2: the owner makes `pid` a room owner of `rid` (or takes it back). */
+  const roomOwner = async (rid: string, pid: string, on = true) => expect((await call(owner, on ? "PUT" : "DELETE", `/api/rooms/${rid}/admins/${pid}`)).status).toBe(204);
+  return { owner, mia, nia, X, Y, B, C, roomOwner };
 }
 const limits = (s: S, aid: string) => call(s, "PUT", `/api/agents/${aid}/limits`, { dailyTokens: 2000 });
 
-describe("#1672 audit: criterion 4, room.manage on room X only (API)", () => {
-  it("an allow on X lets the member appoint an admin of X; Y, which she reads, answers 403 forbidden_perm; canManage follows", async () => {
+describe("#1672 audit: criterion 4, room owner of room X only (API)", () => {
+  it("a room owner of X appoints a room owner of X; Y, which she reads, answers 403 forbidden_perm; canManage follows", async () => {
     const w = await world();
-    await w.allow(`person:${w.mia.id}`, "room.manage", `room:${w.X}`);
+    await w.roomOwner(w.X, w.mia.id);
     expect((await call(w.mia, "PUT", `/api/rooms/${w.X}/admins/${w.nia.id}`)).status).toBe(204);
     const y = await call(w.mia, "PUT", `/api/rooms/${w.Y}/admins/${w.nia.id}`);
     expect(y.status).toBe(403);
@@ -73,11 +72,11 @@ describe("#1672 audit: criterion 4, room.manage on room X only (API)", () => {
 });
 
 describe("#1672 audit: criterion 9, revoke at once", () => {
-  it("revoking room.manage on a room the member still reads answers 403 on her next request", async () => {
+  it("taking back room ownership of a room the member still reads answers 403 on her next request", async () => {
     const w = await world();
-    const id = await w.allow(`person:${w.mia.id}`, "room.manage", `room:${w.X}`);
+    await w.roomOwner(w.X, w.mia.id);
     expect((await call(w.mia, "PUT", `/api/rooms/${w.X}/admins/${w.nia.id}`)).status).toBe(204);
-    expect((await call(w.owner, "DELETE", `/api/policies/${id}`)).status).toBe(204);
+    await w.roomOwner(w.X, w.mia.id, false);
     const r = await call(w.mia, "DELETE", `/api/rooms/${w.X}/admins/${w.nia.id}`);
     expect(r.status).toBe(403);
     expect(await json(r)).toMatchObject({ code: "forbidden_perm", perm: "room.manage" });
@@ -85,16 +84,13 @@ describe("#1672 audit: criterion 9, revoke at once", () => {
 });
 
 describe("#1672 audit: criterion 5, effective permissions are the union", () => {
-  it("a role allow on B and a person allow on C: the member configures both; a member without the person row only B", async () => {
+  it("D3667: policies are retired (410) and configuring an agent is the owner's alone", async () => {
     const w = await world();
-    await w.allow("role:member", "agent.configure", `agent:${w.B}`);
-    await w.allow(`person:${w.mia.id}`, "agent.configure", `agent:${w.C}`);
-    expect((await limits(w.mia, w.B)).status).toBe(200);
-    expect((await limits(w.mia, w.C)).status).toBe(200);
-    expect((await limits(w.nia, w.B)).status).toBe(200);
-    const c = await limits(w.nia, w.C); // she holds the verb (on B), so §13 answers 403, as evaluator test line 100
-    expect(c.status).toBe(403);
-    expect(await json(c)).toMatchObject({ code: "forbidden_perm", perm: "agent.configure", resource: `agent:${w.C}` });
+    const p = await call(w.owner, "POST", "/api/policies", { principal: "role:member", effect: "allow", perm: "agent.configure", resource: `agent:${w.B}` });
+    expect(p.status).toBe(410);
+    expect(await json(p)).toMatchObject({ code: "retired" });
+    for (const who of [w.mia, w.nia]) for (const aid of [w.B, w.C]) expect([403, 404]).toContain((await limits(who, aid)).status);
+    expect((await limits(w.owner, w.B)).status).toBe(200);
   });
 
   // Was a gap (group rows ignored). Closed [automapal-orcie-be-3]: evaluate() reads group rows for a subject's groups (d1672 §2).
@@ -105,14 +101,12 @@ describe("#1672 audit: criterion 5, effective permissions are the union", () => 
   });
 });
 
-describe("#1672 audit: criterion 3, agent.configure on B only reaches the web's managed list", () => {
-  // Was a gap (GET /api/org listed only D125-managed agents). Closed by PR 1824 [automapal-orcie-be-2]: an agent.configure
-  // policy now lists B, marked viaPolicy.
-  it("GET /api/org lists B for a member allowed agent.configure on B, and not C", async () => {
+describe("#1672 audit: criterion 3, the web's agent list", () => {
+  // D3667 slice 3 gap [automapal-orcie-be-2] (§1 item 4.1): a member sees every agent in the org. Slice 3 (members see and talk
+  // to all agents) closes it; then drop `.fails`.
+  it.fails("GET /api/org lists every agent for a member", async () => {
     const w = await world();
-    await w.allow(`person:${w.mia.id}`, "agent.configure", `agent:${w.B}`);
     const ids = ((await json(await call(w.mia, "GET", "/api/org"))).agents as Array<{ id: string }>).map((a) => a.id);
-    expect(ids).toContain(w.B);
-    expect(ids).not.toContain(w.C);
+    expect(ids).toEqual(expect.arrayContaining([w.B, w.C]));
   });
 });

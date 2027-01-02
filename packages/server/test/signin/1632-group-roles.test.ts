@@ -1,5 +1,7 @@
 // #1632 slice 4 (d1632 §3) [automapal-orcie-be-4]: groups from a sign-in plugin, and the owner's group-to-role map.
 // Groups are opaque to core; the map only ever gives member or viewer, never owner, and never touches an owner.
+// D3667 slice 2 [automapal-orcie-be-2] (lead #9607): the space has owners and members only, so a mapped viewer makes a member and the
+// server tests below are rewritten for that; the decision and store tests are unchanged.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -209,7 +211,7 @@ describe("#1632 slice 4 on the server", { timeout: 60_000 }, () => {
     expect((await w.audit()).some((e) => e.kind === "signin.groups" && e.detail === "acme--main 2")).toBe(true);
   });
 
-  it("pending: the map only suggests; approving with no role takes the suggestion and is not by hand", async () => {
+  it("pending: the map only suggests; approving with no role takes the suggestion and is not by hand; a viewer group keeps a member", async () => {
     const w = await boot();
     const ann = await w.stranger("sub-ann", "ann@acme.example");
     expect((await w.person(ann)).state).toBe("pending");
@@ -219,13 +221,12 @@ describe("#1632 slice 4 on the server", { timeout: 60_000 }, () => {
     expect(((await w.json(w.owner, "GET", "/api/people/requests")).body.requests as any[]).find((r) => r.id === ann)).toMatchObject({ suggestedRole: "member" });
     expect(await w.json(w.owner, "POST", `/api/people/${ann}/approve`, {})).toMatchObject({ status: 200, body: { role: "member" } });
     expect(await w.person(ann)).not.toHaveProperty("roleByHand");
-    // Approved at the suggestion, the map keeps steering: out of Staff and into Guests lowers her.
+    // D3667: there is no viewer any more, so out of Staff and into Guests leaves her a member.
     await w.pluginSignIn(ann, ["Guests"]);
-    expect(await w.person(ann)).toMatchObject({ role: "viewer", canSend: false });
-    expect((await w.audit()).some((e) => e.kind === "people.role" && e.detail === `${ann} member→viewer group-map acme--main`)).toBe(true);
+    expect((await w.person(ann)).role).toBe("member");
   });
 
-  it("pending, then the owner empties the map: the next sign-in clears the suggestion and an approve with no role is the default (lead #7405) [automapal-orcie-be-4]", async () => {
+  it("pending, then the owner empties the map: the next sign-in clears the suggestion and an approve with no role makes a member (lead #7405, D3667) [automapal-orcie-be-4]", async () => {
     const w = await boot();
     const ann = await w.stranger("sub-ann", "ann@acme.example");
     expect((await w.api(w.owner, "PUT", "/api/settings/signin/acme--main/groups", MAP)).status).toBe(200);
@@ -235,7 +236,7 @@ describe("#1632 slice 4 on the server", { timeout: 60_000 }, () => {
     expect((await w.api(w.owner, "PUT", "/api/settings/signin/acme--main/groups", { groups: [] })).status).toBe(200);
     await w.pluginSignIn(ann, ["Staff"]);
     expect(await card()).not.toHaveProperty("suggestedRole");
-    expect(await w.json(w.owner, "POST", `/api/people/${ann}/approve`, {})).toMatchObject({ status: 200, body: { role: "viewer" } });
+    expect(await w.json(w.owner, "POST", `/api/people/${ann}/approve`, {})).toMatchObject({ status: 200, body: { role: "member" } });
   });
 
   it("pending, then the owner changes the map with no new sign-in: the suggestion goes at once; the same map again keeps it [automapal-orcie-be-4]", async () => {
@@ -248,39 +249,32 @@ describe("#1632 slice 4 on the server", { timeout: 60_000 }, () => {
     expect(await card()).toMatchObject({ suggestedRole: "member" });
     expect((await w.api(w.owner, "PUT", "/api/settings/signin/acme--main/groups", { groups: [] })).status).toBe(200);
     expect(await card()).not.toHaveProperty("suggestedRole");
-    expect(await w.json(w.owner, "POST", `/api/people/${ann}/approve`, {})).toMatchObject({ status: 200, body: { role: "viewer" } });
+    expect(await w.json(w.owner, "POST", `/api/people/${ann}/approve`, {})).toMatchObject({ status: 200, body: { role: "member" } });
   });
 
-  it("approved: groups raise and lower; no groups field leaves the role; no mapped group falls back to the approval role", async () => {
+  it("approved: with owners and members only (D3667), no group, mapped or not, changes a member's role", async () => {
     const w = await boot();
     const ann = await w.stranger("sub-ann", "ann@acme.example");
     expect((await w.api(w.owner, "POST", `/api/people/${ann}/approve`, {})).status).toBe(200);
-    expect((await w.person(ann)).role).toBe("viewer");
+    expect((await w.person(ann)).role).toBe("member");
     expect((await w.api(w.owner, "PUT", "/api/settings/signin/acme--main/groups", MAP)).status).toBe(200);
-    await w.pluginSignIn(ann, ["Guests", "Staff"]);
-    expect((await w.person(ann)).role).toBe("member");
-    await w.pluginSignIn(ann);
-    expect((await w.person(ann)).role).toBe("member");
-    await w.pluginSignIn(ann, ["Other"]);
-    expect((await w.person(ann)).role).toBe("viewer");
-    const kinds = (await w.audit()).filter((e) => e.kind === "people.role").map((e) => e.detail);
-    expect(kinds).toEqual(expect.arrayContaining([`${ann} viewer→member group-map acme--main`, `${ann} member→viewer group-map acme--main`]));
+    for (const g of [["Guests", "Staff"], undefined, ["Guests"], ["Other"]]) {
+      await w.pluginSignIn(ann, g);
+      expect((await w.person(ann)).role).toBe("member");
+    }
   });
 
-  it("a role set by hand stays until the owner hands it back; an owner is never changed", async () => {
+  it("the owner can hand a role back (none is set by hand here), and an owner is never changed by the map", async () => {
     const w = await boot();
     const ann = await w.stranger("sub-ann", "ann@acme.example");
     expect((await w.api(w.owner, "POST", `/api/people/${ann}/approve`, {})).status).toBe(200);
     expect((await w.api(w.owner, "PUT", "/api/settings/signin/acme--main/groups", MAP)).status).toBe(200);
+    // Setting the role she already has is not a role set by hand.
     expect((await w.api(w.owner, "PUT", `/api/people/${ann}/access`, { role: "member", canSend: true, rooms: [] })).status).toBe(200);
-    expect(await w.person(ann)).toMatchObject({ role: "member", roleByHand: true });
+    expect(await w.person(ann)).not.toHaveProperty("roleByHand");
+    expect(await w.json(w.owner, "DELETE", `/api/people/${ann}/role-by-hand`)).toEqual({ status: 200, body: { id: ann, role: "member", roleByHand: false } });
     await w.pluginSignIn(ann, ["Guests"]);
     expect((await w.person(ann)).role).toBe("member");
-    expect(await w.json(w.owner, "DELETE", `/api/people/${ann}/role-by-hand`)).toEqual({ status: 200, body: { id: ann, role: "member", roleByHand: false } });
-    expect(await w.person(ann)).not.toHaveProperty("roleByHand");
-    expect((await w.audit()).some((e) => e.kind === "people.role" && e.detail === `${ann} by-hand cleared`)).toBe(true);
-    await w.pluginSignIn(ann, ["Guests"]);
-    expect((await w.person(ann)).role).toBe("viewer");
     const boss = ((await w.json(w.owner, "GET", "/api/people")).body.people as any[]).find((p) => p.role === "owner");
     expect((await w.json(w.owner, "DELETE", `/api/people/${boss.id}/role-by-hand`)).status).toBe(404);
     await w.pluginSignIn(boss.id, ["Guests"]);

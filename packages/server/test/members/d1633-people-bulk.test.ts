@@ -120,33 +120,38 @@ describe("#1633 gap 7: people search and paging [automapal-orcie-be-2]", () => {
 });
 
 describe("#1633 gap 7: PUT /api/people/access [automapal-orcie-be-2]", () => {
-  it("sets one role for many, keeps their rooms and agents, a viewer loses send, audited, one policy.changed each", async () => {
+  // D3667 slice 2 [automapal-orcie-be-2]: the space roles are owner and member only, so the one role left to set is member.
+  it("sets one role for many, keeps their rooms, agents and send, audited, one policy.changed each", async () => {
     const w = await world(["ann@example.com", "bob@example.com", "cat@example.com"]);
     const [ann, bob, cat] = w.ss as [S, S, S];
     const os = await stream(w.owner), as = await stream(ann);
     try {
-      const r = await call(w.owner, "PUT", "/api/people/access", { ids: [ann.id, bob.id, ann.id], role: "viewer" });
+      const r = await call(w.owner, "PUT", "/api/people/access", { ids: [ann.id, bob.id, ann.id], role: "member" });
       expect(r.status).toBe(200);
-      expect((await json(r)).people).toEqual([{ id: ann.id, role: "viewer", canSend: false }, { id: bob.id, role: "viewer", canSend: false }]);
+      expect((await json(r)).people).toEqual([{ id: ann.id, role: "member", canSend: true }, { id: bob.id, role: "member", canSend: true }]);
       await wait(() => os.of("policy.changed").length >= 2 && as.of("policy.changed").length >= 1);
       expect(os.of("policy.changed").map((e) => e.personId)).toEqual([ann.id, bob.id]);
       expect(as.of("policy.changed").map((e) => e.personId)).toEqual([ann.id]);
     } finally { os.stop(); as.stop(); }
     const people = (await w.list()).people as any[];
     const byId = (id: string) => people.find((p) => p.id === id);
-    expect(byId(ann.id)).toMatchObject({ role: "viewer", canSend: false, roleByHand: true, grants: { rooms: [w.room], agents: ["echo"] } });
+    expect(byId(ann.id)).toMatchObject({ role: "member", canSend: true, grants: { rooms: [w.room], agents: ["echo"] } });
     expect(byId(cat.id)).toMatchObject({ role: "member", canSend: true });
-    expect(await sessionOf(ann.cookie)).toMatchObject({ role: "member", canSend: false }); // D3667 slice 1 (Q192) [automapal-orcie-fe]: a legacy viewer is sent as a member who cannot send
+    expect((await sessionOf(ann.cookie)).role).toBe("member");
     const audit = JSON.stringify(await json(await call(w.owner, "GET", "/api/audit?limit=200")));
-    expect(audit).toContain(`${bob.id}: role viewer, canSend false, 1 room(s), 1 agent(s) (bulk)`);
+    expect(audit).toContain(`${bob.id}: role member, canSend true, 1 room(s), 1 agent(s) (bulk)`);
   });
 
-  it("a custom role is given as its name, on its base", async () => {
+  it("the old role \"viewer\" is taken as member; a custom role name is refused", async () => {
     const w = await world(["ann@example.com"]);
-    expect((await call(w.owner, "POST", "/api/roles", { name: "ops", label: "Operations", base: "member" })).status).toBe(201);
-    const r = await call(w.owner, "PUT", "/api/people/access", { ids: [w.ss[0]!.id], role: "ops" });
+    const ann = w.ss[0]!;
+    const r = await call(w.owner, "PUT", "/api/people/access", { ids: [ann.id], role: "viewer" });
     expect(r.status).toBe(200);
-    expect((await json(r)).people).toEqual([{ id: w.ss[0]!.id, role: "member", customRole: "ops", canSend: true }]);
+    expect((await json(r)).people).toEqual([{ id: ann.id, role: "member", canSend: true }]);
+    expect((await call(w.owner, "POST", "/api/roles", { name: "ops", label: "Operations", base: "member" })).status).toBe(410);
+    const ops = await call(w.owner, "PUT", "/api/people/access", { ids: [ann.id], role: "ops" });
+    expect(ops.status).toBe(400);
+    expect((await json(ops)).code).toBe("unknown_role");
   });
 
   it("all or nothing: an unknown id, an owner or an unknown role changes no one", async () => {

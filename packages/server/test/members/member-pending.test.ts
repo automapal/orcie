@@ -102,14 +102,15 @@ describe("asking for access", () => {
     expect(list.full).toBe(false);
   });
 
-  it("approving grants nothing by default: read-only, no rooms, no agents", async () => {
+  // D3667 slice 2 [automapal-orcie-be-2]: there is no viewer role; an approved person is a member, in no rooms yet.
+  it("approving grants nothing by default: a member who can't send yet, no rooms, no agents", async () => {
     const { signIn, owner, requests } = await world();
     await signIn("sub-zed", "zed@example.com");
     const id = (await requests()).requests[0].id as string;
     const ok = await local(owner, "POST", `/api/people/${id}/approve`, {});
     expect(ok.status).toBe(200);
     const body = await ok.json() as any;
-    expect([body.role, body.canSend, body.grants]).toEqual(["viewer", false, { rooms: [], agents: [] }]);
+    expect([body.role, body.canSend, body.grants]).toEqual(["member", false, { rooms: [], agents: [] }]);
     expect((await requests()).requests).toHaveLength(0);
     expect((await local(owner, "POST", `/api/people/${id}/approve`, {})).status).toBe(409);
   });
@@ -190,14 +191,16 @@ describe("asking for access", () => {
     }
   });
 
-  it("a viewer approved with canSend true still cannot send", async () => {
+  // D3667 slice 2 [automapal-orcie-be-2] (§7 C): an approval that still asks for "viewer" makes a member, and canSend holds.
+  it("an approval asking for viewer with canSend true makes a member who can send", async () => {
     const { signIn, owner, requests, people } = await world();
     await signIn("sub-v", "v@example.com");
     const id = (await requests()).requests[0].id as string;
     const ok = await local(owner, "POST", `/api/people/${id}/approve`, { role: "viewer", canSend: true });
     expect(ok.status).toBe(200);
-    expect(((await ok.json()) as any).canSend).toBe(false);
-    expect((await people()).find((p) => p.id === id).canSend).toBe(false);
+    const body = (await ok.json()) as any;
+    expect([body.role, body.canSend]).toEqual(["member", true]);
+    expect((await people()).find((p) => p.id === id)).toMatchObject({ role: "member", canSend: true });
     const m = await local(owner, "POST", `/api/people/${id}/approve`, { role: "member", canSend: true });
     expect(m.status).toBe(409); // already approved; the member case is covered by the access route tests
   });

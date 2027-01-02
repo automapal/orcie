@@ -76,10 +76,10 @@ describe("#1633 acceptance audit [automapal-orcie-be-2]", () => {
   it("1. a permission table per role, with defaults that keep today's owner/member behaviour", async () => {
     const w = await world("member");
     const roles = (await json(await call(w.owner, "GET", "/api/roles"))).roles as any[];
-    // D3667 slice 1 (Q192) [automapal-orcie-fe]: viewer left the wire; it stays server-side until Q193.
+    // D3667 slice 2 [automapal-orcie-be-2] (§2): two space roles, owner and member; no viewer.
     expect(roles.map((r) => r.role)).toEqual(["owner", "member"]);
     expect(roles[0]).toMatchObject({ role: "owner", perms: [...PERMISSION_KEYS], fixed: true });
-    expect(roles[1]).toMatchObject({ role: "member", perms: [...ROLE_DEFAULTS.member], fixed: false });
+    expect(roles[1]).toMatchObject({ role: "member", perms: [...ROLE_DEFAULTS.member] });
     for (const k of OWNER_ONLY) expect(ROLE_DEFAULTS.member).not.toContain(k);
     // today's behaviour: the owner holds every key, a member posts in their room and lists it
     expect((await sessionOf(w.owner.cookie)).perms).toEqual([...PERMISSION_KEYS]);
@@ -88,31 +88,25 @@ describe("#1633 acceptance audit [automapal-orcie-be-2]", () => {
     expect((await call(w.mia, "GET", "/api/conversations")).status).toBe(200);
   });
 
-  it("2. the owner edits a role's permissions in Settings (Roles & policies on People), saved and audited", async () => {
+  // D3667 slice 2 [automapal-orcie-be-2] (§5): role edits and stored policies are retired; the role table is fixed.
+  it("2. the role table is fixed: editing a role or adding a policy answers 410, changes nothing and audits nothing", async () => {
     const w = await world("member");
     const put = await call(w.owner, "PUT", "/api/roles/member", { perms: ["rooms.read", "agents.view", "agents.manage"] });
-    expect(put.status).toBe(200);
-    expect((await json(await call(w.owner, "GET", "/api/roles"))).roles[1].perms).toEqual(["rooms.read", "agents.view", "agents.manage"]);
+    expect([put.status, await json(put)]).toEqual([410, { error: "retired", code: "retired" }]);
+    expect((await json(await call(w.owner, "GET", "/api/roles"))).roles[1].perms).toEqual([...ROLE_DEFAULTS.member]);
     const pol = await call(w.owner, "POST", "/api/policies", { principal: "role:member", effect: "deny", perm: "room.post", resource: `room:${w.room}` });
-    expect(pol.status).toBe(201);
-    expect(await w.audit()).toContain("member -rooms.post");
-    // the web editor: People renders Roles & policies, which writes policies and roles through the API
-    expect(src("apps/web/src/PeoplePage.tsx")).toContain("<RolesPoliciesSection");
-    const sec = src("apps/web/src/RolesPoliciesSection.tsx");
-    for (const call of ["api.addPolicy", "api.deletePolicy", "api.createRole"]) expect(sec).toContain(call);
+    expect(pol.status).toBe(410);
+    expect(await w.audit()).not.toContain("member -rooms.post");
+    expect((await w.post(w.mia)).status).toBeLessThan(300);
   });
 
   it("3. a member gets 403 from the API for what their role lacks, and the menu for it is hidden", async () => {
     const w = await world("member");
-    expect((await call(w.owner, "PUT", "/api/roles/member", { perms: ["rooms.read", "agents.manage"] })).status).toBe(200);
-    const p = await w.post(w.mia);
-    expect(p.status).toBe(403);
-    expect(await json(p)).toMatchObject({ code: "forbidden_perm", perm: "rooms.post" });
-    const org = await call(w.mia, "GET", "/api/org");
-    expect(org.status).toBe(403);
-    expect((await json(org)).perm).toBe("agents.view");
+    // D3667 slice 2 [automapal-orcie-be-2] (§2): what a member lacks is fixed: the owner areas. A member sees the org chart.
+    expect((await call(w.mia, "GET", "/api/org")).status).toBe(200);
+    for (const path of ["/api/audit", "/api/roles"]) expect((await call(w.mia, "GET", path)).status).toBeGreaterThanOrEqual(403);
     const perms = (await sessionOf(w.mia.cookie)).perms as string[];
-    expect(perms).not.toContain("agents.view");
+    expect(perms).toContain("agents.view");
     for (const k of OWNER_ONLY) expect(perms).not.toContain(k);
     // the web hides each area from the same session keys
     const gates = src("apps/web/src/permGates.ts"), app = src("apps/web/src/App.tsx");
@@ -137,21 +131,18 @@ describe("#1633 acceptance audit [automapal-orcie-be-2]", () => {
     expect((await json(await call(w.owner, "GET", "/api/roles"))).roles[1].perms).toEqual([...ROLE_DEFAULTS.member]);
   });
 
-  it("5. custom roles with permissions one at a time and a default role for new people; built-in roles can't be deleted", async () => {
+  // D3667 slice 2 [automapal-orcie-be-2] (§5): custom roles and the role default are retired; a new person is a member.
+  it("5. custom roles and the default role are retired (410); built-in roles stay; a newly approved person is a member", async () => {
     const w = await world("member");
-    expect((await call(w.owner, "POST", "/api/roles", { name: "ops", label: "Operations", base: "member" })).status).toBe(201);
-    expect((await call(w.owner, "POST", "/api/policies", { principal: "role:ops", effect: "allow", perm: "room.read", resource: `room:${w.room}` })).status).toBe(201);
-    expect((await call(w.owner, "POST", "/api/policies", { principal: "role:ops", effect: "allow", perm: "room.post", resource: `room:${w.room}` })).status).toBe(201);
-    expect((await json(await call(w.owner, "GET", "/api/policies?principal=role:ops"))).policies.filter((p: any) => !p.builtin)).toHaveLength(2);
-    for (const name of ["owner", "member", "viewer"]) {
-      const r = await call(w.owner, "DELETE", `/api/roles/${name}`);
-      expect(r.status).toBe(409);
-      expect((await json(r)).code).toBe("builtin_role");
-    }
-    expect(await json(await call(w.owner, "GET", "/api/settings/default-role"))).toEqual({ role: "viewer" });
-    expect((await call(w.owner, "PUT", "/api/settings/default-role", { role: "ops" })).status).toBe(200);
+    expect((await call(w.owner, "POST", "/api/roles", { name: "ops", label: "Operations", base: "member" })).status).toBe(410);
+    for (const name of ["owner", "member", "viewer"]) expect((await call(w.owner, "DELETE", `/api/roles/${name}`)).status).toBe(410);
+    expect((await json(await call(w.owner, "GET", "/api/roles"))).custom).toEqual([]);
+    expect(await json(await call(w.owner, "GET", "/api/settings/default-role"))).toEqual({ role: "member" });
+    expect((await call(w.owner, "PUT", "/api/settings/default-role", { role: "ops" })).status).toBe(410);
     const ned = await login({ as: "person", email: "ned@example.com" });
-    expect(await json(await call(w.owner, "POST", `/api/people/${ned.id}/approve`, {}))).toMatchObject({ role: "member", customRole: "ops" });
+    const approved = await json(await call(w.owner, "POST", `/api/people/${ned.id}/approve`, {}));
+    expect(approved.role).toBe("member");
+    expect(approved.customRole).toBeUndefined();
   });
 
   it.fails("6. GAP: no company admin role; people.manage and the other owner areas are owner-only ceilings no policy can grant", async () => {
@@ -172,27 +163,21 @@ describe("#1633 acceptance audit [automapal-orcie-be-2]", () => {
     const page = (await json(await call(w.owner, "GET", "/api/people?q=p04&limit=5"))).people as any[];
     expect(page.length).toBeLessThanOrEqual(5);
     expect(page.every((p) => String(p.email).startsWith("p04"))).toBe(true);
-    const bulk = await call(w.owner, "PUT", "/api/people/access", { ids: all.filter((p) => p.role !== "owner").slice(0, 3).map((p) => p.id), role: "viewer" });
+    const bulk = await call(w.owner, "PUT", "/api/people/access", { ids: all.filter((p) => p.role !== "owner").slice(0, 3).map((p) => p.id), role: "member" });
     expect(bulk.status).toBe(200);
-    expect(((await json(bulk)).people as any[]).map((p) => p.role)).toEqual(["viewer", "viewer", "viewer"]);
+    // D3667 slice 2 [automapal-orcie-be-2]: member is the one role below owner (§2).
+    expect(((await json(bulk)).people as any[]).map((p) => p.role)).toEqual(["member", "member", "member"]);
   });
 
-  it("8. one permission drives the menu and the API; revoking makes the next request 403 and reaches open pages within 5 s", async () => {
+  // D3667 slice 2 [automapal-orcie-be-2] (§3, §5): a role's keys can't be edited any more; Remove from space is how access is
+  // taken away, and it signs the person out at once.
+  it("8. one permission set drives the menu and the API; role edits are retired, and Remove from space ends access on the next request", async () => {
     const w = await world("member");
-    const s = await stream(w.mia);
-    try {
-      expect((await call(w.mia, "GET", "/api/org")).status).toBe(200);
-      const t0 = Date.now();
-      expect((await call(w.owner, "PUT", "/api/roles/member", { perms: ["rooms.read", "rooms.post", "agents.manage"] })).status).toBe(200);
-      const next = await call(w.mia, "GET", "/api/org");
-      expect(next.status).toBe(403);
-      expect((await json(next)).perm).toBe("agents.view");
-      for (let i = 0; i < 250 && s.of("perms.changed").length === 0; i++) await new Promise((r) => setTimeout(r, 20));
-      expect(Date.now() - t0).toBeLessThan(5000);
-      expect(s.of("perms.changed")).toHaveLength(1);
-      expect(s.of("perms.changed")[0]).toMatchObject({ role: "member", perms: ["rooms.read", "rooms.post", "agents.manage"] });
-      expect((await sessionOf(w.mia.cookie)).perms).toEqual(["rooms.read", "rooms.post", "agents.manage"]);
-    } finally { s.stop(); }
+    expect((await call(w.mia, "GET", "/api/org")).status).toBe(200);
+    expect((await call(w.owner, "PUT", "/api/roles/member", { perms: ["rooms.read", "rooms.post", "agents.manage"] })).status).toBe(410);
+    expect((await sessionOf(w.mia.cookie)).perms).toEqual([...ROLE_DEFAULTS.member]);
+    expect((await call(w.owner, "DELETE", `/api/people/${w.mia.id}`)).status).toBe(204);
+    expect((await call(w.mia, "GET", "/api/org")).status).toBe(401);
     // the open page swaps its keys from the event, and its gates read those keys
     expect(src("apps/web/src/App.tsx")).toMatch(/ev\.type === "perms\.changed"\) \{ const p = parsePerms\(ev\.perms\); if \(p\) setPerms/);
     expect(src("apps/web/src/App.tsx")).toContain("const gates = shellGates(perms);");

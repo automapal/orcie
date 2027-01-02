@@ -80,11 +80,13 @@ describe("#157 a member replies in a thread", () => {
     await srv!.idle();
   });
 
-  it("a viewer's reply is 403 and an attachment on a reply is 400; nothing is stored", async () => {
+  // D3667 slice 2 [automapal-orcie-be-2] (§7 C): a former viewer is a member, so their reply is stored.
+  it("a former viewer's reply is stored and an attachment on a reply is 400, not stored", async () => {
     const v = await world("viewer");
     const p = await ownerSays(v, v.open, "viewer parent");
-    expect((await miaPosts(v, v.open, { text: "x", clientMessageId: "v1", parentSeq: p })).status).toBe(403);
-    expect(await miaLines(v, v.open)).toEqual([]);
+    expect((await miaPosts(v, v.open, { text: "x", clientMessageId: "v1", parentSeq: p })).status).toBe(201);
+    await srv!.idle();
+    expect([...new Set((await miaLines(v, v.open)).map((m) => `${m.seq} ${m.text}`))]).toHaveLength(1);
     await srv!.stop(); srv = undefined;
     const w = await world();
     const q = await ownerSays(w, w.open, "member parent");

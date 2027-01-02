@@ -102,7 +102,7 @@ describe("D94: GET /api/session says who is signed in; the owner also sees the o
       const r = await call(s, "GET", "/api/session");
       const raw = await r.text();
       const b = JSON.parse(raw) as Record<string, unknown>;
-      expect(b["me"]).toEqual({ email, role: "member" }); // D3667 slice 1 (Q192) [automapal-orcie-fe]: a legacy viewer is sent as a member
+      expect(b["me"]).toEqual({ email, role: role === "viewer" ? "member" : role }); // D3667 §7 C: a viewer is a member [automapal-orcie-be-2]
       expect(Object.keys(b)).not.toContain("owner");
       expect(Object.keys(b)).not.toContain("cloud");
       expect(raw.match(/[^"\s]+@[^"\s]+/g)).toEqual([email]);

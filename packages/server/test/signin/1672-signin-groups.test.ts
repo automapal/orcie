@@ -23,6 +23,23 @@ let srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [root, dir]) if (d) rmSync(d, { recursive: true, force: true }); root = dir = ""; });
 const fresh = () => (dir = mkdtempSync(join(tmpdir(), "orcie-1672g-s-")));
 const T = (m: number) => new Date(Date.UTC(2026, 11, 31, 10, m));
+/** Reads `who`'s event stream; `of(type)` answers the events of that type so far. */
+async function stream(url: string, who: { cookie: string }) {
+  const ac = new AbortController();
+  let text = "";
+  const r = await fetch(`${url}/api/events`, { headers: { cookie: who.cookie }, signal: ac.signal });
+  expect(r.status).toBe(200);
+  const rd = r.body!.getReader();
+  void (async () => { for (;;) { const x = await rd.read(); if (x.done) break; text += Buffer.from(x.value).toString(); } })().catch(() => {});
+  const of = (type: string) => text.split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)) as any).filter((e) => e.type === type);
+  return { of, stop: () => ac.abort() };
+}
+/** Waits up to `ms` for `cond`; answers how long it took, or Infinity. */
+const within = async (ms: number, cond: () => boolean) => {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { if (cond()) return Date.now() - t0; await new Promise((r) => setTimeout(r, 20)); }
+  return cond() ? Date.now() - t0 : Infinity;
+};
 
 describe("#1672 criterion 5: the per-person sign-in groups store", () => {
   it("round-trips per person and source, sorted; a new list replaces only that source's; an empty list clears it", () => {
@@ -169,8 +186,7 @@ async function boot() {
 describe("#1672 criterion 5 on the server", { timeout: 60_000 }, () => {
   const stored = (personId: string) => { const st = openSqliteSigninSources(dir, "default"); try { return st.signinGroups(personId).map((g) => `${g.source}:${g.group}`); } finally { st.close(); } };
 
-  // Most rows go in through the store (which bumps the version the server's policy cache reads), so a test can name a source
-  // the plugin doesn't declare; the first test adds its row through POST /api/policies (#1861) [automapal-orcie-be-4].
+  // A row as a pre-D3667 workspace stored it (written straight to the store; the server no longer reads it).
   const groupRow = (principal: string, perm: "agent.configure" | "agent.view", resource: string) => {
     const ps = openSqlitePolicies(dir, "default");
     try { return ps.add({ principalKind: "group", principalId: principal, effect: "allow", perm, resource, createdBy: "test" }, new Date()); } finally { ps.close(); }
@@ -187,77 +203,70 @@ describe("#1672 criterion 5 on the server", { timeout: 60_000 }, () => {
   };
   const limits = (w: Awaited<ReturnType<typeof boot>>, who: Who, aid: string) => w.api(who, "PUT", `/api/agents/${aid}/limits`, { dailyTokens: 2000 });
 
-  it("a group row matches the groups of the person's last sign-in; a re-sign-in without the group takes the access at once", async () => {
+  // D3667 slice 2 (ruling #9607) [automapal-orcie-be-2]: rewritten in place. Groups grant nothing now: policy rows are archived and
+  // not read, agent.configure is the owner's alone, and POST /api/policies answers 410. What stays is that groups are kept per source
+  // and a change to them still tells the holder's open pages (policy.changed).
+  it("groups grant nothing: agent.configure stays the owner's however a member's groups change, and a group row can't be added (410)", async () => {
     const w = await boot();
     const aid = ((await w.json(w.owner, "POST", "/api/agents", { name: "Ops", providerId: "fake" })).body as any).id as string;
     const ann = await member(w, "ann@acme.example");
     const zed = await member(w, "zed@acme.example");
     const posted = await w.json(w.owner, "POST", "/api/policies", { principal: "group:acme--main:eng", effect: "allow", perm: "agent.configure", resource: `agent:${aid}` });
-    expect(posted.status).toBe(201);
-    expect([403, 404]).toContain((await limits(w, ann, aid)).status);
-    await w.pluginSignIn(ann.id, ["eng", "Staff"]);
+    expect([posted.status, posted.body]).toEqual([410, { error: "retired", code: "retired" }]);
+    // A group row left in the store from before D3667 is not read either.
+    groupRow("acme--main:eng", "agent.configure", `agent:${aid}`);
+    for (const groups of [["eng", "Staff"], ["Staff"], ["eng"]]) {
+      await w.pluginSignIn(ann.id, groups);
+      expect([403, 404]).toContain((await limits(w, ann, aid)).status);
+    }
     await w.pluginSignIn(zed.id, ["sales"]);
-    expect((await limits(w, ann, aid)).status).toBe(200);
     expect([403, 404]).toContain((await limits(w, zed, aid)).status);
-    // the same session, no new login: the next request reads the new list
-    await w.pluginSignIn(ann.id, ["Staff"]);
-    expect([403, 404]).toContain((await limits(w, ann, aid)).status);
-    await w.pluginSignIn(ann.id, ["eng"]);
-    expect((await limits(w, ann, aid)).status).toBe(200);
-    // a group of the same name from another source isn't this row's
-    groupRow("beta--sso:sales", "agent.configure", `agent:${aid}`);
-    expect([403, 404]).toContain((await limits(w, zed, aid)).status);
+    expect((await limits(w, w.owner, aid)).status).toBe(200);
   });
 
-  // #1672 criterion 5, who-can (lead #652) [automapal-orcie-be-4]: GET /api/access says a group row decided it, and which group.
-  it("GET /api/access names a group row as via group with the group and policyId, for allow and deny; a person row still wins", async () => {
+  // #1672 criterion 5, who-can (lead #652) [automapal-orcie-be-4]; D3667 rewrite [automapal-orcie-be-2]: no row says via group.
+  it("GET /api/access is the same before and after a member signs in with a group, names no group, and gives them no agent.configure", async () => {
     const w = await boot();
     const aid = ((await w.json(w.owner, "POST", "/api/agents", { name: "Ops", providerId: "fake" })).body as any).id as string;
     const ann = await member(w, "ann@acme.example");
-    const rows = async (perm: string) => (((await w.json(w.owner, "GET", `/api/access?resource=agent:${aid}`)).body.rows as any[]).filter((r) => r.principal === `person:${ann.id}` && r.perm === perm));
-    const allow = groupRow("acme--main:eng", "agent.configure", `agent:${aid}`);
-    expect(await rows("agent.configure")).toEqual([]);
+    const rows = async () => (((await w.json(w.owner, "GET", `/api/access?resource=agent:${aid}`)).body.rows as any[]).filter((r) => r.principal === `person:${ann.id}`));
+    groupRow("acme--main:eng", "agent.configure", `agent:${aid}`);
+    const before = await rows();
     await w.pluginSignIn(ann.id, ["eng"]);
-    expect(await rows("agent.configure")).toEqual([{ principal: `person:${ann.id}`, name: expect.any(String), perm: "agent.configure", effect: "allow", via: "group", group: "acme--main:eng", policyId: allow }]);
-    // a deny from a group: via group too
-    const ps = openSqlitePolicies(dir, "default");
-    const deny = ps.add({ principalKind: "group", principalId: "acme--main:eng", effect: "deny", perm: "agent.run", resource: "*", createdBy: "test" }, new Date());
-    ps.close();
-    expect(await rows("agent.run")).toEqual([{ principal: `person:${ann.id}`, name: expect.any(String), perm: "agent.run", effect: "deny", via: "group", group: "acme--main:eng", policyId: deny }]);
-    // a person allow on the same target is named first, with no group
-    const mine = ((await w.json(w.owner, "POST", "/api/policies", { principal: `person:${ann.id}`, effect: "allow", perm: "agent.configure", resource: `agent:${aid}` })).body as any).id as string;
-    expect(await rows("agent.configure")).toEqual([{ principal: `person:${ann.id}`, name: expect.any(String), perm: "agent.configure", effect: "allow", via: "person", policyId: mine }]);
-    // a role row stays via role, with no group
-    const roleDeny = ((await w.json(w.owner, "POST", "/api/policies", { principal: "role:member", effect: "deny", perm: "agent.talk", resource: `agent:${aid}` })).body as any).id as string;
-    expect(await rows("agent.talk")).toEqual([{ principal: `person:${ann.id}`, name: expect.any(String), perm: "agent.talk", effect: "deny", via: "role", policyId: roleDeny }]);
-    // losing the group drops the group's rows
-    await w.pluginSignIn(ann.id, []);
-    expect(await rows("agent.run")).toEqual([]);
+    const after = await rows();
+    expect(after).toEqual(before);
+    expect(after.filter((r) => r.via === "group" || r.group !== undefined)).toEqual([]);
+    expect(after.filter((r) => r.perm === "agent.configure")).toEqual([]);
   });
 
-  it("a group share row gives the member a DM with the agent (the light subject), and a re-sign-in without the group takes it", async () => {
+  it("a stored group share row changes no member's DMs when they sign in with the group or lose it", async () => {
     const w = await boot();
     const aid = ((await w.json(w.owner, "POST", "/api/agents", { name: "Ops", providerId: "fake" })).body as any).id as string;
     const ann = await member(w, "ann@acme.example");
     const dms = async () => (((await w.json(ann, "GET", "/api/conversations")).body.conversations as any[]).filter((c) => c.kind === "member-dm").map((c) => c.agentId ?? c.id));
     groupRow("acme--main:eng", "agent.view", `agent:${aid}`);
-    expect(JSON.stringify(await dms())).not.toContain(aid);
+    const before = await dms();
     await w.pluginSignIn(ann.id, ["eng"]);
-    expect(JSON.stringify(await dms())).toContain(aid);
+    expect(await dms()).toEqual(before);
     await w.pluginSignIn(ann.id, []);
-    expect(JSON.stringify(await dms())).not.toContain(aid);
+    expect(await dms()).toEqual(before);
   });
 
-  it("a source its plugin no longer declares gives no groups", async () => {
+  it("a source its plugin no longer declares gives no groups: a change to those stored groups alone tells no one", async () => {
     const w = await boot();
-    const aid = ((await w.json(w.owner, "POST", "/api/agents", { name: "Ops", providerId: "fake" })).body as any).id as string;
     const ann = await member(w, "ann@acme.example");
-    groupRow("acme--alt:eng", "agent.configure", `agent:${aid}`);
     const st = openSqliteSigninSources(dir, "default"); st.setSigninGroups("acme--alt", ann.id, ["eng"], T(0)); st.close();
-    expect([403, 404]).toContain((await limits(w, ann, aid)).status);
-    groupRow("acme--main:eng", "agent.configure", `agent:${aid}`);
-    await w.pluginSignIn(ann.id, ["eng"]);
-    expect((await limits(w, ann, aid)).status).toBe(200);
+    const s = await stream(w.s.url, ann);
+    try {
+      // acme--alt:eng is stored but not live, so her groups go from none to none: no policy.changed.
+      await w.pluginSignIn(ann.id, []);
+      expect(stored(ann.id)).toEqual(["acme--alt:eng"]);
+      // The declared source's group is live: one policy.changed, for her.
+      await w.pluginSignIn(ann.id, ["eng"]);
+      expect(await within(5000, () => s.of("policy.changed").length > 0)).toBeLessThan(5000);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(s.of("policy.changed")).toEqual([expect.objectContaining({ personId: ann.id })]);
+    } finally { s.stop(); }
   });
 
   // Lead: a request the owner takes over goes with its stored groups. Fails without dropPersonGroups in bindOwnerTo. (The cloud

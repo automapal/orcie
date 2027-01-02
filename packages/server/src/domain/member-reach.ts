@@ -36,6 +36,8 @@ const MEMBER_OPEN_ROUTES: ReadonlySet<string> = new Set([
   // #1659 slice 3 [automapal-orcie-be-4] (d1659 §6, §10): the handlers answer a room admin (or an agent's sharer) only.
   "POST /api/rooms/:id/members", "DELETE /api/rooms/:id/members/:agentId",
   "GET /api/rooms/:id/admins", "PUT /api/rooms/:id/admins/:personId", "DELETE /api/rooms/:id/admins/:personId",
+  // D3667 slice 2 [automapal-orcie-be-2] (§1.6, §4): a room member invites, a room owner approves or declines; the handlers check.
+  "GET /api/rooms/:id/invites", "POST /api/rooms/:id/invites", "POST /api/rooms/:id/invites/:inviteId/approve", "DELETE /api/rooms/:id/invites/:inviteId",
 ]);
 
 /** The gate's plain list (not the per-agent or browser routes, which have their own checks). */

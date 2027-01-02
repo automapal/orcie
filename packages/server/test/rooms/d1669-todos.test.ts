@@ -232,11 +232,12 @@ describe("#1669 §9 requester changes", () => {
     expect(await queue(w.vic)).toEqual([]);
     expect((await inboxResults(w, forVic)).length).toBe(1);
   });
-  it("A losing rooms.post leaves the to-do open and refuses a new assign on A's behalf (forbidden_perm)", async () => {
+  // D3667 slice 2 [automapal-orcie-be-2] (lead ruling #9607): role permissions are fixed, so A loses posting by the access PUT.
+  it("A losing posting leaves the to-do open and refuses a new assign on A's behalf (forbidden_perm)", async () => {
     const w = await world();
     const id = await assigned(w, { recipientId: w.vic.id });
     await turnOf(w, w.mia, "one more for vic");
-    expect((await call(w.owner, "PUT", `/api/roles/member`, { perms: ["rooms.read", "agents.view", "agents.manage"] })).status).toBe(200);
+    expect((await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: false, rooms: [w.room], agents: ["echo"] })).status).toBe(200);
     await srv!.idle();
     expect(await check(w, id)).toMatchObject({ state: "open" });
     const r = await assign(w, { recipientId: w.vic.id, title: "another" });
@@ -316,15 +317,18 @@ describe("#1669 §9 revocation", () => {
     expect(r.status).toBe(403);
     expect((await json(r)).code).toBe("recipient_not_eligible");
   });
-  it("a perms.changed that turns off rooms.read for B's role does the same", async () => {
+  // D3667 slice 2 [automapal-orcie-be-2] (lead ruling #9607): a role's permissions can't change any more; the route answers 410
+  // and B's to-do stays open.
+  it("a role permission change answers 410 retired and leaves B's to-do open", async () => {
     const w = await world();
     const id = await assigned(w, { recipientId: w.vic.id });
     expect((await queue(w.vic)).map((t) => t.id)).toEqual([id]);
-    expect((await call(w.owner, "PUT", "/api/roles/viewer", { perms: ["agents.view"] })).status).toBe(200);
+    const r = await call(w.owner, "PUT", "/api/roles/viewer", { perms: ["agents.view"] });
+    expect(r.status).toBe(410);
+    expect((await json(r)).code).toBe("retired");
     await srv!.idle();
-    expect(await check(w, id)).toMatchObject({ state: "withdrawn", handledBy: "system" });
-    expect((await inboxResults(w, id)).length).toBe(1);
-    expect((await act(w.vic, id, "complete")).status).toBe(403);
+    expect(await check(w, id)).toMatchObject({ state: "open" });
+    expect((await queue(w.vic)).map((t) => t.id)).toEqual([id]);
   });
 });
 
