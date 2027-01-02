@@ -11,6 +11,9 @@ import { PluginRpcError } from "./plugin-rpc.js";
 import { openChannelSecret, sealChannelSecret } from "../adapters/sqlite-channels.js";
 import { createJwksCache, type JwksFetch } from "./plugin-jwks.js";
 import { parseKey } from "../adapters/plugin-oauth.js";
+import type { CloudSignIn } from "../adapters/cloud-client.js";
+import type { PushClaims } from "./cloud-push.js";
+import { CLOUD_HEADERS } from "./cloud-push-intake.js";
 
 const BINDING_REF_PURPOSE = "orcie-plugin-binding-ref/v1";
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -117,6 +120,17 @@ export interface PluginChannelsDeps {
   roster?(pluginId: string, bindingId: string, conversationId: string, threadSeq: number, text: string): void;
   /** #2035 §15.3: the workspace language for the roster reply; "en" without it. */
   locale?(): string;
+  /**
+   * Q159 (#2038 §6.2) [automapal-orcie-fe-2]: the cloud provider id when the install's channel runs through the shared
+   * app, undefined in own mode. Read once, at create: the row keeps it.
+   */
+  cloudReach?(pluginId: string, channelId: string): string | undefined;
+  /** Q159 §4: the cloud's chat calls (cloud-client.ts). Without them a cloud binding can't register its code. */
+  readonly cloud?: Pick<CloudSignIn, "chatCode" | "chatBind" | "chatUnbind">;
+  /** Q159 §4.3: the waits between unbind tries (tests shorten them). */
+  readonly unbindWaitsMs?: readonly number[];
+  /** Q159 §4.3: a timer for the unbind retry; setTimeout without it. */
+  later?(fn: () => void, ms: number): void;
   /** #2038 §6.2 [automapal-orcie-be]: the install's saved reach (plugins.ts `saveSettings`); a binding copies it when it pairs. */
   installReach?(pluginId: string): ChannelReach | undefined;
 }
@@ -156,6 +170,12 @@ export function chatRosterText(agents: readonly ChatRoomAgent[], defaultId: stri
 }
 
 /** #1794 §3.1 [automapal-orcie-be-4]: one `files[]` entry is `{key, name, size?, contentType?}` with a 1–512 character key. */
+/**
+ * Q159 (#2038 §6.2) [automapal-orcie-fe-2]: the provider a new binding takes for `cloudReach`: the entry's `cloud` label when the
+ * install is saved in cloud mode, undefined otherwise (own mode, or an entry the cloud doesn't feed).
+ */
+export const installCloudReach = (reach: ChannelReach | undefined, entries: readonly PluginChatChannelEntry[] | undefined, channelId: string): string | undefined =>
+  reach === "cloud" ? entries?.find((c) => c.id === channelId)?.cloud : undefined;
 export const isDeliverFile = (f: unknown): f is PluginChannelDeliverFile => isObj(f)
   && typeof f.key === "string" && f.key.length >= 1 && f.key.length <= FL.keyChars && typeof f.name === "string"
   && (f.size === undefined || (Number.isSafeInteger(f.size) && (f.size as number) >= 0))
@@ -166,7 +186,7 @@ export interface ChannelBindingView {
   /** #2035 §15.1: absent on a `room` binding until it pairs. `agentId` is the default agent there, absent when it has none. */
   readonly conversationId?: string; readonly agentId?: string;
   readonly mode: ChannelMode; readonly agentIds?: readonly string[]; readonly grant: ChannelGrant; readonly senders: ChannelSenders; readonly state: ChannelBindingRow["state"];
-  readonly broken?: "no_agent" | "no_room"; readonly pairExpiresAt?: string; readonly hookAddress?: string; readonly lastDeliveryAt?: string;
+  readonly broken?: "no_agent" | "no_room" | "cloud_bind"; readonly pairExpiresAt?: string; readonly hookAddress?: string; readonly lastDeliveryAt?: string;
   readonly deliveredToday: number; readonly refusedToday: number;
   readonly rules: Array<{ ruleId: string; rule: "allow" | "block"; label: string }>; readonly createdAt: string;
   /** #1794 §9: only when the channel's manifest entry has `files`. */
@@ -305,8 +325,12 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     const bid = (b as ChannelBindingRow).bindingId;
     const gl = p.groupLabel === undefined ? undefined : label(p.groupLabel, L.groupLabelChars);
     const pb = b as ChannelBindingRow;
+    // Q159 §4.3 [automapal-orcie-fe-2]: a cloud binding pairs only the space the shared app pushed its code from.
+    const space = pb.reach === "cloud" ? pendingSpace(bid, t) : undefined;
+    if (pb.reach === "cloud" && space !== p.group) { store.addPairFail(pid, t); refusePair(pid, bid, "bad_code", tg); }
     // #2038 §6.2 [automapal-orcie-be]: only an entry the cloud may feed takes the install's `cloud` reach; any other pairs as `own`.
-    const reach: ChannelReach = entryOf(ctx.grants, p.channel)?.cloud !== undefined && deps.installReach?.(pid) === "cloud" ? "cloud" : "own";
+    // Q159 [automapal-orcie-fe-2]: a row that took its reach at create keeps it, so a cloud pairing always has its provider.
+    const reach: ChannelReach = pb.reach ?? (entryOf(ctx.grants, p.channel)?.cloud !== undefined && deps.installReach?.(pid) === "cloud" ? "cloud" : "own");
     if (pb.mode === "room") {
       // #2035 §15.1 [automapal-orcie-be]: the room is made first and dropped again when the pair fails, so a refused pair keeps
       // no room and doesn't spend the code (the stores are separate connections, so this is the one transaction's compensation).
@@ -318,12 +342,97 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       try { ok = store.pair(bid, p.tenant as string, p.group as string, gl, { conversationId: cid, ...(ids[0] !== undefined ? { agentId: ids[0] } : {}) }, reach); }
       finally { if (ok !== "ok") try { deps.dropChatRoom?.(cid); } catch { /* the room stays empty; the pair is refused either way */ } }
       if (ok !== "ok") refusePair(pid, bid, "group_bound", tg);
-      audit("channel.paired", `${pid} ${bid} ${cid} room ${pb.grant}${reach === "cloud" ? " cloud" : ""}${tg}`);
-      return { bindingRef: bindingRef(pid, ctx.installId, bid) };
+      audit("channel.paired", `${pid} ${bid} ${cid} room ${pb.grant}${mark(reach)}${tg}`);
+      return paired(pb, bindingRef(pid, ctx.installId, bid), space, tg);
     }
     if (store.pair(bid, p.tenant as string, p.group as string, gl, undefined, reach) !== "ok") refusePair(pid, bid, "group_bound", tg);
-    audit("channel.paired", `${pid} ${bid} ${pb.conversationId} ${pb.agentId} ${pb.grant}${reach === "cloud" ? " cloud" : ""}${tg}`);
-    return { bindingRef: bindingRef(pid, ctx.installId, bid) };
+    audit("channel.paired", `${pid} ${bid} ${pb.conversationId} ${pb.agentId} ${pb.grant}${mark(reach)}${tg}`);
+    return paired(pb, bindingRef(pid, ctx.installId, bid), space, tg);
+  };
+
+  // ---- Q159 (#2038 §4, §5) [automapal-orcie-fe-2]: cloud pairing ----
+
+  const via = (b: Pick<ChannelBindingRow, "reach">) => (b.reach === "cloud" ? " via:cloud" : "");
+  const mark = (reach: ChannelReach) => (reach === "cloud" ? " cloud" : "");
+  /** The space a pair push named, per binding, until its plugin's `channel.pair` or `requestIdTtlMs` later. */
+  const pending = new Map<string, { space: string; at: number }>();
+  const pendingSpace = (bid: string, t: number) => {
+    const v = pending.get(bid);
+    pending.delete(bid);
+    return v && t - v.at <= L.requestIdTtlMs ? v.space : undefined;
+  };
+  /** An own binding's answer now; a cloud one's once the cloud holds the space (§4.3). A refused bind leaves it broken. */
+  const paired = (b: ChannelBindingRow, ref: string, space: string | undefined, tg: string) => {
+    if (space === undefined) return { bindingRef: ref };
+    return (async () => {
+      store.update(b.bindingId, { cloudSpace: space, bindingRef: ref });
+      let a: string;
+      try { a = deps.cloud?.chatBind ? (await deps.cloud.chatBind(b.cloudProvider as string, space, ref)).kind : "cloud_unreachable"; }
+      catch { a = "cloud_unreachable"; }
+      audit("channel.cloud_bind", `${b.pluginId} ${b.bindingId} ${a}${tg}`);
+      if (a !== "ok") {
+        store.update(b.bindingId, { state: "broken", brokenReason: "cloud_bind" });
+        throw new PluginRpcError("internal");
+      }
+      return { bindingRef: ref };
+    })();
+  };
+  /**
+   * §4.3: a pair push, delivered. The code must be a live cloud code of the push's provider, the body's space the envelope's and the
+   * binding's entry must have a hook; then the space is held for the pair and the message goes to the plugin as a cloud request.
+   */
+  const pairFromCloud = async (claims: PushClaims, body: Buffer): Promise<void> => {
+    let o: unknown;
+    try { o = JSON.parse(body.toString("utf8")); } catch { o = undefined; }
+    const code = isObj(o) ? o.code : undefined;
+    const t = now();
+    const b = isObj(o) && o.space === claims.space && typeof code === "string" && PLUGIN_CHANNEL_PAIR_CODE.test(code) ? store.byPairCodeAny(sha(code)) : undefined;
+    const hook = b ? infoEntry(b.pluginId, b.channelId)?.hook : undefined;
+    if (!b || b.reach !== "cloud" || b.state !== "pairing" || (b.pairExpiresAt ?? 0) <= t || b.cloudProvider !== claims.provider || hook === undefined) {
+      audit("channel.cloud_push", `pair_refused ${claims.provider}${b ? ` ${b.pluginId} ${b.bindingId}` : ""}`);
+      return;
+    }
+    pending.set(b.bindingId, { space: claims.space, at: t });
+    const requestId = openRequest(b.pluginId, hook, b.bindingId, CLOUD_HEADERS, body, "cloud");
+    await deps.callPlugin(b.pluginId, "hook.request", { path: hook, requestId, headers: { ...CLOUD_HEADERS }, body: body.toString("base64") });
+    audit("channel.cloud_push", `pair_delivered ${b.pluginId} ${b.bindingId} via:cloud`);
+  };
+  const hasLiveCode = () => store.cloudLive(now()).codes > 0;
+  const hasSharedBinding = () => store.cloudLive(now()).on > 0;
+  /** §5: the intake's view of the binding holding a binding_ref. */
+  const cloudBinding = (ref: string) => {
+    const b = store.byBindingRef(ref);
+    if (!b) return undefined;
+    return {
+      pluginId: b.pluginId, bindingId: b.bindingId, bindingRef: ref, reach: b.reach ?? ("own" as const), space: b.cloudSpace, state: b.state,
+      hook: infoEntry(b.pluginId, b.channelId)?.hook,
+    };
+  };
+  /** §4.1: registers a new code's hash with the cloud; a refusal clears the code and is the op's error. */
+  const registerCode = async (b: ChannelBindingRow, pc: { code: string; expiresAt: string }) => {
+    let a: string;
+    const exp = Math.min(Math.floor(Date.parse(pc.expiresAt) / 1000), Math.floor(now() / 1000) + 600);
+    try { a = deps.cloud?.chatCode ? (await deps.cloud.chatCode(b.cloudProvider as string, sha(pc.code), exp)).kind : "cloud_unreachable"; }
+    catch { a = "cloud_unreachable"; }
+    audit("channel.cloud_code", `${b.pluginId} ${b.bindingId} ${a}`);
+    if (a === "ok") return;
+    store.setPairCode(b.bindingId, sha(randomBytes(16).toString("hex")), now());
+    throw new ChannelOpError(a === "too_many_codes" ? "too_many_codes" : a === "cloud_unreachable" ? "cloud_unreachable" : "cloud_refused", a === "too_many_codes" ? 429 : a === "cloud_unreachable" ? 503 : 502);
+  };
+  /** §4.3: tells the cloud to forget the space, with backoff, until it answers deleted or unknown. */
+  const UNBIND_WAITS = deps.unbindWaitsMs ?? [MINUTE, 5 * MINUTE, 30 * MINUTE, 2 * 60 * MINUTE, 6 * 60 * MINUTE];
+  const later = deps.later ?? ((fn: () => void, ms: number) => { setTimeout(fn, ms).unref?.(); });
+  const unbind = (b: ChannelBindingRow, tries = 0): Promise<void> => {
+    if (b.cloudProvider === undefined || b.cloudSpace === undefined || !deps.cloud?.chatUnbind) return Promise.resolve();
+    const go = async () => {
+      let a: string;
+      try { a = (await deps.cloud!.chatUnbind!(b.cloudProvider as string, b.cloudSpace as string)).kind; } catch { a = "cloud_unreachable"; }
+      const done = a === "deleted" || a === "unknown";
+      const wait = UNBIND_WAITS[tries];
+      audit("channel.cloud_unbind", `${b.pluginId} ${b.bindingId} ${a}${done ? "" : wait === undefined ? " gave_up" : ` retry ${tries + 1}`}`);
+      if (!done && wait !== undefined) later(() => { void unbind(b, tries + 1); }, wait);
+    };
+    return go();
   };
 
   const deliver = (ctx: PluginChannelsCtx, p: Record<string, unknown>) => {
@@ -649,6 +758,9 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     } else room(o.conversationId, o.agentId);
     if (byHand && (!isChannelVendorId(o.tenant, L.tenantChars) || !tenants.includes(o.tenant))) throw new ChannelOpError("bad_tenant", 400);
     if (byHand && !isChannelVendorId(o.group, L.groupChars)) throw new ChannelOpError("bad_params", 400);
+    // Q159 §4: a cloud binding pairs through a code the shared app pushes; it never binds by hand.
+    const provider = deps.cloudReach?.(pid, e.id);
+    if (provider !== undefined && byHand) throw new ChannelOpError("bad_params", 400);
     const secrets = o.secrets === undefined ? {} : o.secrets;
     if (!isObj(secrets) || Object.keys(secrets).some((k) => !e.secrets?.some((s) => s.name === k))) throw new ChannelOpError("bad_params", 400);
     const row: ChannelBindingRow = {
@@ -656,14 +768,24 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       ...(byHand ? { tenant: o.tenant as string, group: o.group as string } : {}), groupLabel: gl,
       ...(isRoom ? { mode: "room" as const, agentIds: [...(o.agentIds as string[])] } : { mode: "agent" as const, conversationId: o.conversationId as string, agentId: o.agentId as string }), grant, senders: o.senders,
       state: byHand ? "on" : "pairing", createdBy: who, createdAt: now(), hasHookKey: false,
+      ...(provider !== undefined ? { reach: "cloud" as const, cloudProvider: provider } : {}),
     };
     if (store.create(row) !== "ok") throw new ChannelOpError("taken", 409);
     for (const [k, v] of Object.entries(secrets)) putSecret(row, e, k, v);
     const pc = byHand ? undefined : pairCode(row.bindingId);
     const address = hookKey(pid, row, e);
-    audit("channel.binding", `${pid} ${row.bindingId} created by ${who}`);
+    audit("channel.binding", `${pid} ${row.bindingId} created by ${who}${via(row)}`);
     const b = store.get(pid, row.bindingId) as ChannelBindingRow;
     return { binding: viewOf(b, address), ...(pc ?? {}) };
+  };
+  /** Q159 §4.1: create, and for a cloud binding its code registered with the cloud; a refused code revokes the new binding. */
+  const createCloud = async (pid: string, body: unknown, who: string) => {
+    const r = create(pid, body, who);
+    const b = store.get(pid, r.binding.bindingId) as ChannelBindingRow;
+    if (b.reach !== "cloud" || r.code === undefined) return r;
+    try { await registerCode(b, { code: r.code, expiresAt: r.expiresAt as string }); }
+    catch (e) { await revoke(pid, b.bindingId, who); throw e; }
+    return r;
   };
   /**
    * #1794 §9 [automapal-orcie-be-4]: the `files` part of a PATCH, checked whole before anything is stored. A way the manifest lacks
@@ -730,7 +852,8 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     const b = bindingOf(pid, bid, true);
     if (b.state === "revoked") return;
     if (!store.revoke(b.bindingId, who, now())) return;
-    audit("channel.revoked", `${b.pluginId} ${b.bindingId} by ${who}`);
+    audit("channel.revoked", `${b.pluginId} ${b.bindingId} by ${who}${via(b)}`);
+    if (b.reach === "cloud") void unbind(b).catch(() => undefined);
     deps.oauthDrop?.(b.pluginId, b.bindingId);
     try { deps.filesRevoked?.(b.bindingId); } catch { /* the held-file sweep catches up */ }
     if (pluginRemoved) { try { deps.markChannelRemoved(b.bindingId); } catch { /* the badge catches up on reload */ } }
@@ -745,6 +868,13 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     if (b.state !== "pairing") throw new ChannelOpError("not_found", 404);
     const pc = pairCode(b.bindingId);
     audit("channel.binding", `${pid} ${bid} code by ${who}`);
+    return pc;
+  };
+  /** Q159 §4.1: pairAgain, with the new code registered for a cloud binding (a refusal leaves the binding with no live code). */
+  const pairAgainCloud = async (pid: string, bid: string, who: string) => {
+    const pc = pairAgain(pid, bid, who);
+    const b = bindingOf(pid, bid);
+    if (b.reach === "cloud") await registerCode(b, pc);
     return pc;
   };
   const newHookKey = (pid: string, bid: string, who: string) => {
@@ -833,6 +963,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
   return {
     call, isChannelHook, lookup, openRequest, view, setTenants, create, patch, revoke, pairAgain, newHookKey, addSender, dropSender,
     setSecret, roomChannels, removePlugin, sweep, bindingSecret, agentLeft,
+    createCloud, pairAgainCloud, pairFromCloud, hasLiveCode, hasSharedBinding, cloudBinding,
     /** For tests and the room's guest id: the guest id of a sender. */
     guestIdOf: (bid: string, tenant: string, senderId: string) => guestId(bid, senderHash(bid, tenant, senderId)),
     /** #1794 [automapal-orcie-be-4]: the binding's handle as `channel.deliver` gives it, for `channel.file_get`; undefined once uninstalled. */

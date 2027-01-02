@@ -363,6 +363,22 @@ describe("D139(b): publish-mirror.sh", { timeout: 60_000 }, () => {
     expect(inst.out).toContain(`Using the single binary for ${plat}-${narch}.`);
     expect(execFileSync(join(inst.home, "bin", "orcie"), { encoding: "utf8" })).toBe("binary\n");
   });
+  // Owner 2027-01-02 [automapal-commander]: the mirror keeps the newest ORCIE_MIRROR_KEEP versions (default 10), never the
+  // one just published, and leaves other names (node/, LATEST, install.sh) alone; 0 keeps every version.
+  it("keeps only the newest ORCIE_MIRROR_KEEP versions, by version order, and 0 keeps them all", () => {
+    const k = keypair(tmp("orcie-k-"), "release"), sc = scripts(k.pub), r = release(sc), dest = tmp("orcie-dest-");
+    const old = ["0.0.2", "0.0.10", "0.1.1", "0.1.9", "0.1.10", "0.1.11", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0"];
+    for (const v of [...old, "node"]) mkdirSync(join(dest, v), { recursive: true });
+    const p = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: dest, ORCIE_MIRROR_KEEP: "10" });
+    expect(p.status, p.stderr).toBe(0);
+    const left = execFileSync("ls", ["-A", dest], { encoding: "utf8" }).trim().split("\n").sort();
+    expect(left).toEqual([V, ...old.slice(3), "LATEST", "install.sh", "node"].sort()); // 13 versions with V: the 3 oldest go
+    expect(p.stdout).toContain("mirror: removed 3 older versions, keeping the newest 10.");
+    const all = tmp("orcie-dest-");
+    for (const v of old) mkdirSync(join(all, v));
+    expect(publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: all, ORCIE_MIRROR_KEEP: "0" }).status).toBe(0);
+    for (const v of old) expect(existsSync(join(all, v))).toBe(true);
+  });
   // #643 follow-up (lead on fe3/643-download-page@70c9dae0): a binary that doesn't match its .sha256 stops the run.
   // Author: automapal-orcie-fe-3. #643 step 5 [automapal-orcie-be-4]: so does a folder with no binary at all.
   it("#643: a binary that doesn't match its .sha256, has none, or isn't there: nothing is uploaded", () => {

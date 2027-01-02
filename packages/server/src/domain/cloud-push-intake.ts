@@ -32,8 +32,8 @@ export interface CloudPushDeps {
   hasSharedBinding(): boolean;
   hasLiveCode(): boolean;
   cloudBinding(ref: string): CloudBinding | undefined;
-  openRequest(pluginId: string, path: string, bindingId: string, headers: Readonly<Record<string, string>>, body: Buffer, via: "cloud"): string | undefined;
-  hookRequest(pluginId: string, params: { path: string; bindingRef: string; requestId?: string; headers: Readonly<Record<string, string>>; body: string }): Promise<unknown>;
+  openRequest(pluginId: string, path: string, bindingId: string | undefined, headers: Readonly<Record<string, string>>, body: Buffer, via: "cloud"): string | undefined;
+  hookRequest(pluginId: string, params: { path: string; bindingRef?: string; requestId?: string; headers: Readonly<Record<string, string>>; body: string }): Promise<unknown>;
   /** Q159: a pairing message, delivered. Unset until pairing lands: a pair push is then refused. */
   pair?(claims: PushClaims, body: Buffer): void | Promise<void>;
   audit(kind: string, detail: string): void;

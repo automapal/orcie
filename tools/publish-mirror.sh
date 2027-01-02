@@ -61,7 +61,7 @@ rm -f "$key"
 cp "$installer" "$stage/install.sh"; printf '%s\n' "$ver" > "$stage/LATEST"
 
 # One rsync of the whole tree first (it makes <version>/ itself: macOS's rsync has no --mkpath), then the two files that point
-# at it. Nothing is deleted on the mirror: older versions stay for --version and for a rollback.
+# at it. Then only the newest ORCIE_MIRROR_KEEP versions stay (below).
 # The modes are set here and rsync -a keeps them: macOS's own rsync (openrsync) has no --chmod (first upload, 0.1.119).
 mv "$stage/install.sh" "$stage/LATEST" "$work/"
 find "$stage" -type d -exec chmod 755 {} +; find "$stage" -type f -exec chmod 644 {} +; chmod 644 "$work/install.sh" "$work/LATEST"
@@ -71,3 +71,24 @@ case "$dest" in
   *) mkdir -p "$dest"; cp -R "$stage/." "$dest/"; cp "$work/install.sh" "$dest/install.sh"; cp "$work/LATEST" "$dest/LATEST" ;;
 esac
 echo "orcie $ver is on the mirror (signed; $n_bins single binaries)."
+
+# Owner 2027-01-02 [automapal-commander]: the mirror keeps only the newest ORCIE_MIRROR_KEEP versions (default 10; 0 keeps
+# them all), for --version and a rollback. Its 30 GB disk filled at ~270 versions and the mirror stopped at 0.1.303 while
+# GitHub went on to 0.1.396. Only folders named like a version go, never $ver itself; LATEST and install.sh are already set.
+keep="${ORCIE_MIRROR_KEEP:-10}"
+case "$keep" in ''|*[!0-9]*) echo "mirror: ORCIE_MIRROR_KEEP isn't a number ($keep); nothing removed." >&2; keep=0 ;; esac
+older() { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n | awk -v k="$keep" '{ a[NR] = $0 } END { for (i = 1; i <= NR - k; i++) print a[i] }' | grep -vxF "$ver"; }
+gone=""
+if [ "$keep" -gt 0 ]; then
+  case "$dest" in
+    *:*) host="${dest%%:*}"; dir="${dest#*:}"
+         case "$dir" in
+           /?*) gone="$(ssh "$host" "ls -1 '$dir'" 2>/dev/null | older || true)"
+                [ -z "$gone" ] || printf '%s\n' "$gone" | sed "s#^#$dir/#" | ssh "$host" 'xargs rm -rf --' \
+                  || echo "mirror: removing the older versions failed; the new one is up." >&2 ;;
+           *) echo "mirror: $dest isn't an absolute folder; nothing removed." >&2 ;;
+         esac ;;
+    *) gone="$(ls -1 "$dest" | older || true)"; for v in $gone; do rm -rf -- "${dest:?}/$v"; done ;;
+  esac
+fi
+[ -z "$gone" ] || echo "mirror: removed $(printf '%s\n' "$gone" | wc -l | tr -d ' ') older versions, keeping the newest $keep."

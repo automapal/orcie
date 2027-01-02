@@ -1,22 +1,19 @@
 // QA's wiring tests for docs/design/vm-hardening.md: `up` (also when already running) calls the VM step, `status` warns from its
 // result, `doctor` checks the rule live and shows the consent for a shared VM, `orcie browser-profile` takes the yes back.
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { doctor } from "../../src/cli/fleet.js";
 import { browserProfileCommand, printStatus, up, type Deps } from "../../src/cli/ops.js";
-import { BROWSER_PROFILE_FILE, GATEWAY_SCRIPT, readConsent, writeConsent } from "../../src/cli/vm-harden.js";
+import { GATEWAY_SCRIPT, readConsent, writeConsent } from "../../src/cli/vm-harden.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 
-const repo = join(dirname(fileURLToPath(import.meta.url)), "../../../..");
 let root: string; let dataDir: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "orcie-vmw-")); dataDir = join(root, "data"); mkdirSync(dataDir);
-  mkdirSync(join(root, dirname(BROWSER_PROFILE_FILE)), { recursive: true });
-  cpSync(join(repo, BROWSER_PROFILE_FILE), join(root, BROWSER_PROFILE_FILE));
+  // Q189 [automapal-orcie-be-3]: no packages/ folder in root, as in a single-binary release; the profile comes from the code.
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ version: 1, port: 8090, mode: "docker", image: "orcie-agent:1", model: "m", dockerNamespace: "abc123", codexImage: "orcie-agent-codex:1", geminiImage: "orcie-agent-gemini:1" })); // every image recorded: this file is about hardening, not adding images
   writeFileSync(join(dataDir, "server.pid"), "4242\n");
 });
