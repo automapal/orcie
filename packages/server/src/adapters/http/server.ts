@@ -40,7 +40,7 @@ import { createTodoService, type TodoService } from "../../domain/todos.js";
 import { TODO_LIMITS, type TodoAction } from "@orcie/contract";
 import { LEGACY_KEY, type Permission } from "@orcie/contract"; // #1672 slice 2 [automapal-orcie-be-3]
 // #1659 slice 2 [automapal-orcie-be-4]: agent sharing (d1659 §5, §7, §10).
-import { SHARER_WRITABLE_VERBS, SHARING_ERRORS, addsExecute, parseAgentSharingUpdate, type AgentSharing, type AgentSharingUpdate, type CheckContext, type Grants, type SharedWithMe, type SharedWithMeAgent } from "@orcie/contract";
+import { SHARER_WRITABLE_VERBS, SHARING_ERRORS, type AgentSharing, type AgentSharingUpdate, type CheckContext, type Grants, type SharedWithMe, type SharedWithMeAgent } from "@orcie/contract";
 import { IMPLICIT_ONLY_VERBS, OWNER_ONLY_VERBS, PERMISSION_VERBS, PERMISSIONS, isPermission, parsePrincipal, parseResource, resourceFits } from "@orcie/contract"; // #1672 slice 3 [automapal-orcie-be-3]
 import { BUILTIN_ROLES, isCustomRoleName, type CustomRole } from "@orcie/contract"; // #1672 slice 4 [automapal-orcie-be-3]
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
@@ -4455,12 +4455,6 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** d1659 §10: whether p may name agent A in the sharing routes (else 404): an owner in scope, a sharer, or a member who sees A. */
   const seesAgent = (p: Person, agentId: string): boolean => p.role === "owner" ? isSharer(p, agentId)
     : p.state === "approved" && (isSharer(p, agentId) || check(p, "agent.view", { kind: "agent", id: agentId }).ok || dmShared(p, agentId));
-  /** d1659 §5.1: a room row needs a room the sharer reads (an owner: any live room in scope). */
-  const sharerReadsRoom = (p: Person, rid: string): boolean => {
-    if (p.role !== "owner") return readsRoom(p, rid);
-    const c = store.conversation(rid), v = viewerFor(p);
-    return c?.kind === "room" && !c.archived && !mirrors.byConversation(rid) && !(v.role === "owner" && v.hides?.(rid));
-  };
   /** The stored share rows of A as the PUT body: one row per principal, cells from the verbs (talk needs see, §3). */
   const storedSharing = (agentId: string): AgentSharingUpdate => {
     const by = new Map<string, Set<string>>();
@@ -10805,41 +10799,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           };
           return send(res, 200, out);
         }
-        case "PUT /api/agents/:id/sharing": {
-          const me = session!.person;
-          const body = await readJson(req);
-          if (!body.ok) return send(res, body.status, { error: "bad_request", code: "bad_request" });
-          const parsed = parseAgentSharingUpdate(body.value);
-          if (!parsed.ok) return send(res, 400, { error: "bad_request", code: "bad_request", reason: parsed.reason });
-          const a = store.agent(id!);
-          if (!a || !seesAgent(me, id!)) return notFound(res);
-          if (!isSharer(me, id!)) return send(res, 403, { error: "forbidden_perm", code: "forbidden_perm", perm: "agent.share", resource: `agent:${id}` });
-          const u = parsed.value;
-          // §5.1: a person row names an approved non-owner; a room row a room the sharer reads. Anything else looks missing.
-          if (u.people.some((r) => { const p = people.get(r.id); return !p || p.role === "owner" || p.state !== "approved"; })) return notFound(res);
-          if (u.rooms.some((r) => !sharerReadsRoom(me, r.id))) return notFound(res);
-          const before = storedSharing(id!);
-          if (addsExecute(before, u) && !secondStepPassed(session!)) return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
-          const next: Array<{ principalKind: "person" | "room" | "workspace"; principalId: string; perm: Permission; resource: string }> = [];
-          const cells = (kind: "person" | "room" | "workspace", pid: string, g: Grants) => {
-            for (const [on, perm] of [[g.see, "agent.view"], [g.talk, "agent.talk"], [g.execute, "agent.execute"]] as const) if (on) next.push({ principalKind: kind, principalId: pid, perm, resource: `agent:${id}` });
-          };
-          for (const r of u.people) cells("person", r.id, r);
-          for (const r of u.rooms) cells("room", r.id, r);
-          if (u.workspace) cells("workspace", "*", u.workspace);
-          const lost = revokeSnapshot(id!);
-          const { added, removed } = policiesStore.replaceAgentShares(id!, next, me.id, clock.now());
-          const line = (sign: "+" | "-", r: PolicyRow) => audit.record({ kind: "policy.set", agentId: id!, detail: `${sign}allow ${r.perm} agent:${id} ${r.principalKind}:${r.principalId} (by ${me.id})` }, clock.now());
-          for (const r of removed) line("-", r);
-          for (const r of added) line("+", r);
-          // §7: a newly shared member gets the DM at once. A room or workspace row reaches every reader, so all are checked.
-          const changed = [...added, ...removed];
-          const wide = changed.some((r) => r.principalKind !== "person");
-          for (const p of people.list()) if (wide || changed.some((r) => r.principalId === p.id)) ensureMemberDms(p);
-          if (removed.length) lost();
-          res.writeHead(204).end();
-          return;
-        }
+        // D3667 slice 2 [automapal-orcie-be-2] (§5): agent sharing is retired (share rows are archived and no longer read), so a
+        // share write answers 410 like the other retired writes instead of storing rows nobody reads.
+        case "PUT /api/agents/:id/sharing":
+          req.resume();
+          return send(res, 410, { error: "retired", code: "retired" });
         case "GET /api/agents/shared-with-me": {
           const me = session!.person;
           const agents: SharedWithMeAgent[] = [];
