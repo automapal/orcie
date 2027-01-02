@@ -1090,6 +1090,19 @@ export interface PluginStore {
   dropKeys(pluginId: string): void;
   /** §3.3: the ref has an account link on any entry of this plugin. */
   hasAnyLink(pluginId: string, personRef: string): boolean;
+  /** #2038 §6.2 [automapal-orcie-be]: the install form's saved answers; undefined until first saved. Optional so older fakes keep
+   *  compiling. `dropInstall` clears them. */
+  installSettings?(pluginId: string): PluginInstallSettings | undefined;
+  setInstallSettings?(pluginId: string, s: PluginInstallSettings, at: number): void;
+}
+
+/** #2038 §6.2 [automapal-orcie-be]: what the owner saved on the install form. `choices`: choice id → option value. `audiences`: an
+ *  `audience` setting's id → its value (not secret), kept only while its `when` holds. `reach`: `cloud` when a chosen option needs
+ *  the cloud, else `own`; each binding copies it at pairing. */
+export interface PluginInstallSettings {
+  readonly choices: Readonly<Record<string, string>>;
+  readonly audiences: Readonly<Record<string, string>>;
+  readonly reach: ChannelReach;
 }
 
 /** #1601 §3.1: where a `messages` entry posts. `asMember`: the owner's "as linked members" tick. */
@@ -1098,6 +1111,8 @@ export interface PluginTarget { readonly conversationId: string; readonly parent
 /** #1662 slice 2 [automapal-orcie-be-2]: a chat-channel binding (docs/design/d1662-chat-channels.md §3.1). */
 export type ChannelGrant = "discuss" | "execute";
 export type ChannelMode = "agent" | "room";
+/** #2038 §6.2 [automapal-orcie-be]: how the chat service reaches this Orcie for a binding: through the cloud or the owner's own app. */
+export type ChannelReach = "cloud" | "own";
 export type ChannelSenders = "all" | "listed";
 export type ChannelState = "pairing" | "on" | "revoked" | "broken";
 export interface ChannelBindingRow {
@@ -1130,6 +1145,8 @@ export interface ChannelBindingRow {
   readonly lastDeliveryAt?: number;
   /** #1794 §9 [automapal-orcie-be-4]: the owner's file settings; absent until first set (in on, out off, the 10 MB cap, no let-in types). */
   readonly files?: ChannelBindingFiles;
+  /** #2038 §6.2 [automapal-orcie-be]: the install's reach when the binding paired. Absent (paired before, or still pairing) reads as `own`. */
+  readonly reach?: ChannelReach;
 }
 /** #1794 §9: what the owner set on a binding; the manifest's `files` still bounds it (plugin-chat-channels.ts `filesOf`). */
 export interface ChannelBindingFiles { readonly in: boolean; readonly out: boolean; readonly maxBytes: number; readonly letIn: readonly string[] }
@@ -1173,7 +1190,9 @@ export interface ChannelStore {
   /** Spends the code and turns the row on; `group_bound` when the group is already bound under the channel. */
   pair(bindingId: string, tenant: string, group: string, groupLabel?: string,
     /** #2035 §15.1: a `room` binding's new room, and its default agent (the first ticked one). */
-    room?: { readonly conversationId: string; readonly agentId?: string }): "ok" | "group_bound";
+    room?: { readonly conversationId: string; readonly agentId?: string },
+    /** #2038 §6.2 [automapal-orcie-be]: the install's reach, copied onto the row. */
+    reach?: ChannelReach): "ok" | "group_bound";
   /** §4.3: the binding for (channel, tenant, group): a pairing/on/broken one first, else the newest revoked one. */
   find(pluginId: string, channelId: string, tenant: string, group: string): ChannelBindingRow | undefined;
   update(bindingId: string, patch: ChannelBindingPatch): void;
