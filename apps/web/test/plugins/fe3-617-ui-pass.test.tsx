@@ -64,7 +64,7 @@ describe("#617 held files list fits a narrow form", () => {
     const row = pluginRowOf({ id: "bridge", name: "Chat bridge", version: "1.0.0", author: "Ex", badge: "verified", state: "running",
       signInOnly: 0, slots: [], grants: { ports: { channels: [{ id: "team", label: "Team chat", files: { in: true, out: false, maxBytes: 20 * MB } }] },
         net: [], secrets: [], people: [] } }) as PluginRow;
-    const b = { bindingId: B, channelId: "team", groupLabel: "G1", conversationId: "c_1", agentId: "ag_1", grant: "discuss", senders: "all", state: "on",
+    const b = { bindingId: B, channelId: "team", groupLabel: "G1", conversationId: "c_1", agentId: "ag_1", mode: "agent", grant: "discuss", senders: "all", state: "on",
       deliveredToday: 0, refusedToday: 0, rules: [], createdAt: "2026-12-01T00:00:00.000Z" } as ChannelBinding;
     const api = { ...heldApi(), editChannelBinding: vi.fn() } as unknown as Api;
     render(<ChannelFilesForm api={api} row={row} b={b} files={{ in: true, out: false, maxBytes: 20 * MB }} first={{ current: null }}

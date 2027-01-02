@@ -177,7 +177,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/conversations/:id/messages", access: "member", perm: "rooms.post", resource: "conv:id" },
   /** D128: the owner deletes their own failed post in a shared room (this Orcie's copy only). */
   { method: "DELETE", pattern: "/api/conversations/:id/messages/:seq", access: "owner" },
-  /** #1662 slice 2 [automapal-orcie-be-2]: the room's chat channels {channels: [{bindingId, pluginId, pluginName, groupLabel, state}]}. */
+  /** #1662 slice 2 [automapal-orcie-be-2]: the room's chat channels {channels: [{bindingId, pluginId, pluginName, groupLabel, state, mode, agentId?}]}; #2035 §15.6: mode "agent"|"room", agentId the room binding's default. */
   { method: "GET", pattern: "/api/conversations/:id/channels", access: "viewer", perm: "rooms.read", resource: "conv:id" },
   /** #1662 slice 2: from a guest line, by binding id alone: block or allow a guest (body as the plugin route's), and revoke. */
   { method: "POST", pattern: "/api/channels/bindings/:bid/senders", access: "owner" },
@@ -438,7 +438,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/plugins/:id/channels/tenants", access: "owner" },
   /** Body {channelId, conversationId, agentId, grant? (default "discuss", #1662 §8), senders, groupLabel, secrets?, tenant?, group?}; 201 {binding, code?, expiresAt?}. */
   { method: "POST", pattern: "/api/plugins/:id/channels/bindings", access: "owner" },
-  /** Body {grant?, senders?, groupLabel?, files?: ChannelBindingFilesPatch (#1794 §9)}; 200 the binding view, with `files`. */
+  /** Body {grant?, senders?, groupLabel?, files?: ChannelBindingFilesPatch (#1794 §9), agentId? (#2035 §15.2: a paired room binding's default, an agent in its room; else 400 bad_params)}; 200 the binding view, with `files`. */
   { method: "PATCH", pattern: "/api/plugins/:id/channels/bindings/:bid", access: "owner" },
   { method: "DELETE", pattern: "/api/plugins/:id/channels/bindings/:bid", access: "owner" },
   /** A new pairing code: {code, expiresAt}. */
