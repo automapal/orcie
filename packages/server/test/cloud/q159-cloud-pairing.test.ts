@@ -24,7 +24,8 @@ const grants: PluginGrants = { ports: { channels: entries } as PluginGrants["por
 const SPACE = "spaces/AAAA_space1";
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
-type Answers = { code?: string; bind?: string; unbind?: string[] };
+// `drift` moves the clock by that many ms after every read, so a test can have it step back between the code and its registration.
+type Answers = { code?: string; bind?: string; unbind?: string[]; drift?: number };
 
 function setup(answers: Answers = {}, dir0?: string) {
   const dir = dir0 ?? mkdtempSync(join(tmpdir(), "orcie-q159-"));
@@ -35,19 +36,20 @@ function setup(answers: Answers = {}, dir0?: string) {
   const calls: Array<{ method: string; args: unknown[] }> = [];
   const pluginCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const waits: Array<{ fn: () => void; ms: number }> = [];
-  let clock = Date.UTC(2026, 11, 1, 12);
+  let clock = Date.UTC(2026, 11, 1, 12), lastNow = clock;
+  const readClock = () => { lastNow = clock; clock += answers.drift ?? 0; return lastNow; };
   const unbinds = [...(answers.unbind ?? ["deleted"])];
   const ch = createPluginChatChannels({
     store, serverKey: () => Buffer.alloc(32, 7),
-    audit: (kind, detail) => { audit.push({ kind, detail }); }, now: () => clock,
+    audit: (kind, detail) => { audit.push({ kind, detail }); }, now: readClock,
     pluginSecret: () => undefined, canPost: () => true, isAgentMember: () => true, checkText: () => undefined,
     postGuest: () => ({ seq: 1, threadSeq: 1 }),
     callPlugin: async (_pid, method, params) => { pluginCalls.push({ method, params: params as Record<string, unknown> }); return {}; },
     markChannelRemoved: () => {},
     pluginInfo: (pid) => (pid === "acme" ? { name: "Acme", installId: "inst-1", channels: entries } : undefined),
-    cloudReach: (_pid, cid) => (cid === "groups" ? "google_chat" : undefined),
+    cloudReach: (_pid, cid) => (cid === "groups" ? "google" : undefined),
     cloud: {
-      chatCode: async (...args) => { calls.push({ method: "code", args }); return { kind: (answers.code ?? "ok") as "ok" }; },
+      chatCode: async (...args) => { calls.push({ method: "code", args: [...args, lastNow] }); return { kind: (answers.code ?? "ok") as "ok" }; },
       chatBind: async (...args) => { calls.push({ method: "bind", args }); return { kind: (answers.bind ?? "ok") as "ok" }; },
       chatUnbind: async (...args) => { calls.push({ method: "unbind", args }); return { kind: (unbinds.shift() ?? "deleted") as "deleted" }; },
     },
@@ -56,7 +58,7 @@ function setup(answers: Answers = {}, dir0?: string) {
   });
   const ctx: PluginChannelsCtx = { pluginId: "acme", installId: "inst-1", grants, name: "Acme", registered: new Set(["groups", "plain"]), running: true, threadRef: () => "ref", keySlots: [] };
   ch.setTenants("acme", ["T1"], "owner");
-  let claims: PushClaims = { jti: "j1", exp: 0, kind: "pair", provider: "google_chat", space: SPACE };
+  let claims: PushClaims = { jti: "j1", exp: 0, kind: "pair", provider: "google", space: SPACE };
   const hooks: Array<Record<string, unknown>> = [];
   const intake = createCloudPushIntake({
     verify: () => ({ ok: true, value: claims }),
@@ -91,7 +93,7 @@ describe("Q159 cloud pairing (#2038 §4.1, §4.3, §5)", () => {
     const made = await t.make();
     const bid = made.binding.bindingId;
     const reg = t.calls.find((c) => c.method === "code")!;
-    expect(reg.args[0]).toBe("google_chat");
+    expect(reg.args[0]).toBe("google");
     expect(reg.args[1]).toBe(sha(made.code));
     expect(reg.args[2] as number).toBeLessThanOrEqual(Math.floor(t.now() / 1000) + 600);
     expect(t.ch.hasLiveCode()).toBe(true);
@@ -106,7 +108,7 @@ describe("Q159 cloud pairing (#2038 §4.1, §4.3, §5)", () => {
     const r = (await t.pair(made.code, SPACE)) as { bindingRef: string };
     expect(r.bindingRef).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const bind = t.calls.find((c) => c.method === "bind")!;
-    expect(bind.args).toEqual(["google_chat", SPACE, r.bindingRef]);
+    expect(bind.args).toEqual(["google", SPACE, r.bindingRef]);
     expect(t.store.get("acme", bid)?.state).toBe("on");
     expect(t.ch.cloudBinding(r.bindingRef)).toMatchObject({ bindingId: bid, reach: "cloud", space: SPACE, state: "on", hook: "events" });
     expect(t.ch.hasSharedBinding()).toBe(true);
@@ -148,7 +150,7 @@ describe("Q159 cloud pairing (#2038 §4.1, §4.3, §5)", () => {
     const made = await t.make();
     await t.push({ kind: "pair" }, { code: made.code, space: "spaces/ELSE" });
     await t.push({ kind: "pair", provider: "slack" }, { code: made.code, space: SPACE });
-    await t.push({ kind: "pair", provider: "google_chat" }, { code: "orcie-0000000000000000", space: SPACE });
+    await t.push({ kind: "pair", provider: "google" }, { code: "orcie-0000000000000000", space: SPACE });
     expect(lastHook(t)).toBeUndefined();
     expect(t.kind("channel.cloud_push").filter((l) => l.startsWith("pair_refused"))).toHaveLength(3);
   });
@@ -168,6 +170,18 @@ describe("Q159 cloud pairing (#2038 §4.1, §4.3, §5)", () => {
     const e = await t.err(t.make());
     expect(e?.status).toBe(status);
     expect(t.ch.hasLiveCode()).toBe(false);
+    const bid = /^acme (\S+) /.exec(t.kind("channel.cloud_code")[0] ?? "")?.[1] ?? "";
+    expect(t.kind("channel.cloud_code")).toEqual([`acme ${bid} ${a}`]);
+    expect(t.store.get("acme", bid)?.state).toBe("revoked");
+  });
+
+  it("the code's exp is capped at now + 600 s when the code outlives that by the time it is registered", async () => {
+    // Each clock read steps back 2 min, so the code (expiry set at its creation) outlives the register-time now + 600 s.
+    const t = setup({ drift: -120_000 });
+    const made = await t.make();
+    const [, , exp, at] = t.calls.find((c) => c.method === "code")!.args as [string, string, number, number];
+    expect(Math.floor(Date.parse(made.expiresAt) / 1000)).toBeGreaterThan(Math.floor(at / 1000) + 600);
+    expect(exp).toBe(Math.floor(at / 1000) + 600);
   });
 
   it("pairAgain registers the new code too", async () => {
@@ -197,7 +211,7 @@ describe("Q159 cloud pairing (#2038 §4.1, §4.3, §5)", () => {
     t.waits.shift()!.fn();
     await new Promise((r) => setImmediate(r));
     expect(t.waits).toEqual([]);
-    expect(t.calls.filter((c) => c.method === "unbind").map((c) => c.args)).toEqual(Array(3).fill(["google_chat", SPACE]));
+    expect(t.calls.filter((c) => c.method === "unbind").map((c) => c.args)).toEqual(Array(3).fill(["google", SPACE]));
     const bid = made.binding.bindingId;
     expect(t.kind("channel.cloud_unbind")).toEqual([`acme ${bid} cloud_unreachable retry 1`, `acme ${bid} refused retry 2`, `acme ${bid} deleted`]);
     expect(t.ch.hasSharedBinding()).toBe(false);
@@ -205,6 +219,18 @@ describe("Q159 cloud pairing (#2038 §4.1, §4.3, §5)", () => {
     await t.make();
     const u = setup({}, t.dir);
     expect(u.ch.hasLiveCode()).toBe(true);
+  });
+
+  it("an unbind answered unknown is done: no retry", async () => {
+    const t = setup({ unbind: ["unknown"] });
+    const made = await t.make();
+    await t.push({ kind: "pair" }, { code: made.code, space: SPACE });
+    await t.pair(made.code, SPACE);
+    await t.ch.revoke("acme", made.binding.bindingId, "owner");
+    await new Promise((r) => setImmediate(r));
+    expect(t.waits).toEqual([]);
+    expect(t.calls.filter((c) => c.method === "unbind")).toHaveLength(1);
+    expect(t.kind("channel.cloud_unbind")).toEqual([`acme ${made.binding.bindingId} unknown`]);
   });
 
   it("the unbind gives up after the last wait", async () => {
