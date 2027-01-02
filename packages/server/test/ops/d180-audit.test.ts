@@ -113,7 +113,7 @@ describe("Q181 #180: the first-run setup under server mode", () => {
   beforeEach(() => { root = mkdtempSync(join(tmpdir(), "orcie-d180r-")); mkdirSync(join(root, "packages/server/dist"), { recursive: true }); writeFileSync(join(root, "packages/server/dist/main.js"), ""); });
   afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
-  it("at a terminal without --yes it asks no cloud question and says nothing about connect or two-step: serverSetup says it once", async () => {
+  it("at a terminal without --yes it asks nothing (no cloud question) and says nothing about connect or two-step: serverSetup says it once", async () => {
     const dataDir = join(root, ".data"), logs: string[] = [], asked: string[] = [];
     let healthy = false; const alive = new Set<number>();
     const deps: Deps = {
@@ -128,7 +128,7 @@ describe("Q181 #180: the first-run setup under server mode", () => {
       sleep: async () => {}, signInClaude: async () => {},
     } as Deps;
     expect(await setup(deps, { fake: true })).toBe(0);
-    expect(asked.filter((q) => /cloud|connect|link/i.test(q))).toEqual([]);
+    expect(asked).toEqual([]); // no cloud link, name or port question: `setup --server` gives those and links the server itself
     const text = logs.join("\n");
     expect(text).not.toMatch(/orcie connect/);
     expect(text).not.toMatch(/two-step|2fa/i);
