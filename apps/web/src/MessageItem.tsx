@@ -10,6 +10,7 @@ import { shortTime } from "./timeline";
 import { INLINE_IMAGE_TYPES } from "./contract";
 import { sizeText } from "./MessageBox";
 import type { MessageView } from "./contract";
+import { senderLabel } from "./senderLabel";
 import { ToolCalls } from "./ToolCalls";
 import { t, useT } from "./i18n";
 import { lanPowerText, lanRefusalText, tryAgainText } from "./notEncrypted";
@@ -124,7 +125,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   // The group name is the vendor's too, so it is cut to 40, as the room badge does.
   const groupCut = channel?.groupLabel !== undefined ? cutText(channel.groupLabel, 40) : undefined;
   const guestGroup = groupCut ?? tr("msg.guest.groupUnknown");
-  const author = pluginSelf ? pluginName(m.senderName) : guest ? cutText(m.senderName, 64) : m.senderName;
+  const author = pluginSelf ? pluginName(m.senderName) : guest ? cutText(m.senderName, 64) : senderLabel(m);
   const who = system ? "" : guest ? tr("msg.who.guest", { name: author, plugin: guestPlugin, group: guestGroup, time })
     : pluginSelf ? tr("msg.who.plugin", { name: author, time })
     : viaName ? tr("msg.who.via", { name: author, plugin: viaName, time }) : tr("msg.who", { name: author, time });
