@@ -20,6 +20,7 @@ const SCENARIO_13 = [
   "promise_add", "promise_list", "promise_done", "promise_cancel", // promises
   "remember", "recall", // memory
   "read_room", "list_rooms", "create_room", // rooms
+  "room_members", "manage_room", // room owner actions (D3667 slice 6, Q197) [automapal-orcie-be]
   "share_file", // upload (D63)
   "use_approval", // approvals
 ] as const;
