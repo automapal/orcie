@@ -179,6 +179,7 @@ const portKeys = (p: PluginPorts) => ({
   messages: (p.messages ?? []).map(msgKey), channels: (p.channels ?? []).map((e) => e.id),
   channelHooks: (p.channels ?? []).filter((e) => e.hook !== undefined).map(chanHookKey), channelSecrets: (p.channels ?? []).flatMap(chanSecretKeys),
   channelJwt: (p.channels ?? []).filter((e) => e.jwt !== undefined).map(chanJwtKey),
+  channelCloud: (p.channels ?? []).filter((e) => e.cloud !== undefined).map(chanCloudKey),
 });
 /**
  * #1662 [automapal-orcie-be-3]: a chat channel's hook and each of its per-binding secret slots (name and hosts) are grants of their own,
@@ -189,13 +190,16 @@ const chanSecretKeys = (e: PluginChatChannelEntry) =>
   (e.secrets ?? []).map((s) => `${e.id}/${s.name}=${s.key === "rs256" ? "key:rs256" : s.hosts ? [...s.hosts].sort().join("+") : "audience"}`);
 /** #1795 §14.1 [automapal-orcie-be]: who signs a channel's events is a grant too; adding or changing `jwt` holds the update. */
 const chanJwtKey = (e: PluginChatChannelEntry) => `${e.id}>${e.jwt ? `${e.jwt.issuer} ${e.jwt.jwksUrl}` : ""}`;
+/** #2038 §6.2 [automapal-orcie-fe-3]: which cloud may feed a channel is a grant too; adding or changing `cloud` holds the update. */
+const chanCloudKey = (e: PluginChatChannelEntry) => `${e.id}>${e.cloud ?? ""}`;
 /** #1601: an entry that may also post as a member is a different grant from one that posts only as itself. */
 const msgKey = (e: { id: string; as: readonly string[] }) => `${e.id}:${[...e.as].sort().join("+")}`;
 /** True when `a` needs nothing that `b` doesn't already hold (§7 Update: "same or fewer grants"). */
 export function grantsWithin(a: PluginGrants, b: PluginGrants): boolean {
   const pa = portKeys(a.ports), pb = portKeys(b.ports);
   return sub(a.net, b.net) && sub(a.secrets, b.secrets) && sub(a.people, b.people) && sub(pa.signin, pb.signin) && sub(pa.notify, pb.notify) && sub(pa.hooks, pb.hooks)
-    && sub(pa.messages, pb.messages) && sub(pa.channels, pb.channels) && sub(pa.channelHooks, pb.channelHooks) && sub(pa.channelSecrets, pb.channelSecrets) && sub(pa.channelJwt, pb.channelJwt);
+    && sub(pa.messages, pb.messages) && sub(pa.channels, pb.channels) && sub(pa.channelHooks, pb.channelHooks) && sub(pa.channelSecrets, pb.channelSecrets) && sub(pa.channelJwt, pb.channelJwt)
+    && sub(pa.channelCloud, pb.channelCloud);
 }
 /** What `a` asks for that `b` doesn't hold: the update card's "new" list. */
 export function grantsBeyond(a: PluginGrants, b: PluginGrants): PluginGrants {
@@ -209,8 +213,10 @@ export function grantsBeyond(a: PluginGrants, b: PluginGrants): PluginGrants {
     if (!pb.channels.includes(e.id)) return [e];
     const hook = e.hook !== undefined && !pb.channelHooks.includes(chanHookKey(e));
     const jwt = e.jwt !== undefined && !pb.channelJwt.includes(chanJwtKey(e));
+    const cloud = e.cloud !== undefined && !pb.channelCloud.includes(chanCloudKey(e));
     const secrets = (e.secrets ?? []).filter((x) => !pb.channelSecrets.includes(chanSecretKeys({ ...e, secrets: [x] })[0]!));
-    return hook || jwt || secrets.length ? [{ id: e.id, label: e.label, ...(hook ? { hook: e.hook } : {}), ...(jwt ? { jwt: e.jwt } : {}), ...(secrets.length ? { secrets } : {}) }] : [];
+    return hook || jwt || cloud || secrets.length
+      ? [{ id: e.id, label: e.label, ...(hook ? { hook: e.hook } : {}), ...(jwt ? { jwt: e.jwt } : {}), ...(cloud ? { cloud: e.cloud } : {}), ...(secrets.length ? { secrets } : {}) }] : [];
   });
   return {
     ports: {
