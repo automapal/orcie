@@ -81,6 +81,22 @@ describe("a refused post", () => {
   });
 });
 
+// Lead's nit on #1876 [automapal-orcie-be]: App passes the DM's agent to MessagePane, which passes it to the failed message.
+describe("a member DM refused for sharing, through App", () => {
+  it.each([
+    ["agent_rooms_only", "Not sent. Nova is shared with some rooms only. Talk to it there."],
+    ["agent_not_shared", "Not sent. Nova is no longer shared with you."],
+  ])("%s names the DM's agent", async (code, text) => {
+    const api = memberApi(async () => { throw new ApiError(403, code); });
+    (api.conversations as ReturnType<typeof vi.fn>).mockResolvedValue([{ ...room, id: "dm1", kind: "member-dm", title: "Nova" }]);
+    window.history.replaceState({}, "", "/c/dm1");
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} />);
+    fireEvent.change(await screen.findByTestId("composer-input"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(await screen.findByTestId("pending-reason")).toHaveTextContent(text);
+  });
+});
+
 describe("a member in a room", () => {
   it("sees no Hire, no create-room, and no hiring words; does see the Org chart row (#279) in the empty list", async () => {
     mount(memberApi(async () => ({})));
