@@ -1,6 +1,6 @@
 // #1662 slice 5 [automapal-orcie-fe-3] (docs/design/d1662-chat-channels.md §9, §11): Settings → Plugins → plugin → Channels, and the
 // room header's channel badge, at 1280 and 390 px in en and zh-CN, by keyboard. The plugin and channel routes are mocked as the design
-// proposes them (slice 2 isn't merged); the room and its agent are real. Add a binding: focus starts on the room, an empty submit says
+// proposes them (slice 2 isn't merged); the room and its agent are real. Add a binding: focus starts on the first agent (#2089, #2035 §15.1), an empty submit says
 // the first problem, a good one shows the pairing code once and clears the secret, Done puts focus back on Add. Revoke asks in place.
 // The room badge names the group. Nothing scrolls sideways and axe (ORCIE_AXE) finds nothing at each step.
 import { readFileSync } from "node:fs";
@@ -109,22 +109,22 @@ for (const lang of ["en", "zh-CN"]) for (const width of [1280, 390]) test(`chann
   // Add a binding by keyboard.
   await ch.getByTestId("plugins-channel-add").focus();
   await page.keyboard.press("Enter");
-  await check(page, `${tag} add form`, '[data-testid="plugins-channels"]', "plugins-channel-room");
+  await check(page, `${tag} add form`, '[data-testid="plugins-channels"]', "binding-agent");
   await ch.getByTestId("plugins-channel-add-submit").focus();
   await page.keyboard.press("Enter");
   await expect(ch.getByTestId("plugins-channel-add-problem")).toBeVisible();
-  await expect(ch.getByTestId("plugins-channel-room")).toHaveAttribute("aria-invalid", "true");
+  await expect(ch.getByTestId("plugins-channel-label")).toHaveAttribute("aria-invalid", "true");
   await check(page, `${tag} add problem`, '[data-testid="plugins-channels"]');
   expect(adds).toEqual([]);
-  await ch.getByTestId("plugins-channel-room").selectOption(roomId);
-  await ch.getByTestId("plugins-channel-agent").selectOption("echo");
+  // #2089: no room or agent select; ticked agents join the room pairing makes.
+  await ch.locator('[data-testid="binding-agent"][data-id="echo"]').check();
   await ch.getByTestId("plugins-channel-label").fill("G2 support");
   await ch.getByTestId("plugins-channel-secret").fill(CANARY);
   await ch.getByTestId("plugins-channel-add-submit").focus();
   await page.keyboard.press("Enter");
   await expect(ch.getByTestId("plugins-channel-code")).toHaveText("orcie-ABCDEFGH");
   expect(adds).toHaveLength(1);
-  expect(adds[0]).toMatchObject({ channelId: "team", conversationId: roomId, agentId: "echo", groupLabel: "G2 support", secrets: { BOT: CANARY } });
+  expect(adds[0]).toMatchObject({ channelId: "team", agentIds: ["echo"], groupLabel: "G2 support", secrets: { BOT: CANARY } });
   await expect(tr).toHaveCount(2);
   await actionsOnOneLine(tr, ch.getByTestId("plugins-channel-scroll"), width, `${tag} pairing`);
   await check(page, `${tag} code`, '[data-testid="plugins-channels"]', "plugins-channel-made-done");
