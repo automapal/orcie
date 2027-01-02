@@ -5,7 +5,7 @@ Decided with the lead in the room on 2026-12-05. Code: `packages/server/src/adap
 
 ## What it does
 
-- Each agent's `/data` is a sparse ext4 image, `<dataDir>/disks/<id>-data.disk` (20 GB by default), and its browser profile
+- Each agent's `/data` is a sparse ext4 image, `<dataDir>/disks/<id>-data.disk` (40 GB by default since 2027-01-02, owner; was 20), and its browser profile
   `/browser` is another, `<id>-browser.disk` (2 GB). Writes past the size fail with ENOSPC from the filesystem itself; the image
   file on the host never grows past its size, and only what is written takes space.
 - The image is attached to a loop device in the Docker engine's kernel and mounted through a local volume

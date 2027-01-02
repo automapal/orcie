@@ -40,6 +40,12 @@ export interface CloudSignIn {
   verifyPush?(token: string, body: Buffer): Checked<PushClaims>;
   /** Q150c (#2038 §6.1): asks the cloud to make a provider call for a shared-mode binding, signed with the instance key. Unset on a fake. */
   chatCall?(b: SharedBinding, req: PluginCloudCallWire): Promise<CloudCallSend>;
+  /** Q159 (#2038 §4): registers a pairing code's hash with the cloud, live until `expS` (epoch seconds, at most 10 minutes out). Unset on a fake. */
+  chatCode?(provider: string, codeHash: string, expS: number): Promise<ChatCodeAnswer>;
+  /** Q159 (#2038 §4): core paired `space`; the cloud writes its map row to `bindingRef`. Unset on a fake. */
+  chatBind?(provider: string, space: string, bindingRef: string): Promise<ChatBindAnswer>;
+  /** Q159 (#2038 §4): core unpaired `space`; `deleted` or `unknown` (the cloud had no row) are both done. Unset on a fake. */
+  chatUnbind?(provider: string, space: string): Promise<ChatUnbindAnswer>;
   /**
    * Registration, step 1: sends the instance's public key; returns where the owner approves (on the cloud, after Google) and a
    * `finish` that proves the key by signing the challenge and stores the instance id once the owner has approved.
@@ -73,6 +79,9 @@ export interface CloudSignIn {
   pollCert(orderId: string): Promise<CertPollAnswer>;
   completeName(requestId: string): Promise<{ kind: "waiting" } | { kind: "approved"; name: string; changed: boolean } | { kind: "refused"; code: string } | { kind: "cloud_unreachable" }>;
 }
+export type ChatCodeAnswer = { kind: "ok" } | { kind: "too_many_codes" | "duplicate" | "refused" | "cloud_unreachable" };
+export type ChatBindAnswer = { kind: "ok" } | { kind: "not_pending" | "space_taken" | "too_many_spaces" | "refused" | "cloud_unreachable" };
+export type ChatUnbindAnswer = { kind: "deleted" | "unknown" | "refused" | "cloud_unreachable" };
 export type LanReportAnswer = { kind: "ok" } | { kind: "rate_limited"; retryAfterS: number } | { kind: "refused"; code: string } | { kind: "cloud_unreachable" };
 export type MemberReportAnswer = LanReportAnswer;
 export type CertOrderAnswer = { kind: "accepted"; orderId: string; /** D144: past the week's cap the cloud queues the order; when it expects to start it (epoch seconds). */ readyBy?: number } | { kind: "busy" } | { kind: "rate_limited"; retryAfterS: number } | { kind: "refused"; code: string } | { kind: "cloud_unreachable" };
@@ -109,6 +118,9 @@ export const SIGN_LAN_ADDRESS = "orcie-d144-lan-address\n";
 export const SIGN_D84_REGISTER = "orcie-d84-register\n";
 export const SIGN_MEMBERS = "orcie-3242-members\n";
 export const SIGN_CHAT_CALL = "orcie-c1-chat-call\n";
+export const SIGN_CHAT_CODE = "orcie-c1-chat-code\n";
+export const SIGN_CHAT_BIND = "orcie-c1-chat-bind\n";
+export const SIGN_CHAT_UNBIND = "orcie-c1-chat-unbind\n";
 /** A chat call's answer wraps the body in JSON: room for the escaping, and base64 for media. */
 const CHAT_CALL_MAX = { body: 2 * PLUGIN_CLOUD_CALL_LIMITS.bodyBytes + 65_536, media: Math.ceil((PLUGIN_CLOUD_CALL_LIMITS.mediaBytes * 4) / 3) + 65_536 };
 const HTTP_STATUS = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 100 && v <= 599;
@@ -222,6 +234,37 @@ export function createCloudSignIn(o: {
       const headers: Record<string, string> = typeof ct === "string" && ct !== "" ? { "content-type": ct } : {};
       const raw = Buffer.from(got, "base64url");
       return { kind: "ok", status, headers, body: req.media ? raw.toString("base64") : raw.toString("utf8") };
+    },
+    // Q159: the cloud's wire is chat-google.ts registerCode / bind / unbind. A 5xx or no answer is `cloud_unreachable`.
+    async chatCode(provider, codeHash, expS) {
+      const instanceId = api.instanceId();
+      if (!instanceId) return { kind: "refused" };
+      const r = await signedPost("/api/v1/chat/codes", { instance_id: instanceId, provider, code_hash: codeHash, exp: expS, nonce: randomBytes(18).toString("base64url"), iat: o.nowS() }, SIGN_CHAT_CODE);
+      if (r.status === 0 || r.status >= 500) return { kind: "cloud_unreachable" };
+      if (r.status === 200 && r.json?.["ok"] === true) return { kind: "ok" };
+      if (r.status === 429 && r.json?.["error"] === "too_many_codes") return { kind: "too_many_codes" };
+      if (r.status === 409 && r.json?.["error"] === "duplicate") return { kind: "duplicate" };
+      return { kind: "refused" };
+    },
+    async chatBind(provider, space, bindingRef) {
+      const instanceId = api.instanceId();
+      if (!instanceId) return { kind: "refused" };
+      const r = await signedPost("/api/v1/chat/spaces", { instance_id: instanceId, provider, space, binding_ref: bindingRef, nonce: randomBytes(18).toString("base64url"), iat: o.nowS() }, SIGN_CHAT_BIND);
+      if (r.status === 0 || r.status >= 500) return { kind: "cloud_unreachable" };
+      if (r.status === 200 && r.json?.["ok"] === true) return { kind: "ok" };
+      if (r.status === 404) return { kind: "not_pending" };
+      if (r.status === 409 && r.json?.["error"] === "space_taken") return { kind: "space_taken" };
+      if (r.status === 429 && r.json?.["error"] === "too_many_spaces") return { kind: "too_many_spaces" };
+      return { kind: "refused" };
+    },
+    async chatUnbind(provider, space) {
+      const instanceId = api.instanceId();
+      if (!instanceId) return { kind: "refused" };
+      const r = await signedPost("/api/v1/chat/spaces/delete", { instance_id: instanceId, provider, space, nonce: randomBytes(18).toString("base64url"), iat: o.nowS() }, SIGN_CHAT_UNBIND);
+      if (r.status === 0 || r.status >= 500) return { kind: "cloud_unreachable" };
+      if (r.status === 200 && r.json?.["deleted"] === true) return { kind: "deleted" };
+      if (r.status === 404) return { kind: "unknown" };
+      return { kind: "refused" };
     },
     authorizeUrl(p) {
       const q = new URLSearchParams({ instance: api.instanceId() ?? "", purpose: p.purpose, state: p.state, nonce: p.nonce, redirect_uri: p.redirectUri });

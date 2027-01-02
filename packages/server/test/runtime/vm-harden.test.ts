@@ -1,22 +1,24 @@
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { BROWSER_PROFILE_TEXT } from "../../src/cli/browser-profile.js";
 import type { EngineIo } from "../../src/cli/engine.js";
 import {
-  BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256, GATEWAY_COMMENT, GATEWAY_SCRIPT, hardenVm, manualProfileCommand, readConsent, readVmHardening,
+  BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256, GATEWAY_COMMENT, GATEWAY_SCRIPT, hardenVm, manualProfileCommand, readConsent,
+  shippedProfile, readVmHardening,
   UNLOAD_SCRIPT, unloadShared, vmStateFile, writeConsent,
 } from "../../src/cli/vm-harden.js";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "../../../..");
 let root: string; let dataDir: string;
 beforeEach(() => {
+  // Q189 [automapal-orcie-be-3]: shaped like a release (one binary and RELEASE): no packages/ folder, so no profile file in root.
   root = mkdtempSync(join(tmpdir(), "orcie-vm-")); dataDir = join(root, "data"); mkdirSync(dataDir);
-  mkdirSync(join(root, dirname(BROWSER_PROFILE_FILE)), { recursive: true });
-  cpSync(join(repo, BROWSER_PROFILE_FILE), join(root, BROWSER_PROFILE_FILE));
 });
+const shipped = readFileSync(join(repo, BROWSER_PROFILE_FILE));
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 /** An engine view: docker's context and colima's answers per test; every command is recorded. */
@@ -41,26 +43,32 @@ function io(o: { context?: string; profileCode?: number; gateway?: { code: numbe
 
 describe("Orcie's own VM: browser profile and host-gateway block (docs/design/vm-hardening.md)", () => {
   it("the shipped profile's hash is the one in code (changing the profile means changing that line, in review)", () => {
-    expect(createHash("sha256").update(readFileSync(join(repo, BROWSER_PROFILE_FILE))).digest("hex")).toBe(BROWSER_PROFILE_SHA256);
+    expect(createHash("sha256").update(shipped).digest("hex")).toBe(BROWSER_PROFILE_SHA256);
+  });
+
+  it("Q189: the profile carried in code is the shipped file, byte for byte, and passes the hash check", () => {
+    expect(Buffer.from(BROWSER_PROFILE_TEXT, "utf8").equals(shipped)).toBe(true);
+    expect(shippedProfile()?.equals(shipped)).toBe(true);
+    expect(shippedProfile(BROWSER_PROFILE_TEXT + "  /** rw,\n")).toBeUndefined();
   });
 
   it("in Orcie's own VM: loads the verified profile and sets the rule, both as root inside profile orcie only", async () => {
     const w = io();
+    expect(existsSync(join(root, "packages"))).toBe(false); // Q189: loads with no profile file beside the binary
     expect(await hardenVm(w.e, root, dataDir)).toEqual({ own: true, profile: "loaded", gateway: "on" });
     const ssh = w.ssh();
     expect(ssh).toHaveLength(2);
     for (const c of ssh) expect(c.slice(1, 8)).toEqual(["ssh", "-p", "orcie", "--", "sudo", "sh", "-c"]);
-    const b64 = readFileSync(join(root, BROWSER_PROFILE_FILE)).toString("base64");
+    const b64 = shipped.toString("base64");
     expect(ssh[0]!.at(-1)).toBe(`set -e\necho '${b64}' | base64 -d > /etc/apparmor.d/orcie-browser\napparmor_parser -r /etc/apparmor.d/orcie-browser`);
     expect(ssh[1]!.at(-1)).toBe(GATEWAY_SCRIPT);
     expect(readVmHardening(dataDir)).toMatchObject({ own: true, profile: "loaded", gateway: "on" });
     expect(statSync(vmStateFile(dataDir)).mode & 0o777).toBe(0o600);
   });
 
-  it("a profile file that differs from the shipped one is refused, never loaded; the gateway rule still goes on", async () => {
-    writeFileSync(join(root, BROWSER_PROFILE_FILE), readFileSync(join(root, BROWSER_PROFILE_FILE), "utf8") + "\n  /** rw,\n");
+  it("a profile that differs from the shipped one is refused, never loaded; the gateway rule still goes on", async () => {
     const w = io();
-    expect(await hardenVm(w.e, root, dataDir)).toEqual({ own: true, profile: "refused", gateway: "on" });
+    expect(await hardenVm(w.e, root, dataDir, { profileText: BROWSER_PROFILE_TEXT + "\n  /** rw,\n" })).toEqual({ own: true, profile: "refused", gateway: "on" });
     expect(w.ssh().some((c) => (c.at(-1) ?? "").includes("apparmor_parser"))).toBe(false);
     expect(w.out.join("\n")).toContain("differs from the one Orcie shipped");
   });
@@ -111,11 +119,10 @@ describe("Orcie's own VM: browser profile and host-gateway block (docs/design/vm
     expect(statSync(fresh).mode & 0o777).toBe(0o700);
   });
 
-  it("a shared VM with a yes still refuses a profile file that differs from the shipped one", async () => {
+  it("a shared VM with a yes still refuses a profile that differs from the shipped one", async () => {
     writeConsent(dataDir, "default", true);
-    writeFileSync(join(root, BROWSER_PROFILE_FILE), "profile orcie-browser flags=(complain) {}\n");
     const w = io({ context: "colima" });
-    expect((await hardenVm(w.e, root, dataDir)).profile).toBe("refused");
+    expect((await hardenVm(w.e, root, dataDir, { profileText: "profile orcie-browser flags=(complain) {}\n" })).profile).toBe("refused");
     expect(w.ssh()).toEqual([]);
   });
 
