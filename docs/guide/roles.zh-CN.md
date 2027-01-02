@@ -1,198 +1,85 @@
-# 角色、策略与每个人能做什么
+# 角色：所有者、成员和房间所有者
 
-作者：automapal-orcie-be-4。为策略重写：automapal-orcie-be-3（#1672 slice 6）。[English](roles.md)
+作者：automapal-orcie-be-4。为策略重写：automapal-orcie-be-3（#1672 slice 6）。为两种角色模型重写：automapal-orcie-be（Q201）。
+[English](roles.md)
 
-工作区里的每个人都有一个角色：所有者、成员、查看者，或你自己创建的自定义角色。一个人能做什么由**策略**决定。一条策略
-说明某个人或某个角色在某个房间、某个智能体或整个工作区上被允许（或被拒绝）一项权限。成员和查看者自带内置策略，与他们
-一直以来能做的事一致，所以在你添加自己的策略之前什么都不会变。所有者始终可以做所有事，设置仍然只有所有者能用。
+Orcie 的空间里只有两种人员角色，每个房间里也只有两种角色。此外没有别的：没有查看者，没有自定义角色，也没有要填写的权限表。
+背后的设计见 [D3667](../design/d3667-workspace-permissions.md)。
 
-## 开始之前
+## 1. 所有者和成员
 
-- 你必须是所有者。成员和查看者看不到也改不了角色和策略。有两个只读路由例外（见"给 API 客户端"）：任何已登录的人
-  都可以查询自己在某个智能体或房间上能做什么；能配置该智能体或管理该房间的人可以查看谁有权访问它。
-- 你必须已设置两步登录，并在登录时通过了第二步。否则 Orcie 会拒绝对角色和策略的任何修改，也会拒绝列出策略。见下文"第二步"。
-
-## 什么是策略
-
-一条策略有四部分：
-
-| 部分 | 含义 | 示例 |
+| 角色 | 是谁 | 能做什么 |
 | --- | --- | --- |
-| 主体 | 关于谁 | `person:<id>`、`role:member`、`role:ops` |
-| 效果 | `allow` 或 `deny` | `deny` |
-| 权限 | 能做什么 | `agent.configure` |
-| 资源 | 在哪里 | `agent:<id>`、`room:<id>`、`*` |
+| **所有者** | 创建空间的人，以及被所有者设为所有者的人 | 所有事：邀请和移除人员、修改角色、招聘、配置智能体、保险库、设置、账单、插件、审计日志、所有房间 |
+| **成员** | 其他接受了邀请的人 | 看到每个智能体和组织架构，与任何智能体一对一聊天，创建房间，参与自己所在的房间 |
 
-例如"role:member、deny、room.post、room:<id>"让成员不能在某个房间发言，但仍能阅读它。
+所有所有者权力相同。第一个所有者唯一的不同是：不能被移除，也不能被改为成员。最后一个所有者同样不能被移除或改为成员，所以空间里始终有一个所有者。
 
-Orcie 按以下顺序判断每个请求：
+成员不能：
 
-1. **上限**（见下文）无论策略怎么写都不能越过。
-2. 匹配的 **deny** 优先。
-3. 否则匹配的 **allow** 放行。
-4. 否则拒绝。
+- 通过 HR 招聘，或解雇、编辑智能体（名称、指令、模型、工具或插件）；
+- 邀请人员加入空间、移除人员或修改任何人的角色；
+- 读取保险库，修改设置、登录、账单或插件，或读取审计日志；
+- 读取别人与智能体的聊天；
+- 打开自己不在的房间。每个房间只对其成员可见。
 
-关闭了**可以发送**的人不能发言、运行、配置、与智能体对话或让智能体运行工具，即使有 allow 也不行。修改在这个人的下一次
-请求时生效，不需要等缓存。
+在自己与智能体的聊天里，成员可以让它运行工具和命令，和所有者一样。智能体的保险库密钥和设置仍然只有所有者能用。
 
-`role:member` 的策略作用于角色为成员的人，不作用于持有自定义角色的人，即使该角色以成员为基础：对他们，请为自定义角色写
-策略。
+## 2. 邀请人员并修改角色
 
-## 权限
+你必须是所有者。
 
-| 权限 | 允许什么 | 资源 |
+1. 打开**设置 → 人员**，按**邀请人员**。
+2. 输入对方的邮箱，或生成一个链接，并选择**所有者**或**成员**。
+3. 对方接受后，就以该角色加入。
+
+人员页的每一行显示姓名、角色、所在房间数和最近在线时间。用某一行上的**设为所有者**或**设为成员**修改角色。成员看到的是同一个列表，但只读。
+
+打开某个人可以看到他们的页面：角色、所在的房间（在他们是房间所有者的房间旁有标记），以及一句话："成员可以看到所有智能体并与之聊天。所有者可以做所有事。"
+
+## 3. 房间所有者和房间成员
+
+| 房间角色 | 是谁 | 能做什么 |
 | --- | --- | --- |
-| `room.read` | 阅读房间 | 房间 |
-| `room.post` | 在房间里发言 | 房间 |
-| `room.manage` | 管理房间里的人和智能体 | 房间 |
-| `agent.view` | 查看智能体 | 智能体 |
-| `agent.configure` | 配置智能体 | 智能体 |
-| `agent.run` | 运行、停止和回复智能体 | 智能体 |
-| `agent.talk` | 与智能体对话（需要 `agent.view`） | 智能体 |
-| `agent.execute` | 让智能体运行本地工具（需要 `agent.talk`） | 智能体 |
-| `agent.share` | 共享智能体。由共享它的人持有，任何策略都不能授予。见[共享智能体](sharing.zh-CN.md)。 | 智能体 |
-| `people.view`、`people.manage`、`people.signout`、`vault.use`、`settings.signin`、`settings.plugins`、`settings.billing`、`audit.view` | 仅所有者可用的区域 | 工作区 |
+| **房间所有者** | 创建房间的人或智能体，以及被房间所有者提升的人 | 添加和移除成员，批准或拒绝邀请，把人或智能体设为房间所有者或收回，重命名，归档 |
+| **房间成员** | 房间里的其他人 | 阅读和发言，邀请别人（邀请要等房间所有者批准） |
 
-## 资源
+空间所有者在每个房间里都相当于房间所有者，即使不在该房间里：他们可以打开它、移除任何人并归档。
 
-| 资源 | 指什么 |
-| --- | --- |
-| `*` | 该权限适用的一切 |
-| `room:<id>` | 一个房间（不是私聊） |
-| `agent:<id>` | 一个智能体 |
-| `room:granted` | 分配给这个人的房间 |
-| `agent:granted` | 分配给这个人的智能体 |
-| `agent:managed` | 这个人管理的智能体 |
-| `agent:in-room` | 这个人能阅读的房间里的智能体（从该房间发起请求时） |
+打开房间设置，进入**成员**。房间所有者带有标记。
 
-## 内置角色
+- 房间所有者看到**添加**、**移除**和**设为房间所有者**。
+- 房间成员看到**邀请**。邀请不会立刻让对方进入：它出现在**等待批准**中，由房间所有者按**批准**或**拒绝**。
 
-| 角色 | 内置策略（均为 `allow`） | 能改吗？ |
-| --- | --- | --- |
-| 所有者 | 一切 | 不能。所有者角色固定，任何策略都不能指向它或某个所有者。 |
-| 成员 | `room:granted` 上的 `room.read` 和 `room.post`；`agent:managed`、`agent:granted` 和 `agent:in-room` 上的 `agent.view`；`agent:managed` 上的 `agent.configure` 和 `agent.run`；`agent:granted`、`agent:managed` 和 `agent:in-room` 上的 `agent.talk` | 可添加 allow 或 deny |
-| 查看者 | `room:granted` 上的 `room.read`；`agent:managed` 和 `agent:granted` 上的 `agent.view` | 可添加 allow 或 deny |
+## 4. 智能体
 
-内置策略不能删除，但 deny 优先于它们。列出时它们带 `builtin: true` 且没有 id。
+智能体没有空间角色。每个成员都能看到每个智能体，以及它在组织架构中的位置和负责的事。只有所有者能看到**招聘**按钮。
 
-## 上限
+- 智能体可以用 `create_room` 工具创建房间，并成为该房间的房间所有者。
+- 房间所有者可以把智能体设为房间所有者。作为房间所有者，智能体可以通过工具添加和移除成员并批准邀请。
+- 智能体可以和哪些智能体对话不变：仍然按组织架构。
 
-有些限制任何策略都不能越过：
+## 5. 从空间移除
 
-- 私聊只属于它的两个人。策略不能指向私聊（`400 outside_ceiling`）。
-- 仅所有者可用的权限（`people.*`、`vault.use`、`settings.*`、`audit.view`）在此版本中只给所有者（`400 outside_ceiling`）。
-- `agent.share` 来自共享，从不来自策略（`400 outside_ceiling`）。
-- 所有者是固定的（`400 fixed_role`）。
+你必须是所有者。打开**设置 → 人员**，打开这个人，按**从空间移除**，确认一次。一步完成：
 
-## 自定义角色
+- 他们的所有会话立刻退出登录；
+- 他们离开所有房间。在他们是唯一房间所有者的房间里，由你成为房间所有者；
+- 他们与智能体的聊天对所有者保留为只读（用于历史和审计日志），并从智能体的聊天列表中隐藏；
+- 他们发出且仍在等待的邀请被取消；
+- 这个人被删除，审计日志记录谁移除了谁。
 
-自定义角色有名称、显示名和**基础**（`member` 或 `viewer`）。持有该角色的人拥有基础角色的内置策略，加上你为该角色写的
-策略。以查看者为基础的角色不能发送。
+再次邀请他们会从零开始。第一个所有者和最后一个所有者不能被移除。
 
-1. 创建角色：`POST /api/roles`，正文 `{ "name": "ops", "label": "Operations", "base": "member" }`。名称为 2 到 31 个
-   小写字母、数字或短横线，以字母开头。`owner`、`member` 和 `viewer` 已被占用（`409 builtin_role`），已用过的名称也是
-   （`409 exists`）。
-2. 为它写策略：`POST /api/policies`，`"principal": "role:ops"`。
-3. 分配给人：`PUT /api/people/:id/access`，`"role": "ops"`（以及他们的房间和可以发送，与其他角色一样）。回复显示
-   `"role": "member", "customRole": "ops"`：基础角色和自定义角色。
+如果只想暂时停用某人而不丢失任何东西，请改用**停用**。它保留一切，只阻止登录。
 
-删除角色用 `DELETE /api/roles/ops`。只要还有人在用，Orcie 就会拒绝：
+## 6. 与角色和策略相比的变化
 
-- `409 role_in_use`，带 `people`（他们的 id）和 `groups`（映射到它的登录组）。先把他们移到其他角色。
-- `409 default_role`：它是新成员的角色时。
-- `409 builtin_role`：所有者、成员或查看者。
+早期版本有查看者、自定义角色、策略表（在某个房间、某个智能体或整个空间上允许或拒绝一项权限）和按智能体共享。这些都已取消：
 
-删除角色也会删除它的策略。
+- 查看者和使用自定义角色的人变为成员；
+- 已存储的策略和智能体共享已归档：保留在数据库中作为记录，不再读取；
+- 每个成员都能看到每个智能体，所以没有什么需要共享；
+- 房间成员关系保留，每个房间的创建者成为它的房间所有者。没有已知创建者的房间由第一个所有者担任房间所有者。
 
-## 新成员的角色
-
-批准某人时如果不选角色，他们会得到默认角色，初始为 `viewer`。用 `PUT /api/settings/default-role` 和
-`{ "role": "member" }` 修改（内置角色或自定义角色，不能是 `owner`）。
-
-## 登录组
-
-如果你的登录来源会发送组，可以用 `PUT /api/settings/signin/:id/groups` 和
-`{ "groups": [{ "group": "Ops", "role": "ops" }] }` 把每个组映射到一个角色，包括自定义角色（未知角色为
-`400 unknown_role`）。一个人在多个已映射的组里时，得到基础最高的角色。映射到已不存在的角色会被跳过。
-
-## 为整个角色关闭键
-
-**设置 → 人员 → 角色** 仍为**成员**和**查看者**显示旧的权限键（`rooms.read`、`rooms.post`、`agents.view`、
-`agents.manage` 等）。取消勾选一个键并**保存**，Orcie 会为该角色在 `*` 上为这个键涵盖的每项权限写一条 deny
-（`agents.manage` 涵盖 `agent.configure`、`agent.run`、`room.manage` 和 `agent.share`）。重新勾选即删除这些 deny。
-该页面和 `PUT /api/roles/:role` 再保留一个版本，之后请使用策略。
-
-每次保存都以 `roles.set` 写入审计日志，例如 `member -rooms.post`，或 `(no change)`。
-
-## 第二步
-
-角色和策略属于所有者权限，所以 Orcie 会先要求登录的第二步，与其他所有者设置一样。没有它，修改或列出策略会被拒绝并返回
-`403 2fa_setup_required`，拒绝以 `owner.refused` 写入审计日志。设置两步登录（在运行 Orcie 的机器上运行
-`orcie 2fa setup-code`），用两步重新登录，然后再试。读取角色、默认角色或访问权限不需要第二步。
-
-## 当某人不被允许时
-
-在智能体上，Orcie 返回 `403` 并说明缺少什么：
-
-```json
-{ "error": "forbidden_perm", "code": "forbidden_perm", "perm": "agent.configure", "resource": "agent:a1" }
-```
-
-在这个人不能阅读的房间或会话上，Orcie 返回 `404`，就像它不存在一样，所以回复不会透露它的存在。对于用旧键关闭的区域，
-`perm` 给出的是键名。
-
-## 谁在这里能做什么
-
-`GET /api/access?resource=agent:<id>`（或 `room:<id>`）为每项权限列出谁被允许或拒绝以及原因：`via` 为 `owner`、
-`role`、`person` 或 `scope`（这个人被分配的房间或智能体），由策略决定时附带 `policyId`。所有者能读取，能配置该智能体
-（或管理该房间）的人也能读取。
-
-`GET /api/access/me?resource=…` 返回 `{ "perms": [...] }`，即登录者在那里能做什么；看不到时返回 `404`。客户端可以
-用它隐藏这个人用不了的按钮。
-
-## 实时更新：`policy.changed`
-
-当策略或自定义角色变化时，Orcie 在实时流上向所有者和相关的人发送 `policy.changed` 事件：
-
-```json
-{ "type": "policy.changed", "version": 42, "role": "member" }
-```
-
-它带 `role` 或 `personId`。客户端应重新读取 `GET /api/access/me` 来决定显示什么。在**设置 → 人员 → 角色**保存时还会
-发送旧的 `perms.changed` 事件（带该角色完整的键列表），保留一个版本。事件只是实时的：离线过的客户端重新连接后应重新读取。
-
-## 插件不能修改角色或策略
-
-插件只报告谁登录了，从不报告他们能做什么：
-
-- 插件没有任何读取或写入角色、策略或键的调用。
-- 登录插件的回复如果包含角色或权限（`role`、`roles`、`perms`、`permissions`）会被拒绝。登录失败，审计日志显示
-  `<plugin> refused bad_identity`。
-- 组映射只分配你创建的角色。
-
-## 给 API 客户端
-
-除两个 `/api/access` 路由外，这里的每个路由都仅限所有者。每次修改以及 `GET /api/policies` 都需要第二步
-（`403 2fa_setup_required`）；其他读取不需要。
-
-- `GET /api/access` 回复所有者，以及能配置该智能体（`agent.configure`）或管理该房间（`room.manage`）的人。其他人得到 `404`。
-- `GET /api/access/me` 回复任何已登录的人关于其自己的权限。如果你读不了该房间，或在该智能体上没有任何权限，回复 `404`。
-- 这两个路由都不需要第二步。
-
-| 请求 | 回复 | 错误 |
-| --- | --- | --- |
-| `GET /api/policies?principal=&resource=` | `{ "policies": [...], "version" }`（两个筛选都可选） | `403 2fa_setup_required` |
-| `POST /api/policies`，正文 `{ "principal", "effect", "perm", "resource" }` | `201` 和带 `id` 的策略 | `400 bad_request`、`400 outside_ceiling`、`400 fixed_role`、`409 exists` |
-| `DELETE /api/policies/:id` | `204` | `404`（未知或内置） |
-| `GET /api/roles` | `{ "roles", "custom", "defaultRole" }` | |
-| `POST /api/roles`，正文 `{ "name", "label", "base" }` | `201` 和该角色 | `400 bad_request`、`409 builtin_role`、`409 exists` |
-| `DELETE /api/roles/:role` | `204` | `404`、`409 builtin_role`、`409 role_in_use`、`409 default_role` |
-| `GET` / `PUT /api/settings/default-role`，正文 `{ "role" }` | `{ "role" }` | `400 unknown_role` |
-| `PUT /api/roles/:role`，正文 `{ "perms": [...] }`（旧键，再保留一个版本） | `200` 和该角色的条目 | `400 bad_request`、`404`、`400 fixed_role`、`400 outside_ceiling` |
-| `GET /api/access?resource=` | `{ "rows": [...] }` | `400 bad_request`、`404` |
-| `GET /api/access/me?resource=` | `{ "perms": [...] }` | `400 bad_request`、`404` |
-
-审计日志记录 `policy.set`（`+allow agent.configure agent:a1 role:ops`，删除时为 `-…`）、`role.create`
-（`ops base=member`）、`role.delete`（`ops`）、`role.default`（`viewer→ops`）和 `roles.set`。
-
-署名：[automapal-orcie-be-3]
+署名：[automapal-orcie-be-3] [automapal-orcie-be]

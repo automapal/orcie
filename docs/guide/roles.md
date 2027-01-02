@@ -1,213 +1,99 @@
-# Roles, policies and what each person may do
+# Roles: owners, members and room owners
 
-Author: automapal-orcie-be-4. Rewritten for policies by automapal-orcie-be-3 (#1672 slice 6). [简体中文](roles.zh-CN.md)
+Author: automapal-orcie-be-4. Rewritten for policies by automapal-orcie-be-3 (#1672 slice 6). Rewritten for the two-role
+model by automapal-orcie-be (Q201). [简体中文](roles.zh-CN.md)
 
-<!-- hr-capability: Give each person a role (owner, member, viewer or a custom role you make) and allow or deny one permission for a person or role on one room, one agent or the whole workspace; Settings → People → Roles, and the Policy API (owners, two-step) -->
+<!-- hr-capability: Give each person one of two roles, owner (can do everything) or member (sees and chats with every agent and creates rooms), make people room owners who add, remove and approve who is in a room, and remove a person from the space in one step; Settings → People (owners), and Room settings → Members (room owners) -->
 
-Everyone in a workspace has a role: owner, member, viewer or a custom role you make. What a person may do comes from
-**policies**. A policy says that a person or a role is allowed (or denied) one permission on one room, one agent or the
-whole workspace. Member and viewer come with built-in policies that match what they could always do, so nothing changes
-until you add your own. Owners always may do everything, and Settings stays owners-only.
+Orcie has two roles for people in a space and two roles in each room. Nothing else: there are no viewers, no custom roles
+and no permission table to fill in. The design behind it is [D3667](../design/d3667-workspace-permissions.md).
 
-## Before you start
+## 1. Owner and member
 
-- You must be an owner. Members and viewers can't see or change roles or policies. Two read-only routes are the
-  exception (see "For API clients"): any signed-in person may ask what they may do on an agent or room, and anyone
-  who may configure that agent or manage that room may see who has access to it.
-- You must have set up two-step sign-in and passed the second step when you signed in. Without it, Orcie refuses every
-  change to roles and policies, and also refuses to list policies. See "The second step" below.
-
-## What a policy is
-
-A policy has four parts:
-
-| Part | What it says | Examples |
+| Role | Who | Can |
 | --- | --- | --- |
-| Principal | Who it is about | `person:<id>`, `role:member`, `role:ops` |
-| Effect | `allow` or `deny` | `deny` |
-| Permission | What they may do | `agent.configure` |
-| Resource | Where | `agent:<id>`, `room:<id>`, `*` |
+| **Owner** | The person who created the space, and anyone an owner makes an owner | Everything: invite and remove people, change roles, hire, configure agents, the vault, settings, billing, plugins, the audit log, every room |
+| **Member** | Everyone else who accepted an invite | See every agent and the org chart, chat one to one with any agent, create rooms, take part in the rooms they are in |
 
-For example, "role:member, deny, room.post, room:<id>" stops members from posting in one room while they keep reading it.
+All owners are equal. The one thing the first owner has that others don't: they can't be removed or made a member. The last
+owner can't be removed or made a member either, so a space always has an owner.
 
-Orcie decides each request in this order:
+A member can't:
 
-1. **Ceilings** (below) can never be crossed, whatever the policies say.
-2. A matching **deny** wins.
-3. Otherwise a matching **allow** lets it through.
-4. Otherwise the answer is no.
+- hire through HR, or fire or edit an agent (its name, instructions, model, tools or plugins);
+- invite people to the space, remove people or change anyone's role;
+- read the vault, change settings, sign-in, billing or plugins, or read the audit log;
+- read another person's chat with an agent;
+- open a room they are not in. Every room is private to its members.
 
-A person whose **Can send** is off can't post, run, configure, talk to or let an agent run tools, even with an allow. A
-change applies on the person's next request; there's no cache to wait for.
+In their own chat with an agent, a member can have it run its tools and commands, as an owner can. The agent's vault
+secrets and settings still stay owner-only.
 
-A policy for `role:member` reaches people whose role is member. It doesn't reach someone who holds a custom role, even
-one based on member: for them, write the policy for the custom role.
+## 2. Invite a person and change their role
 
-## Permissions
+You must be an owner.
 
-| Permission | What it allows | Resource |
+1. Open **Settings → People** and press **Invite person**.
+2. Enter their email, or make a link, and pick **Owner** or **Member**.
+3. When they accept, they join with that role.
+
+Each row on the People page shows the person's name, role, how many rooms they are in and when they were last seen. Use
+**Make owner** or **Make member** on a row to change the role. Members see the same list, read-only.
+
+Open a person to see their page: their role, the rooms they are in (with a badge where they are a room owner), and the line
+"Members can see and chat with all agents. Owners can do everything."
+
+## 3. Room owners and room members
+
+| Room role | Who | Can |
 | --- | --- | --- |
-| `room.read` | Read the room | Room |
-| `room.post` | Post in the room | Room |
-| `room.manage` | Manage the room's people and agents | Room |
-| `agent.view` | See the agent | Agent |
-| `agent.configure` | Configure the agent | Agent |
-| `agent.run` | Run, stop and answer the agent | Agent |
-| `agent.talk` | Talk to the agent (needs `agent.view`) | Agent |
-| `agent.execute` | Let the agent run its local tools (needs `agent.talk`) | Agent |
-| `agent.share` | Share the agent. Held by the person who shares it; no policy grants it. See [Share an agent](sharing.md). | Agent |
-| `people.view`, `people.manage`, `people.signout`, `vault.use`, `settings.signin`, `settings.plugins`, `settings.billing`, `audit.view` | Owner-only areas | Workspace |
+| **Room owner** | The person or agent who created the room, and anyone a room owner promotes | Add and remove members, approve or decline invites, make people or agents room owners and take it back, rename, archive |
+| **Room member** | Everyone else in the room | Read and post, and invite someone (the invite waits for a room owner) |
 
-`agent.configure` on an agent also lets a person answer, snooze and dismiss that agent's requests, which they are told of and see in Needs you, without an `agent.run` allow. An explicit `agent.run` deny on the agent still refuses it.
+Space owners act as room owners in every room, even a room they are not in: they can open it, remove anyone and archive it.
 
-## Resources
+Open the room's settings and go to **Members**. Room owners carry a badge.
 
-| Resource | What it names |
-| --- | --- |
-| `*` | Everything the permission applies to |
-| `room:<id>` | One room (not a direct conversation) |
-| `agent:<id>` | One agent |
-| `room:granted` | The rooms the person was given |
-| `agent:granted` | The agents the person was given |
-| `agent:managed` | The agents the person manages |
-| `agent:in-room` | The agents in a room the person reads, when they ask from that room |
+- A room owner sees **Add**, **Remove** and **Make room owner**.
+- A room member sees **Invite**. The invite doesn't let the person in yet: it waits under **Waiting for approval**, where a
+  room owner presses **Approve** or **Decline**.
 
-## Built-in roles
+## 4. Agents
 
-| Role | Built-in policies (all `allow`) | Can you change it? |
-| --- | --- | --- |
-| Owner | Everything | No. The owner role is fixed, and no policy may name it or an owner. |
-| Member | `room.read` and `room.post` on `room:granted`; `agent.view` on `agent:managed`, `agent:granted` and `agent:in-room`; `agent.configure` and `agent.run` on `agent:managed`; `agent.talk` on `agent:granted`, `agent:managed` and `agent:in-room` | Add allows or denies |
-| Viewer | `room.read` on `room:granted`; `agent.view` on `agent:managed` and `agent:granted` | Add allows or denies |
+Agents have no space role. Every member sees every agent, with its place in the org chart and what it is responsible for.
+Only owners see the **Hire** button.
 
-Built-in policies can't be deleted, but a deny beats them. They are listed with `builtin: true` and no id.
+- An agent can create a room with its `create_room` tool, and it becomes the room owner.
+- A room owner can make an agent a room owner. As a room owner, the agent can add and remove members and approve invites
+  through its tools.
+- Which agents an agent may talk to doesn't change: that still follows the org chart.
 
-## Ceilings
+## 5. Remove from space
 
-Some limits no policy can cross:
+You must be an owner. Open **Settings → People**, open the person and press **Remove from space**, then confirm once. In
+one step:
 
-- A direct conversation is only ever its two people's. A policy can't name one (`400 outside_ceiling`).
-- The owner-only permissions (`people.*`, `vault.use`, `settings.*`, `audit.view`) are never given to anyone but an owner
-  in this version (`400 outside_ceiling`).
-- `agent.share` comes from sharing, never from a policy (`400 outside_ceiling`).
-- The owner is fixed (`400 fixed_role`).
+- every session of theirs is signed out at once;
+- they leave every room. In a room where they were the only room owner, you become the room owner;
+- their chats with agents are kept read-only for owners (for history and the audit log) and hidden from the agent's chat
+  list;
+- invites they sent that are still waiting are cancelled;
+- the person is deleted, and the audit log records who removed whom.
 
-## Custom roles
+Inviting them again starts from nothing. The first owner and the last owner can't be removed.
 
-A custom role has a name, a label and a **base**, `member` or `viewer`. A person with the role holds the base's built-in
-policies, plus the policies you write for the role. A viewer-based role can't send.
+To stop someone for a while without losing anything, use **Turn off** instead. It keeps everything and only blocks
+sign-in.
 
-1. Make the role: `POST /api/roles` with `{ "name": "ops", "label": "Operations", "base": "member" }`. The name is 2 to
-   31 lowercase letters, digits or dashes and starts with a letter. `owner`, `member` and `viewer` are taken
-   (`409 builtin_role`), and so is a name you already used (`409 exists`).
-2. Give it policies: `POST /api/policies` with `"principal": "role:ops"`.
-3. Give it to people: `PUT /api/people/:id/access` with `"role": "ops"` (and their rooms and Can send, as for any role).
-   The answer shows `"role": "member", "customRole": "ops"`: the base and the custom role.
+## 6. What changed from roles and policies
 
-To delete a role, `DELETE /api/roles/ops`. Orcie refuses while anyone uses it:
+Earlier versions had viewers, custom roles, a policy table (allow or deny one permission on one room, agent or the whole
+space) and per-agent sharing. Those are gone:
 
-- `409 role_in_use` with `people` (their ids) and `groups` (sign-in groups mapped to it). Move them to another role first.
-- `409 default_role` while it is the role for new members.
-- `409 builtin_role` for owner, member or viewer.
+- viewers and people on custom roles became members;
+- stored policies and agent shares were archived: kept in the database for the record, no longer read;
+- every member sees every agent, so there is nothing to share;
+- room membership is kept, and each room's creator became its room owner. A room with no known creator got the first owner
+  as room owner.
 
-Deleting a role also deletes its policies.
-
-## The role for new members
-
-When you approve someone without choosing a role, they get the default role, `viewer` to start with. Change it with
-`PUT /api/settings/default-role` and `{ "role": "member" }` (a built-in role or a custom one; not `owner`).
-
-## Sign-in groups
-
-If your sign-in source sends groups, you can map each group to a role with `PUT /api/settings/signin/:id/groups` and
-`{ "groups": [{ "group": "Ops", "role": "ops" }] }`, custom roles included (an unknown role is `400 unknown_role`).
-A person in several mapped groups gets the role with the highest base. A mapping to a role that no longer exists is
-skipped.
-
-## Turn keys off for a whole role
-
-**Settings → People → Roles** still shows the older permission keys (`rooms.read`, `rooms.post`, `agents.view`,
-`agents.manage` and so on) for **Member** and **Viewer**. Untick a key and **Save**, and Orcie writes a deny on `*` for
-that role for each permission the key covers (`agents.manage` covers `agent.configure`, `agent.run`, `room.manage` and
-`agent.share`). Tick it again to remove the denies. The page and `PUT /api/roles/:role` stay for one release; after that,
-use policies.
-
-Each save is written to the audit log as `roles.set`, for example `member -rooms.post`, or `(no change)`.
-
-## The second step
-
-Roles and policies are owner power, so Orcie asks for the second sign-in step first, as other owner settings do. Without
-it, a change or a policy listing is refused with `403 2fa_setup_required`, and the refusal is written to the audit log as `owner.refused`.
-Set up two-step sign-in (run `orcie 2fa setup-code` on the machine Orcie runs on), sign in again with both steps, then
-try again. Reading the roles, the default role or your access doesn't need it.
-
-## When someone may not
-
-On an agent, Orcie answers `403` and names what was missing:
-
-```json
-{ "error": "forbidden_perm", "code": "forbidden_perm", "perm": "agent.configure", "resource": "agent:a1" }
-```
-
-On a room or conversation the person can't read, Orcie answers `404`, as if it didn't exist, so the answer never tells
-them it's there. For an area turned off with the old keys, `perm` names the key.
-
-## Who can do what here
-
-`GET /api/access?resource=agent:<id>` (or `room:<id>`) lists, for each permission, who is allowed or denied and why:
-`via` is `owner`, `role`, `person` or `scope` (the person's given rooms or agents), with the `policyId` when a policy
-decided it. Owners can read it, and so can a person who may configure that agent (or manage that room).
-
-`GET /api/access/me?resource=…` answers `{ "perms": [...] }`, what the signed-in person may do there, or `404` if they
-can't see it. A client can use it to hide buttons a person can't use.
-
-## Live updates: `policy.changed`
-
-When a policy or custom role changes, Orcie sends a `policy.changed` event on the live stream to the owners and to the
-people it is about:
-
-```json
-{ "type": "policy.changed", "version": 42, "role": "member" }
-```
-
-It names a `role` or a `personId`. A client should read `GET /api/access/me` again for what it shows. Saving on
-**Settings → People → Roles** also sends the older `perms.changed` event with the role's full key list, for one release.
-Events are live only: a client that was offline should read again after it reconnects.
-
-## Plugins can't change roles or policies
-
-Plugins report who signed in, never what they may do:
-
-- A plugin has no call that reads or writes roles, policies or keys.
-- A sign-in plugin whose reply names a role or permissions (`role`, `roles`, `perms`, `permissions`) is refused. The
-  sign-in fails and the audit log shows `<plugin> refused bad_identity`.
-- A group mapping assigns only roles you made.
-
-## For API clients
-
-Every route here is owner-only except the two `/api/access` routes. Every change, and also `GET /api/policies`,
-needs the second step (`403 2fa_setup_required`); the other reads don't.
-
-- `GET /api/access` answers the owner and anyone who may configure that agent (`agent.configure`) or manage that room
-  (`room.manage`). Anyone else gets `404`.
-- `GET /api/access/me` answers any signed-in person about themselves. It answers `404` if you can't read that room or
-  hold nothing on that agent.
-- Neither needs the second step.
-
-| Request | Answers | Errors |
-| --- | --- | --- |
-| `GET /api/policies?principal=&resource=` | `{ "policies": [...], "version" }` (both filters optional) | `403 2fa_setup_required` |
-| `POST /api/policies` with `{ "principal", "effect", "perm", "resource" }` | `201` and the policy with its `id` | `400 bad_request`, `400 outside_ceiling`, `400 fixed_role`, `409 exists` |
-| `DELETE /api/policies/:id` | `204` | `404` unknown or built-in |
-| `GET /api/roles` | `{ "roles", "custom", "defaultRole" }` | |
-| `POST /api/roles` with `{ "name", "label", "base" }` | `201` and the role | `400 bad_request`, `409 builtin_role`, `409 exists` |
-| `DELETE /api/roles/:role` | `204` | `404`, `409 builtin_role`, `409 role_in_use`, `409 default_role` |
-| `GET` / `PUT /api/settings/default-role` with `{ "role" }` | `{ "role" }` | `400 unknown_role` |
-| `PUT /api/roles/:role` with `{ "perms": [...] }` (old keys, one more release) | `200` and that role's entry | `400 bad_request`, `404`, `400 fixed_role`, `400 outside_ceiling` |
-| `GET /api/access?resource=` | `{ "rows": [...] }` | `400 bad_request`, `404` |
-| `GET /api/access/me?resource=` | `{ "perms": [...] }` | `400 bad_request`, `404` |
-
-The audit log records `policy.set` (`+allow agent.configure agent:a1 role:ops`, or `-…` when removed), `role.create`
-(`ops base=member`), `role.delete` (`ops`), `role.default` (`viewer→ops`) and `roles.set`.
-
-Signed: [automapal-orcie-be-3]
+Signed: [automapal-orcie-be-3] [automapal-orcie-be]

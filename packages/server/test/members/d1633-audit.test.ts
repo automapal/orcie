@@ -2,7 +2,7 @@
 // that holds is a plain test; one that doesn't is it.fails with the reason in its title, so the file passes today and turns red
 // (the it.fails "passes") the day the gap is closed: flip it to it() then.
 //
-// Gaps found (7, search, paging and bulk roles, is closed):
+// Gaps found (7, search, paging and bulk roles, is closed; 9 closed with the D3667 guide rewrite, Q201 [automapal-orcie-be]):
 //   6. No company admin role: the people/settings/vault permissions are owner-only ceilings, so no policy can let a non-owner
 //      manage members or roles (POST /api/policies answers 400 outside_ceiling).
 //   9. Both guides (docs/guide/roles.md and roles.zh-CN.md) still send owners to a "Settings → People → Roles" key editor
@@ -198,12 +198,14 @@ describe("#1633 acceptance audit [automapal-orcie-be-2]", () => {
     expect(src("apps/web/src/App.tsx")).toContain("const gates = shellGates(perms);");
   });
 
-  it.fails("9. GAP: the en and zh-CN guides still send owners to a Settings → People → Roles key editor the web no longer has", () => {
+  // Q201 [automapal-orcie-be]: the guides now describe D3667's two roles (owner, member) and room owners, with no key editor.
+  it("9. the en and zh-CN guides describe owner, member and room owner, and no longer send owners to a key editor", () => {
     const en = src("docs/guide/roles.md"), zh = src("docs/guide/roles.zh-CN.md");
     expect(en).toContain("[简体中文](roles.zh-CN.md)");
-    for (const d of [en, zh]) for (const s of ["POST /api/roles", "/api/settings/default-role", "policy.changed", "bad_identity", "outside_ceiling"]) expect(d).toContain(s);
-    // the web lost the key editor in #1783; the guides still describe it
-    expect(src("apps/web/src/RolesPoliciesSection.tsx")).not.toContain("rooms.read");
+    expect(zh).toContain("[English](roles.md)");
+    for (const s of ["**Owner**", "**Member**", "**Room owner**", "Waiting for approval", "Remove from space"]) expect(en).toContain(s);
+    for (const s of ["**所有者**", "**成员**", "**房间所有者**", "等待批准", "从空间移除"]) expect(zh).toContain(s);
+    for (const d of [en, zh]) for (const s of ["POST /api/policies", "/api/settings/default-role", "outside_ceiling"]) expect(d).not.toContain(s);
     expect(en).not.toContain("**Settings → People → Roles** still shows the older permission keys");
     expect(zh).not.toContain("**设置 → 人员 → 角色** 仍为**成员**和**查看者**显示旧的权限键");
   });
