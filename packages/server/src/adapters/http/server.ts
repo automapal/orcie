@@ -4656,10 +4656,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** A co-owner's own DM with every agent, made when they need it (the list is read, or a message is posted). */
   const ensureCoOwnerDms = (p: Person) => { if (isCoOwner(p)) for (const a of store.agents()) store.ensureCoOwnerDm(a.id, p.id); };
   /** D115: old posts of the first owner are stored as "Owner"; every owner line shows its owner's current name. */
+  /** Q187: the id people.create gives a person (`p_` and 12 base64url characters); "owner", "remote" and plugin ids are not. */
+  const PERSON_ID = /^p_[A-Za-z0-9_-]{12}$/;
   const ownerNamed = (m: { senderId: string; senderRole: string; senderName: string }) => {
+    if (m.senderRole !== "owner" && m.senderRole !== "member") return m.senderName;
+    const o = PERSON_ID.test(m.senderId) ? people.get(m.senderId) : undefined;
+    if (!o && PERSON_ID.test(m.senderId)) return "Removed person"; // Q187 [automapal-orcie-fe-2]: DELETE /api/people/:id keeps their lines, not their name
     if (m.senderRole !== "owner") return m.senderName;
-    const o = people.get(m.senderId);
-    return o && o.role === "owner" ? ownerName(o) : m.senderName;
+    const f = o ?? people.get(m.senderId);
+    return f && f.role === "owner" ? ownerName(f) : m.senderName;
   };
   /** #358: the name a shared-room line from an owner goes out with (room.msg sender.displayName): the owner's own Orcie name,
    *  not the stored "Owner" placeholder, and never an email address or its local part. */
@@ -6980,6 +6985,37 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           cutStreams(ended);
           audit.record({ kind: "person.signed_out", detail: `${person.id} by ${session!.person.id}` }, clock.now());
           if (ended.includes(session!.key)) res.setHeader("Set-Cookie", `${sidOf(req)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureReq(req) ? "; Secure" : ""}`);
+          return send(res, 204);
+        }
+        case "DELETE /api/people/:id": {
+          // Q187 [automapal-orcie-fe-2]: remove a person for good. Owner only; never yourself, never the first owner (so never the last
+          // owner), and only the first owner removes a co-owner. Every sign-in ends; their grants, person:<id> policy rows, DM cap and
+          // sign-in links go; their past messages stay and show as "Removed person" (ownerNamed).
+          req.resume();
+          const person = people.get(id!);
+          if (!person) return send(res, 404, { error: "not_found" });
+          if (person.id === session!.person.id) return send(res, 409, { error: "self", code: "self" });
+          if (person.id === OWNER_ID) return send(res, 409, { error: "owner_record", code: "owner_record" });
+          if (isCoOwner(person) && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+          if (person.role === "owner" && people.list().filter((p) => p.role === "owner" && p.state !== "disabled").length <= 1) return send(res, 409, { error: "last_owner", code: "last_owner" });
+          const rows = policiesStore.rows().filter((r) => r.principalKind === "person" && r.principalId === person.id);
+          const after = revokeSnapshotOf([...agentsReachedBy(person.id, []), ...rows.flatMap((r) => policyAgents(r.resource))]);
+          cutStreams(sessions.deletePerson(person.id));
+          endAgentGrants({ personId: person.id });
+          twoOf(person)?.reset();
+          passwords.remove(person.id);
+          notifyPrefs.forget(person.id); void pluginHost.forgetPerson(person.id); pushSubs.forget(person.id);
+          signinSourceStore.dropPersonGroups(person.id);
+          for (const r of rows) {
+            if (r.id) policiesStore.remove(r.id);
+            audit.record({ kind: "policy.set", detail: `-${r.effect} ${r.perm} ${r.resource} person:${r.principalId} (by ${session!.person.id})` }, clock.now());
+          }
+          people.remove(person.id);
+          audit.record({ kind: "person.removed", detail: `${person.id} (${person.role}) by ${session!.person.id}` }, clock.now());
+          if (rows.length) store.publishEvent({ type: "policy.changed", version: policiesStore.version(), personId: person.id });
+          after();
+          recheckTodos(person.id);
+          publishAccess();
           return send(res, 204);
         }
         case "GET /api/sessions":
