@@ -161,13 +161,13 @@ function world() {
     isAgentMember: (cid, aid) => store.conversation(cid)?.memberIds.includes(aid) === true,
     checkText: () => undefined,
     postGuest: (g) => {
-      const cid = g.binding.conversationId;
+      const cid = g.conversationId;
       const r = store.append({ conversationId: cid, senderId: g.senderId, senderName: g.senderName, senderRole: "guest", text: g.text,
         ...(g.parentSeq !== undefined ? { parentSeq: g.parentSeq } : {}),
         channel: { bindingId: g.binding.bindingId, groupLabel: g.binding.groupLabel, entryLabel: g.entryLabel } });
       if (r.status !== "created") throw new Error(`guest post: ${r.status}`);
-      router.onMessage(cid, { senderId: g.senderId, senderRole: "guest", text: g.text,
-        ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), wakeOnly: g.binding.agentId });
+      if (g.wakeAgent) router.onMessage(cid, { senderId: g.senderId, senderRole: "guest", text: g.text,
+        ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), wakeOnly: g.wakeAgent });
       return { seq: r.message.seq, threadSeq: r.thread?.parentSeq ?? r.message.seq };
     },
     callPlugin: (pid, method, params) => {
