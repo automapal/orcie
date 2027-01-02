@@ -26,7 +26,7 @@ const BINDINGS = (name: string) => `${name} (workspace_id TEXT NOT NULL, binding
       channel_id TEXT NOT NULL, tenant TEXT, group_id TEXT, group_label TEXT NOT NULL, conversation_id TEXT, agent_id TEXT,
       grant_kind TEXT NOT NULL, senders TEXT NOT NULL, state TEXT NOT NULL, broken_reason TEXT, created_by TEXT NOT NULL,
       created_at INTEGER NOT NULL, revoked_at INTEGER, revoked_by TEXT, pair_hash TEXT, pair_expires_at INTEGER, hook_hash TEXT,
-      last_delivery_at INTEGER, files TEXT, mode TEXT NOT NULL DEFAULT 'agent' CHECK (mode IN ('agent','room')), agent_ids TEXT,
+      last_delivery_at INTEGER, files TEXT, mode TEXT NOT NULL DEFAULT 'agent' CHECK (mode IN ('agent','room')), agent_ids TEXT, reach TEXT,
       PRIMARY KEY (workspace_id, binding_id))`;
 
 type BRow = {
@@ -34,7 +34,7 @@ type BRow = {
   conversation_id: string | null; agent_id: string | null; grant_kind: string; senders: string; state: string; broken_reason: string | null;
   created_by: string; created_at: number | bigint; revoked_at: number | bigint | null; revoked_by: string | null;
   pair_expires_at: number | bigint | null; hook_hash: string | null; last_delivery_at: number | bigint | null; files: string | null;
-  mode: string; agent_ids: string | null;
+  mode: string; agent_ids: string | null; reach: string | null;
 };
 type SRow = { rule_id: string; sender_hash: string; rule: string; label: string; created_by: string; created_at: number | bigint };
 
@@ -82,6 +82,8 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
       db.exec("COMMIT");
     } catch (e) { db.exec("ROLLBACK"); throw e; }
   }
+  // #2038 §6.2 [automapal-orcie-be]: the install's mode, copied at pairing; older rows have none and read as `own`.
+  if (!hasCol("reach")) db.exec("ALTER TABLE channel_bindings ADD COLUMN reach TEXT");
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS channel_bindings_live ON channel_bindings (workspace_id, plugin_id, channel_id, tenant, group_id)
       WHERE state IN ('pairing', 'on');
@@ -90,12 +92,12 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
   `);
   setupDone();
   const cols = "binding_id, plugin_id, channel_id, tenant, group_id, group_label, conversation_id, agent_id, grant_kind, senders, state, "
-    + "broken_reason, created_by, created_at, revoked_at, revoked_by, pair_expires_at, hook_hash, last_delivery_at, files, mode, agent_ids";
+    + "broken_reason, created_by, created_at, revoked_at, revoked_by, pair_expires_at, hook_hash, last_delivery_at, files, mode, agent_ids, reach";
   const q = {
     tenants: db.prepare("SELECT tenant FROM channel_tenants WHERE workspace_id=? AND plugin_id=? ORDER BY tenant"),
     dropTenants: db.prepare("DELETE FROM channel_tenants WHERE workspace_id=? AND plugin_id=?"),
     addTenant: db.prepare("INSERT OR IGNORE INTO channel_tenants (workspace_id, plugin_id, tenant) VALUES (?,?,?)"),
-    insert: db.prepare(`INSERT INTO channel_bindings (workspace_id, ${cols}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
+    insert: db.prepare(`INSERT INTO channel_bindings (workspace_id, ${cols}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
     get: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND plugin_id=? AND binding_id=?`),
     byId: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND binding_id=?`),
     list: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND plugin_id=? ORDER BY created_at, rowid`),
@@ -104,7 +106,7 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
     setPair: db.prepare("UPDATE channel_bindings SET pair_hash=?, pair_expires_at=? WHERE workspace_id=? AND binding_id=? AND state='pairing'"),
     byPair: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND plugin_id=? AND pair_hash=? AND state='pairing'`),
     pair: db.prepare("UPDATE channel_bindings SET tenant=?, group_id=?, group_label=COALESCE(?, group_label), state='on', pair_hash=NULL, "
-      + "pair_expires_at=NULL, conversation_id=COALESCE(?, conversation_id), agent_id=COALESCE(?, agent_id) WHERE workspace_id=? AND binding_id=? AND state='pairing'"),
+      + "pair_expires_at=NULL, conversation_id=COALESCE(?, conversation_id), agent_id=COALESCE(?, agent_id), reach=? WHERE workspace_id=? AND binding_id=? AND state='pairing'"),
     find: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND plugin_id=? AND channel_id=? AND tenant=? AND group_id=? `
       + "ORDER BY CASE WHEN state='revoked' THEN 1 ELSE 0 END, created_at DESC, rowid DESC LIMIT 1"),
     hook: db.prepare("UPDATE channel_bindings SET hook_hash=? WHERE workspace_id=? AND binding_id=?"),
@@ -160,6 +162,7 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
     ...(r.pair_expires_at !== null ? { pairExpiresAt: Number(r.pair_expires_at) } : {}),
     hasHookKey: r.hook_hash !== null, ...(r.last_delivery_at !== null ? { lastDeliveryAt: Number(r.last_delivery_at) } : {}),
     ...(r.files !== null ? { files: JSON.parse(r.files) as ChannelBindingFiles } : {}),
+    ...(r.reach === "cloud" || r.reach === "own" ? { reach: r.reach } : {}),
   });
   const one = (r: unknown) => (r ? row(r as BRow) : undefined);
   const rule = (r: SRow): ChannelSenderRule => ({ ruleId: r.rule_id, senderHash: r.sender_hash, rule: r.rule as "allow" | "block", label: r.label, createdBy: r.created_by, createdAt: Number(r.created_at) });
@@ -176,7 +179,7 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
         q.insert.run(workspaceId, b.bindingId, b.pluginId, b.channelId, b.tenant ?? null, b.group ?? null, b.groupLabel, b.conversationId ?? null, b.agentId ?? null,
           b.grant, b.senders, b.state, b.brokenReason ?? null, b.createdBy, b.createdAt, b.revokedAt ?? null, b.revokedBy ?? null,
           b.pairExpiresAt ?? null, null, b.lastDeliveryAt ?? null, b.files ? JSON.stringify(b.files) : null,
-          b.mode ?? "agent", b.agentIds ? JSON.stringify(b.agentIds) : null);
+          b.mode ?? "agent", b.agentIds ? JSON.stringify(b.agentIds) : null, b.reach ?? null);
         return "ok";
       } catch (e) { if (unique(e)) return "group_bound"; throw e; }
     },
@@ -187,8 +190,8 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
     withAgent: (aid) => (q.withAgent.all(workspaceId, aid) as BRow[]).map(row),
     setPairCode: (bid, hash, exp) => { q.setPair.run(hash, exp, workspaceId, bid); },
     byPairCode: (pid, hash) => one(q.byPair.get(workspaceId, pid, hash)),
-    pair: (bid, tenant, group, label, room) => {
-      try { return Number(q.pair.run(tenant, group, label ?? null, room?.conversationId ?? null, room?.agentId ?? null, workspaceId, bid).changes) === 1 ? "ok" : "group_bound"; }
+    pair: (bid, tenant, group, label, room, reach) => {
+      try { return Number(q.pair.run(tenant, group, label ?? null, room?.conversationId ?? null, room?.agentId ?? null, reach ?? null, workspaceId, bid).changes) === 1 ? "ok" : "group_bound"; }
       catch (e) { if (unique(e)) return "group_bound"; throw e; }
     },
     find: (pid, cid, tenant, group) => one(q.find.get(workspaceId, pid, cid, tenant, group)),

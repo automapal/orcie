@@ -1855,6 +1855,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const channelStore = openSqliteChannels(opts.dataDir, workspaceId);
   const channels = createPluginChatChannels({
     store: channelStore,
+    // #2038 §6.2 [automapal-orcie-be]: a binding copies the install's saved reach at pairing.
+    installReach: (pid) => pluginRuntimeStore.installSettings?.(pid)?.reach,
     serverKey: () => serverKey.load(true)!,
     audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); }, now: () => clock.now().getTime(),
     pluginSecret: () => undefined,
@@ -2064,6 +2066,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // #1672 criterion 5 [automapal-orcie-be-4]: its sign-in sources go, and with them the groups people signed in with there.
         try { signinSourceStore.dropPluginGroups(p.id); } catch (e) { console.error("plugin remove: sign-in groups", e instanceof Error ? e.message : "error"); }
         await pluginHooks?.remove?.(p);
+      },
+      // #2038 §6.2 [automapal-orcie-be]: the install form's answers, the cloud check for a `needs: "cloud"` option, and a confirmed
+      // mode change revoking the bindings of the old reach the way the owner's revoke does.
+      installSettings: (pid) => pluginRuntimeStore.installSettings?.(pid),
+      setInstallSettings: (pid, v) => { pluginRuntimeStore.setInstallSettings?.(pid, v, clock.now().getTime()); },
+      registered: () => !!cloud?.instanceId(),
+      reachBindings: (pid, reach) => channelStore.list(pid).filter((b) => b.state !== "revoked" && (b.reach ?? "own") === reach).map((b) => b.bindingId),
+      revokeBindings: async (pid, ids, by) => {
+        for (const bid of ids) {
+          try { await channels.revoke(pid, bid, by); channelReplies.revoke(pid, bid, by); } catch (e) { console.error("plugin settings: revoke", e instanceof Error ? e.message : "error"); }
+        }
       },
       targetOk: (cid, ps) => pluginTargetOk(cid) && (ps === undefined || pluginIsThread(cid, ps)),
       setTarget: (pid, e, t) => pluginRuntimeStore.setTarget(pid, e, t),
@@ -3981,7 +3994,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const pluginFail = (res: ServerResponse, r: PluginFailure) =>
     r.code === "not_found" ? notFound(res)
-      : send(res, r.status, { error: r.code, code: r.code, ...(r.field ? { field: r.field } : {}), ...(r.range ? { range: r.range } : {}), ...(r.reason ? { reason: r.reason } : {}) });
+      : send(res, r.status, { error: r.code, code: r.code, ...(r.field ? { field: r.field } : {}), ...(r.range ? { range: r.range } : {}), ...(r.reason ? { reason: r.reason } : {}), ...(r.count !== undefined ? { count: r.count } : {}) });
   /** #1662 slice 2: an owner channel op's answer; ChannelOpError is its code and status. */
   const channelOp = async (res: ServerResponse, status: number, f: () => unknown) => {
     try {
@@ -10702,6 +10715,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const body = await readJson(req, 16 * 1024);
           if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
           return pluginSend(res, await plugins.setSecret(id!, hit.params["name"] ?? "", body.value));
+        }
+        // #2038 §6.2 [automapal-orcie-be]: the install form. Saving is an owner action with the second step, like a secret.
+        case "GET /api/plugins/:id/settings": return pluginSend(res, plugins.getSettings(id!));
+        case "PUT /api/plugins/:id/settings": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
+          const body = await readJson(req, 64 * 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          return pluginSend(res, await plugins.saveSettings(id!, body.value, pluginBy(session!)));
         }
         // #1601 §3.1 [automapal-orcie-be-2]: where a `messages` entry posts. An owner action with the second step, like approve.
         case "PUT /api/plugins/:id/messages/:entry/target": {
