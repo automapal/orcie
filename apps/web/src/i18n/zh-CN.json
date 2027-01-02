@@ -164,6 +164,8 @@
  "gs.title.done": "一切就绪",
  "gs.progress": "已完成 {done}/{total} 步。你的智能体在这台电脑上运行，并保有自己的记忆。",
  "gs.progress.done": "一切就绪。还可以试试下面这些。",
+ "gs.vm.size": "Docker 虚拟机：{cpus} 个 CPU，{mem} 内存，{disk} 磁盘。所有智能体都在其中运行。",
+ "gs.vm.change": "更改大小",
  "gs.stepDone": "已完成",
  "gs.doneSaid": "已完成：{title}。已完成 {done}/{total} 步。",
  "gs.allDoneSaid": "已完成：{title}。一切就绪。",

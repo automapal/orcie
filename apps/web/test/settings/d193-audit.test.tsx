@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VmSection } from "../../src/VmSection";
+import { GetStarted, type GetStartedState } from "../../src/GetStarted";
 import { doctorWords } from "../../src/doctorText";
 import type { DoctorCheck } from "../../src/api";
 import { setLocale } from "../../src/i18n";
@@ -28,6 +29,7 @@ const detail = {
   agentsCeiling: { cpus: 4, memGiB: 6 },
   alsoStops: [] as VmDetail["alsoStops"], others: [] as VmDetail["others"], browsers: 0, suggestedMemGiB: 0,
 };
+const GS: GetStartedState = { twoFactorEnrolled: undefined, workers: 0, hasHr: true, roomsWithAgents: 0, roomsWithMessages: 0 };
 const ok = (o: Partial<VmStatus> = {}): VmStatus => ({ runtime: "colima", state: "ok", warnings: [], diskFreeGiB: 60, detail, ...o });
 
 describe("#193 audit (web): the Docker VM's size", () => {
@@ -37,9 +39,35 @@ describe("#193 audit (web): the Docker VM's size", () => {
     expect(SETUP).toMatch(/vmResize\(/);
   });
 
-  // Gap: for the same reason the web setup never shows the size it set up; only the CLI's summary line and Settings name it.
-  it.fails("2: the setup step shows the VM's size afterwards", () => {
+  // Q190 [automapal-orcie-fe-3]: met. Get started reads GET /api/system/vm and names the VM's CPUs, memory and disk.
+  it("2: the setup step shows the VM's size afterwards", () => {
     expect(SETUP).toMatch(/vmStatus\(/);
+  });
+
+  it("2a: Get started shows the VM's size, in English and Chinese, and links to Settings", async () => {
+    const onOpenSettings = vi.fn();
+    const api = { vmStatus: vi.fn(async () => ok()) };
+    const { unmount } = render(<GetStarted state={GS} actions={{}} vm={{ api, onOpenSettings }} />);
+    expect(await screen.findByTestId("gs-vm-size")).toHaveTextContent("Docker VM: 4 CPUs, 8 GB memory, 100 GB disk.");
+    fireEvent.click(screen.getByTestId("gs-vm-open"));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    unmount();
+    act(() => setLocale("zh-CN"));
+    render(<GetStarted state={GS} actions={{}} vm={{ api }} />);
+    const zhLine = await screen.findByTestId("gs-vm-size");
+    expect(zhLine).toHaveTextContent(zh["gs.vm.size"].replace("{cpus}", "4").replace("{mem}", "8 GB").replace("{disk}", "100 GB"));
+    expect(screen.queryByTestId("gs-vm-open")).toBeNull();
+  });
+
+  it("2b: no size line without the two-step detail, while the VM restarts, or when the read fails", async () => {
+    for (const vmStatus of [async () => ok({ detail: undefined }), async () => ok({ state: "restarting" }), async () => { throw new Error("down"); }]) {
+      const api = { vmStatus: vi.fn(vmStatus) };
+      const { unmount } = render(<GetStarted state={GS} actions={{}} vm={{ api }} />);
+      await waitFor(() => expect(api.vmStatus).toHaveBeenCalled());
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.queryByTestId("gs-vm-size")).toBeNull();
+      unmount();
+    }
   });
 
   it("3: Settings → Docker VM resizes: a bigger memory, confirmed, is sent to the server and the new size shows", async () => {
