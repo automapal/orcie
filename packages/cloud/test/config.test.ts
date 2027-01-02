@@ -87,6 +87,8 @@ describe("the real entry point", () => {
     expect(loadConfig(on).chat).toEqual({ project: "123456789012", saKeyPath: sa, pushUrl: "http://127.0.0.1:8444/push", pushKeyPath: push });
     for (const u of ["http://[::1]:1/x", "http://localhost:1"]) expect(loadConfig({ ...on, ORCIE_CLOUD_CHAT_PUSH_URL: u }).chat?.pushUrl, u).toBe(u);
     expect(loadConfig({ ...on, ORCIE_CLOUD_CHAT_PROJECT: "1".repeat(20) }).chat?.project).toBe("1".repeat(20));
+    expect(loadConfig({ ...on, ORCIE_CLOUD_CHAT_GOOGLE_PER_MINUTE: "1200", ORCIE_CLOUD_CHAT_GOOGLE_BURST: "40" }).chat).toMatchObject({ googlePerMinute: 1200, googleBurst: 40 });
+    for (const k of ["ORCIE_CLOUD_CHAT_GOOGLE_PER_MINUTE", "ORCIE_CLOUD_CHAT_GOOGLE_BURST"]) for (const v of ["0", "", "-5", "1.5", "abc", "1000000"]) expect(code(() => loadConfig({ ...on, [k]: v })), `${k}=${v}`).toBe("config_invalid");
     for (const u of ["https://127.0.0.1:8444/push", "http://10.0.0.1/push", "http://example.com/push", "http://127.0.0.1.example.com/push", "not a url", ""]) expect(code(() => loadConfig({ ...on, ORCIE_CLOUD_CHAT_PUSH_URL: u })), u).toBe(u ? "config_invalid" : "config_missing");
     for (const p of ["abc", "", "1".repeat(21), "12 34", "-1"]) expect(code(() => loadConfig({ ...on, ORCIE_CLOUD_CHAT_PROJECT: p })), p).toBe("config_invalid");
     for (const k of ["ORCIE_CLOUD_CHAT_SA_KEY_FILE", "ORCIE_CLOUD_CHAT_PUSH_KEY_FILE", "ORCIE_CLOUD_CHAT_PUSH_URL"]) { const rest: Record<string, string | undefined> = { ...on }; delete rest[k]; expect(code(() => loadConfig(rest)), k).toBe("config_missing"); }

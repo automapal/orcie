@@ -46,6 +46,7 @@ async function world(o: { chat?: boolean; limits?: Partial<ChatLimits>; push?: (
   let certFetches = 0;
   let upstream: { status: number; type: string; body: string } = { status: 200, type: "application/json", body: JSON.stringify({ name: `${SPACE}/messages/x` }) };
   let tokenOk = true;
+  let onToken: (() => void) | undefined;
   const doFetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url === CHAT_CERTS_URL) { certFetches++; return new Response(JSON.stringify({ keys: [google.jwk] }), { status: 200, headers: { "cache-control": "public, max-age=20000" } }); }
@@ -54,7 +55,7 @@ async function world(o: { chat?: boolean; limits?: Partial<ChatLimits>; push?: (
     return new Response(upstream.body, { status: upstream.status, headers: { "content-type": upstream.type } });
   }) as typeof fetch;
   const chat = o.chat === false ? undefined : new ChatGoogle({
-    dbPath: db, registry, store: c.store, names, project: PROJECT, issuer: "https://cloud.test", nowMs, doFetch, token: async () => (tokenOk ? "sa-token" : undefined),
+    dbPath: db, registry, store: c.store, names, project: PROJECT, issuer: "https://cloud.test", nowMs, doFetch, token: async () => { onToken?.(); return tokenOk ? "sa-token" : undefined; },
     pusher: async (p) => { pushes.push(p); return o.push ? o.push(p) : "delivered"; }, ...(o.limits ? { limits: o.limits } : {}),
   });
   registry.onRevoke = (id) => chat?.instanceGone(id);
@@ -93,7 +94,7 @@ async function world(o: { chat?: boolean; limits?: Partial<ChatLimits>; push?: (
     expect((await hook({ ...message(cd), space: { name: space } })).body).toEqual({});
     expect(await inst.post("/api/v1/chat/spaces", SIGN_CHAT_BIND, { space, binding_ref: ref })).toEqual({ status: 200, body: { ok: true } });
   };
-  return { chat: chat!, registry, names, base, hook, enroll, pair, pushes, calls, dir: c.dir, store: c.store, get now() { return now; }, tick: (s: number) => { now += s; }, get certFetches() { return certFetches; }, setUpstream: (u: typeof upstream) => { upstream = u; }, setToken: (ok: boolean) => { tokenOk = ok; } };
+  return { chat: chat!, registry, names, base, hook, enroll, pair, pushes, calls, dir: c.dir, store: c.store, get now() { return now; }, tick: (s: number) => { now += s; }, get certFetches() { return certFetches; }, setUpstream: (u: typeof upstream) => { upstream = u; }, setToken: (ok: boolean, seen?: () => void) => { tokenOk = ok; onToken = seen; } };
 }
 
 const claims = (envelope: string) => JSON.parse(Buffer.from(envelope.split(".")[1]!, "base64url").toString("utf8")) as Record<string, unknown>;
@@ -482,6 +483,63 @@ describe("D2038: the daily media cap", () => {
     expect((await upload(a)).status).toBe(429);
     await w.pair(b, "spaces/BBBB");
     expect((await b.post("/api/v1/chat/call", SIGN_CHAT_CALL, { space: "spaces/BBBB", binding_ref: "ref-1", method: "POST", path: "spaces/BBBB/attachments:upload", body: {}, media: { content_type: "text/plain", data: Buffer.from("file body").toString("base64url") } })).status).toBe(200);
+  });
+});
+
+describe("D2038 §7: one token bucket for every cloud → Google call", () => {
+  const msg = (inst: { post: (p: string, d: string, b: Record<string, unknown>) => Promise<{ status: number; body: Record<string, unknown> }> }, space = SPACE) =>
+    inst.post("/api/v1/chat/call", SIGN_CHAT_CALL, { space, binding_ref: "ref-1", method: "POST", path: `${space}/messages`, body: { text: "x" } });
+  const upload = (inst: Parameters<typeof msg>[0], space = SPACE) =>
+    inst.post("/api/v1/chat/call", SIGN_CHAT_CALL, { space, binding_ref: "ref-1", method: "POST", path: `${space}/attachments:upload`, body: {}, media: { content_type: "text/plain", data: Buffer.from("file body").toString("base64url") } });
+  const audits = (dir: string) => {
+    const db = new DatabaseSync(join(dir, "cloud.db"));
+    const rows = db.prepare("SELECT instance_id, kind, result FROM chat_audit WHERE result = 'rate_limited' ORDER BY id").all() as Array<{ instance_id: string; kind: string; result: string }>;
+    db.close();
+    return rows;
+  };
+  const apiCalls = (w: { calls: Array<{ url: string }> }) => w.calls.filter((c) => c.url.startsWith("https://chat.googleapis.com/")).length;
+
+  it("drains across two instances: each one's calls spend the same tokens, then both get 429 rate_limited, audited", async () => {
+    // Per-instance limits far above the bucket, so only the shared bucket can stop them.
+    const w = await world({ limits: { googleBurst: 5, googlePerMinute: 1, callPerMinute: 100 } });
+    const a = w.enroll("alpha-one"), b = w.enroll("bravo-two");
+    await w.pair(a);
+    await w.pair(b, "spaces/BBBB"); // each pairing's "paired" message to the space is one token: 3 left
+    expect((await msg(a)).status).toBe(200);
+    expect((await upload(b, "spaces/BBBB")).status).toBe(200);
+    expect((await msg(b, "spaces/BBBB")).status).toBe(200);
+    expect(await msg(a)).toEqual({ status: 429, body: { error: "rate_limited" } });
+    expect(await upload(b, "spaces/BBBB")).toEqual({ status: 429, body: { error: "rate_limited" } });
+    expect(audits(w.dir)).toEqual([{ instance_id: a.id, kind: "call", result: "rate_limited" }, { instance_id: b.id, kind: "media", result: "rate_limited" }]);
+  });
+  it("refills on the clock at the configured rate, never past the burst", async () => {
+    const w = await world({ limits: { googleBurst: 2, googlePerMinute: 6, callPerMinute: 100 } });
+    const a = w.enroll("alpha-one");
+    await w.pair(a); // 1 left
+    expect((await msg(a)).status).toBe(200);
+    expect((await msg(a)).status).toBe(429);
+    w.tick(9); // 6 a minute is one every 10 s
+    expect((await msg(a)).status).toBe(429);
+    w.tick(1);
+    expect((await msg(a)).status).toBe(200);
+    expect((await msg(a)).status).toBe(429);
+    w.tick(3600); // an idle hour still leaves only the burst
+    expect((await msg(a)).status).toBe(200);
+    expect((await msg(a)).status).toBe(200);
+    expect((await msg(a)).status).toBe(429);
+  });
+  it("makes no Google fetch at all (not even for the token) while the bucket is empty", async () => {
+    const w = await world({ limits: { googleBurst: 2, googlePerMinute: 1, callPerMinute: 100 } });
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    expect((await msg(a)).status).toBe(200);
+    const n = w.calls.length, m = apiCalls(w);
+    let tokenAsks = 0;
+    w.setToken(true, () => { tokenAsks++; });
+    expect((await msg(a)).status).toBe(429);
+    expect((await upload(a)).status).toBe(429);
+    expect(await a.post("/api/v1/chat/call", SIGN_CHAT_CALL, { space: SPACE, binding_ref: "ref-1", method: "GET", path: `${SPACE}/messages/m1/attachments/at1` })).toEqual({ status: 429, body: { error: "rate_limited" } });
+    expect([w.calls.length, apiCalls(w), tokenAsks]).toEqual([n, m, 0]);
   });
 });
 

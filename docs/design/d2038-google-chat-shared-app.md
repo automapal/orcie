@@ -197,7 +197,7 @@ A new optional top-level manifest field, generic in the SDK, that the install fo
 | per instance, pushes | 120 a minute | as per space, audited `rate_limited` |
 | pairing | §4 (5 per space per hour, 20 per sender per day) | "Too many tries" |
 | `cloud.call` per instance | 60 a minute, 50 MB a day of media | `429 rate_limited` to the plugin |
-| cloud → Google per service account | stays under Google's per-project Chat quota with a shared token bucket (config) | `429` to the plugin |
+| cloud → Google per service account | stays under Google's per-project Chat quota with one token bucket shared by every Chat API call (`cloud.call`, media, upload, the "paired" message), whichever instance asked: `ORCIE_CLOUD_CHAT_GOOGLE_PER_MINUTE` (default 2400) refill, `ORCIE_CLOUD_CHAT_GOOGLE_BURST` (default 100) at most; an empty bucket makes no Google fetch | `429 rate_limited` to the plugin, audited `rate_limited` |
 
 All of it also counts against the C1 traffic cap: pushes and `cloud.call` bodies on the name's share, everything on the VM's
 counter. The install form's notice links to the cap explanation.
