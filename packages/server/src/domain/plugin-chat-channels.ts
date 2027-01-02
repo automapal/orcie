@@ -121,7 +121,7 @@ export interface PluginChannelsDeps {
   /** #2035 §15.3: the workspace language for the roster reply; "en" without it. */
   locale?(): string;
   /**
-   * Q159 (#2038 §6.2) [automapal-orcie-fe-2]: the cloud provider (e.g. `google`) when the install's channel runs through the shared
+   * Q159 (#2038 §6.2) [automapal-orcie-fe-2]: the cloud provider id when the install's channel runs through the shared
    * app, undefined in own mode. Read once, at create: the row keeps it.
    */
   cloudReach?(pluginId: string, channelId: string): string | undefined;
