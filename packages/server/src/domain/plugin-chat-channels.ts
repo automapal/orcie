@@ -710,7 +710,15 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     if (o.senders !== undefined && o.senders !== b.senders) changes.push(`senders ${o.senders}`);
     if (gl !== undefined && gl !== b.groupLabel) changes.push("label");
     const files = o.files === undefined ? undefined : filesPatch(b, o.files, changes);
+    // #2035 §15.2 [automapal-orcie-frontend]: "Make default", a paired room binding only, to an agent in its room.
+    let agentId: string | undefined;
+    if (o.agentId !== undefined) {
+      const cid = b.mode === "room" ? b.conversationId : undefined;
+      if (!cid || typeof o.agentId !== "string" || !(deps.roomAgents?.(cid) ?? []).some((a) => a.id === o.agentId)) throw new ChannelOpError("bad_params", 400);
+      if (o.agentId !== b.agentId) { agentId = o.agentId; changes.push(`default ${agentId}`); }
+    }
     store.update(bid, {
+      ...(agentId !== undefined ? { agentId } : {}),
       ...(o.grant !== undefined ? { grant: o.grant as ChannelGrant } : {}), ...(o.senders !== undefined ? { senders: o.senders as ChannelSenders } : {}),
       ...(gl !== undefined ? { groupLabel: gl } : {}), ...(files ? { files } : {}),
     });
@@ -785,6 +793,8 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
   const roomChannels = (cid: string) => ({
     channels: store.inConversation(cid).filter((b) => b.state !== "revoked").map((b) => ({
       bindingId: b.bindingId, pluginId: b.pluginId, pluginName: deps.pluginInfo(b.pluginId)?.name ?? b.pluginId, groupLabel: b.groupLabel, state: b.state,
+      // #2035 §15.6 [automapal-orcie-frontend]: the room page's badge and default mark.
+      mode: b.mode ?? "agent", ...(b.mode === "room" && b.agentId ? { agentId: b.agentId } : {}),
     })),
   });
   /** Plugin remove: every binding revoked "by plugin remove", then every row dropped. */

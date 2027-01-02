@@ -9,6 +9,8 @@
 //   - When the bytes are saved: size_mismatch, then the type read from the bytes and its class. A let-in file is stored (tainted)
 //     with its extension fixed to its type and its quarantine copy deleted; a held one stays in quarantine 7 days for the owner
 //     (`letIn`, `remove`); a blocked one is deleted.
+//   - Q170 (#84) [automapal-orcie-be-2]: the 1 GB check at accept counts files not stored yet (scanning or held), and it runs again
+//     on the real size just before a file is stored, with the instance upload budget (`budget`); no room then is `quota`.
 //   - `waitFor` is the §5 turn wait (up to 60 s); a file still scanning after it is noted "still being checked".
 //
 // No route or tool reads a quarantine path: only this file, channel-files-out.ts (the revoke cut) and the host wiring name it.
@@ -48,6 +50,9 @@ export interface ChannelFilesInDeps {
   readonly quarantineDir: string;
   /** Bytes of channel files stored now, for the 1 GB cap (§4.2 step 2). */
   readonly storedBytes?: () => number;
+  /** Q170 (#84) [automapal-orcie-be-2]: a claim on the instance's upload budget (files.ts uploadBudget().start), taken for a
+   *  file's bytes just before it is stored and given back once it is, so uploads still in progress count. */
+  readonly budget?: () => { take(n: number): boolean; release(): void };
   /** For tests. */
   readonly random?: () => string;
 }
@@ -77,7 +82,7 @@ export interface ChannelFilesIn {
   accept(b: ChannelBindingRow, messageKey: string, files: readonly PluginChannelDeliverFile[], posted: { seq: number; senderLabel?: string }): ChannelFileInRow[];
   /** For pluginFetcher's `saveSlot`. */
   saveSlot(pluginId: string, ref: string): PluginFetchSaveSlot | "save_used" | "revoked";
-  /** §4.3: the owner lets a held file in. */
+  /** §4.3: the owner lets a held file in. Q170: when it doesn't fit the store now, it stays held and its row is returned as is. */
   letIn(bindingId: string, id: string, who: string): ChannelFileInRow | undefined;
   /** §4.3: the owner deletes a held file. */
   remove(bindingId: string, id: string, who: string): ChannelFileInRow | undefined;
@@ -99,15 +104,18 @@ export const heldFiles = (rows: readonly ChannelFileInRow[]): ChannelHeldFile[] 
 
 export type HeldRelease =
   | { readonly ok: true; readonly attachment: ChannelFileInRow }
-  | { readonly ok: false; readonly status: 404 | 409; readonly code: "not_found" | "not_held" };
-/** §4.3 let in / delete a held file: an unknown file or another binding's is 404, one that isn't `held` (any more) 409 `not_held`. */
+  | { readonly ok: false; readonly status: 404 | 409 | 507; readonly code: "not_found" | "not_held" | "disk_quota" };
+/** §4.3 let in / delete a held file: an unknown file or another binding's is 404, one that isn't `held` (any more) 409 `not_held`,
+ *  and one that doesn't fit the store now 507 `disk_quota` (Q170; it stays held). */
 export function releaseHeld(f: ChannelFilesIn, bindingId: string, id: string, how: "let_in" | "delete", who: string): HeldRelease {
   const r = f.rows(bindingId).find((x) => x.id === id);
   if (!r) return { ok: false, status: 404, code: "not_found" };
   if (r.state !== "held") return { ok: false, status: 409, code: "not_held" };
   const out = how === "let_in" ? f.letIn(bindingId, id, who) : f.remove(bindingId, id, who);
   // Still held but not released: its quarantine file was gone. It can't be let in, so it reads as not held.
-  return out ? { ok: true, attachment: out } : { ok: false, status: 409, code: "not_held" };
+  if (!out) return { ok: false, status: 409, code: "not_held" };
+  // Q170 [automapal-orcie-be-2]: still held because the store is full: 507 disk_quota, as a refused upload.
+  return out.state === "held" ? { ok: false, status: 507, code: "disk_quota" } : { ok: true, attachment: out };
 }
 
 /** §5: what the turn says for a guest file that isn't in it: one the wait ran out on, or one held for the owner (its bytes never are). */
@@ -209,6 +217,8 @@ export function createChannelFilesIn(d: ChannelFilesInDeps): ChannelFilesIn {
   };
 
   const pendingOf = (bid: string) => [...rows.values()].filter((r) => r.bindingId === bid && r.state === "scanning").length;
+  /** Q170: bytes of files accepted but not stored yet (still being checked, or held for the owner), but `r`'s own. */
+  const inFlight = (r: Row) => [...rows.values()].reduce((n, x) => (x !== r && (x.state === "scanning" || x.state === "held") ? n + x.size : n), 0);
   const usage = (bid: string) => {
     const since = d.now() - DAY;
     const l = (taken.get(bid) ?? []).filter((t) => t.at > since);
@@ -266,13 +276,21 @@ export function createChannelFilesIn(d: ChannelFilesInDeps): ChannelFilesIn {
     if (cls === "blocked") { settle(r, "blocked", "bad_type"); return; }
     r.name = fixExtension(r.name, type);
     if (cls === "held") { settle(r, "held"); return; }
-    keep(r, bytes);
+    if (!keep(r, bytes)) { settle(r, "blocked", "quota"); return; }
     settle(r, "ready");
   }
 
-  function keep(r: Row, bytes: Buffer) {
-    r.fileId = d.store({ binding: r.binding, seq: r.seq, name: r.name, contentType: r.contentType, bytes });
+  /** Stores the bytes when they fit, checked again now on their real size (Q170): the 1 GB channel cap, then the instance budget.
+   *  False, and nothing stored, when they don't. */
+  function keep(r: Row, bytes: Buffer): boolean {
+    if ((d.storedBytes?.() ?? 0) + bytes.length > FL.storedBytes) return false;
+    const claim = d.budget?.();
+    if (claim && !claim.take(bytes.length)) { claim.release(); return false; }
+    try {
+      r.fileId = d.store({ binding: r.binding, seq: r.seq, name: r.name, contentType: r.contentType, bytes });
+    } finally { claim?.release(); }
     unlink(r);
+    return true;
   }
 
   return {
@@ -296,7 +314,7 @@ export function createChannelFilesIn(d: ChannelFilesInDeps): ChannelFilesIn {
         seen.set(dk, r.id);
         const u = usage(b.bindingId);
         if (!filesOn) settle(r, "blocked", "files_off");
-        else if (u.files >= FL.inFilesPerDay || u.bytes + (f.size ?? 0) > FL.inBytesPerDay || (d.storedBytes?.() ?? 0) + (f.size ?? 0) > FL.storedBytes) settle(r, "blocked", "quota");
+        else if (u.files >= FL.inFilesPerDay || u.bytes + (f.size ?? 0) > FL.inBytesPerDay || (d.storedBytes?.() ?? 0) + inFlight(r) + (f.size ?? 0) > FL.storedBytes) settle(r, "blocked", "quota");
         else if (f.size !== undefined && f.size > cap) settle(r, "blocked", "too_large");
         else if (pendingOf(b.bindingId) > FL.pendingPerBinding) settle(r, "blocked", "busy");
         else {
@@ -347,7 +365,8 @@ export function createChannelFilesIn(d: ChannelFilesInDeps): ChannelFilesIn {
       if (!r || r.bindingId !== bid || r.state !== "held" || !r.path) return undefined;
       let bytes: Buffer;
       try { bytes = readFileSync(r.path); } catch { return undefined; }
-      keep(r, bytes);
+      // Q170: no room now: it stays held (the owner can free space and let it in again); the caller reads that as the store full.
+      if (!keep(r, bytes)) return view(r);
       settle(r, "ready");
       d.audit("channel.file_release", `${r.pluginId} ${r.bindingId} ${r.id} let_in ${who}`);
       return view(r);

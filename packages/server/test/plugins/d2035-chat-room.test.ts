@@ -537,6 +537,36 @@ describe("#2035 §15 a chat-room binding with a fake vendor", () => {
     expect(w.vendor.in("G1").map((m) => m.text)).not.toContain("Bo: Second.");
   });
 
+  // #2035 §15.2/§15.6 slice 2 [automapal-orcie-frontend]: "Make default" from the room, and what the room page reads.
+  it("the owner makes another room agent the default; not a member, or an agent binding, is bad_params", async () => {
+    const { ann, bo, rita } = await start();
+    const p = await paired([ann, bo]);
+    expect(w.ch.roomChannels(p.roomId).channels).toEqual([expect.objectContaining({ bindingId: p.bindingId, mode: "room", agentId: ann })]);
+    expect(w.ch.patch(PID, p.bindingId, { agentId: bo }, "owner")).toMatchObject({ agentId: bo });
+    expect(w.channels.get(PID, p.bindingId)?.agentId).toBe(bo);
+    expect(auditOf("channel.binding")).toContain(`${PID} ${p.bindingId} default ${bo} by owner`);
+    expect(w.ch.roomChannels(p.roomId).channels[0]).toMatchObject({ mode: "room", agentId: bo });
+    // The same agent again changes nothing and audits nothing.
+    const n = auditOf("channel.binding").length;
+    w.ch.patch(PID, p.bindingId, { agentId: bo }, "owner");
+    expect(auditOf("channel.binding")).toHaveLength(n);
+    for (const agentId of [rita, "", 7, null]) {
+      expect(() => w.ch.patch(PID, p.bindingId, { agentId }, "owner")).toThrow(expect.objectContaining({ code: "bad_params" }));
+    }
+    expect(w.channels.get(PID, p.bindingId)?.agentId).toBe(bo);
+    // A binding still pairing has no room yet.
+    const q = roomBinding([ann]);
+    expect(() => w.ch.patch(PID, q.bindingId, { agentId: ann }, "owner")).toThrow(expect.objectContaining({ code: "bad_params" }));
+    // An agent-mode binding keeps its one agent.
+    const r = w.store.createRoom({ title: "Support", agentIds: [ann, bo] });
+    if (r === "no-agent") throw new Error("no room");
+    const made = w.ch.create(PID, { channelId: "groups", grant: "discuss", senders: "all", groupLabel: "Group G5", conversationId: r.id, agentId: ann,
+      tenant: "T1", group: "G5", secrets: { BOT_SECRET: TOKEN } }, "owner");
+    expect(() => w.ch.patch(PID, made.binding.bindingId, { agentId: bo }, "owner")).toThrow(expect.objectContaining({ code: "bad_params" }));
+    expect(w.ch.roomChannels(r.id).channels).toEqual([expect.objectContaining({ mode: "agent" })]);
+    expect(w.ch.roomChannels(r.id).channels[0]).not.toHaveProperty("agentId");
+  });
+
   it("when the default agent leaves the room, the next one takes over, or none", async () => {
     const { ann, bo } = await start();
     const p = await paired([ann, bo]);

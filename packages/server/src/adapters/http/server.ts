@@ -1948,6 +1948,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     now: () => clock.now().getTime(),
     quarantineDir: join(opts.dataDir, "quarantine"),
     storedBytes: () => store.fileBytes(),
+    // Q170 (#84) [automapal-orcie-be-2]: a guest file takes its bytes from the same instance budget as an owner's upload.
+    budget: () => uploads.start(),
   });
   // lead #8238 [automapal-orcie-be-4]: handle kept so stop() clears it with fileSweep.
   const channelFilesSweep = setInterval(() => { try { channelFilesIn.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS);
@@ -7755,7 +7757,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               limitReached = true;
               if (t.notify) {
                 store.append({ conversationId: id!, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(["member.dm_limit"]), text: "The limit for today is reached" });
-                for (const d of store.ownerDmsOf(md.agentId)) store.append({ conversationId: d.conversationId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(["member.dm_limit_owner", { name: memberLabel(me), limit: people.dmCap(me.id), agent: store.agent(md.agentId)?.name ?? "the agent" }]), text: `${memberLabel(me)} reached today's limit of ${people.dmCap(me.id)} turns with ${store.agent(md.agentId)?.name ?? "the agent"}; their later posts today are stored but start no turn.` });
+                for (const d of store.ownerDmsOf(md.agentId)) store.append({ conversationId: d.conversationId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(["member.dm_limit_owner", { name: memberLabel(me), limit: people.dmCap(me.id), ...(store.agent(md.agentId) ? { agent: store.agent(md.agentId)!.name } : {}) }]), text: `${memberLabel(me)} reached today's limit of ${people.dmCap(me.id)} turns with ${store.agent(md.agentId)?.name ?? "the agent"}; their later posts today are stored but start no turn.` });
                 audit.record({ kind: "member_dm.limit_reached", detail: `${me.id}: ${md.agentId}` }, clock.now());
               }
             }

@@ -211,7 +211,8 @@ describe("orcie doctor", () => {
     const okRow = lanHttpsCheck({ linked: true, https: true, state: "active", notAfter: new Date(Date.now() + 40 * 86_400_000 + 3_600_000).toISOString() });
     const w2 = world({ statuses: [["idle"]], lanHttps: okRow });
     await doctor(w2.deps);
-    expect(w2.out.join("\n")).toContain("ok    Home network HTTPS: serving, certificate good for 40 more days");
+    // Q174 (#181) [automapal-orcie-be]: the row now names the end date too.
+    expect(w2.out.join("\n")).toMatch(/ok    Home network HTTPS: serving, certificate good until \d{4}-\d{2}-\d{2} \(40 more days\)/);
     for (const bad of [undefined, { name: "Home network HTTPS" }, { name: "x", level: "boom", detail: "y" }]) {
       const w3 = world({ statuses: [["idle"]], lanHttps: bad });
       await doctor(w3.deps);

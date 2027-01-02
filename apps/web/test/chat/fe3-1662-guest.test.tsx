@@ -168,7 +168,7 @@ describe("#1662 the bound agent's answer that didn't reach the group", () => {
 
 describe("#1662 the room's channel badge", () => {
   const ch = (bindingId: string, groupLabel: string, state: RoomChannel["state"] = "on"): RoomChannel =>
-    ({ bindingId, pluginId: "chat-bridge", pluginName: "Chat bridge", groupLabel, state });
+    ({ bindingId, pluginId: "chat-bridge", pluginName: "Chat bridge", groupLabel, state, mode: "agent" });
   it("names one group, counts several, and hides revoked ones and an empty list", async () => {
     const { unmount } = render(<RoomChannelsBadge load={async () => [ch("1", "G1 sales"), ch("2", "Old", "revoked")]} onRevoke={vi.fn()} />);
     expect(await screen.findByTestId("room-channel-badge")).toHaveTextContent("Connected to G1 sales via Chat bridge");

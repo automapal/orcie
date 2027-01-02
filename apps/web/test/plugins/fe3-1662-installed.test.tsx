@@ -2,7 +2,7 @@
 // plugin granted only a `channels` entry, so its Channels page names each binding's room and offers rooms to bind. (The e2e found
 // that rooms were loaded for a `messages` entry only, so "Add a binding" offered no room.)
 // Fails on main: PluginsInstalledSection never asks for /api/conversations for a channels-only plugin, and plugins-channel* don't exist.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Api } from "../../src/api";
 import type { ConversationView } from "../../src/contract";
@@ -39,7 +39,8 @@ describe("#1662 Installed loads rooms for a channels entry", () => {
     const tr = await screen.findByTestId("plugins-channel-binding");
     await waitFor(() => expect(tr).toHaveTextContent("Support"));
     fireEvent.click(screen.getByTestId("plugins-channel-add"));
-    expect(within(screen.getByTestId("plugins-channel-room")).getAllByRole("option").map((o) => o.textContent))
-      .toEqual(["Choose a room", "Support", "Sales"]);
+    // #2035 §15.1 [automapal-orcie-frontend]: pairing makes the room, so the form has agent ticks and no room picker.
+    expect(screen.queryByTestId("plugins-channel-room")).toBeNull();
+    expect(screen.getByTestId("binding-agents")).toHaveTextContent("You have no agents yet.");
   });
 });

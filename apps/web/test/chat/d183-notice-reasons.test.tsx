@@ -99,6 +99,18 @@ describe("#183 notice reasons on the web", () => {
     expect((catalogs.en as Record<string, unknown>)["notice.reason.turn.images_building.room"]).toBe("The agents here will answer in a few minutes: Orcie is still building its agent images after an update. Your message is kept, and they answer it once the build is done.");
   });
 
+  // Q172 [automapal-orcie-be-3]: a notice about an agent the server no longer knows carries no name; it says "the agent" in the
+  // person's language, not the server's English.
+  it("a refusal or DM limit about an unnamed agent still reads in Chinese", () => {
+    act(() => setLocale("zh-CN"));
+    expect(systemText({ text: SERVER, noticeReason: "room.external_refused_by_host", noticeParams: { host: "Acme" } }, true)).toBe("Acme 未接受该智能体加入房间。");
+    expect(systemText({ text: SERVER, noticeReason: "member.dm_limit_owner", noticeParams: { name: "Kim", limit: 20 } }, true)).toBe("Kim 今天与该智能体的对话已达到 20 轮的上限；之后的消息会被保存，但今天不会再开始新的一轮。");
+    expect(systemText({ text: SERVER, noticeReason: "room.external_refused_by_host", noticeParams: { host: "Acme", agent: "Cody" } }, true)).toBe("Acme 未接受 Cody 加入房间。");
+    const en = catalogs.en as Record<string, unknown>;
+    expect(en["notice.reason.room.external_refused_by_host.anon"]).toBe("{host} did not accept the agent in the room.");
+    expect(en["notice.reason.member.dm_limit_owner.anon"]).toContain("with the agent;");
+  });
+
   it("names stay plain text, never markup", () => {
     act(() => setLocale("zh-CN"));
     expect(reasonText({ noticeReason: "room.agent_joined", noticeParams: { agent: "<img src=x onerror=1>" } })).toBe("<img src=x onerror=1> 加入了房间。");
