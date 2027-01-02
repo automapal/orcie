@@ -17,7 +17,7 @@ function world(o: { shared?: boolean; answer?: CloudCallSend | (() => Promise<Cl
     nowMs: () => now,
     audit: (kind, detail) => { expect(kind).toBe("channel.cloud_call"); audits.push(detail); },
   });
-  return { call: (p: unknown, scope: typeof SCOPE | null = SCOPE, pid = "chat") => c.call(pid, p, scope ?? undefined), audits, sent, tick: (ms: number) => { now += ms; } };
+  return { call: (p: unknown, scope: typeof SCOPE | null = SCOPE, pid = "chat") => c.call(pid, p, scope ?? undefined), isShared: c.isShared, audits, sent, tick: (ms: number) => { now += ms; } };
 }
 const POST = { method: "POST", path: "spaces/AAA/messages", body: JSON.stringify({ text: "hi" }) };
 
@@ -37,6 +37,13 @@ describe("cloud.call", () => {
     expect(own.sent).toEqual([]);
     expect(own.audits).toEqual([]);
   });
+  it("isShared (which sets a reply's mode to cloud) is true only for a shared binding of that plugin", () => {
+    expect(world().isShared("chat", SCOPE)).toBe(true);
+    expect(world().isShared("other", SCOPE)).toBe(false);
+    expect(world().isShared("chat", { bindingId: "b2", channelId: "chat" })).toBe(false);
+    expect(world({ shared: false }).isShared("chat", SCOPE)).toBe(false);
+  });
+
   it("refuses bad params: method, path shape, dot segments, query, body size, extra fields", async () => {
     const w = world();
     const bad: unknown[] = [

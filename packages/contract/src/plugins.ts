@@ -500,8 +500,9 @@ export interface PluginHostCalls {
   "tool.call": [{ name: string; input: Record<string, unknown>; call: { agent: string; person?: string; thread?: string } }, { text: string } | { error: { code: string; message?: string } }];
   /** #1662 §4: send the agent's reply into the bound group. `key` is idempotent across the plugin's retries. */
   /** #1794 §6: `files[]` go out with the text under the same `key`; the plugin answers each file `{ok}` or `{error}`, in order. */
+  /** Q150c (#2038 §6.1) [automapal-orcie-fe-3]: `mode` is `cloud` for a shared-mode binding, whose reply goes out by `cloud.call`; absent is own mode. */
   "channel.reply": [
-    { bindingRef: string; group: string; replyTo: string; threadRef: string; text: string; key: string; files?: readonly PluginChannelReplyFile[] },
+    { bindingRef: string; group: string; replyTo: string; threadRef: string; text: string; key: string; files?: readonly PluginChannelReplyFile[]; mode?: "cloud" | "own" },
     { ok: true; files?: readonly ({ ok: true } | { error: string })[] } | { error: { code: string } },
   ];
   /** #1794 §3.2: fetch one delivered file into the quarantine slot `saveRef`, with `fetch` `saveTo`. */

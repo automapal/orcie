@@ -365,6 +365,16 @@ describe("§7 channel.reply and §9 channel.unbound", () => {
     expect(seen.replies.at(-1)?.text).toHaveLength(PLUGIN_CHAT_CHANNEL_LIMITS.replyTextChars);
   });
 
+  it("Q150c: a reply core marks mode cloud reaches onReply as mode cloud; an unmarked one is own", async () => {
+    const { h, seen } = await started();
+    const b = await paired(h);
+    await h.channelHook(b.hookKey, signed(event()));
+    expect(await h.reply(b.bindingRef, { text: "shared", mode: "cloud" })).toEqual({ ok: true });
+    expect(seen.replies.at(-1)).toMatchObject({ text: "shared", mode: "cloud" });
+    expect(await h.reply(b.bindingRef, { text: "plain" })).toEqual({ ok: true });
+    expect(seen.replies.at(-1)).toMatchObject({ text: "plain", mode: "own" });
+  });
+
   it("a hand-made binding still reaches the one channel's onReply", async () => {
     const replies: ChannelReply[] = [];
     const plugin = definePlugin({ channels: { groups: { onReply: async (m) => { replies.push(m); } } } });

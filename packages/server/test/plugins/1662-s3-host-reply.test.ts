@@ -51,7 +51,7 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 afterEach(() => { vi.useRealTimers(); if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 
-function setup() {
+function setup(o: { isSharedScope?: (pid: string, scope: { readonly bindingId: string; readonly channelId: string }) => boolean } = {}) {
   dir = mkdtempSync(join(tmpdir(), "orcie-1662s3h-"));
   const prefs = openSqliteNotificationPrefs(dir, "w1");
   const audit: string[] = [];
@@ -62,6 +62,7 @@ function setup() {
   const host = createPluginHost({
     notifier: createNotifier({ prefs, audit: a, now }), prefs, store, audit: a, now, serverKey: { load: () => Buffer.alloc(32, 7) },
     processes: (spec) => { const p = new FakePlugin(spec); procs.push(p); return p; },
+    ...(o.isSharedScope ? { isSharedScope: o.isSharedScope } : {}),
   });
   const plugin: InstalledPlugin = {
     pluginId: "acme-chat", packageDir: "/srv/plugins/acme-chat", entry: "index.js", name: "Acme Chat",
@@ -88,6 +89,25 @@ describe("#1662 §7 host channel.reply", () => {
     got.answer();
     expect(await p).toBe("ok");
     expect(s.host.bindingScope("acme-chat")).toBeUndefined();
+  });
+
+  it("Q150c: a shared-mode binding's reply carries mode cloud; any other binding's carries no mode", async () => {
+    const s = setup({ isSharedScope: (pid, scope) => pid === "acme-chat" && scope.bindingId === "b1" && scope.channelId === "groups" });
+    s.host.add(s.plugin);
+    await settle();
+    s.proc().hold = true;
+    const p = s.host.channelReply("acme-chat", req(), () => true);
+    await settle();
+    const got = s.proc().asked.find((x) => x.method === "channel.reply")!;
+    expect(got.params).toMatchObject({ text: "hi", mode: "cloud" });
+    got.answer();
+    expect(await p).toBe("ok");
+    const q = s.host.channelReply("acme-chat", req({ bindingId: "b2" }), () => true);
+    await settle();
+    const own = s.proc().asked.filter((x) => x.method === "channel.reply").at(-1)!;
+    expect(own.params).not.toHaveProperty("mode");
+    own.answer();
+    expect(await q).toBe("ok");
   });
 
   it("a binding revoked before the write is dropped and the plugin is never asked", async () => {

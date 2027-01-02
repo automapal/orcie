@@ -120,7 +120,7 @@ export interface PluginHarness {
   /** §3.4: a request on a binding's hook URL. An unknown or revoked key answers 404 without waking the plugin. */
   channelHook(hookKey: string, req?: { headers?: Record<string, string>; body?: string }): Promise<PluginHostCalls["hook.request"][1]>;
   /** §4: the agent replies in a binding's thread (default: the latest delivery's). A revoked binding's reply is dropped. */
-  reply(bindingRef: string, r: { text: string; thread?: string; files?: readonly HarnessReplyFile[] }): Promise<PluginHostCalls["channel.reply"][1] | { dropped: "revoked" }>;
+  reply(bindingRef: string, r: { text: string; thread?: string; files?: readonly HarnessReplyFile[]; mode?: "cloud" | "own" }): Promise<PluginHostCalls["channel.reply"][1] | { dropped: "revoked" }>;
   /** #1794 §3.2: core asks for one file a delivery named; the plugin fills a fresh one-use `saveRef` (see `saved`). */
   fileGet(bindingRef: string, key: string): Promise<PluginHostCalls["channel.file_get"][1] & { saveRef: string }>;
   readonly saved: HarnessSaved[];
@@ -595,7 +595,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       const out = channelEntry(row.channel)?.files?.out === true;
       if (!out && (r.files ?? []).length > 0) {
         const res = await (call("channel.reply", {
-          bindingRef, group: row.group ?? "", replyTo, threadRef: thread, text: r.text, key: String(++seq),
+          bindingRef, group: row.group ?? "", replyTo, threadRef: thread, text: r.text, key: String(++seq), ...(r.mode !== undefined ? { mode: r.mode } : {}),
         }) as Promise<PluginHostCalls["channel.reply"][1]>);
         return "ok" in res ? { ok: true as const, files: (r.files ?? []).map(() => ({ error: "files_off" })) } : res;
       }
@@ -607,7 +607,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       });
       try {
         return await (call("channel.reply", {
-          bindingRef, group: row.group ?? "", replyTo, threadRef: thread, text: r.text, key: String(++seq), ...(refs.length > 0 ? { files: refs } : {}),
+          bindingRef, group: row.group ?? "", replyTo, threadRef: thread, text: r.text, key: String(++seq), ...(refs.length > 0 ? { files: refs } : {}), ...(r.mode !== undefined ? { mode: r.mode } : {}),
         }) as Promise<PluginHostCalls["channel.reply"][1]>);
       } finally {
         for (const f of refs) fileRefs.delete(f.fileRef);

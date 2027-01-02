@@ -1963,6 +1963,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     oauth: pluginOAuth,
     // Q150c (#2038 §6.1) [automapal-orcie-fe-3]: `cloud.call`, set up with the cloud client further down (called only once plugins run).
     cloudCall: (pid, params, scope) => pluginCloudCall.call(pid, params, scope),
+    isSharedScope: (pid, scope) => pluginCloudCall.isShared(pid, scope),
     processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
     // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
     // so a `{{secret:..}}` answers secret_not_set.

@@ -72,5 +72,7 @@ export function createCloudCall(deps: CloudCallDeps) {
     audit(`${what} ${r.status}`);
     return { status: r.status, headers: r.headers, body: r.body };
   };
-  return { call };
+  /** Whether the plugin's scope is a shared-mode binding: `channel.reply` then says `mode: "cloud"`. */
+  const isShared = (pluginId: string, scope: { readonly bindingId: string; readonly channelId: string }): boolean => !!deps.sharedBinding(pluginId, scope);
+  return { call, isShared };
 }

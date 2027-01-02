@@ -91,9 +91,9 @@ describe("the chat-channel protocol types (§2, §3.3, §3.4)", () => {
     expect([bad, bad2]).toHaveLength(2);
   });
   it("has the core → plugin calls, and hook.request carries the binding", () => {
-    // #1794 §6 [automapal-orcie-be-2]: files[] on the reply, answered per file.
+    // #1794 §6 [automapal-orcie-be-2]: files[] on the reply, answered per file. Q150c [automapal-orcie-fe-3]: mode, absent = own.
     expectTypeOf<PluginHostCalls["channel.reply"]>().toEqualTypeOf<[
-      { bindingRef: string; group: string; replyTo: string; threadRef: string; text: string; key: string; files?: readonly PluginChannelReplyFile[] },
+      { bindingRef: string; group: string; replyTo: string; threadRef: string; text: string; key: string; files?: readonly PluginChannelReplyFile[]; mode?: "cloud" | "own" },
       { ok: true; files?: readonly ({ ok: true } | { error: string })[] } | { error: { code: string } },
     ]>();
     expectTypeOf<PluginHostCalls["channel.unbound"]>().toEqualTypeOf<[{ bindingRef: string }, { ok: true }]>();

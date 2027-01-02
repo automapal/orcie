@@ -115,6 +115,8 @@ export interface PluginHostDeps {
   };
   /** Q150c (#2038 §6.1) [automapal-orcie-fe-3]: `cloud.call`; unset, it answers `not_implemented`. */
   readonly cloudCall?: (pluginId: string, params: unknown, scope?: { readonly bindingId: string; readonly channelId: string }) => Promise<unknown>;
+  /** Q150c: true for a shared-mode binding, whose `channel.reply` then carries `mode: "cloud"`. Unset: never (own mode). */
+  readonly isSharedScope?: (pluginId: string, scope: { readonly bindingId: string; readonly channelId: string }) => boolean;
 }
 
 export interface PluginHost {
@@ -865,6 +867,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           bindingRef: bindingRef(pluginId, req.bindingId), group: req.group, replyTo: req.replyTo,
           threadRef: `${req.threadSeq}.${threadRef(pluginId, req.conversationId, req.threadSeq)}`, text: req.text, key: req.key,
           ...(req.files && req.files.length > 0 ? { files: req.files.map((f) => ({ fileRef: f.fileRef, name: f.name, size: f.size, contentType: f.contentType })) } : {}),
+          ...(deps.isSharedScope?.(pluginId, { bindingId: req.bindingId, channelId: req.channelId }) ? { mode: "cloud" as const } : {}),
         };
         // Revoke wins: asked again right before the write, after everything above.
         if (!live()) return "dropped";
