@@ -186,6 +186,8 @@ export interface ChannelFileGet {
   /** The plugin's own `key` from `channel.deliver`'s `files[]`. */
   readonly key: string;
   readonly saveRef: string;
+  /** Q165 [automapal-orcie-be-3]: "cloud" for a shared-mode binding: fetch the file with `orcie.cloud.call({ ..., saveTo: saveRef })`. */
+  readonly mode: "cloud" | "own";
 }
 export interface ChannelDefinition {
   onPair?(binding: ChannelBinding, orcie: Orcie): Maybe<void>;
@@ -434,6 +436,7 @@ export function definePlugin(def: PluginDefinition): Plugin {
       const req: ChannelFileGet = {
         bindingRef: p.bindingRef, channel: b.channel, ...(b.tenant !== undefined ? { tenant: b.tenant } : {}),
         ...(b.groupLabel !== undefined ? { groupLabel: b.groupLabel } : {}), key: String(p.key), saveRef: String(p.saveRef),
+        mode: p.mode === "cloud" ? "cloud" : "own",
       };
       try {
         await entry.onFileGet(req, orcie);
