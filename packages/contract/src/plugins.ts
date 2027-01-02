@@ -416,7 +416,8 @@ export type PluginHookVerifyCloud = { type: "cloud" };
 export const PLUGIN_CLOUD_CALL_LIMITS = { perMinute: 60, mediaBytesPerDay: 50 * 1024 * 1024, bodyBytes: 1024 * 1024, mediaBytes: 10 * 1024 * 1024, pathChars: 512, queryKeys: 16 } as const;
 export const PLUGIN_CLOUD_CALL_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 /** The codes `cloud.call` answers `{error: {code}}` with. `not_shared`: the plugin isn't working for a shared-mode binding. */
-export const PLUGIN_CLOUD_CALL_CODES = ["bad_params", "not_shared", "rate_limited", "path_not_allowed", "cloud_refused", "cloud_unreachable", "bad_response"] as const;
+/** Q165 [automapal-orcie-be-3]: with `saveTo`, also `save_used` (the saveRef is gone or used), `too_large` (over the slot's cap) and `revoked`. */
+export const PLUGIN_CLOUD_CALL_CODES = ["bad_params", "not_shared", "rate_limited", "path_not_allowed", "cloud_refused", "cloud_unreachable", "bad_response", "save_used", "too_large", "revoked"] as const;
 export type PluginCloudCallCode = (typeof PLUGIN_CLOUD_CALL_CODES)[number];
 /** Q163 [automapal-orcie-be-2]: a file to upload: `data` is base64 (as a download gives it) or base64url, at most `mediaBytes` decoded. */
 export interface PluginCloudCallUpload { content_type: string; data: string }
@@ -424,11 +425,13 @@ export interface PluginCloudCallUpload { content_type: string; data: string }
  * `path` is relative to the provider's API root (`spaces/…`, `media/…`); `body` is the text of a JSON object; `media` asks for the
  * answer's body as base64 (a download). Q163: `upload` sends a file with a `POST` (the cloud allows it on the upload path only),
  * `body` then being its metadata. An upload counts its size toward `mediaBytesPerDay`.
+ * Q165 [automapal-orcie-be-3]: `saveTo` (a `channel.file_get` saveRef, with GET and `media: true` only) writes the file into that
+ * slot instead, and the answer has `size` and no `body`. The scope is then the saveRef's own binding.
  */
 export interface PluginCloudCallRequest {
-  method: (typeof PLUGIN_CLOUD_CALL_METHODS)[number]; path: string; query?: Record<string, string>; body?: string; media?: boolean; upload?: PluginCloudCallUpload;
+  method: (typeof PLUGIN_CLOUD_CALL_METHODS)[number]; path: string; query?: Record<string, string>; body?: string; media?: boolean; upload?: PluginCloudCallUpload; saveTo?: string;
 }
-export type PluginCloudCallResult = { status: number; headers: Record<string, string>; body: string } | { error: { code: PluginCloudCallCode } };
+export type PluginCloudCallResult = { status: number; headers: Record<string, string>; body: string } | { status: number; headers: Record<string, string>; size: number } | { error: { code: PluginCloudCallCode } };
 
 /** `orcie-plugin.json` (§2). Unknown fields are refused, so every permission is one of the typed fields. */
 export interface PluginManifest {
@@ -533,8 +536,11 @@ export interface PluginHostCalls {
     { bindingRef: string; group: string; replyTo: string; threadRef: string; text: string; key: string; files?: readonly PluginChannelReplyFile[]; mode?: "cloud" | "own" },
     { ok: true; files?: readonly ({ ok: true } | { error: string })[] } | { error: { code: string } },
   ];
-  /** #1794 §3.2: fetch one delivered file into the quarantine slot `saveRef`, with `fetch` `saveTo`. */
-  "channel.file_get": [{ bindingRef: string; key: string; saveRef: string }, { ok: true } | { error: { code: string } }];
+  /**
+   * #1794 §3.2: fetch one delivered file into the quarantine slot `saveRef`, with `fetch` `saveTo`. Q165 [automapal-orcie-be-3]:
+   * `mode: "cloud"` for a shared-mode binding, whose file comes by `cloud.call` with `saveTo`; absent is own mode.
+   */
+  "channel.file_get": [{ bindingRef: string; key: string; saveRef: string; mode?: "cloud" | "own" }, { ok: true } | { error: { code: string } }];
   /** #1662 §3.1: the owner removed a binding; the plugin drops what it keeps for it. */
   "channel.unbound": [{ bindingRef: string }, { ok: true }];
 }

@@ -61,7 +61,7 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
     revokeTimer = setInterval(() => { void certs?.retryRevokes(); sweep(); }, 10 * 60_000); revokeTimer.unref();
   }
   // D2038: the shared Google Chat app; a revoked or removed instance loses its spaces.
-  const chat = cfg.chat ? new ChatGoogle({ dbPath: `${cfg.dataDir}/cloud.db`, registry, store, names, project: cfg.chat.project, issuer: cfg.publicOrigin, pusher: relayPusher({ url: cfg.chat.pushUrl, key: createPrivateKey(readFileSync(cfg.chat.pushKeyPath, "utf8")) }), token: serviceAccountToken({ keyJson: readFileSync(cfg.chat.saKeyPath, "utf8") }), log }) : undefined;
+  const chat = cfg.chat ? new ChatGoogle({ dbPath: `${cfg.dataDir}/cloud.db`, registry, store, names, project: cfg.chat.project, issuer: cfg.publicOrigin, pusher: relayPusher({ url: cfg.chat.pushUrl, key: createPrivateKey(readFileSync(cfg.chat.pushKeyPath, "utf8")) }), token: serviceAccountToken({ keyJson: readFileSync(cfg.chat.saKeyPath, "utf8") }), limits: { ...(cfg.chat.googlePerMinute ? { googlePerMinute: cfg.chat.googlePerMinute } : {}), ...(cfg.chat.googleBurst ? { googleBurst: cfg.chat.googleBurst } : {}) }, log }) : undefined;
   registry.onRevoke = (id) => { if (certs) names.instanceRevoked(id); chat?.instanceGone(id); };
   registry.onRemove = (id) => chat?.instanceGone(id);
   const activity = new Activity({ dbPath: `${cfg.dataDir}/cloud.db` });

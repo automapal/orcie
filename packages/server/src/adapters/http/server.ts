@@ -1931,6 +1931,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     manifestMaxBytes: (pid, cid) => channels.manifestFiles(pid, cid)?.maxBytes,
     bindingRef: (b) => channels.refOf(b) ?? "",
     fileGet: (pid, params) => pluginHost.callPlugin(pid, "channel.file_get", params),
+    shared: (pid, b) => pluginCloudCall.isShared(pid, { bindingId: b.bindingId, channelId: b.channelId }),
     store: (f) => {
       const id = `f_${randomBytes(16).toString("base64url")}`;
       fileDisk.write(id, f.bytes);
@@ -11323,6 +11324,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     send: (b, req) => cloud.chatCall?.(b, req) ?? Promise.resolve({ kind: "error" as const, code: "cloud_unreachable" as const }),
     nowMs: () => clock.now().getTime(),
     audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); },
+    saveSlot: (pid, ref) => channelFilesIn.saveSlot(pid, ref), // Q165 [automapal-orcie-be-3]: a shared-mode file_get saves through cloud.call
   });
   const cloudPushes = createCloudPushIntake({
     verify: (token, body) => cloud?.verifyPush?.(token, body) ?? { ok: false, reason: "unknown_kid" },

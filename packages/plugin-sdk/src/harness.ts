@@ -10,7 +10,7 @@
 // only, and a `fetch` with `bodyFile` or `multipart` sends their bytes (`uploads`). The refusals are the host's: `file_scope`,
 // `save_used`, `too_large`.
 import { createHmac, createPublicKey, generateKeyPairSync, randomBytes, sign as rsaSign, timingSafeEqual, verify as rsaVerify, verify as verifySignature, type KeyObject } from "node:crypto";
-import { isPluginAudienceSlot, PLUGIN_AGENT_LIMITS, PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginFetchFileError, type PluginChannelDeliverError, type PluginChannelPairError, type PluginHookVerifyScheme, PLUGIN_LIMITS, type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginPorts } from "@orcie/contract";
+import { isPluginAudienceSlot, PLUGIN_AGENT_LIMITS, PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginFetchFileError, type PluginCloudCallCode, type PluginChannelDeliverError, type PluginChannelPairError, type PluginHookVerifyScheme, PLUGIN_LIMITS, type PluginGrants, type PluginHostCalls, type PluginNotice, type PluginPluginCalls, type PluginPorts } from "@orcie/contract";
 import { deliverShapeError, PluginError, type Plugin, type PluginEndpoint } from "./runtime.js";
 
 type PostParams = PluginPluginCalls["messages.post"][0];
@@ -122,7 +122,8 @@ export interface PluginHarness {
   /** §4: the agent replies in a binding's thread (default: the latest delivery's). A revoked binding's reply is dropped. */
   reply(bindingRef: string, r: { text: string; thread?: string; files?: readonly HarnessReplyFile[]; mode?: "cloud" | "own" }): Promise<PluginHostCalls["channel.reply"][1] | { dropped: "revoked" }>;
   /** #1794 §3.2: core asks for one file a delivery named; the plugin fills a fresh one-use `saveRef` (see `saved`). */
-  fileGet(bindingRef: string, key: string): Promise<PluginHostCalls["channel.file_get"][1] & { saveRef: string }>;
+  /** Q165: `{mode: "cloud"}` as the host sends for a shared-mode binding. */
+  fileGet(bindingRef: string, key: string, o?: { mode?: "cloud" }): Promise<PluginHostCalls["channel.file_get"][1] & { saveRef: string }>;
   readonly saved: HarnessSaved[];
   readonly uploads: HarnessUpload[];
   /** §3.1/§9: the owner removes a binding; the plugin gets `channel.unbound`. */
@@ -448,10 +449,39 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
         return (await opts.oauth?.(p as OAuthParams)) ?? { accessToken: "harness-test-token", expiresAt: now() + 3_600_000 };
       case "cloud.call":
         cloudCalls.push(p as unknown as CloudCallParams);
+        if (p.saveTo !== undefined) return cloudSave(p as unknown as CloudCallParams);
         return (await opts.cloudCall?.(p as unknown as CloudCallParams)) ?? { error: { code: "not_shared" } };
       default:
         throw new PluginError("unknown_method");
     }
+  }
+
+  /**
+   * Q165 [automapal-orcie-be-3]: a `cloud.call` with `saveTo`, as the host does it: the saveRef's slot is used up, the test's
+   * `cloudCall` answers with a base64url body, and that body is decoded into `saved` (url `cloud:<path>`). The plugin gets
+   * `{status, headers, size}`, or `{error: {code}}`; only a 2xx within the entry's cap is kept.
+   */
+  async function cloudSave(p: CloudCallParams): Promise<CloudCallResult> {
+    const no = (code: PluginCloudCallCode): CloudCallResult => ({ error: { code } });
+    if (p.method !== "GET" || p.media !== true || p.body !== undefined) return no("bad_params");
+    const slot = slots.get(String(p.saveTo));
+    if (slot === undefined || slot.used || now() - slot.at > PLUGIN_CHANNEL_FILE_LIMITS.saveRefTtlMs) return no("save_used");
+    slot.used = true;
+    const row = bindings.find((b) => b.bindingRef === slot.bindingRef);
+    if (row?.state === "revoked") return no("revoked");
+    const r = (await opts.cloudCall?.(p)) ?? no("not_shared");
+    if ("error" in r) return r;
+    if (!("body" in r)) return no("bad_response");
+    if (r.status < 200 || r.status >= 300) return { status: r.status, headers: r.headers, size: 0 };
+    const bytes = Buffer.from(r.body, "base64");
+    const cap = (row !== undefined ? channelEntry(row.channel)?.files?.maxBytes : undefined) ?? PLUGIN_CHANNEL_FILE_LIMITS.maxBytes;
+    if (bytes.length > cap) return no("too_large");
+    const contentType = lower(r.headers)["content-type"];
+    saved.push({
+      bindingRef: slot.bindingRef, key: slot.key, saveRef: String(p.saveTo), url: `cloud:${p.path}`, status: r.status,
+      body: bytes.toString("utf8"), size: bytes.length, ...(contentType !== undefined ? { contentType } : {}),
+    });
+    return { status: r.status, headers: r.headers, size: bytes.length };
   }
 
   /** #1794 §3.2, §6: a plain fetch, or one that fills a saveRef slot or sends reply files by ref. */
@@ -613,14 +643,14 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
         for (const f of refs) fileRefs.delete(f.fileRef);
       }
     },
-    async fileGet(bindingRef, key) {
+    async fileGet(bindingRef, key, o) {
       const row = bindings.find((b) => b.bindingRef === bindingRef);
       if (row === undefined) throw new Error(`harness: no binding ${bindingRef}`);
       const saveRef = newRef("sv");
       // #1794 §4 step 1: without `files.in` on the entry there is no download, and the plugin isn't woken.
       if (channelEntry(row.channel)?.files?.in !== true) return { error: { code: "files_off" }, saveRef };
       slots.set(saveRef, { bindingRef, key, at: now(), used: false });
-      const r = await (call("channel.file_get", { bindingRef, key, saveRef }) as Promise<PluginHostCalls["channel.file_get"][1]>);
+      const r = await (call("channel.file_get", { bindingRef, key, saveRef, ...(o?.mode === "cloud" ? { mode: "cloud" } : {}) }) as Promise<PluginHostCalls["channel.file_get"][1]>);
       return { ...r, saveRef };
     },
     async revoke(bindingRef) {

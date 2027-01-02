@@ -11,16 +11,21 @@
 // room (or one thread of it) while ticked, and its "as linked members" tick; the plugin's tools, its description quoted as plain text and
 // marked as the plugin's; the agents that get them (none until chosen); and "Answer its own messages", unticked. A ticked entry with no
 // room blocks Approve, as a failing URL slot does.
+// Q160 (#2038 §6.2) [automapal-orcie-fe-3]: the manifest's `settings`. A choice is a radio group; an option that needs the cloud is
+// disabled until this Orcie is linked, with a link to Settings → Connections, and the first usable option is chosen. The chosen
+// option's notice is shown. An audience or secret field with `when` is drawn and required only for that choice; a secret field
+// fills its slot's row. An empty required field blocks Approve.
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { PluginApproval, PluginPending } from "./api";
-import type { AgentView, ConversationView, MessageView } from "./contract";
+import { PLUGIN_CHAT_CHANNEL_LIMITS, type AgentView, type ConversationView, type MessageView, type PluginSetting, type PluginSettingOption } from "./contract";
+import { formatLocation } from "./routes";
 import { threadLine, type PluginAgentPortsApproval, type PluginMessagesTarget } from "./pluginAgentPorts";
 import { useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 import { initialGrants, msgKey, msgMemberKey, netKey, PEOPLE_LINK, peopleOffNote, portKey, secretKey, secretValues, setGrant, toGrants, toolKey, type GrantKey, type GrantState } from "./pluginGrants";
 import { urlSlotSyntax, type UrlSlotCheck } from "./pluginUrlSlot";
 
-export function PluginApproveForm({ pending, busy, error, errorId, onApprove, onCancel, rooms = [], agents = [], loadThreads }: {
+export function PluginApproveForm({ pending, busy, error, errorId, onApprove, onCancel, rooms = [], agents = [], loadThreads, cloudLinked }: {
   pending: PluginPending;
   busy: boolean;
   /** The id of the card's refusal (`plugins-install-error`) when one shows, so Approve is described by it. */
@@ -33,6 +38,8 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
   agents?: readonly AgentView[];
   /** #1601: a room's top-level messages, for the "one thread" choice. Without it only a room can be chosen. */
   loadThreads?: (roomId: string) => Promise<readonly MessageView[]>;
+  /** Q160: whether this Orcie is linked to the cloud; undefined while unread. An option that needs it is usable only when true. */
+  cloudLinked?: boolean | undefined;
 }) {
   const tr = useT();
   const id = useId();
@@ -50,6 +57,12 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
   const [chosenAgents, setChosenAgents] = useState<ReadonlySet<string>>(new Set());
   const [ownMessages, setOwnMessages] = useState<ReadonlySet<string>>(new Set());
   const targetEls = useRef(new Map<string, HTMLSelectElement>());
+  const settings = m.settings ?? [];
+  const [chosen, setChosen] = useState<ReadonlyMap<string, string>>(new Map());
+  const [audiences, setAudiences] = useState<ReadonlyMap<string, string>>(new Map());
+  /** Which secret-setting fields hold something; the value itself stays in the field. */
+  const [filled, setFilled] = useState<ReadonlySet<string>>(new Set());
+  const settingEls = useRef(new Map<string, HTMLInputElement>());
   // §9: opening the card moves focus to its first field.
   useEffect(() => { form.current?.querySelector<HTMLInputElement>("input")?.focus(); }, []);
 
@@ -59,7 +72,22 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
   const badUrl = (m.secrets ?? []).find((s) => s.url === true && on(secretKey(s.name)) && urlChecks.get(s.name)?.ok === false);
   /** The first ticked `messages` entry with no room chosen: it blocks Approve (§3.1, required while ticked). */
   const noTarget = entries.find((e) => on(msgKey(e.id)) && !targets.has(e.id));
-  const blocked = busy || (unsigned && !accepted) || badUrl !== undefined || noTarget !== undefined;
+  const usable = (o: PluginSettingOption) => o.needs !== "cloud" || cloudLinked === true;
+  /** A choice's value: the one picked while it is usable, else its first usable option. */
+  const valueOf = (c: PluginSetting & { type: "choice" }) => {
+    const v = chosen.get(c.id);
+    return c.options.find((o) => o.value === v && usable(o))?.value ?? c.options.find(usable)?.value;
+  };
+  const choiceValues = new Map(settings.flatMap((x) => (x.type === "choice" ? [[x.id, valueOf(x)] as const] : [])));
+  const shown = (x: PluginSetting) => x.type === "choice" || !x.when || Object.entries(x.when).every(([k, v]) => choiceValues.get(k) === v);
+  /** Settings fields for plain secret slots (a URL slot or a service key keeps its own field). */
+  const plainSlots = new Set((m.secrets ?? []).filter((s) => s.url !== true && s.key !== "rs256").map((s) => s.name));
+  const slotSetting = new Map(settings.flatMap((x) => (x.type === "secret" && plainSlots.has(x.slot) ? [[x.slot, x] as const] : [])));
+  /** The first required settings field left empty: a shown audience, or a shown secret field whose slot stays ticked. */
+  const emptyField = settings.find((x) => shown(x) && (
+    x.type === "audience" ? (audiences.get(x.id) ?? "").trim() === ""
+      : x.type === "secret" ? slotSetting.get(x.slot) === x && on(secretKey(x.slot)) && !filled.has(x.slot) : false));
+  const blocked = busy || (unsigned && !accepted) || badUrl !== undefined || noTarget !== undefined || emptyField !== undefined;
   const chooseRoom = (entry: string, roomId: string) => {
     setTargets((t) => { const n = new Map(t); if (roomId === "") n.delete(entry); else n.set(entry, { conversationId: roomId }); return n; });
     if (roomId !== "" && loadThreads && !threads.has(roomId)) {
@@ -84,6 +112,7 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
       if (busy) return;
       if (badUrl) fields.current.get(badUrl.name)?.focus();
       else if (noTarget) targetEls.current.get(noTarget.id)?.focus();
+      else if (emptyField) (emptyField.type === "secret" ? fields.current.get(emptyField.slot) : settingEls.current.get(emptyField.id))?.focus();
       else if (unsigned) form.current?.querySelector<HTMLInputElement>("[data-testid=plugins-approve-unsigned]")?.focus();
       return;
     }
@@ -91,6 +120,7 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
     // §4: cleared whether the approve works or not.
     for (const f of fields.current.values()) f.value = "";
     setUrlChecks(new Map());
+    setFilled(new Set());
     const ports: PluginAgentPortsApproval = {
       ...(entries.length ? {
         messages: entries.flatMap((e) => {
@@ -189,6 +219,70 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
       });
     }),
   ];
+  /** A plain secret slot's field; with a settings field for the slot it takes that field's label, is required, and is drawn only
+   *  for its choice (otherwise nothing is sent for the slot). */
+  const secretInput = (name: string, label: string) => {
+    const x = slotSetting.get(name);
+    if (x && !shown(x)) return <p className="admin-sub" data-setting={x.id}>{tr("plugins.settings.notNeeded")}</p>;
+    const empty = x !== undefined && !filled.has(name);
+    return (
+      <label className="vault-field">
+        {rich(tr("plugins.secret.value"), { label: x?.label ?? label })}
+        <input type="password" autoComplete="off" spellCheck={false} data-testid="plugins-secret-input" data-secret={name}
+          {...(x ? { "data-setting": x.id, required: true, "aria-required": true, "aria-invalid": empty || undefined,
+            "aria-describedby": emptyField === x ? `${id}-set-blocks` : undefined } : {})}
+          onInput={x ? (e) => { const has = e.currentTarget.value !== ""; setFilled((f) => { if (f.has(name) === has) return f; const n = new Set(f); if (has) n.add(name); else n.delete(name); return n; }); } : undefined}
+          ref={(el) => {
+            // Called with null and then the element on each render: only a freshly drawn (empty) field clears its filled mark.
+            if (!el) { fields.current.delete(name); return; }
+            fields.current.set(name, el);
+            if (x && el.value === "") setFilled((f) => { if (!f.has(name)) return f; const n = new Set(f); n.delete(name); return n; });
+          }} />
+      </label>
+    );
+  };
+  const cloudHref = formatLocation({ kind: "settings", section: "connections" });
+  const settingsRows = settings.flatMap((x) => {
+    if (!shown(x)) return [];
+    if (x.type === "choice") {
+      const value = valueOf(x);
+      const notice = x.options.find((o) => o.value === value)?.notice;
+      const needsCloud = cloudLinked === false && x.options.some((o) => o.needs === "cloud");
+      const noticeId = `${id}-set-${x.id}-notice`;
+      const cloudId = `${id}-set-${x.id}-cloud`;
+      const described = [needsCloud ? cloudId : "", notice ? noticeId : ""].filter(Boolean).join(" ") || undefined;
+      return [
+        <fieldset key={x.id} className="plugins-setting" data-testid="plugin-settings-mode" data-setting={x.id}>
+          <legend>{x.label}</legend>
+          {x.options.map((o) => (
+            <label key={o.value} className="check">
+              <input type="radio" name={`${id}-set-${x.id}`} value={o.value} data-value={o.value} checked={o.value === value}
+                disabled={!usable(o)} aria-describedby={described}
+                onChange={() => setChosen((c) => new Map(c).set(x.id, o.value))} />
+              <span>{o.label}</span>
+            </label>
+          ))}
+          {needsCloud ? <p className="admin-sub" id={cloudId}>{tr("plugins.settings.needsCloud")}{" "}
+            <a href={cloudHref} data-testid="plugin-settings-cloud-link">{tr("plugins.settings.cloudLink")}</a></p> : null}
+          {notice ? <p className="admin-sub" role="note" id={noticeId} data-testid="plugin-settings-notice">{notice}</p> : null}
+        </fieldset>,
+      ];
+    }
+    if (x.type === "audience") {
+      const empty = (audiences.get(x.id) ?? "").trim() === "";
+      return [
+        <label key={x.id} className="vault-field">
+          {x.label}
+          <input type="text" autoComplete="off" spellCheck={false} data-testid="plugin-settings-field" data-setting={x.id}
+            maxLength={PLUGIN_CHAT_CHANNEL_LIMITS.audienceChars} required aria-required="true" aria-invalid={empty || undefined}
+            aria-describedby={emptyField === x ? `${id}-set-blocks` : undefined} value={audiences.get(x.id) ?? ""}
+            onChange={(e) => { const v = e.currentTarget.value; setAudiences((a) => new Map(a).set(x.id, v)); }}
+            ref={(el) => { if (el) settingEls.current.set(x.id, el); else settingEls.current.delete(x.id); }} />
+        </label>,
+      ];
+    }
+    return [];
+  });
   const peopleOff = peopleOffNote(m, grants);
   const sep = tr("common.listSep");
 
@@ -256,6 +350,12 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
           host: code(new URL(m.oauth.tokenUrl).host), scopes: m.oauth.scopes.map((x, i) => <span key={x}>{i ? sep : ""}<code>{x}</code></span>),
         })}</p> : null}
       </fieldset>
+      {settingsRows.length ? (
+        <fieldset className="plugins-grants" data-testid="plugins-settings">
+          <legend>{tr("plugins.approve.settings")}</legend>
+          {settingsRows}
+        </fieldset>
+      ) : null}
       {m.secrets?.length ? (
         <fieldset className="plugins-grants">
           <legend>{tr("plugins.approve.secrets")}</legend>
@@ -303,13 +403,7 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
                 described: why ? whyId : undefined,
                 children: <>
                   {why ? <p className="admin-sub" id={whyId} data-testid="plugins-secret-why">{rich(tr("plugins.grant.secretNeedsHost"), { host: code(why) })}</p> : null}
-                  {on(k) ? (
-                    <label className="vault-field">
-                      {rich(tr("plugins.secret.value"), { label: s.label })}
-                      <input type="password" autoComplete="off" spellCheck={false} data-testid="plugins-secret-input" data-secret={s.name}
-                        ref={(el) => { if (el) fields.current.set(s.name, el); else fields.current.delete(s.name); }} />
-                    </label>
-                  ) : null}
+                  {on(k) ? secretInput(s.name, s.label) : null}
                 </>,
               });
             })}
@@ -326,10 +420,11 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
         </fieldset>
       ) : null}
       {noTarget ? <p className="admin-sub" role="status" id={`${id}-msg-blocks`} data-testid="plugins-messages-blocks">{rich(tr("plugins.messages.blocks"), { label: noTarget.label })}</p> : null}
+      {emptyField ? <p className="admin-sub" role="status" id={`${id}-set-blocks`} data-testid="plugin-settings-blocks">{rich(tr("plugins.settings.blocks"), { label: emptyField.label })}</p> : null}
       {badUrl ? <p className="admin-sub" role="status" id={`${id}-url-blocks`} data-testid="plugins-url-blocks">{rich(tr("plugins.grant.urlBlocks"), { label: badUrl.label })}</p> : null}
       <div className="row">
         <button type="submit" data-testid="plugins-approve-submit" aria-disabled={blocked}
-          aria-describedby={[unsigned && !accepted ? `${id}-unsigned` : "", badUrl ? `${id}-url-blocks` : "", noTarget ? `${id}-msg-blocks` : "", error ? errorId : ""].filter(Boolean).join(" ") || undefined}>
+          aria-describedby={[unsigned && !accepted ? `${id}-unsigned` : "", badUrl ? `${id}-url-blocks` : "", noTarget ? `${id}-msg-blocks` : "", emptyField ? `${id}-set-blocks` : "", error ? errorId : ""].filter(Boolean).join(" ") || undefined}>
           {tr("plugins.approve.submit")}
         </button>
         <button type="button" data-testid="plugins-approve-cancel" aria-disabled={busy} onClick={() => { if (!busy) onCancel(); }}>{tr("common.cancel")}</button>

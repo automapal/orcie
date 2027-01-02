@@ -113,6 +113,48 @@ describe("§3.1 channel.deliver with files", () => {
   });
 });
 
+describe("Q165 [automapal-orcie-be-3] a cloud-mode file_get fetches with cloud.call saveTo", () => {
+  const cloudBridge = () => multipartBridge({
+    onFileGet: async (req, orcie) => {
+      if (req.mode !== "cloud") throw new PluginError("own_mode");
+      const r = await orcie.cloud.call({ method: "GET", path: `media/${req.key}`, media: true, saveTo: req.saveRef });
+      if ("error" in r) throw new PluginError(r.error.code);
+    },
+  });
+  const pdf = Buffer.from("%PDF-1.7 cloud").toString("base64url");
+
+  it("passes mode to onFileGet, and the cloud's decoded body lands in the slot; the plugin sees only size", async () => {
+    const sizes: unknown[] = [];
+    const { h, row, seen } = await started(multipartBridge({
+      onFileGet: async (req, orcie) => { seen.gets.push(req); sizes.push(await orcie.cloud.call({ method: "GET", path: "media/k", media: true, saveTo: req.saveRef })); },
+    }), { cloudCall: () => ({ status: 200, headers: { "Content-Type": "application/pdf" }, body: pdf }) });
+    const r = await h.fileGet(row.bindingRef, "k", { mode: "cloud" });
+    expect(seen.gets[0]).toMatchObject({ mode: "cloud", saveRef: r.saveRef });
+    expect(sizes).toEqual([{ status: 200, headers: { "Content-Type": "application/pdf" }, size: 14 }]);
+    expect(h.saved).toEqual([{ bindingRef: row.bindingRef, key: "k", saveRef: r.saveRef, url: "cloud:media/k", status: 200, contentType: "application/pdf", body: "%PDF-1.7 cloud", size: 14 }]);
+    await h.fileGet(row.bindingRef, "k");
+    expect(seen.gets[1]).toMatchObject({ mode: "own" });
+  });
+
+  it("refuses a second use, a bad shape, a revoked binding, a file over the cap; a non-2xx keeps nothing", async () => {
+    let answer: { status: number; body: string } = { status: 200, body: pdf };
+    const { h, row } = await started(cloudBridge(), { cloudCall: () => ({ ...answer, headers: {} }) });
+    const r = await h.fileGet(row.bindingRef, "k", { mode: "cloud" });
+    expect(await h.asPlugin("cloud.call", { method: "GET", path: "media/k", media: true, saveTo: r.saveRef })).toEqual({ error: { code: "save_used" } });
+    for (const bad of [{ method: "POST" }, { media: false }, { body: "{}" }]) {
+      expect(await h.asPlugin("cloud.call", { method: "GET", path: "media/k", media: true, saveTo: "sv_x", ...bad })).toEqual({ error: { code: "bad_params" } });
+    }
+    answer = { status: 200, body: Buffer.alloc(1025).toString("base64url") };
+    expect(await h.fileGet(row.bindingRef, "big", { mode: "cloud" })).toMatchObject({ error: { code: "too_large" } });
+    answer = { status: 404, body: "" };
+    const before = h.saved.length;
+    await h.fileGet(row.bindingRef, "gone", { mode: "cloud" });
+    expect(h.saved).toHaveLength(before);
+    await h.revoke(row.bindingRef);
+    expect(await h.fileGet(row.bindingRef, "k", { mode: "cloud" })).toMatchObject({ error: { code: "revoked" } });
+  });
+});
+
 describe("§3.2 channel.file_get and orcie.channel.saveFile", () => {
   it("fills the slot once: the bytes land in the host, the plugin gets only size and headers", async () => {
     const { h, seen, row } = await started(multipartBridge(), {
