@@ -1,7 +1,8 @@
 // #1631 acceptance audit [automapal-orcie-be-2] (lead #570; like d1669-audit for #1669). One test per acceptance criterion in
 // issue 1631. A plain `it` is a criterion main meets; `it.fails` marks a gap, with its reason in the title.
 // Gaps on this base (71e3fa80): 1 (the shipped claude.json has no sessionBusy, so a held CC session is never reported), 3 (no Codex desktop
-// handoff: codex.json has no sessionBusy), 5 (no waiting-for-owner or offline/reconnecting state), 14 (no test that an agent connects from the docs alone).
+// handoff: codex.json has no sessionBusy), 14 (no test that an agent connects from the docs alone).
+// 5 is met [automapal-orcie-fe-2]: the card says waiting for the owner (an open ask_owner) and offline, reconnecting (heartbeat lost).
 // 6 is met [automapal-orcie-fe-3]: the card has a state, notes, offline/blocked and a fold, and a step's secret is redacted.
 // [automapal-orcie-fe-3] 2 and 12 closed (lead #669): the CLI writes into the claim's turn folder, so a restarted runner replies from it once;
 // 2b-2d (lead #8513): a restart while the CLI still runs waits for it; a reused pid or a wrapper past the wait limit is not waited on;
@@ -196,7 +197,7 @@ describe("#1631 acceptance audit", () => {
     expect((await agentTexts(s, a.agent.dmId))[0]).toBe("echo: slow");
   });
 
-  it.fails("5. GAP: the conversation state has working, queued N and waiting-for-session only: no waiting-for-owner, no offline/reconnecting", () => {
+  it("5. the conversation state has working, queued N, waiting-for-session, waiting-for-owner and offline/reconnecting", () => {
     const events = src("packages/contract/src/events.ts");
     const typing = events.slice(events.indexOf('readonly waiting?: "session"') - 400, events.indexOf("readonly stalled?: true") + 40);
     expect(typing).toContain("queued");

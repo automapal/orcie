@@ -110,6 +110,10 @@ export interface ExternalCardView {
   /** byo-agents §9.5 stall guard: the claim's last progress, and `stalled` once the server marked it (a step or the reply clears it). */
   readonly progressAt?: string;
   readonly stalled?: true;
+  /** #1631 gap 5 [automapal-orcie-fe-2]: the agent asked the owner here (an open ask_owner) and waits for the answer. */
+  readonly owner?: true;
+  /** #1631 gap 5 [automapal-orcie-fe-2]: the agent's connector lost its heartbeat; the server clears it once it is back. */
+  readonly offline?: true;
   /**
    * #1631 gap 6 [automapal-orcie-fe-3]: the claim ended in the agent's message. The card folds to "Done" with the steps it
    * published (their publicNote too), until the next claim or another message in the conversation. `at` is the message's time.
@@ -124,7 +128,7 @@ export interface ExternalCardView {
 const isTime = (v: unknown): v is string => typeof v === "string" && v.length <= 40 && Number.isFinite(Date.parse(v));
 
 /** The card from a `typing` event, or undefined when it has no usable claim id. */
-export function cardOf(ev: { claimId?: unknown; claimAt?: unknown; step?: unknown; stepAt?: unknown; waiting?: unknown; queued?: unknown; progressAt?: unknown; stalled?: unknown }): ExternalCardView | undefined {
+export function cardOf(ev: { claimId?: unknown; claimAt?: unknown; step?: unknown; stepAt?: unknown; waiting?: unknown; queued?: unknown; progressAt?: unknown; stalled?: unknown; owner?: unknown; offline?: unknown }): ExternalCardView | undefined {
   if (typeof ev.claimId !== "string" || !/^[0-9a-f]{8,64}$/.test(ev.claimId)) return undefined;
   const q = ev.queued;
   return {
@@ -135,6 +139,8 @@ export function cardOf(ev: { claimId?: unknown; claimAt?: unknown; step?: unknow
     ...(ev.waiting === "session" ? { waiting: { queued: typeof q === "number" && Number.isInteger(q) && q >= 0 ? q : 0 } } : {}),
     ...(isTime(ev.progressAt) ? { progressAt: ev.progressAt } : {}),
     ...(ev.stalled === true ? { stalled: true as const } : {}),
+    ...(ev.owner === true ? { owner: true as const } : {}),
+    ...(ev.offline === true ? { offline: true as const } : {}),
   };
 }
 
