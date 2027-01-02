@@ -7,7 +7,8 @@
 <title>Download Orcie</title>
 <meta name="description" content="Install Orcie on a Linux server with two commands. Every download is checked against its sha256.">
 <meta name="color-scheme" content="light dark">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f5bd3'/><circle cx='16' cy='16' r='6' fill='white'/></svg>">
+<link rel="icon" type="image/svg+xml" href="/orcie-mark.svg">
+<link rel="apple-touch-icon" href="/orcie-256.png">
 <style>
   :root {
     --bg: #fbfbfd; --fg: #15171c; --muted: #5b6270; --card: #ffffff; --line: #e4e6ec; --code-bg: #f2f4f8;
@@ -26,7 +27,7 @@
   .wrap { max-width: 880px; margin: 0 auto; padding: 0 24px; }
   header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
   .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 700; font-size: 19px; letter-spacing: -0.01em; color: var(--fg); text-decoration: none; }
-  .dot { width: 22px; height: 22px; border-radius: 50%; background: var(--accent); box-shadow: inset 0 0 0 6px var(--accent), inset 0 0 0 11px #fff; }
+  .dot { width: 22px; height: 22px; display: block; }
   nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; color: var(--muted); text-decoration: none; margin-left: 12px; font-size: 15px; }
   nav a:hover { color: var(--fg); }
   h1 { font-size: clamp(32px, 5vw, 48px); line-height: 1.1; letter-spacing: -0.03em; margin: 32px 0 12px; }
@@ -57,7 +58,7 @@
 <a class="skip" href="#main">Skip to the download steps</a>
 <div class="wrap">
   <header>
-    <a class="brand" href="/"><span class="dot" aria-hidden="true"></span>Orcie</a>
+    <a class="brand" href="/"><img class="dot" src="/orcie-mark.svg" alt="" width="22" height="22">Orcie</a>
     <nav aria-label="Site"><a href="/">Home</a><a href="#check">Check a download</a></nav>
   </header>
 
