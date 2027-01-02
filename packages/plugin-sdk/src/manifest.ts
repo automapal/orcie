@@ -3,7 +3,7 @@
 import {
   PLUGIN_AGENT_LIMITS, PLUGIN_API_VERSION, PLUGIN_CHANNEL_ID, PLUGIN_CHANNEL_FILE_LIMITS, PLUGIN_CHAT_CHANNEL_LIMITS, type PluginChatChannelEntry, PLUGIN_MESSAGE_AS, PLUGIN_RESERVED_IDS, PLUGIN_TOOL_LABELS, PLUGIN_TOOL_NAME,
   PLUGIN_TOOL_NAME_MAX, pluginToolName, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_ID_MAX, PLUGIN_ID_MIN, PLUGIN_LIMITS,
-  PLUGIN_OAUTH_LIMITS, PLUGIN_OAUTH_SCOPE, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_RUNTIMES, PLUGIN_SECRET_NAME, PLUGIN_UNSAFE_TEXT, pluginChannelId,
+  PLUGIN_CLOUD_PROVIDER, PLUGIN_OAUTH_LIMITS, PLUGIN_OAUTH_SCOPE, PLUGIN_SETTING_NEEDS, PLUGIN_SETTING_TYPES, PLUGIN_SETTINGS_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_RUNTIMES, PLUGIN_SECRET_NAME, PLUGIN_UNSAFE_TEXT, pluginChannelId,
   type PluginHookEntry, type PluginManifest, type PluginMessagesEntry, type PluginToolDecl, type PluginNotifyEntry, type PluginPortEntry, type PluginSecretSlot,
 } from "@orcie/contract";
 import { apiSatisfies, isSemver, parseApiRange } from "./semver.js";
@@ -50,7 +50,7 @@ export function isTokenUrl(v: unknown): v is string {
   return u.protocol === "https:" && u.port === "" && u.username === "" && u.password === "" && u.hash === "" && isNetHost(u.hostname) && /^https:\/\/[^/?#@]+/i.exec(v)?.[0].slice(8) === u.hostname;
 }
 
-const TOP = ["id", "name", "version", "author", "orcieApi", "entry", "runtime", "ports", "net", "secrets", "people", "tools", "oauth"];
+const TOP = ["id", "name", "version", "author", "orcieApi", "entry", "runtime", "ports", "net", "secrets", "people", "tools", "oauth", "settings"];
 
 /** Checks a parsed `orcie-plugin.json`. `api` is the host's plugin API version (`PLUGIN_API_VERSION` unless testing). */
 export function validateManifest(raw: unknown, o: { api?: string } = {}): ManifestCheck {
@@ -112,6 +112,7 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
 
   // ports
   let portCount = 0;
+  let cloudChannels = 0;
   const memberAs: string[] = [];
   const ports = raw["ports"];
   if (!isObj(ports)) bad("ports", "required", "ports must be an object");
@@ -176,7 +177,7 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
       const p = `ports.channels[${i}]`;
       portCount++;
       if (!isObj(e)) { bad(p, "not_object", `${p} must be an object`); return; }
-      fields(p, e, ["id", "label", "hook", "jwt", "secrets", "files"]);
+      fields(p, e, ["id", "label", "hook", "jwt", "secrets", "files", "cloud"]);
       const pid = e["id"];
       if (typeof pid !== "string" || pid.length > PLUGIN_ID_MAX || !PLUGIN_PORT_ID.test(pid)) bad(`${p}.id`, "port_id_invalid", `${p}.id must be a-z, 0-9 and single inner "-", starting with a letter`);
       else if (chIds.has(pid)) bad(`${p}.id`, "duplicate", `${p}.id "${pid}" is listed twice`);
@@ -216,6 +217,13 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
           if (!isJwtIssuer(jw["issuer"])) bad(`${p}.jwt.issuer`, "issuer_invalid", `${p}.jwt.issuer must be 1 to ${PLUGIN_CHAT_CHANNEL_LIMITS.issuerChars} printable ASCII characters, and an https: URL when it is a URL`);
           if (!isJwksUrl(jw["jwksUrl"])) bad(`${p}.jwt.jwksUrl`, "jwks_url_invalid", `${p}.jwt.jwksUrl must be an https: URL on port 443, with no user name, password or {{secret:…}}`);
         }
+      }
+      // #2038 §6.2 [automapal-orcie-fe-3]: the cloud provider that may feed this entry. Cloud events arrive on the entry's hook, so it needs one.
+      if ("cloud" in e) {
+        const cl = e["cloud"];
+        if (typeof cl !== "string" || !PLUGIN_CLOUD_PROVIDER.test(cl)) bad(`${p}.cloud`, "cloud_invalid", `${p}.cloud must be a provider name of 1 to 32 characters: a-z, 0-9 and -, starting with a letter`);
+        else cloudChannels++;
+        if (!("hook" in e)) bad(`${p}.cloud`, "cloud_without_hook", `${p}.cloud needs a hook on the same channel`);
       }
       const slotNames = new Set<string>();
       list(`${p}.secrets`, e["secrets"], PLUGIN_CHAT_CHANNEL_LIMITS.channelSecrets, false).forEach((s, j) => {
@@ -301,6 +309,63 @@ export function validateManifest(raw: unknown, o: { api?: string } = {}): Manife
       if (!isNetHost(h)) bad(`${p}.hosts[${j}]`, "host_invalid", `${p}.hosts[${j}] must be an exact lowercase DNS name`);
       else if (!net.includes(h)) bad(`${p}.hosts[${j}]`, "host_not_in_net", `${p}.hosts[${j}] "${h}" must also be in net`);
     });
+  });
+
+  // settings (#2038 §6.2 [automapal-orcie-fe-3]): the install form's fields. A `when` names an earlier choice and one of its values, so
+  // the form never waits on a field drawn later; a `secret` field fills one top-level slot.
+  const choices = new Map<string, Set<string>>();
+  const settingIds = new Set<string>();
+  const settingSlots = new Set<string>();
+  list("settings", raw["settings"], PLUGIN_SETTINGS_LIMITS.entries, false).forEach((st, i) => {
+    const p = `settings[${i}]`;
+    if (!isObj(st)) { bad(p, "not_object", `${p} must be an object`); return; }
+    const type = st["type"];
+    const known = (PLUGIN_SETTING_TYPES as readonly unknown[]).includes(type);
+    if (!known) bad(`${p}.type`, "setting_type_invalid", `${p}.type must be one of: ${PLUGIN_SETTING_TYPES.join(", ")}`);
+    fields(p, st, type === "choice" ? ["id", "type", "label", "options"] : type === "secret" ? ["id", "type", "label", "slot", "when"] : ["id", "type", "label", "when"]);
+    const sid = st["id"];
+    const idGood = typeof sid === "string" && sid.length <= PLUGIN_ID_MAX && PLUGIN_PORT_ID.test(sid);
+    if (!idGood) bad(`${p}.id`, "setting_id_invalid", `${p}.id must be a-z, 0-9 and single inner "-", starting with a letter`);
+    else if (settingIds.has(sid)) bad(`${p}.id`, "duplicate", `${p}.id "${sid}" is listed twice`);
+    text(`${p}.label`, st["label"], PLUGIN_LIMITS.labelChars);
+    if (type === "choice") {
+      const values = new Set<string>();
+      let usable = 0;
+      const opts = list(`${p}.options`, st["options"], PLUGIN_SETTINGS_LIMITS.optionsMax, true);
+      if (Array.isArray(st["options"]) && opts.length < PLUGIN_SETTINGS_LIMITS.optionsMin) bad(`${p}.options`, "too_few", `${p}.options must list ${PLUGIN_SETTINGS_LIMITS.optionsMin} to ${PLUGIN_SETTINGS_LIMITS.optionsMax} options`);
+      opts.forEach((op, j) => {
+        const q = `${p}.options[${j}]`;
+        if (!isObj(op)) { bad(q, "not_object", `${q} must be an object`); return; }
+        fields(q, op, ["value", "label", "needs", "notice"]);
+        const v = op["value"];
+        if (typeof v !== "string" || v.length > PLUGIN_ID_MAX || !PLUGIN_PORT_ID.test(v)) bad(`${q}.value`, "option_value_invalid", `${q}.value must be a-z, 0-9 and single inner "-", starting with a letter`);
+        else if (values.has(v)) bad(`${q}.value`, "duplicate", `${q}.value "${v}" is listed twice`);
+        else values.add(v);
+        text(`${q}.label`, op["label"], PLUGIN_LIMITS.labelChars);
+        if ("notice" in op) text(`${q}.notice`, op["notice"], PLUGIN_SETTINGS_LIMITS.noticeChars);
+        if (!("needs" in op)) usable++;
+        else if (!(PLUGIN_SETTING_NEEDS as readonly unknown[]).includes(op["needs"])) bad(`${q}.needs`, "needs_invalid", `${q}.needs must be one of: ${PLUGIN_SETTING_NEEDS.join(", ")}`);
+        else if (cloudChannels === 0) bad(`${q}.needs`, "needs_cloud_channel", `${q} needs the cloud, so some ports.channels entry must name a cloud provider`);
+      });
+      if (opts.length > 0 && usable === 0) bad(`${p}.options`, "no_usable_option", `${p}.options must have at least one option without needs, for an Orcie that isn't linked`);
+      if (idGood && !settingIds.has(sid)) choices.set(sid, values);
+    }
+    if (type === "secret") {
+      const sl = st["slot"];
+      if (typeof sl !== "string" || !names.has(sl)) bad(`${p}.slot`, "slot_unknown", `${p}.slot must name one of the top-level secrets`);
+      else if (settingSlots.has(sl)) bad(`${p}.slot`, "duplicate", `${p}.slot "${sl}" is filled by another setting`);
+      else settingSlots.add(sl);
+    }
+    if ("when" in st && type !== "choice") {
+      const w = st["when"];
+      if (!isObj(w) || Object.keys(w).length === 0) bad(`${p}.when`, "when_invalid", `${p}.when must map an earlier choice's id to one of its values`);
+      else for (const [k, v] of Object.entries(w)) {
+        const vals = choices.get(k);
+        if (!vals) bad(`${p}.when.${k}`, "when_unknown", `${p}.when.${k} must name a choice listed before this setting`);
+        else if (typeof v !== "string" || !vals.has(v)) bad(`${p}.when.${k}`, "when_value_unknown", `${p}.when.${k} must be one of that choice's values`);
+      }
+    }
+    if (idGood) settingIds.add(sid);
   });
 
   // oauth (#1795 §14.1 [automapal-orcie-be-4]): the one token endpoint `oauth.token` mints at. Its host is not a `net` grant.

@@ -48,7 +48,7 @@ To let the agent read rooms and send messages during its turns, allow those two 
 
 ## What the owner keeps control of
 
-- **Untrusted posts:** everything the agent posts is stored as untrusted (D43). It has no vault, no code-host credential and no hiring or approval tools.
+- **Untrusted posts:** everything the agent posts is stored as untrusted (D43). It has no code-host credential and no hiring or approval tools; it reads a vault sign-in entry the owner granted it only in relaxed mode, over `/x/v1/vault` (#2036) [automapal-orcie-be-4].
 - **Room history:** reading a room is refused while one of its conversations holds a member message the owner hasn't answered since (04.7).
 - **Pause and limits:** per-agent pause, Pause all and daily limits apply. While it's stopped, the client waits and checks again every 30 s.
 - **Revoking access:** revoking or replacing the token, or laying the agent off, stops the client at once. The client then exits and says why.

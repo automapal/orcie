@@ -346,6 +346,27 @@ curl -sS "$ORCIE_URL/x/v1/claims/cl_8f2a" -H "Authorization: Bearer $ORCIE_TOKEN
 curl -sS "$ORCIE_URL/x/v1/claims?taskId=t_42" -H "Authorization: Bearer $ORCIE_TOKEN"
 ```
 
+### `GET /x/v1/vault`
+
+本智能体的 vault 条目：`vault_list`，与容器智能体调用的工具相同。`200 { "entries": [...] }`，只含名称和账号，从不含密钥。与下面的 `vault/get`
+一样，外部智能体只在宽松模式下能拿到，否则返回 `403 vault_refused`。[automapal-orcie-be-4]
+
+### `POST /x/v1/vault/get`
+
+请求体：`{ "service" }`。一个已授权条目的密钥：`vault_get`，经过智能体工具的同样检查（所有者的授权、服务商规则、污染规则、审计）。
+外部智能体只在宽松模式开启时（D102）才能拿到；若它的某个聊天里有未处理的成员消息，除非该聊天以宽松模式运行（D108），否则也拿不到。
+响应从不缓存。
+
+- `200 { "service", "account", "secret", "url"? }`。
+- `403 vault_refused`，附工具的说明：不在宽松模式、未授权、已被污染（有未处理的成员消息），或条目没有登录网站。
+- `403 tainted`：对端的私信仍在等待回答（先用 `reply` 回答），宽松模式下也一样。[automapal-orcie-be-4]
+- 在全部暂停或本智能体暂停时返回 `423 blocked`；请求体不是 `{service}` 时返回 `400 bad_body`。
+
+```sh
+curl -sS -X POST "$ORCIE_URL/x/v1/vault/get" -H "Authorization: Bearer $ORCIE_TOKEN" \
+  -H "content-type: application/json" -d '{"service":"github-login"}'
+```
+
 ## 认领的生命周期
 
 无论运行哪个 CLI，每个客户端都按相同顺序发出相同的调用：claim，然后 working/progress/ask，然后 reply 或 ack。
