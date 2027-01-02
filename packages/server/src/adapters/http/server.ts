@@ -25,7 +25,7 @@ import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.
 import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type DoctorFacts, type LanTlsFacts, type ReachFacts, type VmFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
-import { FILE_ID_PATTERN, ROOM_POLICY_LIMITS, type SessionEndedCode } from "@orcie/contract";
+import { FILE_ID_PATTERN, REMOVED_PERSON_NAME, ROOM_POLICY_LIMITS, type SessionEndedCode } from "@orcie/contract";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { ARG_HIDDEN, argSecretValues, VIEW_SECRET_SHORT_FLAGS, BUNDLE_MAX_BYTES, PLUGIN_LIMITS, PLUGIN_AGENT_LIMITS, PLUGIN_TOOL_ERROR_CODE, type PluginToolDecl, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint, ROOM_NOTE_MAX, MAX_PINS } from "@orcie/contract";
@@ -1731,7 +1731,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** C4: the owner's view of a room gains its shares (host) or its mirror (guest); members never get either. */
   const withC4 = (c: ConversationView): ConversationView => {
-    if (c.kind === "member-dm") { const md = store.memberDmOf(c.id), p = md && people.get(md.personId); return { ...c, member: { name: p ? memberLabel(p) : "Removed person" } }; } // D116: the owners see whose chat it is
+    if (c.kind === "member-dm") { const md = store.memberDmOf(c.id), p = md && people.get(md.personId); return { ...c, member: p ? { name: memberLabel(p) } : { name: REMOVED_PERSON_NAME, code: "removed_person" } }; } // D116: the owners see whose chat it is
     if (c.kind === "room" || c.kind === "owner-dm" || c.kind === "agent-pair") c = { ...c, relaxed: { mode: store.relaxedMode(c.id) ?? "default", effective: relaxedFor(c.id), ...(store.relaxedMode(c.id) === "on" && control.relaxedSince() === undefined ? { inactive: true as const } : {}) } };
     if (c.kind !== "room") return c;
     const note = store.roomNote?.(c.id) ?? ""; // D91 point 4 [automapal-orcie-be-3]: the owners' view only; local to this Orcie
@@ -4664,7 +4664,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const ownerNamed = (m: { senderId: string; senderRole: string; senderName: string }) => {
     if (m.senderRole !== "owner" && m.senderRole !== "member") return m.senderName;
     const o = PERSON_ID.test(m.senderId) ? people.get(m.senderId) : undefined;
-    if (!o && PERSON_ID.test(m.senderId)) return "Removed person"; // Q187 [automapal-orcie-fe-2]: DELETE /api/people/:id keeps their lines, not their name
+    if (!o && PERSON_ID.test(m.senderId)) return { name: REMOVED_PERSON_NAME, code: "removed_person" as const }; // Q187/Q202 [automapal-orcie-fe-2]: DELETE /api/people/:id keeps their lines, not their name; the web translates the code
     if (m.senderRole !== "owner") return m.senderName;
     const f = o ?? people.get(m.senderId);
     return f && f.role === "owner" ? ownerName(f) : m.senderName;

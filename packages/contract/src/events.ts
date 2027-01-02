@@ -35,6 +35,11 @@ export interface MessageView {
    * replaced. Clients render it as plain text and never derive a name from anything else.
    */
   readonly senderName: string;
+  /**
+   * Q202 [automapal-orcie-fe-2]: set when the sender is a person who was removed (Q187); `senderName` is then the English
+   * fallback "Removed person", and clients show their own words for the code.
+   */
+  readonly senderCode?: SenderCode;
   readonly senderRole: "owner" | "member" | "agent" | "system" | "guest";
   /**
    * C4: set only on a reply from another Orcie's agent (`senderRole: "agent"`), to that Orcie's org label, stamped by the host
@@ -175,6 +180,11 @@ export interface WorkLogEntry {
  *   429 (a usage or rate limit) and the turn failed. `guest-tools-refused`: in another Orcie's shared room (a mirror), the
  *   agent was asked for tool work it may only do at home. All owner views only; members get `agent-unavailable`.
  */
+/** Q202 [automapal-orcie-fe-2]: a sender label the client translates (MessageView.senderCode, ConversationView.member.code). */
+export type SenderCode = "removed_person";
+/** Q202: the English words sent beside `removed_person`, for a client that does not know the code. */
+export const REMOVED_PERSON_NAME = "Removed person";
+
 export type NoticeCode =
   | "paused-fan-out"
   | "agent-failed"

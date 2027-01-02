@@ -15,6 +15,7 @@ import { externalPresence, footerStatus, isBusy, uiStatus } from "./status";
 import { Icon, Logo, type IconName } from "./Icons";
 import { applyTheme, savedTheme, THEMES, type ThemeId } from "./themes";
 import { t, useT, type TKey } from "./i18n";
+import { memberLabelOf } from "./senderLabel";
 import { matchConversations, movePin, movePinTo } from "./pins";
 
 export interface SidebarAgent {
@@ -70,7 +71,7 @@ interface RowProps {
   drag?: { readonly over: boolean; readonly onStart: () => void; readonly onOver: () => void; readonly onDrop: () => void; readonly onEnd: () => void } | undefined;
 }
 /** D116: the member a member DM belongs to, in the owners' view (absent until the server names them). */
-const memberName = (c: ConversationView): string | undefined => { const n = (c as unknown as { member?: { name?: unknown } }).member?.name; return typeof n === "string" && n.length > 0 ? n.slice(0, 60) : undefined; };
+const memberName = (c: ConversationView): string | undefined => memberLabelOf((c as unknown as { member?: { name?: unknown; code?: unknown } }).member)?.slice(0, 60); // Q202: a removed person in this language
 const LONG_PRESS_MS = 500;
 function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree, archivedTag = false, onMenu, onMove, drag }: RowProps) {
   // A long press opens the menu; the tap that ends it then doesn't open the room.
