@@ -9,7 +9,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Names, SIGN_CLAIM } from "../src/names.js";
 import { Registry } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
-import { CHAT_CERTS_URL, CHAT_ISSUER, CHAT_PUSH_TYP, ChatGoogle, SIGN_CHAT_BIND, SIGN_CHAT_CALL, SIGN_CHAT_CODE, SIGN_CHAT_UNBIND, TEXT, allowed, type ChatLimits, type PushResult } from "../src/chat-google.js";
+import { ADDON_ISSUERS, CHAT_CERTS_URL, CHAT_ISSUER, GOOGLE_ID_CERTS_URL, addonEmail, CHAT_PUSH_TYP, ChatGoogle, SIGN_CHAT_BIND, SIGN_CHAT_CALL, SIGN_CHAT_CODE, SIGN_CHAT_UNBIND, TEXT, allowed, type ChatLimits, type PushResult } from "../src/chat-google.js";
 import { macKey, makeCloud, rawX, TEST_NOW } from "./helpers.js";
 
 const PROJECT = "123456789012";
@@ -18,9 +18,13 @@ const closers: (() => void)[] = [];
 afterEach(() => { for (const f of closers.splice(0).reverse()) f(); });
 
 let google: { privateKey: KeyObject; jwk: Record<string, unknown> };
+/** Q182: Google's ID-token key (add-on events), published at GOOGLE_ID_CERTS_URL, not at the Chat issuer's URL. */
+let googleId: { privateKey: KeyObject; jwk: Record<string, unknown> };
 beforeAll(() => {
   const k = generateKeyPairSync("rsa", { modulusLength: 2048 });
   google = { privateKey: k.privateKey, jwk: { ...(k.publicKey.export({ format: "jwk" }) as Record<string, unknown>), kid: "g1", alg: "RS256", use: "sig" } };
+  const a = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  googleId = { privateKey: a.privateKey, jwk: { ...(a.publicKey.export({ format: "jwk" }) as Record<string, unknown>), kid: "a1", alg: "RS256", use: "sig" } };
 });
 
 const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
@@ -28,6 +32,19 @@ function googleToken(now: number, o: { claims?: Record<string, unknown>; header?
   const head = `${b64({ alg: "RS256", kid: "g1", typ: "JWT", ...o.header })}.${b64({ iss: CHAT_ISSUER, aud: PROJECT, iat: now, exp: now + 3600, ...o.claims })}`;
   return `Bearer ${head}.${sign("RSA-SHA256", Buffer.from(head), o.key ?? google.privateKey).toString("base64url")}`;
 }
+
+const ENDPOINT = "https://cloud.test/hooks/google-chat";
+/** Q182: the ID token Google sends with an add-on Chat event (verify-requests-from-chat, add-on tab). */
+function addonToken(now: number, o: { claims?: Record<string, unknown>; header?: Record<string, unknown>; key?: KeyObject } = {}): string {
+  const head = `${b64({ alg: "RS256", kid: "a1", typ: "JWT", ...o.header })}.${b64({ iss: "https://accounts.google.com", aud: ENDPOINT, email: addonEmail(PROJECT), email_verified: true, sub: "1234", azp: "1234", iat: now, exp: now + 3600, ...o.claims })}`;
+  return `Bearer ${head}.${sign("RSA-SHA256", Buffer.from(head), o.key ?? googleId.privateKey).toString("base64url")}`;
+}
+const COMMON = { platform: "WEB", hostApp: "CHAT", userLocale: "en", timeZone: { id: "Europe/Paris", offset: 3600000 } };
+const addonUser = { name: "users/42", displayName: "Lin", type: "HUMAN" };
+/** An add-on Chat event (event-objects doc): `{commonEventObject, chat: {user, space, eventTime, <payload>}}`. */
+const addon = (payload: Record<string, unknown>, space: Record<string, unknown> = { name: SPACE, displayName: "Team room", type: "SPACE" }) => ({ commonEventObject: COMMON, chat: { user: addonUser, space, eventTime: "2027-01-02T09:00:00Z", ...payload } });
+const addonMessage = (text: string, extra: Record<string, unknown> = {}) => addon({ messagePayload: { space: { name: SPACE, displayName: "Team room", type: "SPACE" }, message: { name: `${SPACE}/messages/m1`, sender: addonUser, text: `@Orcie ${text}`, argumentText: ` ${text}`, thread: { name: `${SPACE}/threads/t1` }, ...extra } } });
+const created = (text: string) => ({ hostAppDataAction: { chatDataAction: { createMessageAction: { message: { text } } } } });
 
 const message = (text: string, extra: Record<string, unknown> = {}) => ({ type: "MESSAGE", space: { name: SPACE, displayName: "Team room" }, user: { name: "users/42" }, message: { name: `${SPACE}/messages/m1`, sender: { name: "users/42" }, text: `@Orcie ${text}`, argumentText: ` ${text}`, ...extra } });
 
@@ -43,12 +60,13 @@ async function world(o: { chat?: boolean; limits?: Partial<ChatLimits>; push?: (
   const names = new Names({ dbPath: db, registry, nowMs });
   const pushes: Array<{ name: string; envelope: string; body: Buffer }> = [];
   const calls: Array<{ url: string; method: string; auth: string | null; body: string }> = [];
-  let certFetches = 0;
+  let certFetches = 0, idFetches = 0;
   let upstream: { status: number; type: string; body: string } = { status: 200, type: "application/json", body: JSON.stringify({ name: `${SPACE}/messages/x` }) };
   let tokenOk = true;
   let onToken: (() => void) | undefined;
   const doFetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
+    if (url === GOOGLE_ID_CERTS_URL) { idFetches++; return new Response(JSON.stringify({ keys: [googleId.jwk] }), { status: 200, headers: { "cache-control": "public, max-age=20000" } }); }
     if (url === CHAT_CERTS_URL) { certFetches++; return new Response(JSON.stringify({ keys: [google.jwk] }), { status: 200, headers: { "cache-control": "public, max-age=20000" } }); }
     const body = init?.body === undefined ? "" : typeof init.body === "string" ? init.body : Buffer.from(init.body as Uint8Array).toString("latin1");
     calls.push({ url, method: init?.method ?? "GET", auth: new Headers(init?.headers).get("authorization"), body });
@@ -94,7 +112,7 @@ async function world(o: { chat?: boolean; limits?: Partial<ChatLimits>; push?: (
     expect((await hook({ ...message(cd), space: { name: space } })).body).toEqual({});
     expect(await inst.post("/api/v1/chat/spaces", SIGN_CHAT_BIND, { space, binding_ref: ref })).toEqual({ status: 200, body: { ok: true } });
   };
-  return { chat: chat!, registry, names, base, hook, enroll, pair, pushes, calls, dir: c.dir, store: c.store, get now() { return now; }, tick: (s: number) => { now += s; }, get certFetches() { return certFetches; }, setUpstream: (u: typeof upstream) => { upstream = u; }, setToken: (ok: boolean, seen?: () => void) => { tokenOk = ok; onToken = seen; } };
+  return { chat: chat!, registry, names, base, hook, enroll, pair, pushes, calls, dir: c.dir, store: c.store, get now() { return now; }, tick: (s: number) => { now += s; }, get certFetches() { return certFetches; }, get idFetches() { return idFetches; }, setUpstream: (u: typeof upstream) => { upstream = u; }, setToken: (ok: boolean, seen?: () => void) => { tokenOk = ok; onToken = seen; } };
 }
 
 const claims = (envelope: string) => JSON.parse(Buffer.from(envelope.split(".")[1]!, "base64url").toString("utf8")) as Record<string, unknown>;
@@ -598,5 +616,110 @@ describe("D2038: hook limits", () => {
     expect([(await w.hook(message("3"), null, "203.0.113.7")).status]).toEqual([401]);
     w.tick(60);
     expect((await w.hook(message("4"))).status).toBe(200);
+  });
+});
+
+describe("Q182: Google Workspace add-on Chat events on /hooks/google-chat", () => {
+  it("accepts the add-ons service agent's ID token for this endpoint, with either issuer form, from Google's ID-token keys", async () => {
+    const w = await world();
+    expect(ADDON_ISSUERS).toEqual(["https://accounts.google.com", "accounts.google.com"]);
+    for (const iss of ADDON_ISSUERS) expect((await w.hook(addonMessage("hi"), addonToken(w.now, { claims: { iss } }))).body).toEqual(created(TEXT.unpaired));
+    expect([w.idFetches, w.certFetches]).toEqual([1, 0]);
+    // The classic format still works beside it, on its own certificates.
+    expect((await w.hook(message("hi"))).body).toEqual({ text: TEXT.unpaired });
+    expect([w.idFetches, w.certFetches]).toEqual([1, 1]);
+  });
+  it("answers 401 for a wrong issuer, email, audience (the project number is the classic aud), unverified email, key, or expiry", async () => {
+    const w = await world();
+    const bad = {
+      iss: addonToken(w.now, { claims: { iss: "https://evil.example" } }),
+      chatIss: addonToken(w.now, { claims: { iss: CHAT_ISSUER } }),
+      email: addonToken(w.now, { claims: { email: addonEmail("999999999999") } }),
+      noEmail: addonToken(w.now, { claims: { email: undefined } }),
+      unverified: addonToken(w.now, { claims: { email_verified: false } }),
+      verifiedString: addonToken(w.now, { claims: { email_verified: "true" } }),
+      audProject: addonToken(w.now, { claims: { aud: PROJECT } }),
+      audOther: addonToken(w.now, { claims: { aud: "https://other.test/hooks/google-chat" } }),
+      expired: addonToken(w.now, { claims: { exp: w.now - 31 } }),
+      future: addonToken(w.now, { claims: { iat: w.now + 120 } }),
+      // Signed with the Chat issuer's key: an add-on token is checked only against Google's ID-token keys.
+      chatKey: addonToken(w.now, { key: google.privateKey, header: { kid: "g1" } }),
+      hs256: addonToken(w.now, { header: { alg: "HS256" } }),
+    };
+    for (const [k, a] of Object.entries(bad)) { const r = await w.hook(addonMessage("hi"), a); expect([k, r.status, r.text]).toEqual([k, 401, ""]); }
+    expect(w.pushes).toHaveLength(0);
+  });
+  it("refuses a body in the other format than its token with 400", async () => {
+    const w = await world();
+    expect((await w.hook(addonMessage("hi"))).status).toBe(400); // classic token, add-on body
+    expect((await w.hook(message("hi"), addonToken(w.now))).status).toBe(400); // add-on token, classic body
+    expect((await w.hook(addon({ messagePayload: { message: { text: "x" } } }, { name: "spaces/../x" }), addonToken(w.now))).status).toBe(400);
+  });
+  it("messagePayload: pairs with a code, then forwards messages in the classic shape with the reply wrapped for the add-on", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    const cd = a.code();
+    await a.register(cd);
+    expect((await w.hook(addonMessage(cd), addonToken(w.now))).body).toEqual({});
+    expect(w.pushes).toHaveLength(1);
+    expect(claims(w.pushes[0]!.envelope)).toMatchObject({ kind: "pair", space: SPACE });
+    const pairBody = JSON.parse(w.pushes[0]!.body.toString()) as Record<string, unknown>;
+    expect(pairBody).toMatchObject({ code: cd, space: SPACE, display_name: "Team room", event: { type: "MESSAGE", format: "addon", space: { name: SPACE }, user: addonUser } });
+    expect(await a.post("/api/v1/chat/spaces", SIGN_CHAT_BIND, { space: SPACE, binding_ref: "ref-1" })).toEqual({ status: 200, body: { ok: true } });
+    // A paired space: the event goes to the instance as a classic MESSAGE; Google gets an empty ack.
+    const att = [{ attachmentDataRef: { resourceName: "att-1" } }];
+    expect((await w.hook(addonMessage("hello", { attachment: att }), addonToken(w.now))).body).toEqual({});
+    const p = w.pushes[1]!;
+    expect(claims(p.envelope)).toMatchObject({ kind: "event", space: SPACE, binding_ref: "ref-1", body_sha256: createHash("sha256").update(p.body).digest("hex") });
+    expect(JSON.parse(p.body.toString())).toEqual({
+      type: "MESSAGE", format: "addon", space: { name: SPACE, displayName: "Team room", type: "SPACE" }, user: addonUser, eventTime: "2027-01-02T09:00:00Z",
+      message: { name: `${SPACE}/messages/m1`, sender: addonUser, text: "@Orcie hello", argumentText: " hello", thread: { name: `${SPACE}/threads/t1` }, attachment: att }, common: COMMON,
+    });
+    // A second code in a paired space: the classic answer, wrapped.
+    expect((await w.hook(addonMessage(a.code()), addonToken(w.now))).body).toEqual(created(TEXT.alreadyPaired));
+  });
+  it("wraps the offline and timeout answers, and the wrong-code answer, in createMessageAction", async () => {
+    for (const [res, t] of [["offline", TEXT.offline], ["timeout", TEXT.timeout]] as const) {
+      let mode: PushResult = "delivered";
+      const w = await world({ push: () => mode });
+      const a = w.enroll("alpha-one");
+      await w.pair(a);
+      mode = res;
+      expect((await w.hook(addonMessage("hello"), addonToken(w.now))).body).toEqual(created(t));
+    }
+    const w = await world();
+    expect((await w.hook(addonMessage("orcie-ZZZZZZZZ"), addonToken(w.now))).body).toEqual(created(TEXT.badCode));
+  });
+  it("addedToSpacePayload: an unpaired space is told how to pair; a paired one forwards ADDED_TO_SPACE", async () => {
+    const w = await world();
+    const added = addon({ addedToSpacePayload: { space: { name: SPACE, type: "SPACE" }, interactionAdd: false } });
+    expect((await w.hook(added, addonToken(w.now))).body).toEqual(created(TEXT.unpaired));
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    expect((await w.hook(added, addonToken(w.now))).body).toEqual({});
+    expect(JSON.parse(w.pushes.at(-1)!.body.toString())).toMatchObject({ type: "ADDED_TO_SPACE", space: { name: SPACE }, interactionAdd: false, common: COMMON });
+  });
+  it("removedFromSpacePayload: drops the space and forwards REMOVED_FROM_SPACE", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    expect((await w.hook(addon({ removedFromSpacePayload: { space: { name: SPACE } } }, { name: "spaces/OTHER" }), addonToken(w.now))).body).toEqual({});
+    expect(w.chat.spacesOf(a.id)).toEqual([]);
+    expect(JSON.parse(w.pushes.at(-1)!.body.toString())).toMatchObject({ type: "REMOVED_FROM_SPACE", space: { name: SPACE } });
+  });
+  it("appCommandPayload: forwards APP_COMMAND with its command metadata, message and thread", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    const cmd = { appCommandMetadata: { appCommandId: 1, appCommandType: "SLASH_COMMAND" }, space: { name: SPACE }, thread: { name: `${SPACE}/threads/t1` }, message: { name: `${SPACE}/messages/m2`, text: "/status", argumentText: "" } };
+    expect((await w.hook(addon({ appCommandPayload: cmd }), addonToken(w.now))).body).toEqual({});
+    expect(JSON.parse(w.pushes.at(-1)!.body.toString())).toMatchObject({ type: "APP_COMMAND", appCommandMetadata: cmd.appCommandMetadata, thread: cmd.thread, message: cmd.message, space: { name: SPACE } });
+  });
+  it("an event with no known payload (App Home) takes its space from chat.space and is forwarded as UNKNOWN", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    expect((await w.hook(addon({}), addonToken(w.now))).body).toEqual({});
+    expect(JSON.parse(w.pushes.at(-1)!.body.toString())).toMatchObject({ type: "UNKNOWN", space: { name: SPACE } });
   });
 });
