@@ -2339,7 +2339,7 @@ export class Api {
     if (!v) throw new ApiError(500, "bad_answer");
     return v;
   }
-  async editChannelBinding(id: string, bindingId: string, patch: { grant?: ChannelGrant; senders?: ChannelSenders; groupLabel?: string; files?: { in?: boolean; out?: boolean; maxBytes?: number; letIn?: readonly string[] } }): Promise<ChannelBinding> {
+  async editChannelBinding(id: string, bindingId: string, patch: { grant?: ChannelGrant; senders?: ChannelSenders; groupLabel?: string; agentId?: string; files?: { in?: boolean; out?: boolean; maxBytes?: number; letIn?: readonly string[] } }): Promise<ChannelBinding> {
     const v = channelBindingOf(await this.call<unknown>("PATCH", Api.bindingPath(id, bindingId), patch));
     if (!v) throw new ApiError(500, "bad_answer");
     return v;

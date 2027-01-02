@@ -29,7 +29,7 @@ function answerLine(agents: readonly { name: string; answersYou: boolean }[]): s
   return t("header.answers.many", { count: a.length });
 }
 
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onManagedProfile, onEditMemberProfile, roomControls, channelBadge, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, managerAdd, providerOff, pairNames }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onManagedProfile, onEditMemberProfile, roomControls, channelBadge, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, managerAdd, providerOff, pairNames, chatRoom }: {
   /** D125: a member who manages agents may add one of them to this room (the server decides; the refusal is shown here). */
   managerAdd?: { readonly agents: readonly { id: string; name: string }[]; readonly onAdd: (agentId: string) => Promise<void> } | undefined;
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
@@ -55,6 +55,9 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   onOpenSettings?: (() => void) | undefined;
   /** Owner controls for a room (U2): the Agents checklist and the room menu. */
   roomControls?: ReactNode;
+  /** #2035 §15.6 [automapal-orcie-frontend], owner only: a room a chat group made. Its default agent answers group messages that
+   * don't start with an agent's name; another member agent can be made the default. */
+  chatRoom?: { readonly defaultAgentId?: string | undefined; readonly onMakeDefault: (agentId: string) => Promise<void> } | undefined;
   /** #1662 §11 [automapal-orcie-fe-3], owner only: the chat groups bound to this room, with Revoke. */
   channelBadge?: ReactNode;
   /** Owner only (B3): the button that opens an agent's browser view. */
@@ -214,12 +217,16 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
                   : !m.remote && uiStatus(m.status) !== "idle" ? <span className="sr-only" data-testid="member-status">{tr(`dot.${uiStatus(m.status)}`)}</span> : null}
                 {m.remote && remoteActivityText(m.status, m.tool) ? <span className="member-tool" data-testid="member-tool">{remoteActivityText(m.status, m.tool)}</span> : null}
                 {m.role ? <span className="member-role">{m.role}</span> : null}
+                {chatRoom && m.id && !m.remote ? (m.id === chatRoom.defaultAgentId
+                  ? <span className="member-role" data-testid="chat-default-agent" data-id={m.id}>{tr("chat.room.default")}</span>
+                  : <MakeDefault name={m.name} onMake={() => chatRoom.onMakeDefault(m.id!)} />) : null}
                 {onEditMemberProfile && m.id ? (
                   <button type="button" data-testid="member-profile" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open"); onEditMemberProfile(m.id!); }} aria-label={`${tr("header.profile")} ${m.name}`}>{tr("header.profile")}</button>
                 ) : null}
               </li>
             ))}
           </ul>
+          {chatRoom ? <p className="admin-sub" data-testid="chat-roster-note">{rosterNote(members, chatRoom.defaultAgentId, tr)}</p> : null}
         </details>
       ) : null}
       {browserButton ?? null}
@@ -333,4 +340,28 @@ function ManagerAdd({ add, inRoom, onPending }: { add: NonNullable<Parameters<ty
       {error ? <p className="error" role="alert" id={errorId} data-testid="manager-add-error">{error.text}</p> : null}
     </li>
   );
+}
+
+/** #2035 §15.3: how a group picks an agent — by name, else the default. The example name is another agent's when there is one. */
+function rosterNote(members: readonly { id?: string; name: string; remote?: boolean }[], defaultAgentId: string | undefined, tr: ReturnType<typeof useT>): string {
+  const agents = members.filter((m) => m.id && !m.remote);
+  if (!agents.some((m) => m.id === defaultAgentId)) return tr("chat.room.rosterNoteNone");
+  const example = agents.find((m) => m.id !== defaultAgentId) ?? agents[0]!;
+  return tr("chat.room.rosterNote", { name: example.name });
+}
+
+/** #2035 §15.6: "Make default" on a chat room's member row. One try at a time; a failure is said in the row. */
+function MakeDefault({ name, onMake }: { name: string; onMake: () => Promise<void> }) {
+  const tr = useT();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const make = () => {
+    if (busy) return;
+    setBusy(true); setError(false);
+    onMake().then(() => setBusy(false), () => { setBusy(false); setError(true); });
+  };
+  return <>
+    <button type="button" data-testid="chat-make-default" aria-disabled={busy} aria-label={`${tr("chat.room.makeDefault")} ${name}`} onClick={make}>{tr("chat.room.makeDefault")}</button>
+    {error ? <span className="error" role="alert" data-testid="chat-make-default-error">{tr("chat.room.makeDefaultFailed", { name })}</span> : null}
+  </>;
 }
