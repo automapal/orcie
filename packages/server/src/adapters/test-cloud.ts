@@ -1,7 +1,7 @@
 // C0: a stand-in for the Automapal cloud's signing side, for tests and ORCIE_TEST_LOGIN=1 only. It makes a root key, signing
 // keys, root-signed key lists and sign-in assertions in exactly the form the real cloud sends, so the instance runs the same
 // checks (domain/cloud-signin.ts) with no cloud.
-import { createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from "node:crypto";
+import { createHash, createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from "node:crypto";
 import { checkName, INVITE_REQUEST_SKEW_S, inviteRequestMessage, NAME_DOMAIN, NAME_STATEMENT_TTL_S, NAME_STATEMENT_TYP } from "@orcie/contract";
 import { CLOUD_ISSUER, KEY_LIST_MIN_VERSION, type Purpose } from "../domain/cloud-signin.js";
 import { GOOGLE_CLIENT_ID, verifyGoogleIdToken } from "../domain/google-idtoken.js";
@@ -58,6 +58,19 @@ export function createTestCloud(nowS: () => number, issuer: string = CLOUD_ISSUE
       if (!k) throw new Error("no such key");
       const iat = nowS();
       return jws(p.typ ?? NAME_STATEMENT_TYP, { iss: issuer, name: p.name, instance_id: p.instanceId, public_key: p.publicKey, iat, exp: iat + NAME_STATEMENT_TTL_S, ...p.over }, k.priv, kid);
+    },
+    /** [automapal-orcie-fe-3] Q150c (#2038 §5): a chat push envelope over `body`, as the cloud sends it down the tunnel. `over` replaces any claim. */
+    push(p: { instanceId: string; body: Buffer; kind?: "event" | "pair"; provider?: string; space?: string; bindingRef?: string; kid?: string; typ?: string; over?: Record<string, unknown> }) {
+      const kid = p.kid ?? first;
+      const k = signing.get(kid);
+      if (!k) throw new Error("no such key");
+      const iat = nowS();
+      const kind = p.kind ?? "event";
+      return jws(p.typ ?? "orcie-chat-push+jwt", {
+        iss: issuer, aud: p.instanceId, jti: randomBytes(16).toString("base64url"), iat, exp: iat + 60, kind, provider: p.provider ?? "chat-test",
+        space: p.space ?? "spaces/AAA", ...(kind === "event" ? { binding_ref: p.bindingRef ?? "bref_1" } : {}),
+        body_sha256: createHash("sha256").update(p.body).digest("hex"), ...p.over,
+      }, k.priv, kid);
     },
   };
 }

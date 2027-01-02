@@ -25,10 +25,10 @@ export const KEY_LIST_MAX_AGE_S = 48 * 3600;
  * it is refused even by an instance that holds one. 179608320000 is 2026-12-01T00:00Z: no list was signed before that.
  */
 export const KEY_LIST_MIN_VERSION = 179_608_320_000;
-const KID = /^[A-Za-z0-9_-]{1,64}$/;
-const JTI = /^[A-Za-z0-9_-]{16,128}$/;
+export const KID = /^[A-Za-z0-9_-]{1,64}$/;
+export const JTI = /^[A-Za-z0-9_-]{16,128}$/;
 const SUB = /^[A-Za-z0-9_-]{1,255}$/;
-const INSTANCE = /^[A-Za-z0-9_-]{1,64}$/;
+export const INSTANCE = /^[A-Za-z0-9_-]{1,64}$/;
 const B64U = /^[A-Za-z0-9_-]*$/;
 
 export type Purpose = "signin" | "link";
@@ -50,7 +50,8 @@ export function ed25519Key(x: string): KeyObject | undefined {
 }
 
 /** Splits and checks a compact JWS's form; the signature is checked by the caller with the key it chooses. */
-function parseJws(token: string, typ: string): Checked<{ header: Record<string, unknown>; payload: Record<string, unknown>; signed: Buffer; sig: Buffer }> {
+/** The shape checks every cloud JWS shares; exported for the chat push envelope (cloud-push.ts). */
+export function parseJws(token: string, typ: string): Checked<{ header: Record<string, unknown>; payload: Record<string, unknown>; signed: Buffer; sig: Buffer }> {
   if (typeof token !== "string" || token.length > 16_384) return no("malformed");
   const parts = token.split(".");
   if (parts.length !== 3 || !parts.every((p) => p.length > 0 && B64U.test(p))) return no("malformed");
