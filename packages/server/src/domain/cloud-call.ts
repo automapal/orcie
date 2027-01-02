@@ -14,18 +14,25 @@
 import type { PluginFetchSaveSlot } from "../adapters/plugin-fetch.js";
 // Q163 [automapal-orcie-be-2]: an `upload` part carries one file (base64 or base64url, at most 10 MB decoded) on a POST. Its size is
 // known up front, so it is counted toward the 50 MB a day when the cloud is asked, and refused when it would go past it.
-import { PLUGIN_CLOUD_CALL_LIMITS as L, PLUGIN_CLOUD_CALL_METHODS, type PluginCloudCallCode, type PluginCloudCallRequest, type PluginCloudCallResult, type PluginCloudCallUpload } from "@orcie/contract";
+//
+// Q164 [automapal-orcie-be-4] (RULING #9425): or `upload.fileRef`, exactly one of the two. Core reads the file with the resolver
+// `fetch`'s `bodyFile` uses, so only a ref channel-files-out gave the running reply is taken; any other is `file_scope` (RULING #9427). The file's
+// own size is held to the 10 MB, and counted toward the day. The cloud gets the bytes as `data`; it never sees the ref.
+import { PLUGIN_CLOUD_CALL_LIMITS as L, PLUGIN_CLOUD_CALL_METHODS, type PluginCloudCallCode, type PluginCloudCallRequest, type PluginCloudCallResult, type PluginCloudCallUpload, type PluginCloudCallWire } from "@orcie/contract";
+import type { ChannelFileOpen } from "./channel-files-out.js";
 
 export interface SharedBinding { readonly provider: string; readonly space: string; readonly bindingRef: string }
 export type CloudCallSend = { kind: "ok"; status: number; headers: Record<string, string>; body: string } | { kind: "error"; code: PluginCloudCallCode };
 export interface CloudCallDeps {
   /** The shared-mode binding behind a plugin's scope, or undefined (no scope, an own-mode binding, or off). Q159 fills it in. */
   sharedBinding(pluginId: string, scope: { readonly bindingId: string; readonly channelId: string }): SharedBinding | undefined;
-  send(b: SharedBinding, req: PluginCloudCallRequest): Promise<CloudCallSend>;
+  send(b: SharedBinding, req: PluginCloudCallWire): Promise<CloudCallSend>;
   nowMs(): number;
   audit(kind: string, detail: string): void;
   /** Q165: takes a file_get saveRef's slot (one use), as pluginFetcher's `saveSlot`. Without it `saveTo` is `not_shared`. */
   saveSlot?(pluginId: string, ref: string): PluginFetchSaveSlot | "save_used" | "revoked";
+  /** Q164: opens a `channel.reply` fileRef, as pluginFetcher's `openFile`. Without it an `upload.fileRef` is `file_scope`. */
+  openFile?(pluginId: string, scope: { readonly bindingId: string } | undefined, fileRef: string): ChannelFileOpen | { readonly error: string };
 }
 
 const PATH = /^[A-Za-z0-9._~:-]+(\/[A-Za-z0-9._~:-]+)*$/;
@@ -35,6 +42,8 @@ const MEDIA_PATH = /^media(\/[A-Za-z0-9._=+-]+)+$/;
 const QUERY_KEY = /^[A-Za-z0-9._-]{1,64}$/;
 const DAY_MS = 86_400_000;
 const SAVE_REF = /^[A-Za-z0-9._~-]{1,128}$/;
+/** Q164: a channel.reply fileRef (core's own `cf_…` ids); anything else never reaches the resolver. */
+const FILE_REF = /^[A-Za-z0-9._~-]{1,128}$/;
 /** base64 or base64url, padding optional (a download comes back as padded base64). */
 const B64 = /^[A-Za-z0-9+/_-]*={0,2}$/;
 /** As the cloud checks it (chat-google.ts): `type/subtype`, no parameters. */
@@ -51,9 +60,11 @@ export function base64Bytes(data: string): number | undefined {
 function checkUpload(u: unknown): PluginCloudCallUpload | undefined {
   if (typeof u !== "object" || u === null || Array.isArray(u)) return undefined;
   const o = u as Record<string, unknown>;
-  if (Object.keys(o).some((k) => k !== "content_type" && k !== "data")) return undefined;
-  const { content_type: ct, data } = o;
-  if (typeof ct !== "string" || ct.length > 200 || !CONTENT_TYPE.test(ct) || typeof data !== "string" || data.length === 0) return undefined;
+  if (Object.keys(o).some((k) => k !== "content_type" && k !== "data" && k !== "fileRef")) return undefined;
+  const { content_type: ct, data, fileRef } = o;
+  if (typeof ct !== "string" || ct.length > 200 || !CONTENT_TYPE.test(ct)) return undefined;
+  if (fileRef !== undefined) return data === undefined && typeof fileRef === "string" && FILE_REF.test(fileRef) ? { content_type: ct, fileRef } : undefined;
+  if (typeof data !== "string" || data.length === 0) return undefined;
   if (data.length > Math.ceil((L.mediaBytes * 4) / 3) + 2) return undefined; // before the regex looks at it
   const n = base64Bytes(data);
   return n !== undefined && n <= L.mediaBytes ? { content_type: ct, data } : undefined;
@@ -97,17 +108,16 @@ export function createCloudCall(deps: CloudCallDeps) {
   const err = (code: PluginCloudCallCode): PluginCloudCallResult => ({ error: { code } });
 
   /** The per-minute and media-day budgets; a call that fits is counted now. */
-  const admit = (req: PluginCloudCallRequest, now: number): boolean => {
+  const admit = (req: PluginCloudCallRequest, now: number, upBytes = 0): boolean => {
     while (calls.length > 0 && calls[0]! <= now - 60_000) calls.shift();
     while (media.length > 0 && media[0]!.at <= now - DAY_MS) media.shift();
     const used = media.reduce((n, m) => n + m.bytes, 0);
-    const upBytes = req.upload ? base64Bytes(req.upload.data) ?? 0 : 0;
     if (calls.length >= L.perMinute || (req.media && used >= L.mediaBytesPerDay) || (req.upload && used + upBytes > L.mediaBytesPerDay)) return false;
     calls.push(now);
     if (req.upload) media.push({ at: now, bytes: upBytes });
     return true;
   };
-  const sendSafe = async (b: SharedBinding, req: PluginCloudCallRequest): Promise<CloudCallSend> => {
+  const sendSafe = async (b: SharedBinding, req: PluginCloudCallWire): Promise<CloudCallSend> => {
     try { return await deps.send(b, req); } catch { return { kind: "error", code: "cloud_unreachable" }; }
   };
 
@@ -117,13 +127,31 @@ export function createCloudCall(deps: CloudCallDeps) {
     if (!b) return err("not_shared");
     const req = checkParams(params);
     if (!req) return err("bad_params");
-    const now = deps.nowMs();
     const what = `${req.method} ${pathTemplate(req.path)}`;
-    if (!admit(req, now)) {
+    const up = req.upload;
+    if (up?.fileRef === undefined) return send(b, req, what, up ? { upload: { content_type: up.content_type, data: up.data as string }, bytes: base64Bytes(up.data as string) ?? 0 } : undefined);
+    // Q164: the ref must be one this reply was given, on this binding; the resolver says which file and whether it may go.
+    const f = deps.openFile ? deps.openFile(pluginId, scope, up.fileRef) : { error: "file_scope" };
+    if ("error" in f) {
+      const code: PluginCloudCallCode = f.error === "revoked" || f.error === "too_large" ? f.error : "file_scope";
+      audit(`${what} ${code}`);
+      return err(code);
+    }
+    try {
+      if (f.bytes.byteLength > L.mediaBytes) { audit(`${what} too_large`); return err("too_large"); }
+      return await send(b, req, what, { upload: { content_type: up.content_type, data: f.bytes.toString("base64") }, bytes: f.bytes.byteLength }, f.signal);
+    } finally { f.done(); }
+  };
+
+  const send = async (b: SharedBinding, req: PluginCloudCallRequest, what: string, up: { upload: { content_type: string; data: string }; bytes: number } | undefined, signal?: AbortSignal): Promise<PluginCloudCallResult> => {
+    const now = deps.nowMs();
+    if (!admit(req, now, up?.bytes ?? 0)) {
       audit(`${what} rate_limited`);
       return err("rate_limited");
     }
-    const r = await sendSafe(b, req);
+    const { upload: _u, saveTo: _s, ...rest } = req;
+    const r = await sendSafe(b, up ? { ...rest, upload: up.upload } : rest);
+    if (signal?.aborted) { audit(`${what} revoked`); return err("revoked"); }
     if (r.kind === "error") { audit(`${what} ${r.code}`); return err(r.code); }
     if (req.media) media.push({ at: now, bytes: Math.floor((r.body.length * 3) / 4) });
     audit(`${what} ${r.status}`);
@@ -146,7 +174,7 @@ export function createCloudCall(deps: CloudCallDeps) {
       audit(`${what} rate_limited`);
       return refuse("rate_limited");
     }
-    const { saveTo: _ref, ...wire } = req; // the cloud never sees the saveRef
+    const { saveTo: _ref, upload: _up, ...wire } = req; // the cloud never sees the saveRef (and a saveTo GET has no upload)
     const r = await sendSafe(b, wire);
     if (slot.signal.aborted) { audit(`${what} revoked`); return refuse("revoked", "revoked"); }
     if (r.kind === "error") { audit(`${what} ${r.code}`); return refuse(r.code); }

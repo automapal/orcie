@@ -11328,6 +11328,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     nowMs: () => clock.now().getTime(),
     audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); },
     saveSlot: (pid, ref) => channelFilesIn.saveSlot(pid, ref), // Q165 [automapal-orcie-be-3]: a shared-mode file_get saves through cloud.call
+    openFile: (pid, scope, ref) => channelFilesOut.open(pid, scope, ref), // Q164 [automapal-orcie-be-4]: an upload's fileRef, as bodyFile
   });
   const cloudPushes = createCloudPushIntake({
     verify: (token, body) => cloud?.verifyPush?.(token, body) ?? { ok: false, reason: "unknown_kid" },
