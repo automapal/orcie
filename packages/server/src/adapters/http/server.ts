@@ -10837,7 +10837,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (only !== undefined && !canSee(only)) return send(res, 200, { results: [] });
           // #157 (spec 04.5b): a member's readable conversations go into the query, so rooms they cannot see never use up the scan.
           const within = v.role === "owner" || only !== undefined ? undefined : store.conversations().map((c) => c.id).filter(canSee);
-          return send(res, 200, store.search(qtext, { limit, ...(before !== undefined ? { before } : {}), ...(only !== undefined ? { conversationId: only } : {}), ...(within ? { within } : {}), showTaint: v.role === "owner", canSee }));
+          const found = store.search(qtext, { limit, ...(before !== undefined ? { before } : {}), ...(only !== undefined ? { conversationId: only } : {}), ...(within ? { within } : {}), showTaint: v.role === "owner", canSee });
+          // Q187/Q202 [automapal-orcie-fe-2]: a hit is named as its message is (ownerNamed): a removed person's real name never comes back.
+          return send(res, 200, { ...found, results: found.results.map((h) => { const nm = ownerNamed(h); return typeof nm === "object" ? { ...h, senderName: nm.name, senderCode: nm.code } : nm === h.senderName ? h : { ...h, senderName: nm }; }) });
         }
         // #1659 slice 2 [automapal-orcie-be-4] (d1659 §5.1, §10): an agent's share rows, read and replaced by its sharer.
         case "GET /api/agents/:id/sharing": {

@@ -1,13 +1,15 @@
 // Q202 [automapal-orcie-fe-2]: a removed person (Q187) comes from the server as `senderCode: "removed_person"` (and a member
 // DM's `member.code`) with the English "Removed person" beside it; the web names them in its own language, en and zh-CN.
 // A person who is still here keeps the name the server sent, even one that reads "Removed person".
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { MessageItem } from "../../src/MessageItem";
 import { ThreadPanel } from "../../src/ThreadPanel";
+import { Sidebar } from "../../src/Sidebar";
+import { Api } from "../../src/api";
 import { memberLabelOf, senderLabel } from "../../src/senderLabel";
 import { setLocale } from "../../src/i18n";
-import type { MessageView } from "../../src/contract";
+import type { ConversationView, MessageView } from "../../src/contract";
 
 const msg = (seq: number, over: Partial<MessageView> = {}): MessageView => ({
   conversationId: "r1", seq, senderId: "p_abcdefghijkl", senderName: "Removed person", senderCode: "removed_person", senderRole: "member",
@@ -57,5 +59,29 @@ describe("Q202 removed person", () => {
     expect(memberLabelOf(gone)).toBe("已移除的成员");
     expect(memberLabelOf({ name: "Mia" })).toBe("Mia");
     expect(memberLabelOf({ name: "Removed person", code: "something_new" })).toBe("Removed person"); // an unknown code falls back to the English
+  });
+
+  // Follow-ups [automapal-orcie-fe-2] (lead #9625, #9572): search hits carry the code too, and the sidebar's member-DM tag
+  // translates it.
+  it("a search hit from a removed person keeps its code through the Api and reads in this language", async () => {
+    const f = (async () => new Response(JSON.stringify({ results: [
+      { conversationId: "r1", seq: 3, senderId: "p_abcdefghijkl", senderName: "Removed person", senderCode: "removed_person", snippet: "hello there", marks: [[0, 5]], createdAt: "2026-12-20T10:00:00.000Z" },
+      { conversationId: "r1", seq: 4, senderId: "owner", senderName: "Ann", snippet: "hello back", marks: [], createdAt: "2026-12-20T10:01:00.000Z" },
+    ] }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+    const hits = await new Api({ fetch: f }).searchMessages("hello");
+    expect(hits.map(senderLabel)).toEqual(["Removed person", "Ann"]);
+    act(() => setLocale("zh-CN"));
+    expect(hits.map(senderLabel)).toEqual(["已移除的成员", "Ann"]);
+  });
+
+  it("the sidebar names a removed member's DM in this language", () => {
+    const conv = { id: "dm-a1-m-x", kind: "member-dm", title: "Alvin", unread: 0, member: { name: "Removed person", code: "removed_person" } } as unknown as ConversationView;
+    const { unmount } = render(<Sidebar conversations={[conv]} selectedId={undefined} onSelect={noop} />);
+    expect(within(screen.getByTestId("section-member-chats")).getByTestId("member-dm-tag")).toHaveTextContent("Removed person");
+    unmount();
+    act(() => setLocale("zh-CN"));
+    render(<Sidebar conversations={[conv]} selectedId={undefined} onSelect={noop} />);
+    expect(within(screen.getByTestId("section-member-chats")).getByTestId("member-dm-tag")).toHaveTextContent("已移除的成员");
+    expect(screen.getByTestId("section-member-chats")).not.toHaveTextContent("Removed person");
   });
 });

@@ -1,4 +1,5 @@
 // Message search (spec 01.8 and 03.6, U9). Served by GET /api/search.
+import type { SenderCode } from "./events.js";
 
 export const SEARCH_LIMITS = { queryMin: 2, queryMax: 200, limitMax: 50, limitDefault: 20, snippetMax: 300 } as const;
 
@@ -13,6 +14,8 @@ export interface SearchHit {
   readonly parentSeq?: number;
   readonly senderId: string;
   readonly senderName: string;
+  /** Q202 [automapal-orcie-fe-2]: as MessageView.senderCode: a removed person (Q187), `senderName` is then the English fallback. */
+  readonly senderCode?: SenderCode;
   readonly senderRole: "owner" | "member" | "agent" | "system" | "guest";
   readonly createdAt: string;
   readonly snippet: string;
