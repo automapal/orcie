@@ -8,9 +8,8 @@ import { isPluginAudienceSlot, type AgentView, type ConversationView, type Plugi
 import { useT, type TKey } from "./i18n";
 import { FULL, formatDate } from "./i18n/dates";
 import { rich } from "./i18n/rich";
-import { targetRooms } from "./pluginAgentPorts";
 import {
-  bindingStateWord, canPairAgain, cutText, groupLabelOk, parseTenants, vendorIdOk,
+  bindingAgents, bindingStateWord, canPairAgain, cutText, groupLabelOk, parseTenants, vendorIdOk,
   type ChannelBinding, type ChannelGrant, type ChannelSenders, type PluginChannelsView,
 } from "./channelBindings";
 import type { PluginNote } from "./PluginManage";
@@ -139,6 +138,14 @@ function ChannelEntry(props: ChannelsProps & { entry: PluginChatChannelEntry; vi
   const enabled = row.state !== "off";
   const roomName = (id: string) => conversations?.find((c) => c.id === id)?.title ?? tr("plugins.channels.roomGone");
   const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? tr("plugins.channels.agentGone");
+  // #2035 §15.1: a `room` binding's room is made on pairing; its agents are the ticked ones, the default marked.
+  const roomCell = (b: ChannelBinding) => b.conversationId !== undefined ? roomName(b.conversationId) : tr("plugins.channels.roomOnPair");
+  const agentCell = (b: ChannelBinding) => {
+    if (b.mode !== "room") return b.agentId !== undefined ? agentName(b.agentId) : tr("plugins.channels.agentGone");
+    const ids = bindingAgents(b);
+    return ids.length === 0 ? tr("plugins.channels.agentsNone")
+      : ids.map((a) => a === b.agentId ? tr("plugins.channels.agentDefault", { name: agentName(a) }) : agentName(a)).join(", ");
+  };
   return (
     <div className="plugins-channel-entry" role="group" aria-labelledby={`${base}-h`} data-testid="plugins-channel-entry" data-entry={entry.id}>
       <p className="plugins-sub" id={`${base}-h`}>{rich(tr("plugins.channels.entry"), { label: <strong>{cutText(entry.label, 40)}</strong> })}</p>
@@ -160,8 +167,8 @@ function ChannelEntry(props: ChannelsProps & { entry: PluginChatChannelEntry; vi
               return (
                 <BindingActions key={b.bindingId} {...props} b={b} canPair={enabled && canPairAgain(b, now)} cells={<>
                   <th scope="row">{cutText(b.groupLabel, 40)}</th>
-                  <td>{roomName(b.conversationId)}</td>
-                  <td>{agentName(b.agentId)}</td>
+                  <td>{roomCell(b)}</td>
+                  <td data-testid="plugins-channel-agents">{agentCell(b)}</td>
                   <td>{tr(`plugins.channels.grant.${b.grant}` as TKey)}</td>
                   <td>{tr(`plugins.channels.senders.${b.senders}` as TKey)}</td>
                   <td><span className={word === "on" ? "provider-state on" : "provider-state todo"} data-testid="plugins-channel-state" data-state={word}>
@@ -255,13 +262,14 @@ function BindingActions({ api, row, b, canPair, blocked, onNote, markBusy, isBus
       {address ? <p className="admin-sub" data-testid="plugins-channel-hook-address">
         {rich(tr("plugins.channels.hookAddress"), { address: <code>{address}</code> })}</p> : null}
       {open === "edit" ? <EditBinding api={api} row={row} b={b} first={first} close={close} run={run} put={put} onNote={onNote} busy={!!busy}
-        refuses={view.refusesGuests.includes(b.agentId)} /> : null}
+        refuses={bindingAgents(b).some((a) => view.refusesGuests.includes(a))} /> : null}
       {open === "files" && entryFiles ? <ChannelFilesForm api={api} row={row} b={b} files={entryFiles} first={first} close={close} run={run} put={put}
         onNote={onNote} busy={!!busy} /> : null}
       {open === "senders" ? <Senders api={api} row={row} b={b} first={first} close={close} run={run} put={put} /> : null}
       {open === "revoke" ? (
         <div className="confirm-card" role="note" data-testid="plugins-channel-revoke-confirm" onKeyDown={escape(close)}>
-          <p>{tr("plugins.channels.revokeLead", { label, room: conversations?.find((c) => c.id === b.conversationId)?.title ?? "",
+          <p>{b.mode === "room" ? tr("plugins.channels.revokeLeadRoom", { label, room: conversations?.find((c) => c.id === b.conversationId)?.title ?? tr("plugins.channels.roomOnPair") })
+            : tr("plugins.channels.revokeLead", { label, room: conversations?.find((c) => c.id === b.conversationId)?.title ?? "",
             agent: agents.find((a) => a.id === b.agentId)?.name ?? "" })}</p>
           <div className="row">
             <button type="button" data-testid="plugins-channel-revoke-no" ref={(el) => { first.current = el; }} onClick={close}>{tr("common.cancel")}</button>
@@ -414,29 +422,21 @@ function AddBinding({ api, row, entry, view, agents, conversations, blocked, onN
   const tr = useT();
   const id = useId();
   const key = `${row.id}/channels/add/${entry.id}`;
-  const [room, setRoom] = useState("");
-  const [agent, setAgent] = useState("");
+  // #2035 §15.1: no room picker. The ticked agents join the room pairing makes, in tick order; the first is its default.
+  const [ticked, setTicked] = useState<readonly string[]>([]);
   const [grant, setGrant] = useState<ChannelGrant>("discuss");
   const [senders, setSenders] = useState<ChannelSenders>("all");
   const [label, setLabel] = useState("");
-  const [hand, setHand] = useState(false);
-  const [tenant, setTenant] = useState("");
-  const [group, setGroup] = useState("");
   const [made, setMade] = useState<{ label: string; code?: string; expiresAt?: string } | undefined>(undefined);
   const [tried, setTried] = useState(false);
   const fields = useRef(new Map<string, HTMLInputElement>());
-  const roomRef = useRef<HTMLSelectElement>(null);
+  const firstRef = useRef<HTMLInputElement>(null);
   const doneRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => { roomRef.current?.focus(); }, []);
+  useEffect(() => { firstRef.current?.focus(); }, []);
   useEffect(() => { if (made) doneRef.current?.focus(); }, [made]);
-  const rooms = targetRooms(conversations ?? []);
-  const chosen = rooms.find((r) => r.id === room);
-  const members = chosen ? agents.filter((a) => chosen.memberIds.includes(a.id)) : [];
   const noTenants = view.tenants.length === 0;
-  const handOk = !hand || (view.tenants.includes(tenant.trim()) && vendorIdOk(group.trim()));
-  const problem: TKey | undefined = noTenants ? "plugins.channels.noTenants" : !chosen ? "plugins.channels.needRoom"
-    : !members.some((a) => a.id === agent) ? "plugins.channels.needAgent" : !groupLabelOk(label) ? "plugins.channels.badLabel"
-    : !handOk ? "plugins.channels.badHand" : undefined;
+  const tick = (a: string, on: boolean) => setTicked((t) => on ? (t.includes(a) ? t : [...t, a]) : t.filter((x) => x !== a));
+  const problem: TKey | undefined = noTenants ? "plugins.channels.noTenants" : !groupLabelOk(label) ? "plugins.channels.badLabel" : undefined;
   const submit = async (ev: FormEvent) => {
     ev.preventDefault();
     setTried(true);
@@ -447,8 +447,7 @@ function AddBinding({ api, row, entry, view, agents, conversations, blocked, onN
     onNote(undefined);
     try {
       const r = await api.addChannelBinding(row.id, {
-        channelId: entry.id, conversationId: room, agentId: agent, grant, senders, groupLabel: label.trim(), secrets,
-        ...(hand ? { tenant: tenant.trim(), group: group.trim() } : {}),
+        channelId: entry.id, agentIds: ticked.filter((a) => agents.some((x) => x.id === a)), grant, senders, groupLabel: label.trim(), secrets,
       });
       markBusy(key, false);
       put(r.binding);
@@ -471,25 +470,22 @@ function AddBinding({ api, row, entry, view, agents, conversations, blocked, onN
       <h4 id={`${id}-h`}>{rich(tr("plugins.channels.addTitle"), { label: cutText(entry.label, 40) })}</h4>
       <p className="admin-sub" role="note" data-testid="plugins-channel-leaves">{tr("plugins.channels.leaves")}</p>
       {noTenants ? <p className="error" data-testid="plugins-channel-no-tenant">{tr("plugins.channels.noTenants")}</p> : null}
-      <label className="vault-field">{tr("plugins.messages.room")}
-        <select data-testid="plugins-channel-room" ref={roomRef} required aria-required="true" value={room}
-          aria-invalid={tried && !chosen ? true : undefined} onChange={(ev) => { setRoom(ev.currentTarget.value); setAgent(""); }}>
-          <option value="">{tr("plugins.messages.chooseRoom")}</option>
-          {rooms.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
-        </select></label>
-      {conversations !== undefined && rooms.length === 0 ? <p className="admin-sub" data-testid="plugins-channel-no-rooms">{tr("plugins.target.noRooms")}</p> : null}
-      <label className="vault-field">{tr("plugins.channels.agent")}
-        <select data-testid="plugins-channel-agent" required aria-required="true" value={agent} aria-describedby={`${id}-agent`}
-          aria-invalid={tried && !members.some((a) => a.id === agent) ? true : undefined} onChange={(ev) => setAgent(ev.currentTarget.value)}>
-          <option value="">{tr("plugins.channels.chooseAgent")}</option>
-          {members.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-        </select></label>
-      <p className="admin-sub" id={`${id}-agent`}>{tr(chosen && !members.length ? "plugins.channels.noAgents" : "plugins.channels.agentHint")}</p>
+      <fieldset className="plugins-grants" data-testid="binding-agents" aria-describedby={`${id}-agents`}>
+        <legend>{tr("plugins.channels.agentsLegend")}</legend>
+        {agents.map((a, i) => {
+          const at = ticked.indexOf(a.id);
+          return <label className="check" key={a.id}><input type="checkbox" data-testid="binding-agent" data-id={a.id} ref={i === 0 ? firstRef : undefined}
+            checked={at >= 0} onChange={(ev) => tick(a.id, ev.currentTarget.checked)} />
+            <span>{a.name}{at === 0 ? <> <span className="member-role" data-testid="binding-agent-default">{tr("plugins.channels.defaultWord")}</span></> : null}</span></label>;
+        })}
+        <p className="admin-sub" id={`${id}-agents`}>{tr(agents.length ? "plugins.channels.agentsHint" : "plugins.channels.agentsNoneHere")}</p>
+      </fieldset>
+      <p className="admin-sub" role="note" data-testid="plugins-channel-room-replies">{tr("plugins.channels.roomReplies")}</p>
       <label className="vault-field">{tr("plugins.channels.label")}
-        <input data-testid="plugins-channel-label" value={label} maxLength={80} required aria-required="true" aria-describedby={`${id}-label`}
+        <input data-testid="plugins-channel-label" value={label} maxLength={80} required aria-required="true" ref={agents.length ? undefined : firstRef} aria-describedby={`${id}-label`}
           aria-invalid={tried && !groupLabelOk(label) ? true : undefined} onChange={(ev) => setLabel(ev.currentTarget.value)} /></label>
       <p className="admin-sub" id={`${id}-label`}>{tr("plugins.channels.labelHint")}</p>
-      <GrantPicker name={`${id}-grant`} grant={grant} setGrant={setGrant} refuses={view.refusesGuests.includes(agent)} />
+      <GrantPicker name={`${id}-grant`} grant={grant} setGrant={setGrant} refuses={ticked.some((a) => view.refusesGuests.includes(a))} />
       <SendersPicker name={`${id}-senders`} senders={senders} setSenders={setSenders} />
       {(entry.secrets ?? []).length ? (
         <fieldset className="plugins-grants"><legend>{tr("plugins.channels.secrets")}</legend>
@@ -506,22 +502,11 @@ function AddBinding({ api, row, entry, view, agents, conversations, blocked, onN
           })}
         </fieldset>
       ) : null}
-      <label className="check"><input type="checkbox" data-testid="plugins-channel-hand" checked={hand} onChange={(ev) => setHand(ev.currentTarget.checked)} />
-        <span>{tr("plugins.channels.hand")}</span></label>
-      {hand ? <>
-        <label className="vault-field">{tr("plugins.channels.tenant")}
-          <select data-testid="plugins-channel-tenant" value={tenant} onChange={(ev) => setTenant(ev.currentTarget.value)}>
-            <option value="">{tr("plugins.channels.chooseTenant")}</option>
-            {view.tenants.map((t) => <option key={t} value={t}>{t}</option>)}
-          </select></label>
-        <label className="vault-field">{tr("plugins.channels.group")}
-          <input data-testid="plugins-channel-group" value={group} spellCheck={false} autoComplete="off" onChange={(ev) => setGroup(ev.currentTarget.value)} /></label>
-      </> : null}
       {tried && problem ? <p className="error" role="status" id={problemId} data-testid="plugins-channel-add-problem">{tr(problem)}</p> : null}
       <div className="row">
         <button type="submit" data-testid="plugins-channel-add-submit" aria-disabled={(!!blocked || isBusy(key) || (tried && !!problem)) || undefined}
           aria-describedby={[blocked, tried && problem ? problemId : ""].filter(Boolean).join(" ") || undefined}>
-          {tr(hand ? "plugins.channels.addHand" : "plugins.channels.addPair")}</button>
+          {tr("plugins.channels.addPair")}</button>
         <button type="button" data-testid="plugins-channel-add-cancel" onClick={close}>{tr("common.cancel")}</button>
       </div>
     </form>

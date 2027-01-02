@@ -5,6 +5,7 @@
 // Author: automapal-frontend-dev.
 import type { DoctorCheck } from "./api";
 import { getLocale, t, type TKey } from "./i18n";
+import { formatDate } from "./i18n/dates";
 
 export interface DoctorWords { readonly name: string; readonly detail: string; readonly fix?: string | undefined }
 
@@ -101,9 +102,21 @@ function build(c: DoctorCheck): { detail: string; fix?: string } | undefined {
       const mb = num(p, "mb"); if (mb === undefined) return undefined;
       return { detail: t("doctor.detail.log", { mb: mb.toLocaleString(getLocale()) }), fix: t("doctor.fix.log") };
     }
-    case "lan-https.ok": { const d = num(p, "days"); return { detail: d === undefined ? t("doctor.detail.lan.okNoDays") : t("doctor.detail.lan.ok", { days: d }) }; }
-    case "lan-https.queued": return { detail: t("doctor.detail.lan.queued"), fix: t("doctor.fix.lan.queued") };
-    case "lan-https.waiting": return { detail: t("doctor.detail.lan.waiting"), fix: t("doctor.fix.lan.waiting") };
+    // Q174 (#181) [automapal-orcie-be]: the certificate's end date, a queued order's time (in the reader's zone) and a wait's code.
+    case "lan-https.ok": {
+      const d = num(p, "days"), u = names(p, "until")?.[0];
+      if (d === undefined) return { detail: t("doctor.detail.lan.okNoDays") };
+      return { detail: u && !Number.isNaN(Date.parse(u)) ? t("doctor.detail.lan.okUntil", { date: formatDate(u, { dateStyle: "medium", timeZone: "UTC" }), days: d }) : t("doctor.detail.lan.ok", { days: d }) };
+    }
+    case "lan-https.queued": {
+      const r = num(p, "readyBy");
+      return { detail: r === undefined ? t("doctor.detail.lan.queued") : t("doctor.detail.lan.queuedUntil", { time: formatDate(r * 1000, { dateStyle: "medium", timeStyle: "short" }) }), fix: t("doctor.fix.lan.queued") };
+    }
+    case "lan-https.waiting": {
+      const s = names(p, "state")?.[0], e = names(p, "error")?.[0];
+      const detail = s === "ordering" ? t("doctor.detail.lan.ordering") : s === "renewing" ? t("doctor.detail.lan.renewing") : s === "waiting" && e ? t("doctor.detail.lan.waitingWhy", { error: e }) : t("doctor.detail.lan.waiting");
+      return { detail, fix: t("doctor.fix.lan.waiting") };
+    }
     case "lan-https.no_lan_interface": return { detail: t("doctor.detail.lan.noLanInterface"), fix: t("doctor.fix.lan.noLanInterface") };
     case "lan-https.not_linked": return { detail: t("doctor.detail.lan.notLinked"), fix: t("doctor.fix.lan.notLinked") };
     case "lan-https.problem": { const e = names(p, "error")?.[0]; return e ? { detail: t("doctor.detail.lan.problem", { error: e }), fix: t("doctor.fix.lan.problem") } : undefined; }

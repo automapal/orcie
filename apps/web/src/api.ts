@@ -578,7 +578,11 @@ export class ApiError extends Error {
       /** #1660 slice 2: with 400 `policy_invalid`, the first refused session-policy field, e.g. `overrides[0].maxMs`. */
       readonly policyField?: string;
       /** #1672 slice 4 [automapal-orcie-fe-3]: with 409 `role_in_use`, how many people and sign-in groups still have the role. */
-      readonly inUse?: { readonly people: number; readonly groups: number } }) { super(`request failed (${status})`); }
+      readonly inUse?: { readonly people: number; readonly groups: number };
+      /** Q169 (#2038 §6.2) [automapal-orcie-fe-3]: with 409 `confirm_needed` from a plugin's settings, how many spaces stop working. */
+      readonly count?: number;
+      /** Q169: with a plugin settings refusal (`missing`, `bad_body`, `not_registered`), the setting id it names. */
+      readonly settingField?: string }) { super(`request failed (${status})`); }
 }
 /** A refused upload (§3 step 2). `manifestField` and `range` are the server's short words, shown inside the sentence, never its free text. */
 export class PluginRefusedError extends ApiError {
@@ -806,7 +810,7 @@ function inUseOf(body: Record<string, unknown>): { inUse: { people: number; grou
   const n = (v: unknown) => (Array.isArray(v) ? Math.min(v.length, 100_000) : 0);
   return { inUse: { people: n(body["people"]), groups: n(body["groups"]) } };
 }
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; agents?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason; urlSlot?: { name: string; reason: UrlSlotReason }; policyField?: string; inUse?: { people: number; groups: number } } }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; agents?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason; urlSlot?: { name: string; reason: UrlSlotReason }; policyField?: string; inUse?: { people: number; groups: number }; count?: number; settingField?: string } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -836,6 +840,9 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
       : code === "url_refused" ? urlRefusalOf(body as Record<string, unknown>)
       : code === "policy_invalid" && typeof body?.field === "string" && SESSION_POLICY_FIELD.test(body.field) ? { policyField: body.field }
       : code === "role_in_use" ? inUseOf(body as Record<string, unknown>)
+      // Q169 [automapal-orcie-fe-3]: a settings mode change that strands spaces says how many.
+      : code === "confirm_needed" && typeof (body as { count?: unknown }).count === "number" ? countOf((body as { count: number }).count)
+      : (code === "missing" || code === "bad_body" || code === "not_registered") && typeof body?.field === "string" && body.field.length <= 32 && PLUGIN_PORT_ID.test(body.field) ? { settingField: body.field }
       : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
   } catch { return {}; }
@@ -855,6 +862,10 @@ export function sessionPolicyOf(v: unknown): SessionPolicyView {
 }
 
 /** #1440 slice 3b [automapal-orcie-frontend]: `{urlSlot}` for a refused owner-set URL: a slot name and a known reason, else nothing. */
+/** Q169: a whole count from the server, or nothing. */
+function countOf(n: number): { count: number } | undefined {
+  return Number.isInteger(n) && n >= 0 ? { count: Math.min(n, 100_000) } : undefined;
+}
 function urlRefusalOf(b: Record<string, unknown>): { urlSlot: { name: string; reason: UrlSlotReason } } | undefined {
   const reason = urlSlotReasonOf(b.reason);
   return reason && typeof b.field === "string" && PLUGIN_SECRET_NAME.test(b.field) ? { urlSlot: { name: b.field, reason } } : undefined;
@@ -2237,6 +2248,22 @@ export class Api {
     return pluginRowOf(await this.call<unknown>("PUT", `${Api.pluginPath(id)}/messages/${encodeURIComponent(entry)}/target`,
       { target, ...(asMember !== undefined ? { asMember } : {}) }));
   }
+  /** Q169 (#2038 §6.2) [automapal-orcie-fe-3]: a plugin's saved settings (GET /api/plugins/:id/settings). 404 when it has none. */
+  async pluginSettings(id: string): Promise<PluginSettingsView> {
+    const v = pluginSettingsViewOf(await this.call<unknown>("GET", `${Api.pluginPath(id)}/settings`));
+    if (!v) throw new ApiError(500, "bad_answer");
+    return v;
+  }
+  /** Q169: save the settings answers (PUT /api/plugins/:id/settings {values, confirm?}, behind two-step). Refusals: 400 `missing` or
+   *  `bad_body` {field}, 409 `not_registered` {field}, 409 `confirm_needed` {count} (send again with `confirm`). A URL secret with a
+   *  new host answers 202 `{held: true}`: nothing is saved. */
+  async savePluginSettings(id: string, values: Readonly<Record<string, string>>, confirm?: boolean): Promise<PluginSettingsView | { held: true }> {
+    const r = await this.call<unknown>("PUT", `${Api.pluginPath(id)}/settings`, { values, ...(confirm ? { confirm: true } : {}) });
+    if (typeof r === "object" && r !== null && (r as { held?: unknown }).held === true) return { held: true };
+    const v = pluginSettingsViewOf(r);
+    if (!v) throw new ApiError(500, "bad_answer");
+    return v;
+  }
   /** Clear one secret slot (DELETE /api/plugins/:id/secrets/:name). */
   async clearPluginSecret(id: string, name: string): Promise<void> {
     await this.call<unknown>("DELETE", `${Api.pluginPath(id)}/secrets/${Api.slotName(name)}`);
@@ -2339,7 +2366,7 @@ export class Api {
     if (!v) throw new ApiError(500, "bad_answer");
     return v;
   }
-  async editChannelBinding(id: string, bindingId: string, patch: { grant?: ChannelGrant; senders?: ChannelSenders; groupLabel?: string; files?: { in?: boolean; out?: boolean; maxBytes?: number; letIn?: readonly string[] } }): Promise<ChannelBinding> {
+  async editChannelBinding(id: string, bindingId: string, patch: { grant?: ChannelGrant; senders?: ChannelSenders; groupLabel?: string; agentId?: string; files?: { in?: boolean; out?: boolean; maxBytes?: number; letIn?: readonly string[] } }): Promise<ChannelBinding> {
     const v = channelBindingOf(await this.call<unknown>("PATCH", Api.bindingPath(id, bindingId), patch));
     if (!v) throw new ApiError(500, "bad_answer");
     return v;
@@ -4147,6 +4174,28 @@ function channelJwtOf(v: unknown): PluginChannelJwt | undefined {
   if (typeof issuer !== "string" || issuer.length === 0 || issuer.length > PLUGIN_CHAT_CHANNEL_LIMITS.issuerChars || !/^[\x20-\x7e]+$/.test(issuer)) return undefined;
   if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(issuer) && !/^https:\/\/[^/?#\s]+/.test(issuer)) return undefined;
   return httpsHostOf(j.jwksUrl, 2048) ? { issuer, jwksUrl: j.jwksUrl as string } : undefined;
+}
+/** Q169 (#2038 §6.2) [automapal-orcie-fe-3]: what GET/PUT /api/plugins/:id/settings answers. `reach` is how the plugin's spaces are
+ *  paired: through the Orcie cloud, or the owner's own app. */
+export interface PluginSettingsView {
+  readonly choices: Readonly<Record<string, string>>; readonly audiences: Readonly<Record<string, string>>;
+  readonly reach: "cloud" | "own"; readonly secrets: readonly string[]; readonly revoked?: number;
+}
+/** Q169: a settings answer, or undefined when it isn't one; ill-formed keys and values are left out. */
+export function pluginSettingsViewOf(v: unknown): PluginSettingsView | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  if (o.reach !== "cloud" && o.reach !== "own") return undefined;
+  const key = (k: string) => k.length <= 32 && PLUGIN_PORT_ID.test(k);
+  const map = (x: unknown, ok: (s: string) => boolean): Record<string, string> =>
+    typeof x === "object" && x !== null && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x as Record<string, unknown>).filter((e): e is [string, string] => key(e[0]) && typeof e[1] === "string" && ok(e[1])))
+      : {};
+  const choices = map(o.choices, key);
+  const audiences = map(o.audiences, (s) => s.length <= 255 && /^[\x20-\x7e]*$/.test(s));
+  const secrets = Array.isArray(o.secrets) ? (o.secrets as unknown[]).filter((x): x is string => typeof x === "string" && key(x)).slice(0, PLUGIN_SETTINGS_LIMITS.entries) : [];
+  const revoked = typeof o.revoked === "number" && Number.isInteger(o.revoked) && o.revoked > 0 ? Math.min(o.revoked, 100_000) : undefined;
+  return { choices, audiences, reach: o.reach, secrets, ...(revoked ? { revoked } : {}) };
 }
 /** Q160 (#2038 §6.2) [automapal-orcie-fe-3]: `manifest.settings`, well-formed entries only (the SDK's rules). A choice with a bad
  *  option is left out; a field whose `when` names a choice or value that wasn't kept is left out, and a secret field must fill one of

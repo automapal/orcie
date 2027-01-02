@@ -177,7 +177,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/conversations/:id/messages", access: "member", perm: "rooms.post", resource: "conv:id" },
   /** D128: the owner deletes their own failed post in a shared room (this Orcie's copy only). */
   { method: "DELETE", pattern: "/api/conversations/:id/messages/:seq", access: "owner" },
-  /** #1662 slice 2 [automapal-orcie-be-2]: the room's chat channels {channels: [{bindingId, pluginId, pluginName, groupLabel, state}]}. */
+  /** #1662 slice 2 [automapal-orcie-be-2]: the room's chat channels {channels: [{bindingId, pluginId, pluginName, groupLabel, state, mode, agentId?}]}; #2035 §15.6: mode "agent"|"room", agentId the room binding's default. */
   { method: "GET", pattern: "/api/conversations/:id/channels", access: "viewer", perm: "rooms.read", resource: "conv:id" },
   /** #1662 slice 2: from a guest line, by binding id alone: block or allow a guest (body as the plugin route's), and revoke. */
   { method: "POST", pattern: "/api/channels/bindings/:bid/senders", access: "owner" },
@@ -425,6 +425,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/plugins/:id/enable", access: "owner" },
   { method: "POST", pattern: "/api/plugins/:id/disable", access: "owner" },
   { method: "DELETE", pattern: "/api/plugins/:id", access: "owner" },
+  { method: "GET", pattern: "/api/plugins/:id/settings", access: "owner" },
+  { method: "PUT", pattern: "/api/plugins/:id/settings", access: "owner" },
   { method: "PUT", pattern: "/api/plugins/:id/secrets/:name", access: "owner" },
   { method: "DELETE", pattern: "/api/plugins/:id/secrets/:name", access: "owner" },
   /** #1601 §3.1 [automapal-orcie-be-2]: body {target: {conversationId, parentSeq?} | null, asMember?}; answers the PluginRow. Two-step required. */
@@ -436,7 +438,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/plugins/:id/channels/tenants", access: "owner" },
   /** Body {channelId, conversationId, agentId, grant? (default "discuss", #1662 §8), senders, groupLabel, secrets?, tenant?, group?}; 201 {binding, code?, expiresAt?}. */
   { method: "POST", pattern: "/api/plugins/:id/channels/bindings", access: "owner" },
-  /** Body {grant?, senders?, groupLabel?, files?: ChannelBindingFilesPatch (#1794 §9)}; 200 the binding view, with `files`. */
+  /** Body {grant?, senders?, groupLabel?, files?: ChannelBindingFilesPatch (#1794 §9), agentId? (#2035 §15.2: a paired room binding's default, an agent in its room; else 400 bad_params)}; 200 the binding view, with `files`. */
   { method: "PATCH", pattern: "/api/plugins/:id/channels/bindings/:bid", access: "owner" },
   { method: "DELETE", pattern: "/api/plugins/:id/channels/bindings/:bid", access: "owner" },
   /** A new pairing code: {code, expiresAt}. */
@@ -450,7 +452,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/plugins/:id/channels/bindings/:bid/secrets/:slot", access: "owner" },
   /** #1794 §4.3 [automapal-orcie-fe-3]: {files: ChannelHeldFile[]}, oldest first. Let in: 200 {attachment} (now `ready`), audited
    *  with who; delete: 204, the attachment becomes `blocked` with code `deleted`. `fileId` is the attachment id. Two-step for both.
-   *  A file that isn't `held`: 409 {error: "not_held"}. An unknown fileId, or one of another binding: 404. */
+   *  A file that isn't `held`: 409 {error: "not_held"}. An unknown fileId, or one of another binding: 404. Let in when the file
+   *  doesn't fit the store now: 507 {error: "disk_quota"}, and it stays held (Q170 [automapal-orcie-be-2]). */
   { method: "GET", pattern: "/api/plugins/:id/channels/bindings/:bid/held-files", access: "owner" },
   { method: "POST", pattern: "/api/plugins/:id/channels/bindings/:bid/held-files/:fileId/let-in", access: "owner" },
   { method: "DELETE", pattern: "/api/plugins/:id/channels/bindings/:bid/held-files/:fileId", access: "owner" },

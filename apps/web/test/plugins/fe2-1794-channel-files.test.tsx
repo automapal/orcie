@@ -18,7 +18,7 @@ const B1 = "1".repeat(32);
 const NOW = Date.parse("2026-12-13T12:00:00.000Z");
 const FILES = { in: true, out: true, maxBytes: 20 * MB };
 const binding = (over: Partial<ChannelBinding> = {}): ChannelBinding => ({
-  bindingId: B1, channelId: "team", groupLabel: "G1 sales", conversationId: "c_1", agentId: "ag_1", grant: "discuss", senders: "all",
+  bindingId: B1, channelId: "team", groupLabel: "G1 sales", conversationId: "c_1", agentId: "ag_1", mode: "agent", grant: "discuss", senders: "all",
   state: "on", deliveredToday: 0, refusedToday: 0, rules: [], createdAt: "2026-12-01T00:00:00.000Z", ...over,
 });
 const view = (b: ChannelBinding = binding()): PluginChannelsView => ({ tenants: ["T1"], bindings: [b], audit: [], refusesGuests: [] });

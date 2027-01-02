@@ -6,7 +6,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { beginSetup } from "./sqlite-setup.js";
-import type { PluginStore, PluginTarget } from "../ports.js";
+import type { PluginInstallSettings, PluginStore, PluginTarget } from "../ports.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -33,11 +33,18 @@ export function openSqlitePlugins(dataDir: string, workspaceId: string): PluginS
       seq INTEGER NOT NULL, PRIMARY KEY (workspace_id, plugin_id, conversation_id, seq));
     CREATE TABLE IF NOT EXISTS plugin_post_key (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, k TEXT NOT NULL, answer TEXT NOT NULL,
       at INTEGER NOT NULL, PRIMARY KEY (workspace_id, plugin_id, k));
+    CREATE TABLE IF NOT EXISTS plugin_install_settings (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, body TEXT NOT NULL,
+      updated_at INTEGER NOT NULL, PRIMARY KEY (workspace_id, plugin_id));
   `);
   setupDone();
   const getInstall = db.prepare("SELECT install_id FROM plugin_install WHERE workspace_id=? AND plugin_id=?");
   const addInstall = db.prepare("INSERT OR IGNORE INTO plugin_install (workspace_id, plugin_id, install_id) VALUES (?,?,?)");
   const dropInstall = db.prepare("DELETE FROM plugin_install WHERE workspace_id=? AND plugin_id=?");
+  // #2038 §6.2 [automapal-orcie-be]: the install form's saved choices, audience slots and mode (JSON, no secrets).
+  const getSettings = db.prepare("SELECT body FROM plugin_install_settings WHERE workspace_id=? AND plugin_id=?");
+  const putSettings = db.prepare("INSERT INTO plugin_install_settings (workspace_id, plugin_id, body, updated_at) VALUES (?,?,?,?) "
+    + "ON CONFLICT (workspace_id, plugin_id) DO UPDATE SET body=excluded.body, updated_at=excluded.updated_at");
+  const dropSettings = db.prepare("DELETE FROM plugin_install_settings WHERE workspace_id=? AND plugin_id=?");
   const queue = db.prepare("INSERT OR IGNORE INTO plugin_forget_queue (workspace_id, plugin_id, person_ref) VALUES (?,?,?)");
   const queued = db.prepare("SELECT person_ref FROM plugin_forget_queue WHERE workspace_id=? AND plugin_id=? ORDER BY rowid");
   const unqueue = db.prepare("DELETE FROM plugin_forget_queue WHERE workspace_id=? AND plugin_id=? AND person_ref=?");
@@ -84,7 +91,12 @@ export function openSqlitePlugins(dataDir: string, workspaceId: string): PluginS
       addInstall.run(workspaceId, pluginId, randomBytes(16).toString("base64url"));
       return (getInstall.get(workspaceId, pluginId) as { install_id: string }).install_id;
     },
-    dropInstall: (pluginId) => { dropInstall.run(workspaceId, pluginId); },
+    dropInstall: (pluginId) => { dropInstall.run(workspaceId, pluginId); dropSettings.run(workspaceId, pluginId); },
+    installSettings: (pluginId) => {
+      const r = getSettings.get(workspaceId, pluginId) as { body: string } | undefined;
+      return r ? (JSON.parse(r.body) as PluginInstallSettings) : undefined;
+    },
+    setInstallSettings: (pluginId, s, at) => { putSettings.run(workspaceId, pluginId, JSON.stringify(s), at); },
     queueForget: (pluginId, ref) => { queue.run(workspaceId, pluginId, ref); },
     queuedForgets: (pluginId) => (queued.all(workspaceId, pluginId) as Array<{ person_ref: string }>).map((r) => r.person_ref),
     unqueueForget: (pluginId, ref) => { unqueue.run(workspaceId, pluginId, ref); },

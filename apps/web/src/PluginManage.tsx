@@ -356,6 +356,7 @@ export function PluginManage({ api, row, rowId, needs2fa, needs2faId, noteFor, o
           <ul className="plugins-grant-lines">
             {grantLines(row.id, row.grants, row.slots, tr, true).map((l) => <li key={l.key} data-grant={l.key}>{l.text}</li>)}
           </ul>
+          <SavedSettings api={api} pluginId={row.id} signedOut={signedOut} />
           {messagesEntriesOf(row.grants.ports.messages, row.grants.people).map((e) => (
             <MessagesTarget key={e.id} api={api} row={row} entry={e} rowId={rowId} blocked={blocked} noteFor={noteFor} onNote={onNote} onRow={onRow}
               signedOut={signedOut} fail2fa={fail2fa} markBusy={markBusy} isBusy={isBusy} conversations={conversations} loadThreads={loadThreads} />
@@ -690,5 +691,24 @@ function MessagesTarget({ api, row, entry, rowId, blocked, noteFor, onNote, onRo
         </form>
       )}
     </div>
+  );
+}
+
+/** Q169 (#2038 §6.2) [automapal-orcie-fe-3]: the saved mode, read from GET /api/plugins/:id/settings as the panel opens. A plugin
+ *  with no settings (404), or a failed read, shows nothing. */
+function SavedSettings({ api, pluginId, signedOut }: { api: Api; pluginId: string; signedOut: (e: unknown) => boolean }) {
+  const tr = useT();
+  const [reach, setReach] = useState<"cloud" | "own" | undefined>(undefined);
+  const signedOutRef = useRef(signedOut); signedOutRef.current = signedOut;
+  useEffect(() => {
+    let live = true;
+    api.pluginSettings(pluginId).then((v) => { if (live) setReach(v.reach); }, (e: unknown) => { if (live) signedOutRef.current(e); });
+    return () => { live = false; };
+  }, [api, pluginId]);
+  if (!reach) return null;
+  return (
+    <p className="plugins-sub" data-testid="plugin-settings-saved" data-reach={reach}>
+      {tr("plugins.settings.saved", { mode: tr(reach === "cloud" ? "plugins.settings.saved.cloud" : "plugins.settings.saved.own") })}
+    </p>
   );
 }
