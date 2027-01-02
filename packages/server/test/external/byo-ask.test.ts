@@ -274,3 +274,94 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: "asked", s
     expect(all[0]).toMatchObject({ agentId: a.agent.id, conversationId: dm, kind: "decision", title: "Pick one", options: ["A", "B"], tainted: true });
   });
 });
+
+describe("the card's waiting-for-owner and offline states (#1631 gap 5) [automapal-orcie-fe-2]", () => {
+  it("an open ask puts owner: true on the claim's typing card, the answer clears it; a goodbye from the only device marks it offline", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const dm = a.agent.dmId;
+    const typing: any[] = [];
+    srv.store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "typing" && e.conversationId === dm) typing.push(e); });
+    await send(s, "POST", `/api/conversations/${dm}/messages`, { text: "hello", clientMessageId: "g5" });
+    await srv.idle();
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: dm }));
+    const work = () => x(a.token, "POST", "/x/v1/working", { conversationId: dm, on: true, claimId: c.claimId });
+    expect((await work()).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: c.claimId });
+    expect(typing.at(-1)).not.toHaveProperty("owner");
+    expect(typing.at(-1)).not.toHaveProperty("waiting");
+    const r = await j(await ask(a.token, { conversationId: dm, kind: "decision", title: "Ship it?", options: ["Yes", "No"] }));
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: c.claimId, owner: true });
+    // A renewal keeps it, and the sweep does not repeat it.
+    expect((await work()).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ owner: true });
+    const before = typing.length;
+    await ctl("/api/test/clock", { advanceMs: 0 });
+    expect(typing).toHaveLength(before);
+    expect((await send(s, "POST", `/api/requests/${r.requestId}/answer`, { option: 0 })).status).toBe(200);
+    await srv.idle();
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: c.claimId });
+    expect(typing.at(-1)).not.toHaveProperty("owner");
+    expect(typing.at(-1)).not.toHaveProperty("waiting");
+    // Offline: the agent's only device says goodbye; the next sweep marks the card, a new hello clears it.
+    const dev = "0b6f2a4e-1c3d-4e5f-8a9b-0c1d2e3f4a5b";
+    const hello = { deviceId: dev, deviceName: "studio", clientVersion: "1.4.0", adapters: [{ name: "codex", output: "codex-jsonl" }], capabilities: ["claim", "progress"] };
+    expect((await x(a.token, "POST", "/x/v1/hello", hello)).status).toBe(200);
+    expect((await x(a.token, "POST", "/x/v1/bye", { deviceId: dev, reason: "exit" })).status).toBe(204);
+    await ctl("/api/test/clock", { advanceMs: 0 });
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: c.claimId, offline: true });
+    expect((await x(a.token, "POST", "/x/v1/hello", hello)).status).toBe(200);
+    await ctl("/api/test/clock", { advanceMs: 0 });
+    expect(typing.at(-1)).not.toHaveProperty("offline");
+  });
+
+  it("an fyi ask does not put owner on the card (nothing to answer)", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const dm = a.agent.dmId;
+    const typing: any[] = [];
+    srv.store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "typing" && e.conversationId === dm) typing.push(e); });
+    await send(s, "POST", `/api/conversations/${dm}/messages`, { text: "hello", clientMessageId: "g5f" });
+    await srv.idle();
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: dm }));
+    const work = () => x(a.token, "POST", "/x/v1/working", { conversationId: dm, on: true, claimId: c.claimId });
+    expect((await work()).status).toBe(200);
+    expect((await ask(a.token, { conversationId: dm, kind: "fyi", title: "Deployed" })).status).toBe(200);
+    await ctl("/api/test/clock", { advanceMs: 0 });
+    expect((await work()).status).toBe(200);
+    expect(typing.length).toBeGreaterThan(1);
+    for (const e of typing) { expect(e).not.toHaveProperty("owner"); expect(e).not.toHaveProperty("waiting"); }
+  });
+
+  it("the session wait and the owner wait show together, on /working and on the republish an ask or its answer sends", async () => {
+    const s = await login();
+    const a = await hire(s);
+    const dm = a.agent.dmId;
+    const typing: any[] = [];
+    srv.store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "typing" && e.conversationId === dm) typing.push(e); });
+    await send(s, "POST", `/api/conversations/${dm}/messages`, { text: "hello", clientMessageId: "g5b1" });
+    await srv.idle();
+    const c = await j(await x(a.token, "POST", "/x/v1/claim", { conversationId: dm }));
+    const wait = () => x(a.token, "POST", "/x/v1/working", { conversationId: dm, on: true, claimId: c.claimId, waiting: "session" });
+    // One more message queues behind the claim while it waits for the session.
+    await send(s, "POST", `/api/conversations/${dm}/messages`, { text: "and this", clientMessageId: "g5b2" });
+    await srv.idle();
+    expect((await wait()).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: c.claimId, waiting: "session", queued: 1 });
+    expect(typing.at(-1)).not.toHaveProperty("owner");
+    // The ask's republish keeps the session wait and its queue.
+    const r = await j(await ask(a.token, { conversationId: dm, kind: "decision", title: "Which branch?", options: ["main", "next"] }));
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: c.claimId, waiting: "session", queued: 1, owner: true });
+    // A renewal still waiting keeps both.
+    expect((await wait()).status).toBe(200);
+    expect(typing.at(-1)).toMatchObject({ waiting: "session", queued: 1, owner: true });
+    // The answer's republish drops only the owner wait; the answer is a line in the DM, so it queues behind the claim too.
+    expect((await send(s, "POST", `/api/requests/${r.requestId}/answer`, { option: 0 })).status).toBe(200);
+    await srv.idle();
+    expect(typing.at(-1)).toMatchObject({ on: true, claimId: c.claimId, waiting: "session", queued: 2 });
+    expect(typing.at(-1)).not.toHaveProperty("owner");
+    // A renewal without waiting clears the session wait.
+    expect((await x(a.token, "POST", "/x/v1/working", { conversationId: dm, on: true, claimId: c.claimId })).status).toBe(200);
+    expect(typing.at(-1)).not.toHaveProperty("waiting");
+  });
+});

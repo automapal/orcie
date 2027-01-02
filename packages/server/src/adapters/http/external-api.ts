@@ -52,6 +52,8 @@ export interface ExternalApiDeps {
    * an agent whose post asks this one), kept on the claim so the reply can wake that agent.
    */
   startedBy?(agentId: string, conversationId: string, messages: readonly DeliveredMessage[]): string | undefined;
+  /** #1631 gap 5 [automapal-orcie-fe-2]: the card's waiting-for-owner and offline marks, added to every card this API sends. */
+  cardFlags?(agentId: string, conversationId: string): Pick<TypingCard, "waiting" | "offline">;
   /** §9.5: after a reply posts, the line saying replies stopped waking their assigner, when that cap was just reached. */
   assignerCap?(agentId: string, conversationId: string, posted: { seq: number; text: string }): void;
   /**
@@ -130,6 +132,7 @@ const REVOKED = { error: "this agent is no longer shared with the person who ask
 export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi> {
   if (!allowedExternalHost(d.host)) throw new Error(`external agents' listener: refusing to bind ${d.host}; use loopback or a private-network address (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7)`);
   if (d.port !== 0 && d.port === d.uiPort) throw new Error("external agents' listener: its port must differ from the UI's");
+  const cardWith = (cl: Claim): TypingCard => ({ ...cardOf(cl), ...d.cardFlags?.(cl.agentId, cl.conversationId) });
   const failures = new Map<string, { n: number; until: number }>();
   const calls = new Map<string, number[]>();
   /** byo-agents §9.3: progress calls per agent in the last minute, a tighter limit inside `calls`. */
@@ -339,7 +342,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
         if (cl.revoked) { d.router.externalWorking(agentId, c, false); return out(409, REVOKED); }
         wasWaiting = cl.waiting; upto = cl.upto;
         // The card is read after the renewal: one that changed waiting_session is progress and clears a stall (§9.5).
-        if (body["on"]) { d.external.renewClaim(cl.claimId, new Date(now().getTime() + EXTERNAL_LIMITS.claimTtlMs).toISOString(), waiting, now()); card = cardOf(d.external.getClaim(cl.claimId) ?? cl); }
+        if (body["on"]) { d.external.renewClaim(cl.claimId, new Date(now().getTime() + EXTERNAL_LIMITS.claimTtlMs).toISOString(), waiting, now()); card = cardWith(d.external.getClaim(cl.claimId) ?? cl); }
         // The turn ended without an answer (the CLI failed): nothing was posted under this id, so it is dropped and the messages
         // stay unseen; the next claim is a new one that can take newer messages too.
         else d.external.releaseClaim(cl.claimId);
@@ -378,7 +381,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       const r = d.external.addStep(cl.claimId, row, now());
       if (r === "closed") return out(404, { error: "no open claim with that id here", code: "not_found" });
       if (r === "full") return out(429, { error: `at most ${EXTERNAL_LIMITS.stepsPerClaim} steps under one claim`, code: "too_many_steps" });
-      if (!blocked(agentId)) { const after = d.external.getClaim(cl.claimId); d.router.externalStep(agentId, c, step, after && cardOf(after)); }
+      if (!blocked(agentId)) { const after = d.external.getClaim(cl.claimId); d.router.externalStep(agentId, c, step, after && cardWith(after)); }
       return out(200, { ok: true });
     }
     if (req.method === "POST" && route === "/ask" && d.ask) {

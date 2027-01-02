@@ -367,8 +367,13 @@ export class Registry {
     this.db.prepare("DELETE FROM registrations WHERE instance_id = ?").run(instanceId);
     this.db.prepare("DELETE FROM instance_status WHERE instance_id = ?").run(instanceId);
     this.dropMembers(instanceId);
-    return this.db.prepare("DELETE FROM instances WHERE instance_id = ?").run(instanceId).changes > 0;
+    const did = this.db.prepare("DELETE FROM instances WHERE instance_id = ?").run(instanceId).changes > 0;
+    if (did) try { this.onRemove?.(instanceId); } catch { /* the instance is gone either way */ }
+    return did;
   }
+
+  /** D2038: told after an instance is removed (the Chat space map drops its rows). */
+  onRemove?: (instanceId: string) => void;
 
   /** D97(a): told after an instance is revoked (the names table's certificate hook is set here by the cloud's wiring). */
   onRevoke?: (instanceId: string) => void;

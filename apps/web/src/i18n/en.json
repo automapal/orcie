@@ -3337,6 +3337,8 @@
  "externalCard.total": "{time} in total",
  "externalCard.stepTime": "for {time}",
  "externalCard.waiting": "waiting for the session",
+ "externalCard.owner": "waiting for the owner",
+ "externalCard.reconnecting": "offline, reconnecting",
  "externalCard.queued": "queued ({count} waiting)",
  "externalCard.s": "{n} s",
  "externalCard.min": "{n} min",

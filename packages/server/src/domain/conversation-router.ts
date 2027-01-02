@@ -210,7 +210,12 @@ export interface RouterDeps {
 /** byo-agents §9.7 [automapal-orcie-be-4]: the status card's claim and stored times, sent on an external agent's typing events. */
 export interface TypingCard { readonly claimId: string; readonly claimAt?: string; readonly step?: string; readonly stepAt?: string
   /** §9.5 stall guard: the claim's last progress, and `stalled` while the sweep has it marked (no progress for stallMinutes). */
-  readonly progressAt?: string; readonly stalled?: true }
+  readonly progressAt?: string; readonly stalled?: true
+  /** §9.7: "waiting for the session" and the queue behind the claim (from /working, or the stored claim on a republish). */
+  readonly waiting?: "session"; readonly queued?: number
+  /** #1631 gap 5 [automapal-orcie-fe-2]: `owner` while an ask_owner is open here, `offline` while the connector's heartbeat is lost.
+   *  The server works both out (server.ts externalCardFlags); `owner` is its own field so it never hides the session wait. */
+  readonly owner?: true; readonly offline?: true }
 
 export interface Router {
   /** What the router itself would restrict this conversation's turn with: the very hook it was given, so a test can prove the wiring. */
@@ -1448,7 +1453,7 @@ export function createRouter(d: RouterDeps): Router {
     for (const id of woken) { setWhy(id, conversationId, reasonOf(id)); scheduler.wake(id, conversationId, isAsked(id) && !idle); }
   }
 
-  function externalWorking(agentId: string, conversationId: string, on: boolean, card?: Partial<TypingCard> & { waiting?: "session"; queued?: number }): void {
+  function externalWorking(agentId: string, conversationId: string, on: boolean, card?: Partial<TypingCard> & { queued?: number }): void {
     const ext = externalOn.get(agentId) ?? new Set<string>();
     // §9.7: an on:true with the claim's card is sent even when nothing changed, so a reloaded page gets the stored times back.
     if (on === ext.has(conversationId)) { if (on && card) d.store.publishEvent({ type: "typing", conversationId, agentId, on, ...card }); return; }
