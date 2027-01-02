@@ -6779,8 +6779,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!person) return send(res, 404, { error: "not_found" });
           if (person.id === OWNER_ID) return send(res, 409, { error: "owner_record" });
           if (isCoOwner(person)) {
-            // D115: only the first owner can demote a co-owner; it ends their sessions and drops their authenticator.
-            if (!isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+            // D115, D3667 §7 D (lead #9632): any owner may demote a co-owner (only the first owner can't be); it ends their sessions
+            // and drops their authenticator.
             if (!people.demoteOwner(person.id)) return send(res, 409, { error: "owner_record" });
             memberTwofa(person.id, person.email ?? person.id).reset();
             cutStreams(sessions.deletePerson(person.id));
@@ -6862,14 +6862,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "DELETE /api/people/:id": {
           // Q187 [automapal-orcie-fe-2]: remove a person for good. Owner only; never yourself, never the first owner (so never the last
-          // owner), and only the first owner removes a co-owner. Every sign-in ends; their grants, person:<id> policy rows, DM cap and
+          // owner). D3667 §7 D (lead #9632): owners are equal, so any owner may remove a co-owner. Every sign-in ends; their grants, person:<id> policy rows, DM cap and
           // sign-in links go; their past messages stay and show as "Removed person" (ownerNamed).
           req.resume();
           const person = people.get(id!);
           if (!person) return send(res, 404, { error: "not_found" });
           if (person.id === session!.person.id) return send(res, 409, { error: "self", code: "self" });
           if (person.id === OWNER_ID) return send(res, 409, { error: "owner_record", code: "owner_record" });
-          if (isCoOwner(person) && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
           if (person.role === "owner" && people.list().filter((p) => p.role === "owner" && p.state !== "disabled").length <= 1) return send(res, 409, { error: "last_owner", code: "last_owner" });
           const rows = policiesStore.rows().filter((r) => r.principalKind === "person" && r.principalId === person.id);
           const after = revokeSnapshotOf([...agentsReachedBy(person.id, []), ...rows.flatMap((r) => policyAgents(r.resource))]);

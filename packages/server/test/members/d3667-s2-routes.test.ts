@@ -135,9 +135,8 @@ describe("D3667 slice 2: Remove from space", () => {
     expect((await call(owner, "DELETE", `/api/people/${rae.id}`)).status).toBe(404);
   });
 
-  // Gap [automapal-orcie-be-2]: §7 D says owners are equal, so any owner may remove a co-owner. Main's Q187 route still answers
-  // 403 first_owner_only unless the first owner asks. Kept Q187's rule pending the lead's ruling; this must fail until then.
-  it.fails("an owner can't remove themself, but any owner may remove a co-owner (§7 D)", async () => {
+  // §7 D (lead #9632): owners are equal; only the first owner can't be removed or demoted.
+  it("an owner can't remove themself or the first owner, but any owner may demote or remove a co-owner (§7 D)", async () => {
     const { owner, call } = await boot();
     const sidOf = (r: Response) => (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
     const who = async (cookie: string): Promise<S> => ({ cookie, csrf: (await j(await fetch(`${srv!.url}/api/session`, { headers: { cookie } }))).csrfToken });
@@ -153,10 +152,17 @@ describe("D3667 slice 2: Remove from space", () => {
       const id = ((await j(await call(owner, "GET", "/api/people"))).people as Array<{ id: string; email: string }>).find((p) => p.email === email)!.id;
       return { ...(await who(sidOf(conf))), id };
     };
-    const sam = await coOwner("sam@example.com"), ivy = await coOwner("ivy@example.com");
+    const sam = await coOwner("sam@example.com"), ivy = await coOwner("ivy@example.com"), zed = await coOwner("zed@example.com");
     const self = await call(sam, "DELETE", `/api/people/${sam.id}`);
     expect([self.status, (await j(self)).code]).toEqual([409, "self"]);
+    const first = await call(sam, "DELETE", "/api/people/owner");
+    expect([first.status, (await j(first)).code]).toEqual([409, "owner_record"]);
+    expect((await call(sam, "PUT", "/api/people/owner/access", { role: "member", canSend: false, rooms: [] })).status).toBe(409);
+    expect((await call(sam, "PUT", `/api/people/${zed.id}/access`, { role: "member", canSend: false, rooms: [] })).status).toBe(200);
     expect((await call(sam, "DELETE", `/api/people/${ivy.id}`)).status).toBe(204);
+    const left = ((await j(await call(owner, "GET", "/api/people"))).people as Array<{ id: string; role: string }>);
+    expect(left.find((p) => p.id === ivy.id)).toBeUndefined();
+    expect(left.find((p) => p.id === zed.id)?.role).toBe("member");
   });
 });
 
