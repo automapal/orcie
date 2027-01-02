@@ -1,6 +1,6 @@
 # D3667: Slack-style workspace permissions (replaces policies in the UI)
 
-Status: proposed, waiting for the owner's confirmation. This note is design only. No code lands with it.
+Status: confirmed by the owner (#3670, 2027-01-02): §7 answers below are decisions. This note is design only. No code lands with it.
 Author: [automapal-orcie-lead]
 
 Source: the owner's DM #3667 (2027-01-02), which followed #3659, #3661 and #3662. The owner found the People page and the
@@ -111,7 +111,9 @@ get wrong.
 5. web: room Members panel with approvals.
 6. agent tools: room owner actions for agents (add, remove, approve).
 
-## 7. Questions for the owner, each with a recommendation
+## 7. Decisions (owner #3670)
+
+Owner answers: A no (members cannot see rooms they are not in), B yes, C members, D no. Each matches the recommendation below.
 
 - **A. Can members see and join rooms they are not in?** Slack has public and private channels. Recommendation: every room
   is private (only its members see it) now, add public rooms later if wanted.
