@@ -430,8 +430,10 @@ export type PluginCloudCallWire = Omit<PluginCloudCallRequest, "upload" | "saveT
  * `path` is relative to the provider's API root (`spaces/…`, `media/…`); `body` is the text of a JSON object; `media` asks for the
  * answer's body as base64 (a download). Q163: `upload` sends a file with a `POST` (the cloud allows it on the upload path only),
  * `body` then being its metadata. An upload counts its size toward `mediaBytesPerDay`.
- * Q164 [automapal-orcie-be-4]: a fileRef upload's own refusals: `bad_params` (not this reply's ref, or the wrong content type),
- * `too_large` (over `mediaBytes` or the binding's file cap) and `revoked`.
+ * Q164 [automapal-orcie-be-4]: a fileRef upload's own refusals: `bad_params` (both `data` and `fileRef`, neither, or a fileRef
+ * that isn't a ref string), `file_scope` (a ref this reply wasn't given on this binding), `too_large` (over `mediaBytes` or the
+ * binding's file cap) and `revoked`. `content_type` must be a bare `type/subtype` (else `bad_params`); it isn't checked against
+ * the file's own type.
  * Q165 [automapal-orcie-be-3]: `saveTo` (a `channel.file_get` saveRef, with GET and `media: true` only) writes the file into that
  * slot instead, and the answer has `size` and no `body`. The scope is then the saveRef's own binding.
  */
