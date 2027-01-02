@@ -91,8 +91,9 @@ describe("#1672 audit: a plugin can't write policies", () => {
     const db = new DatabaseSync(join(dir, "orcie.db"));
     try {
       for (const t of ["policies", "custom_roles", "role_default"]) expect(db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get(), t).toEqual({ n: 0 });
-      // the §7 migration writes version 1 once at boot (sqlite-policies.ts); any policy write would have bumped it past that
-      expect(db.prepare("SELECT workspace_id AS w, version AS v FROM policy_version").all()).toEqual([{ w: "default", v: 1 }]);
+      // the §7 migration writes version 1 once at boot (sqlite-policies.ts) and the D3667 move (sqlite-room-roles.ts) bumps it once
+      // [automapal-orcie-be-2]; any policy write would have bumped it past that
+      expect(db.prepare("SELECT workspace_id AS w, version AS v FROM policy_version").all()).toEqual([{ w: "default", v: 2 }]);
     } finally { db.close(); }
   });
 });

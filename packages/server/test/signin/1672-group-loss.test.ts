@@ -2,6 +2,9 @@
 // plugin removed) is told at once, and loses the queued work only that group allowed. Their next request is already 403 (be-4's
 // 1672-signin-groups); here: their open pages get policy.changed within 5 s, and a post still queued for a paused agent in a room
 // that only a `group:` row let them post in is not answered on resume (as the #1826 room.post deny in d1672-acceptance).
+// D3667 slice 2 [automapal-orcie-be-2] (lead #9607): group rows are archived and grant nothing, so a sign-in group no longer lets anyone
+// into a room. Rewritten in place: a group change still sends policy.changed to its holder (their pages re-read), but their room
+// membership, and the post they queued there, stay; the retired DELETE /api/policies/:id keeps one 410 check.
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +18,6 @@ import type { InstalledPlugin } from "../../src/domain/plugin-host.js";
 import type { PluginProcess, PluginProcessSpec } from "../../src/ports.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
 import { openSqliteSigninSources } from "../../src/adapters/sqlite-signin-sources.js";
-import { openSqlitePolicies } from "../../src/adapters/sqlite-policies.js";
 
 let dir = "";
 let root = "";
@@ -133,11 +135,6 @@ async function boot() {
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 type Member = Who & { id: string };
-/** The policy API doesn't take a `group:` row yet, so it goes in through the store (as 1672-signin-groups does). */
-const groupRow = (principal: string, perm: "room.read" | "room.post", resource: string) => {
-  const ps = openSqlitePolicies(dir, "default");
-  try { return ps.add({ principalKind: "group", principalId: principal, effect: "allow", perm, resource, createdBy: "test" }, new Date()); } finally { ps.close(); }
-};
 /** An approved member with no room grants and a session of their own. */
 async function member(url: string, owner: Who, email: string): Promise<Member> {
   const token = readFileSync(join(dir, "service-token"), "utf8").trim();
@@ -166,14 +163,13 @@ const within = async (ms: number, cond: () => boolean) => {
   return cond() ? Date.now() - t0 : Infinity;
 };
 /**
- * Room X with the built-in echo, which only the `group` rows let a member read and post in; echo paused. `api` calls as `who`.
- * Answers what echo has said in X.
+ * Room X with the built-in echo, and `members` in it by the owner's access PUT (D3667: room membership, not a group row, lets them
+ * post). Answers what echo has said in X.
  */
-async function roomX(url: string, owner: Who, group: string) {
+async function roomX(url: string, owner: Who, ...members: Member[]) {
   const api = (w: Who, method: string, path: string, body?: unknown) => fetch(`${url}${path}`, { method, headers: { "content-type": "application/json", cookie: w.cookie, "x-csrf-token": w.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const X = ((await (await api(owner, "POST", "/api/rooms", { title: "X", agentIds: ["echo"] })).json()) as any).id as string;
-  groupRow(group, "room.read", `room:${X}`);
-  groupRow(group, "room.post", `room:${X}`);
+  for (const m of members) expect((await api(owner, "PUT", `/api/people/${m.id}/access`, { role: "member", canSend: true, rooms: [X] })).status).toBe(200);
   const echoed = async () => (((await (await api(owner, "GET", `/api/conversations/${X}/messages`)).json()) as any).messages as Array<{ senderId: string; text: string }>)
     .filter((m) => m.senderId === "echo").map((m) => m.text).join("\n");
   const post = (w: Who, text: string, id: string) => api(w, "POST", `/api/conversations/${X}/messages`, { text, clientMessageId: id });
@@ -182,11 +178,30 @@ async function roomX(url: string, owner: Who, group: string) {
   return { X, echoed, post, pause, resume };
 }
 
-describe("#1672 criterion 9: losing a sign-in group", { timeout: 60_000 }, () => {
-  it("control: a member whose group lets them post in X keeps their queued post; echo answers it on resume", async () => {
+/** A server with the uploaded acme package approved, for the plugin routes; answers its url, the owner and a call as the owner. */
+async function withUpload(prefix: string) {
+  root = mkdtempSync(join(tmpdir(), prefix));
+  dir = join(root, "data");
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, serverKeyPath: join(root, "key", "server.key"), plugins: { processes: (spec) => new FakePlugin(spec, { initialize: (_p, fp) => { fp.call("ready", {}); return {}; } }) } });
+  const url = srv.url;
+  const o = await ownerSession(url, dir, true);
+  const bytes = tar([["orcie-plugin.json", JSON.stringify(uploadManifest)], ["dist/", null], ["dist/main.js", "// 1.0.0\n"]]);
+  const { privateKey } = generateKeyPairSync("ed25519");
+  const fd = new FormData();
+  fd.append("file", new Blob([bytes as Uint8Array<ArrayBuffer>]), "plugin.tgz");
+  fd.append("sig", new Blob([Buffer.from(encodeSignatureFile(signPackage({ id: "acme", version: "1.0.0", bytes, privateKey })))]), "plugin.sig");
+  const call = (method: string, path: string, body?: unknown) => fetch(`${url}${path}`, { method, headers: { cookie: o.cookie, "x-csrf-token": o.csrf, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const up = await fetch(`${url}/api/plugins/packages`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf }, body: fd });
+  expect([200, 201]).toContain(up.status);
+  expect((await call("POST", "/api/plugins/acme/approve", { pendingId: ((await up.json()) as any).pendingId })).status).toBe(200);
+  return { url, o, call };
+}
+
+describe("#1672 criterion 9: losing a sign-in group (D3667: groups grant nothing)", { timeout: 60_000 }, () => {
+  it("control: a member of X keeps their queued post across a re-sign-in with more groups; echo answers it on resume", async () => {
     const w = await boot();
     const ann = await member(w.s.url, w.owner, "ann@acme.example");
-    const x = await roomX(w.s.url, w.owner, "acme--main:eng");
+    const x = await roomX(w.s.url, w.owner, ann);
     await w.pluginSignIn(ann.id, ["eng"]);
     await x.pause();
     expect((await x.post(ann, "from ann", "q1")).status).toBe(201);
@@ -196,10 +211,10 @@ describe("#1672 criterion 9: losing a sign-in group", { timeout: 60_000 }, () =>
     expect(await x.echoed()).toContain("from ann");
   });
 
-  it("a re-sign-in without the group: the next post is 403, the member's open stream gets policy.changed within 5 s, and the queued post is dropped", async () => {
+  it("a re-sign-in without a group: the member's open stream gets policy.changed within 5 s, and they still post in X and keep their queued post", async () => {
     const w = await boot();
     const ann = await member(w.s.url, w.owner, "ann@acme.example");
-    const x = await roomX(w.s.url, w.owner, "acme--main:eng");
+    const x = await roomX(w.s.url, w.owner, ann);
     await w.pluginSignIn(ann.id, ["eng", "Staff"]);
     await x.pause();
     expect((await x.post(ann, "from ann", "q1")).status).toBe(201);
@@ -211,21 +226,22 @@ describe("#1672 criterion 9: losing a sign-in group", { timeout: 60_000 }, () =>
       expect(await within(5000, () => s.of("policy.changed").length > before)).toBeLessThan(5000);
       expect(s.of("policy.changed").at(-1)).toMatchObject({ personId: ann.id });
     } finally { s.stop(); }
-    expect([403, 404]).toContain((await x.post(ann, "again", "q2")).status);
     await x.resume();
-    expect(await x.echoed()).not.toContain("from ann");
+    expect(await x.echoed()).toContain("from ann");
+    expect((await x.post(ann, "again", "q2")).status).toBe(201);
   });
 
-  it("another member's post stays queued and answered; their stream gets no policy.changed for ann", async () => {
+  it("another member's stream gets no policy.changed for ann; both queued posts are answered", async () => {
     const w = await boot();
     const ann = await member(w.s.url, w.owner, "ann@acme.example");
     const zed = await member(w.s.url, w.owner, "zed@acme.example");
-    const x = await roomX(w.s.url, w.owner, "acme--main:eng");
+    const x = await roomX(w.s.url, w.owner, ann, zed);
     await w.pluginSignIn(ann.id, ["eng"]);
     await w.pluginSignIn(zed.id, ["eng"]);
     await x.pause();
-    expect((await x.post(ann, "from ann", "q1")).status).toBe(201);
+    // Echo answers the last post of a batch: ann posts last, so if her post were dropped it would answer zed's.
     expect((await x.post(zed, "from zed", "q2")).status).toBe(201);
+    expect((await x.post(ann, "from ann", "q1")).status).toBe(201);
     await srv!.idle();
     const z = await stream(w.s.url, zed), a = await stream(w.s.url, ann);
     try {
@@ -234,8 +250,7 @@ describe("#1672 criterion 9: losing a sign-in group", { timeout: 60_000 }, () =>
       expect(z.of("policy.changed")).toEqual([]);
     } finally { z.stop(); a.stop(); }
     await x.resume();
-    const said = await x.echoed();
-    expect(said).toContain("from zed");
+    expect(await x.echoed()).toContain("from ann");
   });
 
   it("a re-sign-in with the same groups changes nothing: no policy.changed", async () => {
@@ -250,110 +265,58 @@ describe("#1672 criterion 9: losing a sign-in group", { timeout: 60_000 }, () =>
     } finally { s.stop(); }
   });
 
-  it("removing a group: policy row tells each person whose stored groups hold it (policy.changed by personId, not as a role); others hear nothing", async () => {
-    const w = await boot();
-    const ann = await member(w.s.url, w.owner, "ann@acme.example");
-    const zed = await member(w.s.url, w.owner, "zed@acme.example");
-    const x = await roomX(w.s.url, w.owner, "acme--main:eng");
-    await w.pluginSignIn(ann.id, ["eng"]);
-    await w.pluginSignIn(zed.id, ["ops"]);
-    const row = groupRow("acme--main:eng", "room.read", "*");
-    const a = await stream(w.s.url, ann), z = await stream(w.s.url, zed), o = await stream(w.s.url, w.owner);
-    try {
-      const r = await fetch(`${w.s.url}/api/policies/${row}`, { method: "DELETE", headers: { cookie: w.owner.cookie, "x-csrf-token": w.owner.csrf } });
-      expect(r.status).toBe(204);
-      expect(await within(5000, () => a.of("policy.changed").length > 0)).toBeLessThan(5000);
-      expect(a.of("policy.changed").at(-1)).toMatchObject({ personId: ann.id });
-      await within(300, () => false);
-      expect(z.of("policy.changed")).toEqual([]);
-      expect(o.of("policy.changed").some((e) => e.role === "acme--main:eng")).toBe(false);
-    } finally { a.stop(); z.stop(); o.stop(); }
-    expect(x.X).toBeTruthy();
-  });
-
-  it("removing a group: policy row that nobody holds still tells the owners (policy.changed with no person or role); a member hears nothing", async () => {
+  it("the retired DELETE /api/policies/:id answers 410 and tells nobody", async () => {
     const w = await boot();
     const zed = await member(w.s.url, w.owner, "zed@acme.example");
     await w.pluginSignIn(zed.id, ["ops"]);
-    const row = groupRow("acme--main:eng", "room.read", "*");
     const o = await stream(w.s.url, w.owner), z = await stream(w.s.url, zed);
     try {
-      const r = await fetch(`${w.s.url}/api/policies/${row}`, { method: "DELETE", headers: { cookie: w.owner.cookie, "x-csrf-token": w.owner.csrf } });
-      expect(r.status).toBe(204);
-      expect(await within(5000, () => o.of("policy.changed").length > 0)).toBeLessThan(5000);
-      const e = o.of("policy.changed").at(-1)!;
-      expect(e.personId).toBeUndefined();
-      expect(e.role).toBeUndefined();
+      const r = await fetch(`${w.s.url}/api/policies/1`, { method: "DELETE", headers: { cookie: w.owner.cookie, "x-csrf-token": w.owner.csrf } });
+      expect(r.status).toBe(410);
+      expect(await r.json()).toEqual({ error: "retired", code: "retired" });
       await within(300, () => false);
-      expect(z.of("policy.changed")).toEqual([]);
+      expect([o.of("policy.changed"), z.of("policy.changed")]).toEqual([[], []]);
     } finally { o.stop(); z.stop(); }
   });
 
-  it.each([["removing", "DELETE", "/api/plugins/acme"], ["turning off", "POST", "/api/plugins/acme/disable"]] as const)("%s the plugin: the member's open stream gets policy.changed within 5 s, and their queued post is dropped", async (_what, method, path) => {
-    root = mkdtempSync(join(tmpdir(), "orcie-1672gl-"));
-    dir = join(root, "data");
-    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, serverKeyPath: join(root, "key", "server.key"), plugins: { processes: (spec) => new FakePlugin(spec, { initialize: (_p, fp) => { fp.call("ready", {}); return {}; } }) } });
-    const url = srv.url;
-    const o = await ownerSession(url, dir, true);
-    const bytes = tar([["orcie-plugin.json", JSON.stringify(uploadManifest)], ["dist/", null], ["dist/main.js", "// 1.0.0\n"]]);
-    const { privateKey } = generateKeyPairSync("ed25519");
-    const fd = new FormData();
-    fd.append("file", new Blob([bytes as Uint8Array<ArrayBuffer>]), "plugin.tgz");
-    fd.append("sig", new Blob([Buffer.from(encodeSignatureFile(signPackage({ id: "acme", version: "1.0.0", bytes, privateKey })))]), "plugin.sig");
-    const call = (method: string, path: string, body?: unknown) => fetch(`${url}${path}`, { method, headers: { cookie: o.cookie, "x-csrf-token": o.csrf, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
-    const up = await fetch(`${url}/api/plugins/packages`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf }, body: fd });
-    expect([200, 201]).toContain(up.status);
-    expect((await call("POST", "/api/plugins/acme/approve", { pendingId: ((await up.json()) as any).pendingId })).status).toBe(200);
+  it.each([["removing", "DELETE", "/api/plugins/acme"], ["turning off", "POST", "/api/plugins/acme/disable"]] as const)("%s the plugin: the group holder's open stream gets policy.changed within 5 s, and their queued post in X stays", async (_what, method, path) => {
+    const { url, o, call } = await withUpload("orcie-1672gl-");
     const ann = await member(url, o, "ann@acme.example");
-    const x = await roomX(url, o, "acme--main:eng");
+    const x = await roomX(url, o, ann);
     const st = openSqliteSigninSources(dir, "default"); st.setSigninGroups("acme--main", ann.id, ["eng"], T(0)); st.close();
     await x.pause();
     expect((await x.post(ann, "from ann", "q1")).status).toBe(201);
-    await srv.idle();
+    await srv!.idle();
     const s = await stream(url, ann);
     try {
       expect((await call(method, path)).status).toBe(method === "DELETE" ? 204 : 200);
       expect(await within(5000, () => s.of("policy.changed").length > 0)).toBeLessThan(5000);
       expect(s.of("policy.changed").at(-1)).toMatchObject({ personId: ann.id });
     } finally { s.stop(); }
-    expect([403, 404]).toContain((await x.post(ann, "again", "q2")).status);
     await x.resume();
-    expect(await x.echoed()).not.toContain("from ann");
+    expect(await x.echoed()).toContain("from ann");
+    expect((await x.post(ann, "again", "q2")).status).toBe(201);
   });
 
-  // #1856 [automapal-orcie-be-2]: the kill switch and back. Mutation note: with the enable wrap taken out of server.ts, the second
-  // `within` here times out (ann's page never hears the groups came back); with the disable wrap taken out, the first one does
-  // (both checked: each fails with Infinity, 8 others pass). Neither wrap touches zed, who holds no acme group and reaches X by a direct room grant.
-  it("turning the plugin off then on: the holder hears policy.changed each time and loses their group-only queued post; a member without the groups hears nothing and keeps theirs", async () => {
-    root = mkdtempSync(join(tmpdir(), "orcie-1856-"));
-    dir = join(root, "data");
-    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, serverKeyPath: join(root, "key", "server.key"), plugins: { processes: (spec) => new FakePlugin(spec, { initialize: (_p, fp) => { fp.call("ready", {}); return {}; } }) } });
-    const url = srv.url;
-    const o = await ownerSession(url, dir, true);
-    const bytes = tar([["orcie-plugin.json", JSON.stringify(uploadManifest)], ["dist/", null], ["dist/main.js", "// 1.0.0\n"]]);
-    const { privateKey } = generateKeyPairSync("ed25519");
-    const fd = new FormData();
-    fd.append("file", new Blob([bytes as Uint8Array<ArrayBuffer>]), "plugin.tgz");
-    fd.append("sig", new Blob([Buffer.from(encodeSignatureFile(signPackage({ id: "acme", version: "1.0.0", bytes, privateKey })))]), "plugin.sig");
-    const call = (method: string, path: string, body?: unknown) => fetch(`${url}${path}`, { method, headers: { cookie: o.cookie, "x-csrf-token": o.csrf, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
-    const up = await fetch(`${url}/api/plugins/packages`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf }, body: fd });
-    expect([200, 201]).toContain(up.status);
-    expect((await call("POST", "/api/plugins/acme/approve", { pendingId: ((await up.json()) as any).pendingId })).status).toBe(200);
+  // #1856 [automapal-orcie-be-2]: the kill switch and back. With the enable wrap taken out of server.ts, the second `within` here
+  // times out (ann's page never hears the groups came back); with the disable wrap taken out, the first one does. Neither touches
+  // zed, who holds no acme group.
+  it("turning the plugin off then on: the holder hears policy.changed each time; a member without the groups hears nothing; both queued posts stay", async () => {
+    const { url, o, call } = await withUpload("orcie-1856-");
     const ann = await member(url, o, "ann@acme.example");
     const zed = await member(url, o, "zed@acme.example");
-    const x = await roomX(url, o, "acme--main:eng");
-    expect((await call("PUT", `/api/people/${zed.id}/access`, { role: "member", canSend: true, rooms: [x.X] })).status).toBe(200);
+    const x = await roomX(url, o, ann, zed);
     const st = openSqliteSigninSources(dir, "default"); st.setSigninGroups("acme--main", ann.id, ["eng"], T(0)); st.close();
     await x.pause();
-    expect((await x.post(ann, "from ann", "q1")).status).toBe(201);
+    // Echo answers the last post of a batch: ann posts last, so if her post were dropped it would answer zed's.
     expect((await x.post(zed, "from zed", "q2")).status).toBe(201);
-    await srv.idle();
+    expect((await x.post(ann, "from ann", "q1")).status).toBe(201);
+    await srv!.idle();
     const a = await stream(url, ann), z = await stream(url, zed);
     try {
       expect((await call("POST", "/api/plugins/acme/disable")).status).toBe(200);
       expect(await within(5000, () => a.of("policy.changed").length > 0)).toBeLessThan(5000);
       expect(a.of("policy.changed").at(-1)).toMatchObject({ personId: ann.id });
-      expect([403, 404]).toContain((await x.post(ann, "again", "q3")).status);
       const off = a.of("policy.changed").length;
       expect((await call("POST", "/api/plugins/acme/enable")).status).toBe(200);
       expect(await within(5000, () => a.of("policy.changed").length > off)).toBeLessThan(5000);
@@ -362,8 +325,6 @@ describe("#1672 criterion 9: losing a sign-in group", { timeout: 60_000 }, () =>
       expect(z.of("policy.changed")).toEqual([]);
     } finally { a.stop(); z.stop(); }
     await x.resume();
-    const said = await x.echoed();
-    expect(said).not.toContain("from ann");
-    expect(said).toContain("from zed");
+    expect(await x.echoed()).toContain("from ann");
   });
 });

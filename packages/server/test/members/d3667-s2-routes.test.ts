@@ -106,7 +106,7 @@ describe("D3667 slice 2: room invites wait for a room owner", () => {
 });
 
 describe("D3667 slice 2: Remove from space", () => {
-  it("signs Rae out, passes the room she alone owned to the remover, cancels her invites and deletes her", async () => {
+  it("signs Rae out, passes the room Rae alone owned to the remover, cancels her invites and deletes her", async () => {
     const { owner, call, person, room, audit, invites } = await boot();
     const ops = await room(), dev = await room();
     const rae = await person("rae@example.com", [ops, dev]), pat = await person("pat@example.com"), kai = await person("kai@example.com");
@@ -155,5 +155,30 @@ describe("D3667 slice 2: Remove from space", () => {
     const self = await call(sam, "DELETE", `/api/people/${sam.id}`);
     expect([self.status, (await j(self)).code]).toEqual([409, "self"]);
     expect((await call(sam, "DELETE", `/api/people/${ivy.id}`)).status).toBe(204);
+  });
+});
+
+describe("D3667 slice 2: two fixed space roles", () => {
+  it("lists owner and member only, shows the built-in member rows, and every retired write answers 410", async () => {
+    const { owner, call } = await boot();
+    const roles = await j(await call(owner, "GET", "/api/roles"));
+    expect([roles.roles.map((r: { role: string }) => r.role).sort(), roles.custom, roles.defaultRole]).toEqual([["member", "owner"], [], "member"]);
+    expect((await j(await call(owner, "GET", "/api/settings/default-role"))).role).toBe("member");
+    const rows = (await j(await call(owner, "GET", "/api/policies"))).policies as Array<{ principal: string; builtin: boolean }>;
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => r.principal === "role:member" && r.builtin)).toBe(true);
+    const retired: Array<[string, string, unknown?]> = [
+      ["POST", "/api/roles", { name: "ops", label: "Ops", base: "member" }],
+      ["DELETE", "/api/roles/ops"],
+      ["PUT", "/api/roles/member", { label: "M" }],
+      ["PUT", "/api/settings/default-role", { role: "member" }],
+      ["POST", "/api/policies", { principal: "role:member", effect: "allow", perm: "agent.talk", resource: "*" }],
+      ["DELETE", "/api/policies/p1"],
+      ["PUT", "/api/agents/a1/sharing", { people: [], rooms: [], workspace: null }],
+    ];
+    for (const [m, path, body] of retired) {
+      const r = await call(owner, m, path, body);
+      expect([`${m} ${path}`, r.status, await j(r)]).toEqual([`${m} ${path}`, 410, { error: "retired", code: "retired" }]);
+    }
   });
 });

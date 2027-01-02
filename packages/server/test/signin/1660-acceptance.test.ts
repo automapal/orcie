@@ -274,17 +274,17 @@ describe("#1660 acceptance: the three errors (server answers)", () => {
     }
   });
 
+  // D3667 slice 2 [automapal-orcie-be-2]: roles are fixed, so the refusal is a room owner's action asked by a room member.
   it("no permission answers 403 {code: forbidden_perm, perm} and the person stays signed in", async () => {
     const w = await boot();
     const mia = await w.member("mia@example.com");
-    const roles = (await (await w.api(w.owner, "GET", "/api/roles")).json()) as { roles: Array<{ role: string; perms: string[] }> };
-    const perms = roles.roles.find((r) => r.role === "member")!.perms;
-    expect(perms).toContain("rooms.read");
-    expect((await w.api(mia, "GET", "/api/conversations")).status).toBe(200);
-    expect((await w.api(w.owner, "PUT", "/api/roles/member", { perms: perms.filter((p) => p !== "rooms.read") })).status).toBe(200);
-    const r = await w.api(mia, "GET", "/api/conversations");
+    const room = (await (await w.api(w.owner, "POST", "/api/rooms", { title: "Ops", agentIds: [] })).json()) as { id: string };
+    expect((await w.api(w.owner, "POST", `/api/rooms/${room.id}/invites`, { personId: mia.id })).status).toBeLessThan(300);
+    expect((await w.api(mia, "GET", `/api/conversations/${room.id}/messages`)).status).toBe(200);
+    const r = await w.api(mia, "GET", `/api/rooms/${room.id}/invites`);
     expect(r.status).toBe(403);
-    expect(await r.json()).toMatchObject({ code: "forbidden_perm", perm: "rooms.read" });
+    expect(await r.json()).toMatchObject({ code: "forbidden_perm", perm: "room.manage" });
+    expect((await w.api(w.owner, "PUT", "/api/roles/member", { perms: [] })).status).toBe(410);
     expect(await w.alive(mia)).toBe(200);
   });
 });

@@ -1,4 +1,5 @@
-// #1659 slice 3 [automapal-orcie-be-4] (docs/design/d1659-agent-sharing.md §6, §10, §14): room admins. The creator, the people
+// #1659 slice 3 [automapal-orcie-be-4] (docs/design/d1659-agent-sharing.md §6, §10, §14): room admins. Rewritten for D3667 slice 2
+// [automapal-orcie-be-2]: the admins are the room owners, sharing is retired and stored policy rows are not read. The creator, the people
 // appointed with (person, allow, room.manage, room:R), and the owners add and remove people and agents; adding either keeps
 // every reader's reach to the room's agents. On main the admins routes 404 (members) or 501 (owner), and a member can't add a person.
 import { createRequire } from "node:module";
@@ -37,40 +38,40 @@ async function boot() {
   expect(r.status).toBe(201);
   const ada = { id: (await j(r)).agent.id as string };
   const room = async (agentIds: string[] = []) => (await j(await call(owner, "POST", "/api/rooms", { title: "Ops", agentIds }))).id as string;
-  const share = (people: Array<{ id: string }>) => call(owner, "PUT", `/api/agents/${ada.id}/sharing`, { people: people.map((p) => ({ id: p.id, ...g(true, true, false) })), rooms: [], workspace: null });
   const admin = (s: S, ops: string, pid: string, method: "PUT" | "DELETE" = "PUT") => call(s, method, `/api/rooms/${ops}/admins/${pid}`);
   const addPerson = (s: S, ops: string, personId: string) => call(s, "POST", `/api/rooms/${ops}/members`, { personId });
   const sees = async (s: S, ops: string) => ((await j(await call(s, "GET", "/api/conversations"))).conversations as Array<{ id: string }>).some((c) => c.id === ops);
   const audit = async (kind: string) => ((await j(await call(owner, "GET", `/api/audit?kind=${kind}`))).entries as Array<{ detail: string }>).map((e) => e.detail);
-  return { owner, call, person, ada, room, share, admin, addPerson, sees, audit };
+  return { owner, call, person, ada, room, admin, addPerson, sees, audit };
 }
 
 describe("#1659 slice 3: room admins", () => {
-  it("Rae, an admin of #ops but not Ada's sharer, can't add Ada until every reader talks to her, nor share her", async () => {
-    const { owner, call, person, ada, room, share, admin, audit } = await boot();
+  // D3667 slice 2 [automapal-orcie-be-2] (§2, §5): the admins are the room owners, and the sharing write answers 410.
+  it("Rae, a room owner of #ops, can't share Ada: the sharing write is retired (D3667 §5)", async () => {
+    const { owner, call, person, ada, room, admin, audit } = await boot();
     const ops = await room();
     const rae = await person("rae@example.com", [ops]), ben = await person("ben@example.com", [ops]);
     expect((await admin(owner, ops, rae.id)).status).toBe(204);
     expect(await audit("room.admin")).toEqual([`+${rae.id} ${ops} (by owner)`]);
-    // Rae can talk to Ada; Ben, who reads #ops, can't.
-    expect((await share([rae])).status).toBe(204);
-
-    const add = await call(rae, "POST", `/api/rooms/${ops}/members`, { agentId: ada.id });
-    const body = await j(add);
-    expect([add.status, body.code, body.members.length]).toEqual([403, "agent_not_shared", 1]);
     const put = await call(rae, "PUT", `/api/agents/${ada.id}/sharing`, { people: [{ id: ben.id, ...g(true, true, true) }], rooms: [], workspace: null });
-    expect([put.status, (await j(put))]).toEqual([403, expect.objectContaining({ code: "forbidden_perm", perm: "agent.share" })]);
+    expect([put.status, await j(put)]).toEqual([410, { error: "retired", code: "retired" }]);
+  });
 
-    // Once the owner shares Ada with Ben too, Rae's add goes through and is audited.
-    expect((await share([rae, ben])).status).toBe(204);
+  // Gap for D3667 slice 3 (§1.4, members see and talk to every agent): Ben, a member who reads #ops, can't talk to Ada yet, so
+  // Rae's add is still refused with agent_not_shared. Slice 3 turns this on.
+  it.fails("Rae, a room owner of #ops, adds and removes Ada with no sharing (gap: D3667 slice 3)", async () => {
+    const { owner, call, person, ada, room, admin, audit } = await boot();
+    const ops = await room();
+    const rae = await person("rae@example.com", [ops]);
+    await person("ben@example.com", [ops]);
+    expect((await admin(owner, ops, rae.id)).status).toBe(204);
     expect((await call(rae, "POST", `/api/rooms/${ops}/members`, { agentId: ada.id })).status).toBe(200);
     expect(await audit("room.member")).toContain(`+${ada.id} ${ops} (by ${rae.id})`);
-    // Rae removes her again.
     expect((await call(rae, "DELETE", `/api/rooms/${ops}/members/${ada.id}`)).status).toBe(204);
     expect(await audit("room.member")).toContain(`-${ada.id} ${ops} (by ${rae.id})`);
   });
 
-  it("Rae appoints Sam, Sam adds a person; only an owner removes the creator; non-admins are refused", async () => {
+  it("Rae appoints Sam, Sam adds a person; a room owner demotes the creator; non-admins are refused", async () => {
     const { owner, call, person, room, admin, addPerson, sees, audit } = await boot();
     const ops = await room();
     const rae = await person("rae@example.com", [ops]), sam = await person("sam@example.com", [ops]), ben = await person("ben@example.com", [ops]);
@@ -96,9 +97,9 @@ describe("#1659 slice 3: room admins", () => {
     expect(await sees(pat, ops)).toBe(true);
     expect(await audit("room.member")).toContain(`+${pat.id} ${ops} (by ${sam.id})`);
 
-    // A viewer can't be an admin.
-    const v = await admin(rae, ops, vic.id);
-    expect([v.status, (await j(v)).code]).toEqual([400, "viewer_cannot_admin"]);
+    // D3667 §7 C: an approval that asks for viewer makes a member, who can be a room owner.
+    expect((await admin(rae, ops, vic.id)).status).toBe(204);
+    expect((await admin(rae, ops, vic.id, "DELETE")).status).toBe(204);
 
     // Ben reads #ops but isn't its admin: 403 on appointing and on adding a person (§14). Kai doesn't read it: 404.
     for (const r of [await admin(ben, ops, kai.id), await addPerson(ben, ops, kai.id)]) {
@@ -111,10 +112,8 @@ describe("#1659 slice 3: room admins", () => {
     expect((await admin(kai, ops, ben.id)).status).toBe(404);
     expect((await addPerson(kai, ops, ben.id)).status).toBe(404);
 
-    // Rae can't remove the creator; an owner can.
-    const c = await admin(rae, ops, "owner", "DELETE");
-    expect([c.status, (await j(c)).code]).toEqual([409, "creator"]);
-    expect((await admin(owner, ops, "owner", "DELETE")).status).toBe(204);
+    // D3667 §2: the creator is a room owner like any other, so Rae, a room owner, may demote them.
+    expect((await admin(rae, ops, "owner", "DELETE")).status).toBe(204);
     expect((await j(await call(ben, "GET", `/api/rooms/${ops}/admins`))).admins.map((a: { personId: string }) => a.personId)).toEqual([rae.id, sam.id]);
 
     // Rae removes Sam as admin; Sam is then refused. Rae removes Pat from the room.
@@ -126,62 +125,43 @@ describe("#1659 slice 3: room admins", () => {
     expect(await audit("room.member")).toContain(`-${pat.id} ${ops} (by ${rae.id})`);
   });
 
-  it("a room.manage deny on #ops beats Rae's appointment: 403 on appointing and adding a person, canManage false (lead #7854)", async () => {
+  // D3667 slice 2 [automapal-orcie-be-2] (§5): stored policy rows are archived and no longer read. A deny row written after the
+  // move changes nothing: Rae stays a room owner and manages #ops.
+  it("a stored room.manage deny on #ops is not read: Rae, a room owner, still appoints and adds a person (D3667 §5)", async () => {
     const { owner, call, person, room, admin, addPerson } = await boot();
     const ops = await room();
     const rae = await person("rae@example.com", [ops]), sam = await person("sam@example.com", [ops]), pat = await person("pat@example.com");
     expect((await admin(owner, ops, rae.id)).status).toBe(204);
-    expect((await j(await call(rae, "GET", `/api/rooms/${ops}/admins`))).canManage).toBe(true);
-    // The deny row is written as d1672-evaluator.test.ts does (no policy API yet); the server reads the rows per request.
     const d = new DatabaseSync(join(dir, "orcie.db"));
     try {
       d.exec("PRAGMA busy_timeout = 5000");
       d.prepare("INSERT INTO policies VALUES ('default',?,?,?,?,?,?,'test',?)").run("deny-rae", "person", rae.id, "deny", "room.manage", `room:${ops}`, Date.now());
       d.exec("INSERT INTO policy_version VALUES ('default', 1) ON CONFLICT(workspace_id) DO UPDATE SET version=version+1");
     } finally { d.close(); }
-    for (const r of [await admin(rae, ops, sam.id), await admin(rae, ops, sam.id, "DELETE"), await addPerson(rae, ops, pat.id)]) {
-      expect(r.status).toBe(403);
-      expect(await j(r)).toMatchObject({ code: "forbidden_perm", perm: "room.manage", resource: `room:${ops}` });
-    }
-    expect((await j(await call(rae, "GET", `/api/rooms/${ops}/admins`))).canManage).toBe(false);
-    // She is still listed (the allow row stays); an owner is never denied.
-    expect((await j(await call(owner, "GET", `/api/rooms/${ops}/admins`))).admins.map((a: { personId: string }) => a.personId)).toContain(rae.id);
-    expect((await addPerson(owner, ops, pat.id)).status).toBe(200);
+    expect((await j(await call(rae, "GET", `/api/rooms/${ops}/admins`))).canManage).toBe(true);
+    for (const r of [await admin(rae, ops, sam.id), await admin(rae, ops, sam.id, "DELETE")]) expect(r.status).toBe(204);
+    expect((await addPerson(rae, ops, pat.id)).status).toBe(200);
   });
 
-  it("adding a person to a room with a people-only-shared agent they can't talk to is 403 {agents}", async () => {
-    const { owner, call, person, ada, room, share, addPerson, sees } = await boot();
+  // D3667 slice 2 [automapal-orcie-be-2] (§5): with sharing retired, no agent in a room blocks adding a person to it, and stored
+  // person or group rows on the agent are not read.
+  it("adding a person to a room with an agent goes through; stored share and group rows are not read (D3667 §5)", async () => {
+    const { owner, person, ada, room, addPerson, sees } = await boot();
     const ops = await room([ada.id]);
-    const ben = await person("ben@example.com", [ops]), pat = await person("pat@example.com");
-    expect((await share([ben])).status).toBe(204);
-
-    const r = await addPerson(owner, ops, pat.id);
-    expect([r.status, await j(r)]).toEqual([403, expect.objectContaining({ code: "agent_not_shared", agents: ["Ada"] })]);
-    expect(await sees(pat, ops)).toBe(false);
-
-    // A room share is not people-only: everyone who reads #ops reaches Ada, so the add goes through.
-    expect((await call(owner, "PUT", `/api/agents/${ada.id}/sharing`, { people: [{ id: ben.id, ...g(true, true, false) }], rooms: [{ id: ops, ...g(true, true, false) }], workspace: null })).status).toBe(204);
+    const ben = await person("ben@example.com", [ops]), pat = await person("pat@example.com"), kai = await person("kai@example.com");
     expect((await addPerson(owner, ops, pat.id)).status).toBe(200);
-  });
-
-  // Lead #8371 nit on #1851 [automapal-orcie-be]: shareIndex now holds group rows. A group names people as person rows do, so an
-  // agent shared with people plus a group is still people-only, and adding someone outside both is refused.
-  it("an agent shared with people plus a group still refuses a person who can't talk to it, 403 {agents}", async () => {
-    const { owner, person, ada, room, share, addPerson, sees } = await boot();
-    const ops = await room([ada.id]);
-    const ben = await person("ben@example.com", [ops]), pat = await person("pat@example.com");
-    expect((await share([ben])).status).toBe(204);
-    // Group rows are written as the deny row above is (no group: route on this branch yet); Pat is in no group.
+    expect(await sees(pat, ops)).toBe(true);
     const d = new DatabaseSync(join(dir, "orcie.db"));
     try {
       d.exec("PRAGMA busy_timeout = 5000");
       const ins = d.prepare("INSERT INTO policies VALUES ('default',?,?,?,?,?,?,'test',?)");
-      for (const perm of ["agent.view", "agent.talk"]) ins.run(`grp-${perm}`, "group", "src1:eng", "allow", perm, `agent:${ada.id}`, Date.now());
+      for (const perm of ["agent.view", "agent.talk"]) {
+        ins.run(`ben-${perm}`, "person", ben.id, "allow", perm, `agent:${ada.id}`, Date.now());
+        ins.run(`grp-${perm}`, "group", "src1:eng", "allow", perm, `agent:${ada.id}`, Date.now());
+      }
       d.exec("INSERT INTO policy_version VALUES ('default', 1) ON CONFLICT(workspace_id) DO UPDATE SET version=version+1");
     } finally { d.close(); }
-
-    const r = await addPerson(owner, ops, pat.id);
-    expect([r.status, await j(r)]).toEqual([403, expect.objectContaining({ code: "agent_not_shared", agents: ["Ada"] })]);
-    expect(await sees(pat, ops)).toBe(false);
+    expect((await addPerson(owner, ops, kai.id)).status).toBe(200);
+    expect(await sees(kai, ops)).toBe(true);
   });
 });
