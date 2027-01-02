@@ -157,8 +157,9 @@ describe("server test groups", () => {
     // Q74 [automapal-orcie-be-4]: + d206-audit, so 11.
     expect(groups.hiring).toHaveLength(11);
     expect(groups.hiring).toEqual(expect.arrayContaining(["test/hiring/hiring.test.ts", "test/hiring/hire-plan.test.ts", "test/hiring/d206-hr-org.test.ts", "test/hiring/d125-manager-limits.test.ts", "test/hiring/d125-manager-self-edit.test.ts", "test/hiring/d125-manager-requests.test.ts", "test/hiring/d125-manager-readonly.test.ts", "test/hiring/d206-audit.test.ts"]));
-    expect(groups.files).toHaveLength(3);
-    expect(groups.files).toEqual(expect.arrayContaining(["test/files/files.test.ts", "test/files/file-tools.test.ts", "test/files/d85-orphan-file-bytes.test.ts"]));
+    // Q171 [automapal-orcie-be-3]: + q171-file-delete-audit, so 4.
+    expect(groups.files).toHaveLength(4);
+    expect(groups.files).toEqual(expect.arrayContaining(["test/files/files.test.ts", "test/files/file-tools.test.ts", "test/files/d85-orphan-file-bytes.test.ts", "test/files/q171-file-delete-audit.test.ts"]));
     expect(groups.usage).toHaveLength(6);
     expect(groups.usage).toEqual(expect.arrayContaining(["test/usage/d120-usage.test.ts", "test/usage/d374-usage-buckets.test.ts", "test/usage/d454-by-model.test.ts", "test/usage/d454-audit.test.ts", "test/usage/d374-audit.test.ts"]));
     expect(groups.support).toHaveLength(3);
