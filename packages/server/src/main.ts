@@ -150,9 +150,9 @@ if (image) {
     ...(uid !== undefined && gid !== undefined ? { user: `${uid}:${gid}` } : {}),
     // Set by `orcie up`: images labelled with another build are refused (an upgrade without setup).
     ...(env["ORCIE_BUILD"] ? { build: env["ORCIE_BUILD"] } : {}),
-    // The disk limit (GAPS): on unless ORCIE_DISK_LIMIT=0; 20 GB for /data and 2 GB for the browser profile (lead).
+    // The disk limit (GAPS): on unless ORCIE_DISK_LIMIT=0; 40 GB for /data (owner 2027-01-02; was 20) and 2 GB for the browser profile (lead).
     knownAgents: (fn) => { agentKnown = fn; },
-    ...(env["ORCIE_DISK_LIMIT"] === "0" ? {} : { disks: { dataGb: diskGb(env["ORCIE_DISK_GB"], 20), browserGb: diskGb(env["ORCIE_BROWSER_DISK_GB"], 2) } }),
+    ...(env["ORCIE_DISK_LIMIT"] === "0" ? {} : { disks: { dataGb: diskGb(env["ORCIE_DISK_GB"], 40), browserGb: diskGb(env["ORCIE_BROWSER_DISK_GB"], 2) } }),
   });
   const providers = createProviderRegistry();
   // D46: model calls go through the server, which audits each one (its own handle on the audit log; WAL, so it can share).
