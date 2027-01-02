@@ -47,7 +47,21 @@ export interface TunnelClientOptions {
   /** Tests: the clock the certificate's validity is read against (epoch ms). */
   readonly now?: () => number;
   readonly onOpenTls?: (stream: number, ip: string | undefined) => void;
+  /** #2038 §5: a cloud push (the envelope and the event body), held until the relay says PUSH_DONE. Answer `{ok: true}` to take it
+   *  or `{code}` to refuse it (the relay passes the code to the cloud). Absent: every push is refused with `no_binding`. */
+  readonly onPush?: (envelope: string, body: Buffer) => PushAnswer | Promise<PushAnswer>;
+  /** The event to hand to the plugin: called only on PUSH_DONE, never before. */
+  readonly onPushDelivered?: (envelope: string, body: Buffer) => void;
+  /** A push taken with `{ok: true}` and then dropped: RESET (the relay's 5 s ran out), the tunnel closed, or no PUSH_DONE in time. */
+  readonly onPushDropped?: (envelope: string, why: "reset" | "closed" | "no_done") => void;
+  /** How long a taken push waits for PUSH_DONE (default 10 s). */
+  readonly pushDoneMs?: number;
 }
+export type PushAnswer = { readonly ok: true } | { readonly code: string };
+/** #2038 §5: the instance's wait for PUSH_DONE after its ack. */
+export const PUSH_DONE_MS = 10_000;
+const PUSH_BODY_LIMIT = 1024 * 1024;
+const PUSH_CODE = /^[a-z_]{1,32}$/;
 export type TunnelState = { kind: "connecting" } | { kind: "ready" } | { kind: "refused"; why: string } | { kind: "closed"; why: string };
 
 /** The English line of the "off" page (#644: the page also says how to turn it on, in the visitor's language, en or zh-CN). */
@@ -81,6 +95,8 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
   const url = new URL(o.relay);
   const secure = url.protocol === "https:";
   const streams = new Map<number, { req?: ReturnType<typeof httpRequest>; sock?: Socket; res?: IncomingMessage; wire?: DuplexStream; ts?: TLSSocket }>();
+  /** #2038 §5: pushes by stream: the body as it comes, then (once acked) the wait for PUSH_DONE. */
+  const pushes = new Map<number, { envelope: string; chunks: Buffer[]; size: number; phase: "body" | "asking" | "held"; timer?: NodeJS.Timeout }>();
   let tunnel: Duplex | undefined;
   let state: TunnelState = { kind: "connecting" };
   let settle: (s: TunnelState) => void = () => {};
@@ -101,6 +117,7 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     for (const [, s] of streams) { s.req?.destroy(); s.sock?.destroy(); s.ts?.destroy(); s.wire?.destroy(); }
     local.close();
     streams.clear();
+    for (const [id] of pushes) dropPush(id, "closed");
     clearInterval(ping); clearInterval(watch);
     settle(state);
   };
@@ -263,6 +280,51 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     streams.set(id, { wire, ts });
     local.emit("connection", ts);
   };
+  const dropPush = (id: number, why: "reset" | "closed" | "no_done") => {
+    const p = pushes.get(id);
+    if (!p) return;
+    pushes.delete(id);
+    clearTimeout(p.timer);
+    if (p.phase === "held") o.onPushDropped?.(p.envelope, why);
+  };
+  const onPush = (id: number, f: Frame) => {
+    const envelope = json(f.payload)?.["envelope"];
+    if (typeof envelope !== "string" || envelope.length === 0 || pushes.has(id)) return send(FRAME.RESET, id);
+    pushes.set(id, { envelope, chunks: [], size: 0, phase: "body" });
+  };
+  const onPushFrame = (id: number, f: Frame) => {
+    const p = pushes.get(id)!;
+    if (f.type === FRAME.RESET) return dropPush(id, "reset");
+    if (f.type === FRAME.PUSH_DONE && p.phase === "held") {
+      pushes.delete(id); clearTimeout(p.timer);
+      return o.onPushDelivered?.(p.envelope, Buffer.concat(p.chunks));
+    }
+    if (p.phase !== "body") return;
+    if (f.type === FRAME.DATA) {
+      p.size += f.payload.length;
+      if (p.size > PUSH_BODY_LIMIT) { pushes.delete(id); return send(FRAME.RESET, id); }
+      p.chunks.push(f.payload);
+      return;
+    }
+    if (f.type !== FRAME.END) return;
+    p.phase = "asking";
+    const body = Buffer.concat(p.chunks);
+    p.chunks = [body];
+    const answer = (a: unknown) => {
+      if (pushes.get(id) !== p) return; // reset or closed while the instance decided
+      const v = (a && typeof a === "object" ? a : {}) as Record<string, unknown>;
+      if (v["ok"] === true) {
+        p.phase = "held";
+        p.timer = setTimeout(() => dropPush(id, "no_done"), o.pushDoneMs ?? PUSH_DONE_MS);
+        p.timer.unref();
+        return send(FRAME.PUSH_ACK, id, { ok: true });
+      }
+      pushes.delete(id);
+      send(FRAME.PUSH_ACK, id, { code: typeof v["code"] === "string" && PUSH_CODE.test(v["code"]) ? v["code"] : "refused" });
+    };
+    if (!o.onPush) return answer({ code: "no_binding" });
+    try { Promise.resolve(o.onPush(p.envelope, body)).then(answer, () => answer({ code: "refused" })); } catch { answer({ code: "refused" }); }
+  };
   const onFrame = (f: Frame) => {
     if (f.stream === 0) {
       if (f.type === FRAME.CHALLENGE && state.kind === "connecting") {
@@ -283,6 +345,8 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     if (f.type === FRAME.OPEN_TLS) return onOpenTls(f.stream, clientIp(json(f.payload)?.["ip"]));
     if (f.type === FRAME.REQUEST) return onRequest(f.stream, f);
     if (f.type === FRAME.UPGRADE) return onUpgrade(f.stream, f);
+    if (f.type === FRAME.PUSH) return onPush(f.stream, f);
+    if (pushes.has(f.stream)) return onPushFrame(f.stream, f);
     const s = streams.get(f.stream);
     if (!s) return;
     if (s.wire) {

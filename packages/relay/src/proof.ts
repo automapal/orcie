@@ -5,6 +5,8 @@ import { createPublicKey, sign, verify, type KeyObject } from "node:crypto";
 export const LABEL_TUNNEL = "orcie-c1-tunnel\n";
 export const LABEL_LOOKUP = "orcie-c1-lookup\n";
 export const LABEL_SEEN = "orcie-c1-seen\n";
+/** #2038 §5: the cloud's push to the relay's loopback listener, signed over this label and the raw body. */
+export const LABEL_PUSH = "orcie-c1-push\n";
 
 /** An Ed25519 public key from its raw 32 bytes (base64url), or undefined. */
 export function rawKey(x: unknown): KeyObject | undefined {

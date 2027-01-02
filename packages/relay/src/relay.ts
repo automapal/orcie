@@ -33,6 +33,8 @@ export interface RelayOptions {
   readonly tlsReloadMs?: number;
   /** How often open tunnels are looked up again (a revoked name's tunnel is closed). */
   readonly recheckMs?: number;
+  /** #2038 §5 (tests): how long a push waits for the instance's PUSH_ACK. Default PUSH_ACK_MS. */
+  readonly pushAckMs?: number;
   /** How long a body held at PRE_SESSION_BODY waits for the instance (default PRE_SESSION_WAIT_MS). */
   readonly preSessionWaitMs?: number;
   /**
@@ -103,7 +105,17 @@ export const HANDSHAKES_PER_IP = 8;
 /** #644 C1: names whose last tunnel time this relay keeps, oldest dropped first. */
 export const SEEN_HERE_MAX = 10_000;
 type TlsStream = { kind: "tls"; sock: Socket; ip: string };
-type Stream = HttpStream | UpStream | TlsStream;
+/** #2038 §5: a push waiting for its PUSH_ACK. `done` is called once: whoever takes the stream out of `streams` calls it. */
+type PushStream = { kind: "push"; timer: NodeJS.Timeout; done: (r: PushOutcome) => void };
+type Stream = HttpStream | UpStream | TlsStream | PushStream;
+/** #2038 §5: the relay's answer to the cloud for one push [automapal-orcie-fe-3]. `no_tunnel` is the listener's 404. */
+export type PushOutcome = { result: "no_tunnel" | "delivered" | "timeout" | "cap_reached" | "offline" } | { result: "refused"; code: string };
+/** The ack must reach the relay within this long of the PUSH, by the relay's clock; otherwise RESET and `timeout`. */
+export const PUSH_ACK_MS = 5_000;
+/** The largest push body (the cloud's own cap on a Chat event is 1 MB) and envelope the relay carries. */
+export const PUSH_BODY_MAX = 1024 * 1024;
+export const PUSH_ENVELOPE_MAX = 8 * 1024;
+const PUSH_CODE = /^[a-z_]{1,32}$/;
 
 class Tunnel {
   readonly streams = new Map<number, Stream>();
@@ -128,6 +140,8 @@ export interface Relay {
   trackedAddresses(): number;
   /** The 80% warning, down the tunnel(s) it concerns: "global" for every tunnel, or one name. */
   notice(scope: string, pct: number): void;
+  /** #2038 §5: carry a cloud-signed push down `name`'s tunnel (terminated or passthrough) and wait for the instance's ack. */
+  push(name: string, envelope: string, body: Buffer): Promise<PushOutcome>;
 }
 
 export function createRelay(o: RelayOptions): Relay {
@@ -474,7 +488,11 @@ export function createRelay(o: RelayOptions): Relay {
       clearTimeout(timer); shaken();
       if (t.ready) sawTunnel(t.name);
       if (t.ready && tunnels.get(t.name) === t) { tunnels.delete(t.name); log({ ev: "tunnel_gone", name: t.name }); }
-      for (const [, s] of t.streams) { if (s.kind === "http") { if (!s.res.headersSent) page(s.res, "instance_offline"); else s.res.destroy(); } else s.sock.destroy(); }
+      for (const [, s] of t.streams) {
+        if (s.kind === "http") { if (!s.res.headersSent) page(s.res, "instance_offline"); else s.res.destroy(); }
+        else if (s.kind === "push") s.done({ result: "offline" });
+        else s.sock.destroy();
+      }
       t.streams.clear();
     });
   }
@@ -514,7 +532,47 @@ export function createRelay(o: RelayOptions): Relay {
     if (!t.ready) return;
     const s = t.streams.get(f.stream);
     if (!s) return;
-    if (s.kind === "http") onHttpFrame(t, f, s); else if (s.kind === "tls") onTlsFrame(t, f, s); else onUpFrame(t, f, s);
+    if (s.kind === "push") onPushFrame(t, f, s); else if (s.kind === "http") onHttpFrame(t, f, s); else if (s.kind === "tls") onTlsFrame(t, f, s); else onUpFrame(t, f, s);
+  }
+
+  /** #2038 §5: the instance's answer to a push. Only the first PUSH_ACK counts; one after the 5 s finds no stream and is dropped. */
+  function onPushFrame(t: Tunnel, f: Frame, s: PushStream) {
+    if (f.type === FRAME.PUSH_ACK) {
+      t.streams.delete(f.stream);
+      const a = json(f.payload);
+      const code = a?.["code"];
+      if (a?.["ok"] === true) { t.send(FRAME.PUSH_DONE, f.stream); s.done({ result: "delivered" }); }
+      else if (typeof code === "string" && PUSH_CODE.test(code)) s.done({ result: "refused", code });
+      else { t.send(FRAME.RESET, f.stream); log({ ev: "push_bad_ack", name: t.name }); s.done({ result: "offline" }); }
+      o.cap.add(t.name, f.payload.length, true); afterCount(t.name);
+      return;
+    }
+    if (f.type === FRAME.RESET || f.type === FRAME.END) { t.streams.delete(f.stream); s.done({ result: "offline" }); }
+  }
+
+  function push(name: string, envelope: string, body: Buffer): Promise<PushOutcome> {
+    const t = tunnels.get(name);
+    const now = (r: PushOutcome) => { log({ ev: "push", name, result: r.result }); return Promise.resolve(r); };
+    if (!t?.ready) return now({ result: "no_tunnel" });
+    // Over the cap the push is refused like any other traffic: the cloud tells the sender the Orcie is offline.
+    if (!o.cap.open(name)) return now({ result: "cap_reached" });
+    if (envelope.length === 0 || envelope.length > PUSH_ENVELOPE_MAX || body.length > PUSH_BODY_MAX) return now({ result: "offline" });
+    return new Promise((resolve) => {
+      let id = 0;
+      const s: PushStream = {
+        kind: "push",
+        timer: setTimeout(() => {
+          if (t.streams.get(id) !== s) return;
+          t.streams.delete(id); t.send(FRAME.RESET, id); s.done({ result: "timeout" });
+        }, o.pushAckMs ?? PUSH_ACK_MS),
+        done: (r) => { clearTimeout(s.timer); log({ ev: "push", name, result: r.result, ...(r.result === "refused" ? { code: r.code } : {}) }); resolve(r); },
+      };
+      s.timer.unref();
+      id = t.open(s);
+      const head = JSON.stringify({ envelope });
+      t.send(FRAME.PUSH, id, head); t.data(id, body); t.send(FRAME.END, id);
+      o.cap.add(name, Buffer.byteLength(head) + body.length, true); afterCount(name);
+    });
   }
 
   /** A passthrough stream's frames: raw bytes for the visitor, counted for the name's share and the global cap, never read. */
@@ -640,6 +698,7 @@ export function createRelay(o: RelayOptions): Relay {
   recheck.unref();
   return {
     server,
+    push,
     tunnels: () => [...tunnels.keys()],
     instances: () => [...tunnels.values()].filter((t) => t.ready && t.instanceId !== "").map((t) => t.instanceId),
     trackedAddresses: () => new Set([...tlsRecent.keys(), ...tlsOpen.keys()]).size,
