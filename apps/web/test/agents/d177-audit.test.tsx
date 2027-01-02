@@ -1,9 +1,12 @@
 // [automapal-orcie-fe-3] Q179 audit of #177: the Resources and model dialog must keep the model picker, and saving a
 // model must still work, when the container limits can't be read. One test per criterion; a gap would be an it.fails.
-// App.loadResources catches the limits read (api.resourceHost) on its own and resolves with `host: undefined`, so the
-// dialog is exercised here with that answer, directly and through the Manage menu.
+// App.loadResources catches the limits read (api.resourceHost) on its own and resolves with `host: undefined`: tests 1-6 use
+// that answer on the dialog directly and through the Manage menu; test 7 renders the whole App with api.resourceHost
+// rejecting, so the catch in App itself is what keeps the model picker.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { App } from "../../src/App";
+import { ApiError, type Api } from "../../src/api";
 import { ResourcesDialog, type SizeChange } from "../../src/ResourcesDialog";
 import { AgentMenu } from "../../src/AgentMenu";
 import { DISK_SIZES_GB } from "../../src/contract";
@@ -77,5 +80,36 @@ describe("#177 audit: Resources and model without the container limits", () => {
     fireEvent.change(await screen.findByTestId("resources-model"), { target: { value: "deepseek-reasoner" } });
     fireEvent.click(screen.getByTestId("resources-save"));
     await waitFor(() => expect(onResources).toHaveBeenCalledWith("hr", { model: "deepseek-reasoner" }));
+  });
+
+  it("7. in the App, GET /api/resources failing still opens the dialog with the model picker, and saves just the model", async () => {
+    class FakeES { onmessage = null; onerror = null; onopen = null; close() { /* */ } }
+    const echo = { id: "echo", name: "echo", kind: "container", role: "worker", providerId: "deepseek", model: "deepseek-chat", status: "idle", dmId: "dm-echo", resources: { cpus: 2, memoryMb: 4096 } };
+    const resourceHost = vi.fn(async () => { throw new ApiError(503, "docker_unavailable"); });
+    const setResources = vi.fn(async () => ({}));
+    const api = {
+      session: vi.fn(async () => ({ personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "t" })),
+      conversations: vi.fn(async () => [{ id: "dm-echo", kind: "owner-dm", title: "echo", unread: 0, lastSeq: 0, lastMessageAt: null }]),
+      messages: vi.fn(async () => []),
+      agents: vi.fn(async () => [echo]),
+      providers: vi.fn(async () => []),
+      modelsByProvider: vi.fn(async () => providers),
+      providerAccounts: vi.fn(async () => []),
+      resourceHost, setResources,
+      authMethods: vi.fn(async () => ({ google: false })),
+      csrfToken: () => "t",
+      version: vi.fn(async () => ({ version: "0.0.53", build: "0d41ba1" })),
+    } as unknown as Api;
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("agent-menu"));
+    fireEvent.click(await screen.findByTestId("menu-resources"));
+    const pick = await screen.findByTestId("resources-model") as HTMLSelectElement;
+    expect(resourceHost).toHaveBeenCalled();
+    expect(pick.value).toBe("deepseek-chat");
+    expect(screen.getByTestId("resources-load-error")).toHaveTextContent("The model can still be changed here.");
+    fireEvent.change(pick, { target: { value: "deepseek-reasoner" } });
+    fireEvent.click(screen.getByTestId("resources-save"));
+    await waitFor(() => expect(setResources).toHaveBeenCalledWith("echo", { model: "deepseek-reasoner" }));
   });
 });
