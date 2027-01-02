@@ -3,9 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { ownServer } from "./own-server";
 
-// QA-1 [automapal-orcie-fe-3]: People → Roles & policies used by an owner who passed 2FA; a real member with fewer perms; policy.changed
-// applied live to an open member page (no reload) and back; sidebar search and pins at 390 px in en and zh-CN. Test ids are only
-// the spec 08 §1.2 ones (open-org, org-chart, quick-switch*, conversation-item); everything else is found by role and accessible
+// QA-1 [automapal-orcie-fe-3]: sidebar search and pins at 390 px in en and zh-CN, as a real member. Q200 (D3667) took People →
+// Roles & policies out of the web app, and its roles test with it [automapal-orcie-fe-3]. Test ids are only
+// the spec 08 §1.2 ones (quick-switch*, conversation-item); everything else is found by role and accessible
 // name, which is what a screen reader user meets. Axe runs when ORCIE_AXE points at axe.min.js.
 const srv = ownServer("fe3-qa1");
 test.beforeAll(async () => { await srv.setup(); });
@@ -52,26 +52,19 @@ const STR = {
   en: {
     search: "Search conversations", none: "No matches", pinnedSection: "Pinned", pin: "Pin", unpin: "Unpin", menu: (t: string) => `${t} options`,
     pinned: (t: string) => `Pinned ${t}`, unpinned: (t: string) => `Unpinned ${t}`, moved: (t: string, p: number, n: number) => `Moved ${t} to ${p} of ${n}`,
-    rolesPolicies: "Roles & policies", roles: "Roles", member: "Member", off: (p: string) => `Turn off ${p}`, on: (p: string) => `Turn on ${p}`,
-    seeAgent: "See the agent", turnedOff: (p: string) => `${p} turned off.`, turnedOn: (p: string) => `${p} turned on.`,
   },
   "zh-CN": {
     search: "搜索对话", none: "没有匹配项", pinnedSection: "已置顶", pin: "置顶", unpin: "取消置顶", menu: (t: string) => `${t} 选项`,
     pinned: (t: string) => `已置顶 ${t}`, unpinned: (t: string) => `已取消置顶 ${t}`, moved: (t: string, p: number, n: number) => `已将 ${t} 移到第 ${p} 位（共 ${n} 个）`,
-    rolesPolicies: "角色和策略", roles: "角色", member: "成员", off: (p: string) => `关闭 ${p}`, on: (p: string) => `开启 ${p}`,
-    seeAgent: "查看智能体", turnedOff: (p: string) => `已关闭“${p}”。`, turnedOn: (p: string) => `已开启“${p}”。`,
   },
 } as const;
-const LIVE_MS = 3_000;
 const said = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
 
-let ownerCookies: Cookie[];
 let ownerCall: Call;
 let ann: Who;
 const rooms: Record<string, string> = {};
 test.beforeAll(async () => {
   const o = await srv.owner();
-  ownerCookies = o.cookies;
   ownerCall = async (method, route, body) => {
     const r = await o.request.fetch(srv.base() + route, { method, headers: { "x-csrf-token": o.csrf }, ...(body !== undefined ? { data: body } : {}) });
     const text = await r.text();
@@ -85,80 +78,7 @@ test.beforeAll(async () => {
   ann = await login("ann-qa1@example.test");
   expect((await ownerCall("PATCH", `/api/people/${ann.id}`, { state: "approved" })).status).toBe(200);
   expect((await ownerCall("PUT", `/api/people/${ann.id}/access`, { role: "member", canSend: true, rooms: Object.values(rooms), agents: ["echo"] })).status).toBe(200);
-  const r = await ownerCall("GET", "/api/roles");
-  expect(r.status, JSON.stringify(r.json)).toBe(200);
-  memberPerms = (r.json.roles as { role: string; perms: string[] }[]).find((x) => x.role === "member")!.perms;
-  expect(memberPerms).toContain("agents.view");
 });
-// The roles test narrows the shared member role; put it back even when the test fails halfway, so a retry starts from the same role.
-// PUT /api/roles/member also deletes the role's stored `*` denies that Roles & policies' "Turn off" adds (role-perms setOff).
-let memberPerms: string[];
-test.afterEach(async () => {
-  expect((await ownerCall("PUT", "/api/roles/member", { perms: memberPerms })).status).toBe(200);
-});
-
-for (const lang of ["en", "zh-CN"] as const) {
-  test(`QA-1 roles: owner (2FA passed) narrows member in the browser; an open member page follows live, then back (${lang}, 390)`, async ({ browser }) => {
-    const s = STR[lang];
-    const member = await open(browser, ann.cookies, lang);
-    await expect(member.getByRole("searchbox", { name: s.search })).toBeVisible();
-    expect((await ann.call("GET", "/api/session")).json.perms).toContain("agents.view");
-    await expect(member.getByTestId("open-org")).toHaveCount(1);
-    await member.evaluate(() => { (window as unknown as { __qa1: number }).__qa1 = 1; });
-
-    const owner = await open(browser, ownerCookies, lang);
-    await owner.goto(`${srv.base()}/people`);
-    // People → Roles & policies (#1672 slice 5): the Member tab's built-in "See the agent" row. Turning it off stores an
-    // agent.view `*` deny for role:member, which is the agents.view key (LEGACY_KEY); the policy.changed event makes an open
-    // member page read its session again.
-    const roles = owner.getByRole("region", { name: s.rolesPolicies, exact: true });
-    const memberTab = roles.getByRole("tablist", { name: s.roles, exact: true }).getByRole("tab", { name: s.member, exact: true });
-    await memberTab.click();
-    await expect(memberTab).toHaveAttribute("aria-selected", "true");
-    const panel = roles.getByRole("tabpanel", { name: s.member, exact: true });
-    // Member has one built-in "See the agent" row per resource scope; each button stores the same agent.view `*` deny,
-    // so turning one off turns them all off.
-    const turnOff = panel.getByRole("button", { name: s.off(s.seeAgent), exact: true });
-    const turnOn = panel.getByRole("button", { name: s.on(s.seeAgent), exact: true });
-    const rowsN = await turnOff.count();
-    expect(rowsN).toBeGreaterThan(0);
-    await turnOff.first().click();
-    await expect(said(owner, s.turnedOff(s.seeAgent))).toHaveCount(1);
-    await expect(turnOn).toHaveCount(rowsN);
-    await expect(turnOff).toHaveCount(0);
-    await expect(roles.getByRole("alert")).toHaveCount(0);
-    expect(await noSideways(owner)).toBe(true);
-    expect(await axe(owner, "main")).toEqual([]);
-
-    // Live: no reload on the member page (the marker survives), and the org entry goes. The wait is shorter than the 5 s
-    // session poll (App.tsx pollMs), so only the policy.changed event can pass it.
-    await expect(member.getByTestId("open-org")).toHaveCount(0, { timeout: LIVE_MS });
-    expect(await member.evaluate(() => (window as unknown as { __qa1?: number }).__qa1)).toBe(1);
-    // A fresh member session agrees, after a reload, and the org page by URL does not open either.
-    expect((await ann.call("GET", "/api/session")).json.perms).not.toContain("agents.view");
-    await member.reload();
-    await expect(member.getByRole("searchbox", { name: s.search })).toBeVisible();
-    await expect(member.getByTestId("open-org")).toHaveCount(0);
-    await member.goto(`${srv.base()}/org`);
-    await expect(member.getByTestId("org-chart")).toHaveCount(0);
-    await member.goto(`${srv.base()}/`);
-    await expect(member.getByRole("searchbox", { name: s.search })).toBeVisible();
-    await member.evaluate(() => { (window as unknown as { __qa1: number }).__qa1 = 2; });
-
-    // Give it back: the member page shows it again, live.
-    await turnOn.first().click();
-    await expect(said(owner, s.turnedOn(s.seeAgent))).toHaveCount(1);
-    await expect(turnOff).toHaveCount(rowsN);
-    await expect(turnOn).toHaveCount(0);
-    await expect(roles.getByRole("alert")).toHaveCount(0);
-    await expect(member.getByTestId("open-org")).toHaveCount(1, { timeout: LIVE_MS });
-    expect(await member.evaluate(() => (window as unknown as { __qa1?: number }).__qa1)).toBe(2);
-    expect((await ann.call("GET", "/api/session")).json.perms).toContain("agents.view");
-    await member.context().close();
-    await owner.context().close();
-  });
-}
-
 for (const lang of ["en", "zh-CN"] as const) {
   test(`QA-1 search + pins at 390 (${lang}): search, Esc, row menu by keyboard and long-press, reorder, unpin, menu inside the viewport`, async ({ browser }) => {
     const s = STR[lang];

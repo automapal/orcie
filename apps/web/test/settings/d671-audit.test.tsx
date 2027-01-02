@@ -5,7 +5,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Api, ApiError, type ExternalGrant } from "../../src/api";
-import type { AgentSharing } from "../../src/contract";
 import { setLocale } from "../../src/i18n";
 import { LAN_REFUSAL_TEXT, lanPowerText, localHintText } from "../../src/notEncrypted";
 import { SecurityNotices } from "../../src/SecurityNotices";
@@ -19,7 +18,6 @@ import { needsErrorText } from "../../src/NeedsPage";
 import { hostHireErrorText } from "../../src/HireForm";
 import { managedLimitsErrorText } from "../../src/ManagedAgentLimits";
 import { MirrorGrant } from "../../src/MirrorGrant";
-import { SharingPanel } from "../../src/SharingPanel";
 import { PluginsInstalledSection } from "../../src/PluginsInstalledSection";
 import { ConnectorsSection } from "../../src/ConnectorsSection";
 
@@ -88,17 +86,6 @@ describe("#671 box 2: owner-power catch lines", () => {
     fireEvent.click(await screen.findByTestId("mirror-grant-execute"));
     fireEvent.click(screen.getByTestId("mirror-grant-confirm"));
     saysWhyAndWhere(await screen.findByTestId("mirror-grant-error"));
-  });
-
-  // PUT /api/agents/:id/sharing is owner power. Closed by Q101 [automapal-orcie-fe-3]: SharingPanel no longer maps the LAN
-  // refusal to "Only the agent's owner can change who it is shared with"; it says why and where.
-  it("Sharing panel save", async () => {
-    const first: AgentSharing = { people: [], rooms: [{ id: "r-ops", name: "Ops", see: true, talk: false, execute: false }], workspace: null, peers: [], canEdit: true };
-    const api = { agentSharing: vi.fn(async () => first), putAgentSharing: vi.fn(async () => { throw LAN(); }) } as unknown as Api;
-    render(<SharingPanel api={api} agentId="a-1" name="Ada" external people={[]} rooms={[{ id: "r-ops", name: "Ops" }]} />);
-    fireEvent.click(await screen.findByTestId("sharing-room-r-ops-talk"));
-    fireEvent.click(screen.getByTestId("sharing-save"));
-    saysWhyAndWhere(await screen.findByTestId("sharing-error"));
   });
 
   const session = json({ personId: "owner", displayName: "O", role: "owner", secondFactorPassed: true, csrfToken: "tok" });

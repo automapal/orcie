@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // #1672 slice 5 web part 2, the App wiring [automapal-orcie-fe-2]: a policy.changed stream event re-reads GET /api/access/me;
 // a member's managed-profile button needs agent.configure; ManagedControls follows agent.run, falling back to agents.manage when
-// /me can't answer; and a member's room shows the AccessTable when /me grants room.manage. The routes are mocked. en + zh-CN.
+// /me can't answer. Q200 (D3667) [automapal-orcie-fe-3]: a room shows no access table and never asks /me. The routes are mocked. en + zh-CN.
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/App";
@@ -31,7 +31,6 @@ function memberApi(conv: object, me: (resource: string) => Me, perms: readonly s
     version: vi.fn(async () => ({ version: "dev" })), csrfToken: () => "t", personId: "m1",
     managedOrg: vi.fn(async () => [{ id: "a1", name: "Dev", role: "", team: "", manager: "m1" }]),
     accessMe: vi.fn(async (resource: string) => me(resource)),
-    access: vi.fn(async () => []),
   } as unknown as Api & { accessMe: ReturnType<typeof vi.fn>; session: ReturnType<typeof vi.fn> };
 }
 const mount = (api: Api, conv: { id: string }) => {
@@ -151,17 +150,13 @@ describe.each(["en", "zh-CN"] as const)("#1672 slice 5: the App wiring (%s)", (l
     else expect(screen.queryByTestId("managed-controls")).toBeNull();
   });
 
-  it.each([
-    ["room.manage granted", ["room.read", "room.manage"], true],
-    ["room.manage missing", ["room.read", "room.post"], false],
-    ["/me unanswered", undefined, false],
-  ] as const)("d1672-app-room-access: %s", async (_, me, shown) => {
+  it("d1672-app-room-access: even with room.manage a room shows no access table, and /me is not read for it", async () => {
     act(() => setLocale(locale));
-    const api = memberApi(ROOM, () => me);
+    const api = memberApi(ROOM, () => ["room.read", "room.manage"]);
     mount(api, ROOM);
     await screen.findByTestId("composer-input");
-    await settled(api, "room:r1");
-    if (shown) expect(await screen.findByTestId("access-who")).toBeInTheDocument();
-    else expect(screen.queryByTestId("access-who")).toBeNull();
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByTestId("access-who")).toBeNull();
+    expect(api.accessMe).not.toHaveBeenCalledWith("room:r1");
   });
 });

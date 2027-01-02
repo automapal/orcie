@@ -8,7 +8,6 @@ import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract";
 import { SIGNIN_UNAVAILABLE_HEADER, sessionEndedCode, type SessionEndedCode } from "./contract";
-import type { AgentSharing, AgentSharingUpdate, SharedWithMe } from "./contract";
 import type { RoomPolicy } from "./contract";
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
@@ -27,8 +26,8 @@ import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKIL
 import type { AgentMcpPick, AgentPluginToolsView, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
 import { OWNER_ONLY_PERMISSIONS, type EditableRole, type PermissionKey, type RolePerms } from "./contract";
-import { isCustomRoleName, isPermission, parsePrincipal, resourceFits, type AccessRow, type CustomRole, type Permission, type Policy, type PolicyInput } from "./contract";
-import { parseAccessMe, parseAccessRows } from "./access";
+import type { Permission } from "./contract";
+import { parseAccessMe } from "./access";
 import { SESSION_POLICY_DEFAULTS, validateSessionPolicy, type SessionPolicy, type SessionPolicySettings } from "./contract";
 import { parsePerms } from "./permGates";
 
@@ -47,10 +46,9 @@ import {
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type SigninSourceSetting, type SigninSourceUpdate, type SigninSourceView, type SigninGroupRole, type SigninGroupRoles, type SigninOutcomeView, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
-import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
+import { SHARED_AGENT_LIMITS, isDmId, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
 import { externalDevicesPageOf, type ExternalDevicesPage } from "./externalDevices";
-import { agentSharingOf, sharedWithMeOf } from "./sharing";
 import { normalizeServerDrain, type ServerDrain } from "./drain";
 import { RUNBOOK_LIMITS, isRunbookName, isSelfEditField, runbookBytes, type HeldProposal, type HeldProposalReason, type HeldProposalState, type ProfileVersion, type Runbook, type RunbookSummary, type SelfEditField } from "./contract";
 import { BROWSER_LIMITS, type BrowserView } from "./contract";
@@ -728,16 +726,6 @@ const namesOf = (v: unknown): string[] => (Array.isArray(v) ? v.slice(0, 200).fi
 
 /** A whole percent from 1 to `max`. */
 const pctOk = (n: unknown, max: number): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= max;
-/** C3: one row of the owner's share list, only when every field looks right. Name and role are plain text. */
-function ownSharedAgentOf(v: unknown): OwnSharedAgent | undefined {
-  const o = v as Record<string, unknown> | null;
-  if (!o || typeof o !== "object" || typeof o["agentId"] !== "string" || !isValidId(o["agentId"])) return undefined;
-  if (typeof o["name"] !== "string" || o["name"] === "" || o["name"].length > 200 || typeof o["role"] !== "string" || o["role"].length > 200) return undefined;
-  if (typeof o["shared"] !== "boolean" || !pctOk(o["budgetPct"], 100)) return undefined;
-  const name = cleanText(o["name"], 200).trim();
-  if (name === "") return undefined;
-  return { agentId: o["agentId"], name, role: cleanText(o["role"], 200).trim(), shared: o["shared"], budgetPct: o["budgetPct"] };
-}
 const REF = /^[A-Za-z0-9_-]{1,64}$/;
 function refOk(ref: string): string { if (!REF.test(ref)) throw new Error("invalid ref"); return ref; }
 const plain = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
@@ -784,28 +772,6 @@ export const OPENAPI_SPEC_MAX_BYTES = 2 * 1024 * 1024;
 export const TOKEN_SCOPE_REASONS = [...GITLAB_SUDO_CHECKS.filter((c) => c !== "ok"), "not_allowed"] as const;
 export type TokenScopeReason = Exclude<GitlabSudoCheck, "ok"> | "not_allowed";
 
-/** #1672 slice 5 [automapal-orcie-fe-3]: GET /api/policies, checked. */
-export interface PoliciesView { readonly policies: readonly Policy[]; readonly version: number }
-/** #1672 slice 4: the custom roles (`undefined` on a server without them) and the role new members get. */
-export interface CustomRolesView { readonly custom: readonly CustomRole[] | undefined; readonly defaultRole?: string }
-/** d1672 §8: a custom role's label is 1 to 60 characters. */
-export const CUSTOM_ROLE_LABEL_MAX = 60;
-function policyOf(v: unknown): Policy[] {
-  const r = v as Partial<Record<keyof Policy, unknown>> | null;
-  if (!r || typeof r !== "object" || !isPermission(r.perm) || typeof r.resource !== "string" || !resourceFits(r.perm, r.resource)) return [];
-  if (r.effect !== "allow" && r.effect !== "deny") return [];
-  if (typeof r.principal !== "string" || !parsePrincipal(r.principal)) return [];
-  const builtin = r.builtin === true;
-  if (!builtin && (typeof r.id !== "string" || !isValidId(r.id))) return [];
-  return [{ principal: r.principal as Policy["principal"], effect: r.effect, perm: r.perm, resource: r.resource, ...(builtin ? { builtin: true as const } : { id: r.id as string }) }];
-}
-function customRoleOf(v: unknown): CustomRole[] {
-  const r = v as Partial<Record<keyof CustomRole, unknown>> | null;
-  if (!r || typeof r !== "object" || !isCustomRoleName(r.name) || (r.base !== "member" && r.base !== "viewer")) return [];
-  // D3667 §5 (Q192): viewers became members, so a role still based on viewer is read as member-based.
-  const label = typeof r.label === "string" && r.label.trim().length > 0 ? r.label.trim().slice(0, CUSTOM_ROLE_LABEL_MAX) : r.name;
-  return [{ name: r.name, label, base: "member" }];
-}
 /** #1672 slice 4: with 409 `role_in_use`, how many people and sign-in groups still have the role. */
 function inUseOf(body: Record<string, unknown>): { inUse: { people: number; groups: number } } {
   const n = (v: unknown) => (Array.isArray(v) ? Math.min(v.length, 100_000) : 0);
@@ -1929,56 +1895,6 @@ export class Api {
     const body = await this.call<unknown>("PUT", `/api/roles/${role}`, { perms });
     const saved = parsePerms((body as { perms?: unknown } | null)?.perms);
     return saved ? saved.filter((k) => ceiling.includes(k)) : perms;
-  }
-  /**
-   * #1672 slice 5 (d1672 §8, §9) [automapal-orcie-fe-3]: every policy row (GET /api/policies, owner with the second step).
-   * Built-in rows come with `builtin: true` and no id; a row that isn't a well-formed policy is dropped, never shown.
-   */
-  async policies(): Promise<PoliciesView> {
-    const body = await this.call<unknown>("GET", "/api/policies");
-    const list = (body as { policies?: unknown } | null)?.policies;
-    const version = (body as { version?: unknown } | null)?.version;
-    return { policies: Array.isArray(list) ? list.flatMap((r) => policyOf(r)) : [], version: typeof version === "number" && Number.isFinite(version) ? version : 0 };
-  }
-  /** #1672 slice 5: adds one row (POST /api/policies, exactly `{principal, effect, perm, resource}`); answers the stored row. */
-  async addPolicy(p: PolicyInput): Promise<Policy> {
-    if (!isPermission(p.perm) || !resourceFits(p.perm, p.resource) || !parsePrincipal(p.principal) || (p.effect !== "allow" && p.effect !== "deny")) throw new ApiError(400, "bad_request");
-    const body = await this.call<unknown>("POST", "/api/policies", { principal: p.principal, effect: p.effect, perm: p.perm, resource: p.resource });
-    return policyOf(body)[0] ?? p;
-  }
-  /** #1672 slice 5: removes one stored row (DELETE /api/policies/:id). */
-  async deletePolicy(id: string): Promise<void> {
-    await this.call<void>("DELETE", `/api/policies/${encodeURIComponent(id)}`);
-  }
-  /**
-   * #1672 slice 4 (d1672 §2): the custom roles and the default role, from GET /api/roles. `custom` is `undefined` on a server
-   * without custom roles yet (no `custom` list), so the page offers no New role there.
-   */
-  async customRoles(): Promise<CustomRolesView> {
-    const body = await this.call<unknown>("GET", "/api/roles");
-    const list = (body as { custom?: unknown } | null)?.custom;
-    const def = (body as { defaultRole?: unknown } | null)?.defaultRole;
-    return {
-      custom: Array.isArray(list) ? list.flatMap((r) => customRoleOf(r)) : undefined,
-      ...(typeof def === "string" && def.length <= 40 ? { defaultRole: def } : {}),
-    };
-  }
-  /** #1672 slice 4: makes a custom role (POST /api/roles `{name, label, base}`); answers the stored role. */
-  async createRole(r: CustomRole): Promise<CustomRole> {
-    const label = r.label.trim();
-    if (!isCustomRoleName(r.name) || label.length < 1 || label.length > CUSTOM_ROLE_LABEL_MAX || (r.base !== "member" && r.base !== "viewer")) throw new ApiError(400, "bad_request");
-    const body = await this.call<unknown>("POST", "/api/roles", { name: r.name, label, base: r.base });
-    return customRoleOf(body)[0] ?? { name: r.name, label, base: r.base };
-  }
-  /** #1672 slice 4: deletes a custom role (DELETE /api/roles/:role). 409 `role_in_use` carries how many still have it. */
-  async deleteRole(name: string): Promise<void> {
-    if (!isCustomRoleName(name)) throw new ApiError(400, "bad_request");
-    await this.call<void>("DELETE", `/api/roles/${encodeURIComponent(name)}`);
-  }
-  /** #1672 slice 5: "who can do what here" for `agent:<id>` or `room:<id>` (owner, or a holder of configure / manage). */
-  async access(resource: string): Promise<readonly AccessRow[]> {
-    if (!/^(agent|room):[A-Za-z0-9_-]{1,64}$/.test(resource)) throw new Error("invalid resource");
-    return parseAccessRows(await this.call<unknown>("GET", `/api/access?resource=${encodeURIComponent(resource)}`));
   }
   /** #1672 slice 5: the verbs the signed-in person holds on `agent:<id>` or `room:<id>`. A 404 (nothing held there) is an
    * empty list; any other refusal (a 501, a network error)
@@ -3782,33 +3698,6 @@ export class Api {
     const codes = (Array.isArray(r?.codes) ? r.codes : []).map(normalizePendingCode).filter((c): c is PendingCodeView => c !== undefined);
     const nameDomain = domainOf(r?.nameDomain);
     return { ...(nameDomain ? { nameDomain } : {}), peers, codes };
-  }
-  /** #1659 slice 5: who an agent is shared with (GET /api/agents/:id/sharing, d1659 §10). Malformed rows are left out. */
-  async agentSharing(agentId: string): Promise<AgentSharing> {
-    return agentSharingOf(await this.call<unknown>("GET", `/api/agents/${Api.id(agentId)}/sharing`));
-  }
-  /** #1659 slice 5: replace the agent's whole share set (PUT). Adding execute needs the second factor (403 2fa_setup_required). */
-  async putAgentSharing(agentId: string, body: AgentSharingUpdate): Promise<void> {
-    await this.call<unknown>("PUT", `/api/agents/${Api.id(agentId)}/sharing`, body);
-  }
-  /** #1659 slice 5: the agents other people share with me (GET /api/agents/shared-with-me), one row per agent. */
-  async sharedWithMe(): Promise<SharedWithMe> {
-    return sharedWithMeOf(await this.call<unknown>("GET", "/api/agents/shared-with-me"));
-  }
-  /** C3 (D82): this Orcie's own agents and whether each is shared with the peer. Rows that don't look right are dropped. */
-  async ownSharedAgents(peerId: string): Promise<OwnSharedAgentsView> {
-    const r = await this.call<{ agents?: unknown }>("GET", `/api/peers/${Api.id(peerId)}/shared-agents`);
-    return { agents: (Array.isArray(r?.agents) ? r.agents : []).map(ownSharedAgentOf).filter((a): a is OwnSharedAgent => a !== undefined) };
-  }
-  /** C3: share an agent with the peer (idempotent), with that share's budget in percent (1..100) when given. */
-  async shareAgent(peerId: string, agentId: string, budgetPct?: number): Promise<OwnSharedAgent | undefined> {
-    if (budgetPct !== undefined && !pctOk(budgetPct, 100)) throw new Error("invalid budget");
-    const r = await this.call<unknown>("PUT", `/api/peers/${Api.id(peerId)}/shared-agents/${Api.id(agentId)}`, budgetPct !== undefined ? { budgetPct } : {});
-    return ownSharedAgentOf(r);
-  }
-  /** C3: stop sharing; the server cancels that peer's running turns with the agent. */
-  async unshareAgent(peerId: string, agentId: string): Promise<void> {
-    await this.call("DELETE", `/api/peers/${Api.id(peerId)}/shared-agents/${Api.id(agentId)}`);
   }
   /** C3: the agent's one total for all peers' turns, in percent of its daily budget (1..99). */
   async peerBudget(agentId: string): Promise<PeerBudgetView | undefined> {

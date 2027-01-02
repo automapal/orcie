@@ -1097,8 +1097,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .share-list { list-style: none; margin: 8px 0; padding: 0; }
 .share-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 6px 0; border-bottom: 1px solid #eaeef2; }
 .share-who { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
-.share-toggle, .share-budget { display: inline-flex; gap: 6px; align-items: center; }
-.share-budget input, .peer-budget input { width: 4em; box-sizing: border-box; }
+.peer-budget input { width: 4em; box-sizing: border-box; }
 .share-row .error { flex: 1 1 100%; margin: 0; }
 /* The profile's total peer budget: the label, then the percent and its own Save on one line, then the hint. */
 .peer-budget { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
@@ -2609,88 +2608,6 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .plugin-activity-detail { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 @media (max-width: 640px) { .plugin-activity button { min-height: 44px; } }
 
-/* #1659 slice 5 [automapal-orcie-fe-2]: the agent page's Sharing panel (a checkbox beside its words, not over them as the form's
-   column labels would put it) and the member sidebar's Shared with me rows (indented like the other sections' rows). */
-.sharing-scopes { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; }
-.create-form .sharing-scopes label, .create-form .sharing-cell, .sharing-peers .sharing-cell { flex-direction: row; align-items: center; gap: 6px; display: inline-flex; }
-.sharing-rows { margin: 0 0 4px 24px; display: flex; flex-direction: column; gap: 4px; }
-.sharing-rows ul, .sharing-peers ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-/* #624 [automapal-orcie-fe-3]: a grid, so the cells line up from row to row whatever the name's length; on a phone the name
-   takes its own line and the cells (the peer rows' too) wrap together under it. */
-.sharing-rows li, .sharing-peers li { display: grid; grid-template-columns: minmax(0, 14em) minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; }
-.sharing-name { font-weight: 600; overflow-wrap: anywhere; }
-@media (max-width: 640px) { .sharing-rows li, .sharing-peers li { grid-template-columns: minmax(0, 1fr) auto; } .sharing-rows .sharing-name, .sharing-peers .sharing-name { grid-column: 1 / -1; } }
-.sharing-cells { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.sharing-rows select { align-self: flex-start; }
-.sharing-peers h3 { margin: 12px 0 4px; font-size: 13px; }
-.sidebar .shared-agent { padding: 2px 10px 2px 22px; font-size: 13px; line-height: 1.4; }
-.sidebar .shared-agent .shared-agent-role { color: var(--side-muted); }
-.sidebar .shared-agent .section-empty { padding: 2px 0 4px; }
-.sidebar .shared-agent button.section-extra { padding-left: 0; margin: 2px 0; }
-/* #624 [automapal-orcie-fe-3]: a rooms-only agent's rooms are a list of room links under the sentence, not words run on after it. */
-.sidebar .shared-rooms { list-style: none; margin: 0 0 4px; padding: 0; }
-.sidebar .shared-rooms button.section-extra { color: var(--side-fg); text-decoration: underline; text-underline-offset: 2px; }
-.sidebar .shared-rooms .hash { color: var(--side-muted); margin-right: 4px; text-decoration: none; display: inline-block; }
-/* [automapal-commander]: the Sharing panel's checkboxes are 44 px tap targets on phones, like the rest of the form (hire-profile-390-ui). */
-@media (max-width: 640px) { .create-form .sharing-scopes label, .create-form .sharing-cell, .sharing-peers .sharing-cell { min-height: 44px; } }
-/* #1672 slice 5 [automapal-orcie-fe-2]: "Who can do what here" on an agent's or room's page, and Person → Access. The table
-   scrolls sideways on a phone rather than squeezing its cells; every control is at least 40 px tall there. */
-.access-who { margin: 8px 0; padding: 0 12px; }
-.access-who-head { margin: 0; font-size: 15px; }
-.access-who-toggle { background: none; border: 0; padding: 6px 0; min-height: 40px; font: inherit; font-weight: 600; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
-.access-who-toggle::before { content: "▸"; display: inline-block; transition: transform .15s; }
-.access-who-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
-.access-who-body { display: grid; gap: 8px; }
-.access-who-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
-.access-who-table { border-collapse: collapse; min-width: 100%; font-size: 13px; }
-.access-who-table th, .access-who-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-.access-who-table thead th { white-space: nowrap; font-weight: 600; }
-.access-who-table tbody th { font-weight: 600; white-space: nowrap; }
-.access-cell { min-width: 7em; }
-.access-cell > span { display: block; }
-.access-cell-effect { font-weight: 600; }
-.access-cell-allow .access-cell-effect, .access-cell-effect.access-cell-allow { color: var(--ok-text); }
-.access-cell-deny .access-cell-effect, .access-cell-effect.access-cell-deny { color: var(--bad); }
-.access-cell-none .access-cell-effect { color: var(--muted); font-weight: normal; }
-.access-cell-via, .access-cell-note { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.access-remove { margin-top: 4px; min-height: 32px; }
-/* #1672 criterion 5 [automapal-orcie-fe-3]: an add form is one row of fields, each label above its control. Fields line up at the
-   top, so a hint or an error under one (the group name) never lifts its label above the others; a hint wraps to its field's
-   width rather than widening it, and a long source label is cut short, so at about 1000 px the row still fits on one line. */
-.access-add-form, .roles-add-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-start; }
-.access-add-form > label, .group-pick-field { display: grid; gap: 4px; font-size: 13px; line-height: 18px; align-content: start; min-width: 0; max-width: 100%; }
-.access-add-form select, .access-add-form button, .roles-add-fields button, .group-pick-field select { min-height: 36px; max-width: 100%; }
-.access-add-form select, .group-pick-field select { max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* the button has no label: it drops by one label line (18 px) and the gap (4 px) to sit beside the controls */
-.field-row-button { margin-top: 22px; white-space: nowrap; }
-.group-pick-field .admin-sub, .group-pick-field .error { margin: 0; width: 0; min-width: 100%; line-height: 1.35; }
-.group-pick-field input { width: 14em; min-height: 36px; max-width: 100%; padding: 6px 8px; font: inherit; font-size: 14px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
-.group-pick-field input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* refused: the border and the focus ring read red like the error under it (lead #647) */
-.group-pick-field input[aria-invalid="true"], .group-pick-field input[aria-invalid="true"]:focus-visible { border-color: var(--bad); outline-color: var(--bad); }
-.roles-add { margin: 12px 0; }
-/* the group list fits its panel: a long group or source name wraps in its cell, and Remove stays on one line in the last column */
-.roles-groups-table { width: 100%; }
-.roles-groups-table tbody th { white-space: normal; overflow-wrap: anywhere; min-width: 9em; }
-.roles-groups-table td.roles-row-source { color: var(--muted); overflow-wrap: anywhere; min-width: 7em; }
-.roles-groups-table td:last-child { width: 1%; white-space: nowrap; }
-.roles-groups-table .access-remove { margin-top: 0; }
-.group-pick-field .error { color: var(--bad); }
-.person-access { display: grid; gap: 8px; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; flex: 1 1 100%; }
-.person-access-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.person-access-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 36px; }
-.person-access-what { flex: 1 1 14em; overflow-wrap: anywhere; }
-.person-access-what .access-cell-via { margin-left: 6px; }
-.person-access-role { color: var(--muted); }
-.person-access-row .access-remove { margin-top: 0; }
-@media (max-width: 640px) {
-  .access-remove, .access-add-form select, .access-add-form button, .person-access-row { min-height: 44px; }
-  .access-add-form, .roles-add-fields { display: grid; align-items: stretch; }
-  .access-add-form select, .access-add-form button, .roles-add-fields button { width: 100%; min-height: 44px; }
-  .access-add-form select, .group-pick-field select, .group-pick-field input { min-height: 44px; width: 100%; max-width: 100%; }
-  .field-row-button { margin-top: 0; }
-}
-
 /* #617 [automapal-orcie-fe-3] (d1794 UI pass): a file's marks (where it came from, not sent, Let in / Delete) sit in a block under
    its own card, as wide as the card, so on a phone nothing is squeezed beside it and each action plainly belongs to its file. */
 .post-files li.post-file { flex-direction: column; align-items: stretch; max-width: 280px; }
@@ -2723,21 +2640,3 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
   .held-files-table tbody td.held-file-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; white-space: normal; }
 }
 @media (max-width: 640px) { .held-file-actions button { min-height: 44px; } }
-/* Roles & policies: the built-in and stored policy rows, and the add form (lead #641) */
-.roles-rows { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--line); border-radius: 6px; }
-.roles-rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 10px; border-top: 1px solid var(--line); }
-.roles-rows > li:first-child { border-top: 0; }
-.roles-rows > li > button { margin-left: auto; }
-.roles-row-perm { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-.roles-row-res { min-width: 0; overflow-wrap: anywhere; }
-.roles-row-effect { font-size: 13px; }
-.roles-rows > li[data-off="true"] .roles-row-perm, .roles-rows > li[data-off="true"] .roles-row-res { color: var(--muted); text-decoration: line-through; }
-.roles-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin: 0 0 12px; max-width: 100%; }
-.roles-add > h3, .roles-add > p { flex-basis: 100%; margin: 0; }
-.roles-add-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; }
-.roles-add select { width: 16em; max-width: 100%; min-width: 0; text-overflow: ellipsis; }
-@media (max-width: 640px) {
-  .roles-add { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .roles-add select, .roles-add button { width: 100%; min-height: 44px; }
-  .roles-rows > li > button { min-height: 44px; }
-}

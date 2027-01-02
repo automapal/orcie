@@ -51,7 +51,7 @@ describe("byo §9.5 room policy", () => {
     expect(screen.getByTestId("room-policy-stall")).toHaveAccessibleName("Minutes before stalled work is flagged");
     expect(screen.getByTestId("room-policy-stall")).toHaveAccessibleDescription("1 to 120 minutes. The default is 5.");
     expect(screen.getByTestId("room-policy-reports")).toHaveAccessibleName("Also post reports to");
-    expect(screen.getByTestId("room-policy-assign-list")).toHaveAccessibleDescription("With a list, an owner can start work only when listed too.");
+    expect(screen.getByTestId("room-policy-assign-list")).toHaveAccessibleDescription("With a list, a room owner can start work only when listed too.");
     expect(screen.getByTestId("room-policy-save")).toBeDisabled();
   });
 
@@ -140,7 +140,7 @@ describe("byo §9.5 room policy", () => {
     act(() => setLocale("zh-CN"));
     show(undefined);
     expect(screen.getByTestId("room-policy-toggle")).toHaveTextContent("策略");
-    expect(screen.getByTestId("room-policy-assign-hint")).toHaveTextContent("所有者也必须在列表中");
+    expect(screen.getByTestId("room-policy-assign-hint")).toHaveTextContent("房间所有者也必须在列表中");
   });
 
   it("sits in the room menu only when given, and never in an archived room", () => {

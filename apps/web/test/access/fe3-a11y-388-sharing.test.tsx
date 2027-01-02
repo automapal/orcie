@@ -1,11 +1,11 @@
-// Lead #388 [automapal-orcie-fe-3]: a11y pass on PeerShares (Settings → Peers → Share, and the profile's paired-Orcies budget) and
+// Lead #388 [automapal-orcie-fe-3]: a11y pass on PeerShares (the profile's paired-Orcies budget; Q200 removed Settings → Peers → Share) and
 // RoomSharing (a room's Share dialog), in en and zh-CN. Every control and list has a name (a row's controls name its agent); busy
 // buttons are aria-disabled, not disabled, keep focus and act once; Escape does nothing while a change runs; a refusal describes
 // the control pressed; what a change did is read from a live region that stays in the page. Test ids: fe3-388-* (spec 08).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Api } from "../../src/api";
-import { PeerBudgetField, PeerSharesPanel } from "../../src/PeerShares";
+import { PeerBudgetField } from "../../src/PeerShares";
 import { RoomSharing } from "../../src/RoomSharing";
 import { setLocale, t } from "../../src/i18n";
 
@@ -20,88 +20,6 @@ function held<T>() {
 }
 /** Busy: aria-disabled, still focusable and not `disabled`. */
 const expectBusy = (el: HTMLElement) => { expect(el).toHaveAttribute("aria-disabled", "true"); expect((el as HTMLButtonElement).disabled).toBe(false); };
-const describedBy = (el: HTMLElement) => (el.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
-
-const ada = { agentId: "agent_ada", name: "Ada", role: "Designer", shared: true, budgetPct: 25 };
-const bo = { agentId: "agent_bo", name: "Bo", shared: false, budgetPct: 25 };
-const row = (id: string) => document.querySelector(`[data-testid="share-row"][data-id="${id}"]`) as HTMLElement;
-
-function sharesApi(over: Partial<Record<"shareAgent" | "unshareAgent", (...a: unknown[]) => Promise<unknown>>> = {}) {
-  return {
-    ownSharedAgents: vi.fn(async () => ({ agents: [ada, bo] })),
-    shareAgent: vi.fn(async (_p: string, _a: string, pct: number) => ({ ...ada, budgetPct: pct })),
-    unshareAgent: vi.fn(async () => undefined),
-    ...over,
-  } as unknown as Api & { shareAgent: ReturnType<typeof vi.fn>; unshareAgent: ReturnType<typeof vi.fn> };
-}
-
-describe("#388 PeerSharesPanel", () => {
-  for (const loc of LOCALES) {
-    it(`fe3-388-share-names: the list and each row's controls name the agent (${loc})`, async () => {
-      act(() => setLocale(loc));
-      render(<PeerSharesPanel api={sharesApi()} peer={{ id: "peer_1", name: "Studio" }} onClose={vi.fn()} onSignedOut={vi.fn()} />);
-      const list = await screen.findByTestId("share-list");
-      expect(list).toHaveAccessibleName(t("peerShare.list"));
-      for (const a of [ada, bo]) {
-        const r = row(a.agentId);
-        expect(within(r).getByTestId("share-toggle")).toHaveAccessibleName(expect.stringContaining(a.name));
-        expect(within(r).getByTestId("share-toggle")).toHaveAccessibleName(expect.stringContaining(t("peerShare.share", { peer: "Studio" })));
-        expect(within(r).getByTestId("share-budget")).toHaveAccessibleName(expect.stringContaining(a.name));
-      }
-      fireEvent.change(within(row("agent_ada")).getByTestId("share-budget"), { target: { value: "30" } });
-      const save = within(row("agent_ada")).getByTestId("share-budget-save");
-      expect(save).toHaveAccessibleName(expect.stringContaining("Ada"));
-      expect(save).toHaveAccessibleName(expect.stringContaining(t("peerShare.save")));
-    });
-
-    it(`fe3-388-share-busy: a held budget Save is aria-disabled, keeps focus, acts once; Escape waits; refused, the box is described (${loc})`, async () => {
-      act(() => setLocale(loc));
-      const h = held<unknown>();
-      const api = sharesApi({ shareAgent: vi.fn(() => h.p) });
-      const onClose = vi.fn();
-      render(<PeerSharesPanel api={api} peer={{ id: "peer_1", name: "Studio" }} onClose={onClose} onSignedOut={vi.fn()} />);
-      await screen.findByTestId("share-list");
-      const box = within(row("agent_ada")).getByTestId("share-budget") as HTMLInputElement;
-      fireEvent.change(box, { target: { value: "30" } });
-      const save = within(row("agent_ada")).getByTestId("share-budget-save");
-      act(() => save.focus());
-      fireEvent.click(save);
-      await waitFor(() => expectBusy(save));
-      expect(box.disabled).toBe(false);
-      expect(box.readOnly).toBe(true);
-      expect(save).toHaveFocus();
-      fireEvent.click(save);
-      expect(api.shareAgent).toHaveBeenCalledTimes(1);
-      fireEvent.keyDown(save, { key: "Escape" });
-      expect(onClose).not.toHaveBeenCalled();
-      await act(async () => { h.bad(new ApiError(500, "boom")); await h.p.catch(() => undefined); });
-      const err = await screen.findByTestId("share-error");
-      // Refused, Save is still shown (the draft is unsaved), so focus stays on it; both it and the box are described by why.
-      expect(save).toHaveFocus();
-      expect(describedBy(box)).toContain(err.id);
-      expect(box).toHaveAccessibleDescription(expect.stringContaining(err.textContent!));
-      expect(save).toHaveAccessibleDescription(err.textContent!);
-      expect(save).toHaveAttribute("aria-disabled", "false");
-    });
-
-    it(`fe3-388-share-status: share and unshare are read from a live region in the page; Escape closes when idle (${loc})`, async () => {
-      act(() => setLocale(loc));
-      const api = sharesApi({ shareAgent: vi.fn(async () => ({ ...bo, shared: true })) });
-      const onClose = vi.fn();
-      render(<PeerSharesPanel api={api} peer={{ id: "peer_1", name: "Studio" }} onClose={onClose} onSignedOut={vi.fn()} />);
-      await screen.findByTestId("share-list");
-      const status = within(screen.getByTestId("share-panel")).getByRole("status");
-      expect(status).toBeEmptyDOMElement();
-      fireEvent.click(within(row("agent_bo")).getByTestId("share-toggle"));
-      await waitFor(() => expect(status).toHaveTextContent(t("peerShare.shared", { name: "Bo", peer: "Studio" })));
-      await waitFor(() => expect(focused()).toBe(within(row("agent_bo")).getByTestId("share-toggle")));
-      fireEvent.click(within(row("agent_ada")).getByTestId("share-toggle"));
-      await waitFor(() => expect(status).toHaveTextContent(t("peerShare.unshared", { name: "Ada", peer: "Studio" })));
-      fireEvent.keyDown(within(row("agent_ada")).getByTestId("share-toggle"), { key: "Escape" });
-      expect(onClose).toHaveBeenCalledTimes(1);
-    });
-  }
-});
 
 describe("#388 PeerBudgetField", () => {
   for (const loc of LOCALES) {
