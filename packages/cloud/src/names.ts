@@ -23,6 +23,11 @@ export const SIGN_LAN_ADDRESS = "orcie-d144-lan-address\n";
 export const LAN_DOMAIN = "lan.orcie.automapal.com";
 /** D144: at most this many addresses in one report, and this many reports an hour per instance. */
 export const LAN_MAX_ADDRESSES = 4, LAN_REPORTS_PER_HOUR = 6;
+/** #3242: the label of an instance's signed report of its members (the pairwise subs of its cloud-linked people with access). */
+export const SIGN_MEMBERS = "orcie-3242-members\n";
+/** #3242: at most this many subs in one report, and this many reports an hour per instance. */
+export const MEMBERS_MAX = 2000, MEMBERS_REPORTS_PER_HOUR = 30;
+const MEMBER_SUB = /^[A-Za-z0-9_-]{1,128}$/;
 /**
  * D144: a private IPv4 address a home-network record may point at: 10/8, 172.16/12 or 192.168/16, written plainly (no leading
  * zeros). Never public, loopback, link-local, multicast, unspecified or 100.64/10 (carrier-grade NAT and Tailscale), so a record
@@ -79,6 +84,7 @@ export class Names {
       CREATE TABLE IF NOT EXISTS lan_addresses (instance_id TEXT PRIMARY KEY, name TEXT NOT NULL, addrs TEXT NOT NULL, at INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS lan_gone (name TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS lan_reports (instance_id TEXT NOT NULL, t INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS member_reports (instance_id TEXT NOT NULL, t INTEGER NOT NULL);
     `);
     // D99: a hold left by an unlink is the Google account's as well as the key's, so another account linked to the same key
     // can't take the name while it is held.
@@ -284,6 +290,7 @@ export class Names {
       this.db.prepare("INSERT OR REPLACE INTO name_holds (name, instance_id, until, owner) VALUES (?, ?, ?, ?)").run(have.name, instanceId, this.nowS() + HOLD_S, holdOwner ?? null);
       this.db.prepare("DELETE FROM names WHERE instance_id = ?").run(instanceId);
       this.db.exec("COMMIT");
+      this.o.registry.dropMembers(instanceId); // #3242: no name, no space on anyone's cloud home
     } catch (e) { try { this.db.exec("ROLLBACK"); } catch { /* ended */ } throw e; }
     this.gone(have.name);
     return have.name;
@@ -392,6 +399,25 @@ export class Names {
     const changed = !had || had.name !== active || had.addresses.join(",") !== addresses.join(",");
     if (!changed) this.db.prepare("UPDATE lan_addresses SET at = ? WHERE instance_id = ?").run(now, s.instanceId); // still there: not stale
     return { ok: true, instanceId: s.instanceId, name: active, addresses, changed };
+  }
+  /**
+   * #3242: an instance reports its full member set (signed, fresh nonce, with an active name). It replaces the last set; subs the
+   * cloud never handed this instance at exchange are ignored. At most MEMBERS_REPORTS_PER_HOUR reports an hour.
+   */
+  membersReport(raw: Buffer, sigHeader: unknown): Reply {
+    const s = this.signed(raw, sigHeader, SIGN_MEMBERS);
+    if (!s) return NOT_FOUND;
+    const now = this.nowS();
+    this.db.prepare("DELETE FROM member_reports WHERE t < ?").run(now - 3600);
+    const n = (this.db.prepare("SELECT COUNT(*) AS n FROM member_reports WHERE instance_id = ?").get(s.instanceId) as { n: number }).n;
+    if (n >= MEMBERS_REPORTS_PER_HOUR) return reply(429, { error: "rate_limited", retry_after: 600 });
+    const f = this.fresh(s.instanceId, s.body);
+    if (f !== "ok") return reply(400, { error: f });
+    this.db.prepare("INSERT INTO member_reports (instance_id, t) VALUES (?, ?)").run(s.instanceId, now);
+    if (!this.activeName(s.instanceId) || !this.approvedName(s.instanceId)) return reply(409, { error: "name_not_active" });
+    const subs = s.body["subs"];
+    if (!Array.isArray(subs) || subs.length > MEMBERS_MAX || !subs.every((x) => typeof x === "string" && MEMBER_SUB.test(x))) return reply(400, { error: "bad_subs" });
+    return reply(200, { members: this.o.registry.setMembers(s.instanceId, subs as string[]) });
   }
   /** D144: the A records for this set are written: store it (and when it was reported). */
   lanWritten(instanceId: string, name: string, addresses: readonly string[]): void {

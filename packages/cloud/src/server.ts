@@ -13,6 +13,7 @@ import type { Invites } from "./invites.js";
 import type { LanDns } from "./lan-dns.js";
 import { LAN_DOMAIN } from "./names.js";
 import type { Registry } from "./registry.js";
+import type { ChatGoogle, ChatReply } from "./chat-google.js";
 import { createWeb, type WebOptions } from "./web.js";
 import { SITE_CSP, type SiteSource } from "./site.js";
 import { createReleases } from "./releases.js";
@@ -62,11 +63,16 @@ export interface CloudServerOptions {
   readonly releasesDir?: string;
   /** D137: email and password sign-in (idp.ts's checker and the public web key). Absent: the email pages are 404. */
   readonly idp?: WebOptions["idp"];
+  /** D2038: the shared Google Chat app. Unset: /hooks/google-chat and /api/v1/chat/* are 404. */
+  readonly chat?: ChatGoogle;
+  /** Google Chat events per client address per minute (Google sends from a shared pool; the app's own global limit is 600). */
+  readonly chatHookPerMinute?: number;
 }
 
 const PAGES = new Set(["/signin", "/account", "/account/signin", "/signin/confirm", "/approve", "/auth/google/callback", "/link", "/device", "/approve/continue", "/signin/google", "/signin/email", "/auth/email", "/auth/email/action"]);
 
 const MAX_BODY = 256 * 1024;
+const CHAT_ROUTES = new Set(["/api/v1/chat/codes", "/api/v1/chat/spaces", "/api/v1/chat/spaces/delete", "/api/v1/chat/call"]);
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
@@ -106,6 +112,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   const limitInstance = limiter(o.instancePerMinute ?? 60, nowMs);
   const limitSignedAddr = limiter(o.signedPerAddressPerMinute ?? 1200, nowMs);
   const limitStatements = limiter(o.statementsPerMinute ?? 600, nowMs);
+  const limitChatHook = limiter(o.chatHookPerMinute ?? 600, nowMs);
   let bytesOut = 0;
   const releases = o.releasesDir ? createReleases({ dir: o.releasesDir, nowMs, onBytes: (n) => { bytesOut += n; } }) : undefined;
 
@@ -144,9 +151,10 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       const lk = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);
       const relayCheck = o.names && lk && m === "GET" ? o.names.relayCheck(lk[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"]) : "none";
       const fromRelay = relayCheck === "ok";
-      const signedPath = path === "/api/v1/invites" || path === "/api/v1/mailbox" || path === "/api/v1/mailbox/received" || /^\/api\/v1\/invites\/[A-Za-z0-9_-]{1,64}(\/decline)?$/.test(path);
+      const chatHook = path === "/hooks/google-chat";
+      const signedPath = path.startsWith("/api/v1/chat/") || path === "/api/v1/invites" || path === "/api/v1/mailbox" || path === "/api/v1/mailbox/received" || /^\/api\/v1\/invites\/[A-Za-z0-9_-]{1,64}(\/decline)?$/.test(path);
       const statementPath = m === "GET" && /^\/api\/v1\/names\/[A-Za-z0-9_-]{1,64}\/statement$/.test(path);
-      const wait = fromRelay ? limitRelay("relay") : (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : PAGES.has(path) ? limitPages : signedPath ? limitSignedAddr : statementPath ? limitStatements : limit)(clientAddress(req));
+      const wait = fromRelay ? limitRelay("relay") : (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : PAGES.has(path) ? limitPages : chatHook ? limitChatHook : signedPath ? limitSignedAddr : statementPath ? limitStatements : limit)(clientAddress(req));
       if (wait > 0) return json(res, 429, { error: "rate_limited" }, { "retry-after": String(wait) });
       const nowS = Math.floor(nowMs() / 1000);
 
@@ -159,6 +167,20 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         bytesOut += m === "GET" ? page.body.length : 0;
         res.writeHead(200, { "content-type": page.type, "content-length": page.body.length, "cache-control": "public, max-age=300", "x-content-type-options": "nosniff", "content-security-policy": SITE_CSP, "referrer-policy": "no-referrer", "x-frame-options": "DENY" });
         return void res.end(m === "GET" ? page.body : undefined);
+      }
+      const chat = o.chat;
+      if (chat && (chatHook || CHAT_ROUTES.has(path))) {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const raw = await readBody(req, chatHook ? 1024 * 1024 : path === "/api/v1/chat/call" ? 15 * 1024 * 1024 : 8192);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        const sig = req.headers["orcie-instance-signature"];
+        const r: ChatReply = chatHook ? await chat.hook(raw, req.headers["authorization"])
+          : path === "/api/v1/chat/codes" ? chat.registerCode(raw, sig)
+          : path === "/api/v1/chat/spaces" ? await chat.bind(raw, sig)
+          : path === "/api/v1/chat/spaces/delete" ? chat.unbind(raw, sig)
+          : await chat.call(raw, sig);
+        if (!r.body) { res.writeHead(r.status, { "content-length": 0, "cache-control": "no-store" }); return void res.end(); }
+        return json(res, r.status, r.body);
       }
       if (path === "/healthz") return m === "GET" ? json(res, 200, { ok: true }) : json(res, 405, { error: "method" });
       if (path === "/api/v1/keys") {
@@ -280,6 +302,14 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
           nm.lanWritten(r.instanceId, r.name, r.addresses);
         }
         return json(res, 200, { name: fqdn, addresses: r.addresses });
+      }
+      // #3242: the instance's signed member set (the pairwise subs of its cloud-linked people), for the cloud home's member list.
+      if (nm && path === "/api/v1/instances/members") {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const raw = await readBody(req, 128 * 1024);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        const r = nm.membersReport(raw, req.headers["orcie-instance-signature"]);
+        return json(res, r.status, r.body, r.status === 429 ? { "retry-after": "600" } : undefined);
       }
       if (nm && path === "/api/v1/names") {
         if (m !== "POST") return json(res, 405, { error: "method" });
