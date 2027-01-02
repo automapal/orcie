@@ -62,6 +62,10 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
   const pending = step.at === "approve" ? step.pending : undefined;
   const wantsRooms = !!pending?.manifest.ports.messages?.length;
   const wantsAgents = !!pending?.manifest.tools?.length;
+  /** Q160 (#2038 §6.2) [automapal-orcie-fe-3]: whether this Orcie is linked to the cloud, read only for a card with a settings
+   *  option that needs it; until read (or if the read fails) such an option can't be picked. */
+  const wantsCloud = !!pending?.manifest.settings?.some((x) => x.type === "choice" && x.options.some((o) => o.needs === "cloud"));
+  const [cloudLinked, setCloudLinked] = useState<boolean | undefined>(undefined);
 
   useEffect(() => {
     let live = true;
@@ -118,8 +122,10 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
     const fail = (e: unknown) => { if (live && e instanceof SignedOutError) signedOutRef.current(); };
     if (wantsRooms) api.conversations().then((cs) => { if (live) setRooms(targetRooms(cs)); }, fail);
     if (wantsAgents) api.agents().then((as) => { if (live) setAgents(as); }, fail);
+    setCloudLinked(undefined);
+    if (wantsCloud) api.cloudStatus().then((c) => { if (live) setCloudLinked(c.registered); }, (e: unknown) => { if (live) setCloudLinked(false); fail(e); });
     return () => { live = false; };
-  }, [api, pending?.pendingId, wantsRooms, wantsAgents]);
+  }, [api, pending?.pendingId, wantsRooms, wantsAgents, wantsCloud]);
 
   if (docker === undefined || docker === null) return null;
 
@@ -235,7 +241,7 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
         <div className="plugins-install-card" data-testid="plugins-install-card" onKeyDown={onEscape}>
           <PluginApproveForm key={step.pending.pendingId} pending={step.pending} busy={busy} error={!!error} errorId={errorId}
             onApprove={(a) => void approve(a)} onCancel={close}
-            rooms={rooms} agents={agents} loadThreads={(roomId) => api.messages(roomId, { topOnly: true, limit: 20 })} />
+            rooms={rooms} agents={agents} cloudLinked={cloudLinked} loadThreads={(roomId) => api.messages(roomId, { topOnly: true, limit: 20 })} />
           {errorLine}
           {twoFactor}
         </div>
