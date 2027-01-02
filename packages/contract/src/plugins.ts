@@ -418,9 +418,15 @@ export const PLUGIN_CLOUD_CALL_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE
 /** The codes `cloud.call` answers `{error: {code}}` with. `not_shared`: the plugin isn't working for a shared-mode binding. */
 export const PLUGIN_CLOUD_CALL_CODES = ["bad_params", "not_shared", "rate_limited", "path_not_allowed", "cloud_refused", "cloud_unreachable", "bad_response"] as const;
 export type PluginCloudCallCode = (typeof PLUGIN_CLOUD_CALL_CODES)[number];
-/** `path` is relative to the provider's API root (`spaces/…`, `media/…`); `body` is JSON text; `media` asks for the body as base64. */
+/** Q163 [automapal-orcie-be-2]: a file to upload: `data` is base64 (as a download gives it) or base64url, at most `mediaBytes` decoded. */
+export interface PluginCloudCallUpload { content_type: string; data: string }
+/**
+ * `path` is relative to the provider's API root (`spaces/…`, `media/…`); `body` is the text of a JSON object; `media` asks for the
+ * answer's body as base64 (a download). Q163: `upload` sends a file with a `POST` (the cloud allows it on the upload path only),
+ * `body` then being its metadata. An upload counts its size toward `mediaBytesPerDay`.
+ */
 export interface PluginCloudCallRequest {
-  method: (typeof PLUGIN_CLOUD_CALL_METHODS)[number]; path: string; query?: Record<string, string>; body?: string; media?: boolean;
+  method: (typeof PLUGIN_CLOUD_CALL_METHODS)[number]; path: string; query?: Record<string, string>; body?: string; media?: boolean; upload?: PluginCloudCallUpload;
 }
 export type PluginCloudCallResult = { status: number; headers: Record<string, string>; body: string } | { error: { code: PluginCloudCallCode } };
 

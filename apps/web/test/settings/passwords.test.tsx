@@ -12,7 +12,7 @@ const CANARY = "unitVaultCanary9";
 const AT = "2026-12-05T10:00:00.000Z";
 const entry = (service: string, over: Partial<VaultEntryView> = {}): VaultEntryView =>
   ({ id: `v_${service.replace(/[^A-Za-z0-9]/g, "")}00000000`, service, account: `${service}@example.com`, grantedTo: [], short: false, createdAt: AT, updatedAt: AT, kind: "login", grantPrefixes: [], excludePrefixes: [], unscopedAgents: [], ...over }) as VaultEntryView;
-const AGENTS: VaultAgent[] = [{ id: "a_ada", name: "Ada", external: false }, { id: "a_bob", name: "Bob", external: false }, { id: "a_ext", name: "Remote", external: true }];
+const AGENTS: VaultAgent[] = [{ id: "a_ada", name: "Ada", external: false }, { id: "a_bob", name: "Bob", external: false }, { id: "a_ext", name: "Remote", external: true }, { id: "a_con", name: "Link", external: false, connected: true }];
 
 type Fake = Api & { [K in "vaultList" | "vaultCreate" | "vaultCreateCodeHost" | "vaultUpdate" | "vaultRemove" | "vaultSetGrants"]: ReturnType<typeof vi.fn> };
 function fakeApi(list: VaultEntryView[] = [], over: Partial<Record<keyof Fake, unknown>> = {}): Fake {
@@ -146,15 +146,17 @@ describe("Passwords page", () => {
     expect(screen.getByTestId("vault-github-problem")).toHaveTextContent("8 characters or more");
     expect(api.vaultUpdate).not.toHaveBeenCalled();
   });
-  it("D122: each agent switch saves at once; never offers external ones, and drops former agents", async () => {
+  it("D122: each agent switch saves at once; offers external ones marked (Q156), never connected ones, and drops former agents", async () => {
     const e = entry("github", { grantedTo: ["a_ada", "a_gone0000"] });
     const api = fakeApi([e]);
     page(api);
     fireEvent.click(await screen.findByTestId("vault-open-github"));
     expect(screen.getByTestId("vault-grant-github-Ada")).toBeChecked();
     expect(screen.getByTestId("vault-grant-github-Ada")).toHaveAttribute("role", "switch");
-    expect(screen.queryByTestId("vault-grant-github-Remote")).toBeNull();
-    expect(screen.getByTestId("vault-grants-github")).toHaveTextContent("Agents that run on other computers can't be given passwords.");
+    expect(screen.getByTestId("vault-grant-github-Remote")).not.toBeChecked();
+    expect(screen.getByTestId("vault-external-github-Remote")).toHaveTextContent("relaxed mode only");
+    expect(screen.queryByTestId("vault-grant-github-Link")).toBeNull();
+    expect(screen.getByTestId("vault-connected-github")).toHaveTextContent("Connected agents can't be given passwords.");
     fireEvent.click(screen.getByTestId("vault-grant-github-Bob"));
     await waitFor(() => expect(api.vaultSetGrants).toHaveBeenCalledWith(e.id, ["a_ada", "a_bob"]));
     expect(await screen.findByTestId("vault-who-github")).toHaveTextContent("Used by Ada, Bob.");

@@ -67,8 +67,8 @@ describe("GrantsPicker: agents they can message, as the org tree", () => {
 describe("Passwords: the agent switches as the org tree", () => {
   const AT = "2026-12-05T10:00:00.000Z";
   const row = { id: "v_mail00000000", service: "mail", account: "mail@example.com", grantedTo: [], short: false, createdAt: AT, updatedAt: AT, kind: "login", grantPrefixes: [], excludePrefixes: [] } as unknown as VaultRow;
-  const AGENTS: VaultAgent[] = [{ id: "a_lead", name: "Lead", external: false }, { id: "a_ada", name: "Ada", external: false, org: { manager: "a_lead" } }, { id: "a_ext", name: "Ext", external: true, org: { manager: "a_lead" } }, { id: "a_bob", name: "Bob", external: false }];
-  it("lists the agents under their manager, sorted by name, external agents left out", async () => {
+  const AGENTS: VaultAgent[] = [{ id: "a_lead", name: "Lead", external: false }, { id: "a_ada", name: "Ada", external: false, org: { manager: "a_lead" } }, { id: "a_con", name: "Con", external: false, connected: true, org: { manager: "a_lead" } }, { id: "a_bob", name: "Bob", external: false }];
+  it("lists the agents under their manager, sorted by name, connected agents left out (Q156: external ones are offered)", async () => {
     const api = { vaultList: vi.fn(async () => [row]), vaultSetGrants: vi.fn(async () => row), vaultRemove: vi.fn() } as unknown as Api;
     render(<PasswordsPage api={api} agents={AGENTS} agentsUse onSignedOut={() => undefined} />);
     fireEvent.click(await screen.findByTestId("vault-open-mail"));

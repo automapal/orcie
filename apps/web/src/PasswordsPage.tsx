@@ -16,7 +16,11 @@ import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
 
 /** `hr`: the HR agent, never given a code-host token (D66). `sudo` (D71): the agent has sudo in its container, so it can't be given a password; it can be given a code-host token (owner, #59), with a warning. */
-export interface VaultAgent { readonly id: string; readonly name: string; readonly external: boolean; readonly hr?: boolean; readonly sudo?: boolean; readonly org?: { readonly manager?: unknown } | undefined }
+/** `external`: runs on another computer (kind "external"); `connected`: a connector agent (kind "connected", #229). */
+export interface VaultAgent { readonly id: string; readonly name: string; readonly external: boolean; readonly connected?: boolean; readonly hr?: boolean; readonly sudo?: boolean; readonly org?: { readonly manager?: unknown } | undefined }
+/** The picker's view of an agent from the agents list (Q156 [automapal-orcie-fe]: kind "connected" is marked, never offered). */
+export const vaultAgentOf = (a: { readonly id: string; readonly name: string; readonly kind?: string; readonly role?: string; readonly sudo?: boolean; readonly org?: { readonly manager?: unknown } | undefined }): VaultAgent =>
+  ({ id: a.id, name: a.name, external: a.kind === "external", ...(a.kind === "connected" ? { connected: true } : {}), hr: a.role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) });
 
 const ACCOUNT_MAX = 512;
 /** Examples typed into empty fields: the same in every language (D140 keeps them out of the catalogs). */
@@ -125,7 +129,9 @@ export function lastUsedText(e: VaultRow, nameOf: (id: string) => string | undef
 export interface PasswordAsk { readonly requestId: number; readonly site: string; readonly agentId: string }
 
 /** Whether this agent may be given a password at all (D37: not on another computer; sudo no longer matters, #455). */
-const grantable = (a: VaultAgent | undefined) => a !== undefined && !a.external;
+// Q156 [automapal-orcie-fe]: after #2048 an external agent may hold a login (it reads it only in relaxed mode); a connected
+// agent never gets an entry, and code-host tokens stay in agent containers (D37, D66; the server checks: grant_not_container).
+const grantable = (a: VaultAgent | undefined) => a !== undefined && a.connected !== true;
 
 export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask, onAskDone }: {
   api: Api; agents: readonly VaultAgent[]; agentsUse: boolean; onSignedOut: () => void; onBack?: (() => void) | undefined;
@@ -538,14 +544,15 @@ function SavingStatus({ busy, testId }: { busy: boolean; testId: string }) {
 
 /**
  * D122: which agents may use one login, as switches. Each switch saves at once (the full list goes to the server). Agents on
- * other computers are never offered (D37).
+ * other computers are offered (Q156, after #2048), marked: they read a login only while relaxed mode is on. Connected agents
+ * are never offered.
  */
 function GrantToggles({ entry, agents, busy, onSet }: {
   entry: VaultEntryView; agents: readonly VaultAgent[]; busy: boolean; onSet: (ids: readonly string[]) => Promise<boolean>;
 }) {
   const tr = useT();
-  const offered = agents.filter((a) => !a.external);
-  const external = agents.length - offered.length;
+  const offered = agents.filter((a) => a.connected !== true);
+  const connected = agents.length - offered.length;
   const saved = entry.grantedTo.filter((id) => offered.some((a) => a.id === id));
   // The switch moves at once and shows the saved list again when the write answers (or is refused).
   const [pending, setPending] = useState<readonly string[] | undefined>(undefined);
@@ -576,13 +583,13 @@ function GrantToggles({ entry, agents, busy, onSet }: {
             const on = current.includes(a.id);
             return (
               <label className="vault-agent">
-                <input type="checkbox" role="switch" className="switch" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={on} aria-disabled={busy} onChange={() => flip(a.id)} /> <FitName name={a.name} />{a.sudo ? <span className="admin-sub" data-testid={`vault-sudo-${entry.service}-${a.name}`}> {tr("passwords.sudoTag")}</span> : null}
+                <input type="checkbox" role="switch" className="switch" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={on} aria-disabled={busy} onChange={() => flip(a.id)} /> <FitName name={a.name} />{a.sudo ? <span className="admin-sub" data-testid={`vault-sudo-${entry.service}-${a.name}`}> {tr("passwords.sudoTag")}</span> : null}{a.external ? <span className="admin-sub" data-testid={`vault-external-${entry.service}-${a.name}`}> {tr("passwords.externalTag")}</span> : null}
               </label>
             );
           }} />
         </fieldset>
       )}
-      {external > 0 ? <p className="admin-sub">{tr("passwords.external")}</p> : null}
+      {connected > 0 ? <p className="admin-sub" data-testid={`vault-connected-${entry.service}`}>{tr("passwords.connected")}</p> : null}
     </div>
   );
 }
@@ -708,7 +715,7 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
   );
 }
 
-/** Who gets a code-host token: agents by name, name prefixes, and exclusions (D66). HR and external agents are never offered. */
+/** Who gets a code-host token: agents by name, name prefixes, and exclusions (D66). HR, external and connected agents are never offered. */
 function CodeHostShareForm({ entry, agents, busy, refusal, onSave, onCancel }: {
   entry: VaultEntryView; agents: readonly VaultAgent[]; busy: boolean;
   /** #263: the server's refusal of the last Save, shown and focused here, by the Save it is about. */
@@ -718,7 +725,7 @@ function CodeHostShareForm({ entry, agents, busy, refusal, onSave, onCancel }: {
   // Owner, #59: an agent with sudo may be given a code-host token; it's marked, since root in its container can read the token.
   const tr = useT();
   const uid = useId();
-  const offered = agents.filter((a) => !a.external && a.hr !== true);
+  const offered = agents.filter((a) => !a.external && a.connected !== true && a.hr !== true);
   // #263 [automapal-orcie-frontend]: a GitLab token's advice is GitLab's (project or group token, checked with the server), not
   // GitHub's; and while the server's check fails, an agent with sudo is marked as not getting it.
   const gitlab = entry.host !== undefined && entry.host !== EXAMPLE.host;

@@ -222,6 +222,8 @@ export function createCloudSignIn(o: {
       }
       const r = await signedPost("/api/v1/chat/call", { instance_id: instanceId, provider: b.provider, space: b.space, binding_ref: b.bindingRef, method: req.method, path: req.path,
         ...(req.query ? { query: req.query } : {}), ...(body !== undefined ? { body } : {}),
+        // Q163 [automapal-orcie-be-2]: the upload part, the one `media` the cloud takes, with its data as unpadded base64url.
+        ...(req.upload ? { media: { content_type: req.upload.content_type, data: Buffer.from(req.upload.data, "base64").toString("base64url") } } : {}),
         nonce: randomBytes(18).toString("base64url"), iat: o.nowS() }, SIGN_CHAT_CALL, req.media ? CHAT_CALL_MAX.media : CHAT_CALL_MAX.body);
       if (r.status === 0 || r.status >= 500) return { kind: "error", code: "cloud_unreachable" };
       if (r.status === 429) return { kind: "error", code: "rate_limited" };
