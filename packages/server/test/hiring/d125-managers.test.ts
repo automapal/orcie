@@ -90,14 +90,15 @@ describe("D125 setting a person manager", () => {
     expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[] -[${[a, b, d].join(" ")}]`);
   });
 
-  it("refuses an owner, a viewer, a pending, a disabled or an unknown person, HR, external and out-of-rooms agents, and both managers at once", async () => {
+  it("refuses an owner, a pending, a disabled or an unknown person, HR, external and out-of-rooms agents, and both managers at once", async () => {
     const { owner, call, person, agent, audit } = await boot();
-    const m = await person("mia@example.test"), v = await person("vic@example.test", "viewer"), pend = await person("pat@example.test", "pending");
+    const m = await person("mia@example.test"), pend = await person("pat@example.test", "pending");
     const gone = await person("gus@example.test");
     expect((await call(owner, "PATCH", `/api/people/${gone.id}`, { state: "disabled" })).status).toBe(200);
     const a = await agent("Atlas"), other = await agent("Other");
     const code = async (agentId: string, body: unknown) => { const r = await call(owner, "PATCH", `/api/agents/${agentId}`, body); return [r.status, ((await r.json()) as { code?: string }).code]; };
-    for (const who of ["owner", v.id, pend.id, gone.id, "p_nobody12345"]) expect(await code(a, { org: { managerPerson: who }, confirmAgents: [a] }), who).toEqual([400, "bad_manager_person"]);
+    // D3667 slice 2 [automapal-orcie-be-2]: a viewer is now a member (§7 C), so only these are refused.
+    for (const who of ["owner", pend.id, gone.id, "p_nobody12345"]) expect(await code(a, { org: { managerPerson: who }, confirmAgents: [a] }), who).toEqual([400, "bad_manager_person"]);
     expect(await code(a, { org: { managerPerson: m.id, manager: other }, confirmAgents: [a] })).toEqual([400, "bad_manager_person"]);
     expect(await code(a, { org: { managerPerson: "not an id" } })).toEqual([400, "bad_manager_person"]);
     expect(await code(a, { confirmAgents: [a], web: false })).toEqual([400, "bad_manager_person"]); // confirmAgents only goes with a person
@@ -233,14 +234,15 @@ describe("D125 when the manager is no longer an approved member", () => {
     expect(view.manages).toBeUndefined();
   });
 
-  it("being made a viewer clears it too; People shows what a manager manages and through whom", async () => {
+  it("being removed from the space clears it too; People shows what a manager manages and through whom", async () => {
     const { owner, call, person, agent, setManager, audit } = await boot();
     const p = await person("mia@example.test");
     const a = await agent("Atlas"), b = await agent("Bo", a);
     await setManager(a, p.id);
     const view = ((await (await call(owner, "GET", "/api/people")).json()) as { people: Array<{ id: string; manages?: { agents: string[]; via: string[] } }> }).people.find((x) => x.id === p.id)!;
     expect({ agents: sorted(view.manages!.agents), via: view.manages!.via }).toEqual({ agents: sorted([a, b]), via: [a] });
-    expect((await call(owner, "PUT", `/api/people/${p.id}/access`, { role: "viewer", canSend: false, rooms: [] })).status).toBe(200);
+    // D3667 slice 2 [automapal-orcie-be-2]: there is no viewer any more (§7 C); Remove from space (§3) is the way out.
+    expect((await call(owner, "DELETE", `/api/people/${p.id}`)).status).toBe(204);
     expect(await audit("grant.manager_cleared")).toEqual([`${a}: ${p.id} is no longer an approved member`]);
     expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[] -[${a} ${b}]`);
   });
@@ -384,7 +386,7 @@ describe("D125 the member walk, run as a manager", () => {
     "POST /api/tasks/:id/cancel", "GET /api/usage",
     // #1669 [automapal-orcie-be]: a person's own to-do queue and its actions (d1669 §3; handlers in slice 2).
     "GET /api/todos", "POST /api/todos/:id/complete", "POST /api/todos/:id/rework", "POST /api/todos/:id/reject",
-    // #1659 slice 2 [automapal-orcie-be-4]: a manager is a sharer (d1659 §2), and anyone lists what is shared with them (d1659-s2-sharing.test.ts).
+    // #1659 slice 2 [automapal-orcie-be-4]: the sharing routes; D3667 slice 2 [automapal-orcie-be-2] retired sharing (every member sees every agent).
     "GET /api/agents/:id/sharing", "PUT /api/agents/:id/sharing", "GET /api/agents/shared-with-me",
     // #1659 slice 3 [automapal-orcie-be-4]: room admins add and remove people and agents, and every reader lists the admins (d1659-s3-admins.test.ts).
     "POST /api/rooms/:id/members", "DELETE /api/rooms/:id/members/:agentId", "GET /api/rooms/:id/admins", "PUT /api/rooms/:id/admins/:personId", "DELETE /api/rooms/:id/admins/:personId"]);
@@ -477,7 +479,7 @@ describe("D125 slice 2: a manager adds a managed agent to a room", () => {
     expect((await call(owner, "PUT", `/api/people/${kim.id}/access`, { role: "member", canSend: true, rooms: [r], agents: [a] })).status).toBe(200);
     expect((await call(owner, "PUT", `/api/people/${vic.id}/access`, { role: "viewer", canSend: false, rooms: [r] })).status).toBe(200);
     [st, body] = await add();
-    expect(st).toBe(403); // a viewer never may, even with an agent grant on record
+    expect(st).toBe(403); // D3667 slice 2 [automapal-orcie-be-2]: "viewer" is stored as a member (§7 C) who can't DM Atlas yet
     expect(body.members).toHaveLength(1);
     expect(body.members![0]).not.toBe(kimName);
     expect((await call(owner, "PUT", `/api/people/${vic.id}/access`, { role: "viewer", canSend: false, rooms: [] })).status).toBe(200);

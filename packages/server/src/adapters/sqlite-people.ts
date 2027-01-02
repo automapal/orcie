@@ -116,9 +116,9 @@ export interface PeopleStore {
    */
   removePending(sub: string): string | undefined;
   /**
-   * Q187 [automapal-orcie-fe-2]: deletes a person for good, with their grants, denial, posts, DM turns and cap, pins and sign-in links,
-   * in one transaction. Never the first owner's row. Returns false for an unknown id or the first owner. Their past messages are not here
-   * (they stay, shown as "Removed person").
+   * D3667 slice 2 [automapal-orcie-be-2] (§3, Remove from space) and Q187 [automapal-orcie-fe-2]: deletes a person for good, with their
+   * grants, denial, posts, DM turns and cap, pins and sign-in links, in one transaction. Never the first owner's row. Returns false for an
+   * unknown id or the first owner. Their past messages are not here (they stay, shown as "Removed person").
    */
   remove(id: string): boolean;
   /** Pending people who are not denied: the ones holding one of the owner's request slots. */

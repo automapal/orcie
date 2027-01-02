@@ -79,16 +79,19 @@ describe("#1633 stored as keys turned off (D1632 §5a)", () => {
   });
 });
 
-describe("#1633 role perms over HTTP", () => {
-  it("GET /api/session lists perms: every key for the owner, the defaults for member and viewer", async () => {
+// D3667 slice 2 [automapal-orcie-be-2] (d3667 §2, §5): the role table is fixed. Owner and member keep their default keys, a
+// former viewer is a member, and role edits answer 410 whoever asks and whatever the body.
+describe("#1633 role perms over HTTP (fixed by D3667)", () => {
+  it("GET /api/session lists perms: every key for the owner, the member defaults for a member and for a former viewer", async () => {
     const w = await world("member");
     expect((await sessionOf(w.owner.cookie)).perms).toEqual([...PERMISSION_KEYS]);
-    expect((await sessionOf(w.mia.cookie)).perms).toEqual(["rooms.read", "rooms.post", "agents.view", "agents.manage"]);
+    expect((await sessionOf(w.mia.cookie)).perms).toEqual(ROLE_DEFAULTS.member);
     expect((await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "viewer", canSend: false, rooms: [w.room], agents: ["echo"] })).status).toBe(200);
-    expect((await sessionOf(w.mia.cookie)).perms).toEqual(["rooms.read", "agents.view"]);
+    const me = await sessionOf(w.mia.cookie);
+    expect([me.role, me.perms]).toEqual(["member", ROLE_DEFAULTS.member]);
   });
 
-  it("GET /api/roles lists owner (fixed) and member (D3667: no viewer); a member gets 404", async () => {
+  it("GET /api/roles lists owner (fixed) and member only; a member gets 404", async () => {
     const w = await world();
     const r = await json(await call(w.owner, "GET", "/api/roles"));
     expect(r.roles).toEqual([
@@ -99,84 +102,46 @@ describe("#1633 role perms over HTTP", () => {
     expect((await call(w.mia, "PUT", "/api/roles/member", { perms: [] })).status).toBe(404);
   });
 
-  it("removing rooms.post refuses a member's post with forbidden_perm, audited; adding it back lets it through", async () => {
+  it("PUT /api/roles/:role answers 410 for every role and body; nothing is stored, audited or gated", async () => {
     const w = await world();
     let n = 0;
     const post = () => call(w.mia, "POST", `/api/conversations/${w.room}/messages`, { text: "hi", clientMessageId: `m${++n}` });
+    const bodies: Array<[string, unknown]> = [["member", { perms: ["rooms.read"] }], ["member", { perms: [] }], ["viewer", { perms: ["agents.view"] }],
+      ["owner", { perms: [] }], ["admin", { perms: [] }], ["member", { perms: "rooms.read" }], ["member", { perms: [], extra: 1 }]];
+    for (const [role, body] of bodies) {
+      const r = await call(w.owner, "PUT", `/api/roles/${role}`, body);
+      expect(r.status, `${role} ${JSON.stringify(body)}`).toBe(410);
+      expect(await json(r)).toMatchObject({ code: "retired" });
+    }
+    expect((await json(await call(w.owner, "GET", "/api/roles"))).roles[1].perms).toEqual(ROLE_DEFAULTS.member);
+    expect((await sessionOf(w.mia.cookie)).perms).toEqual(ROLE_DEFAULTS.member);
     expect((await post()).status).toBeLessThan(300);
-    const put = await call(w.owner, "PUT", "/api/roles/member", { perms: ["rooms.read", "agents.view", "agents.manage"] });
-    expect(put.status).toBe(200);
-    expect(await json(put)).toEqual({ role: "member", perms: ["rooms.read", "agents.view", "agents.manage"], ceiling: ROLE_DEFAULTS.member, fixed: false });
-    const r = await post();
-    expect(r.status).toBe(403);
-    expect(await json(r)).toEqual({ error: "forbidden_perm", code: "forbidden_perm", perm: "rooms.post" });
-    expect((await sessionOf(w.mia.cookie)).perms).toEqual(["rooms.read", "agents.view", "agents.manage"]);
-    const audit = await auditText(w.owner);
-    expect(audit).toContain("roles.set");
-    expect(audit).toContain("member -rooms.post");
-    expect(audit).toContain("POST /api/conversations/:id/messages (no rooms.post)");
-    expect((await call(w.owner, "PUT", "/api/roles/member", { perms: ROLE_DEFAULTS.member })).status).toBe(200);
-    expect(await auditText(w.owner)).toContain("member +rooms.post");
-    expect((await post()).status).toBeLessThan(300);
-  });
-
-  it("removing rooms.read hides the room list from a viewer; agents.view gates the org chart", async () => {
-    const w = await world("viewer", false);
     expect((await call(w.mia, "GET", "/api/conversations")).status).toBe(200);
-    expect((await call(w.owner, "PUT", "/api/roles/viewer", { perms: ["agents.view"] })).status).toBe(200);
-    const r = await call(w.mia, "GET", "/api/conversations");
-    expect(r.status).toBe(403);
-    expect((await json(r)).perm).toBe("rooms.read");
     expect((await call(w.mia, "GET", "/api/org")).status).toBe(200);
-    expect((await call(w.owner, "PUT", "/api/roles/viewer", { perms: [] })).status).toBe(200);
-    expect((await json(await call(w.mia, "GET", "/api/org"))).perm).toBe("agents.view");
-    // The owner is never gated.
-    expect((await call(w.owner, "GET", "/api/conversations")).status).toBe(200);
+    expect(await auditText(w.owner)).not.toContain("roles.set");
   });
 
-  it("defaults change nothing: a viewer's post is still cannot_send, not forbidden_perm", async () => {
+  it("defaults change nothing: a member who may not send gets cannot_send, not forbidden_perm", async () => {
     const w = await world("viewer", false);
     const r = await call(w.mia, "POST", `/api/conversations/${w.room}/messages`, { text: "hi", clientMessageId: "v1" });
     expect(r.status).toBe(403);
     expect((await json(r)).code).not.toBe("forbidden_perm");
   });
 
-  it("refuses keys outside the ceiling, the owner role, unknown keys and extra fields; nothing is stored", async () => {
-    const w = await world();
-    const bad = async (role: string, body: unknown, code: string) => {
-      const r = await call(w.owner, "PUT", `/api/roles/${role}`, body);
-      expect(r.status, `${role} ${JSON.stringify(body)}`).toBe(400);
-      expect((await json(r)).error).toBe(code);
-    };
-    await bad("viewer", { perms: ["rooms.read", "rooms.post"] }, "outside_ceiling");
-    await bad("member", { perms: ["rooms.read", "people.manage"] }, "outside_ceiling");
-    await bad("owner", { perms: [] }, "fixed_role");
-    expect((await call(w.owner, "PUT", "/api/roles/admin", { perms: [] })).status).toBe(404); // no such role
-    await bad("member", { perms: ["rooms.nope"] }, "bad_request");
-    await bad("member", { perms: [], extra: 1 }, "bad_request");
-    await bad("member", { perms: "rooms.read" }, "bad_request");
-    const roles = (await json(await call(w.owner, "GET", "/api/roles"))).roles;
-    expect(roles[1].perms).toEqual(ROLE_DEFAULTS.member);
-    expect(roles).toHaveLength(2); // D3667 slice 1 (Q192) [automapal-orcie-fe]: no viewer row
-  });
-
-  it("editing roles needs the owner's second step", async () => {
+  it("the retired route answers 410 even before the owner's second step", async () => {
     dir = mkdtempSync(join(tmpdir(), "orcie-1633-")); dirs.push(dir);
     await boot();
     const o = await login({ as: "owner" });
-    const r = await call(o, "PUT", "/api/roles/member", { perms: [] });
-    expect(r.status).toBe(403);
-    expect((await json(r)).code).toBe("2fa_setup_required");
+    expect((await call(o, "PUT", "/api/roles/member", { perms: [] })).status).toBe(410);
     expect((await json(await call(o, "GET", "/api/roles"))).roles[1].perms).toEqual(ROLE_DEFAULTS.member);
   });
 
-  it("edits survive a restart", async () => {
-    const w = await world();
-    expect((await call(w.owner, "PUT", "/api/roles/member", { perms: ["rooms.read"] })).status).toBe(200);
+  it("the member defaults hold after a restart", async () => {
+    await world();
     await srv!.stop(); srv = undefined;
     await boot();
     const mia = await login({ as: "person", email: "mia@example.com" });
-    expect((await sessionOf(mia.cookie)).perms).toEqual(["rooms.read"]);
+    expect((await sessionOf(mia.cookie)).perms).toEqual(ROLE_DEFAULTS.member);
   });
 });
 
@@ -204,35 +169,14 @@ describe("#1633 perms.changed (D1632 §5a)", () => {
     expect(canSend({ role: "owner", personId: "owner" }, ev)).toBe(false);
   });
 
-  it("a save reaches that role's open sessions only, and their perms swap without a reload", async () => {
+  it("a retired role edit sends no perms.changed to anyone", async () => {
     const w = await world("member");
-    const vic = await login({ as: "person", email: "vic@example.com" });
-    expect((await call(w.owner, "PATCH", `/api/people/${vic.id}`, { state: "approved" })).status).toBe(200);
-    expect((await call(w.owner, "PUT", `/api/people/${vic.id}/access`, { role: "viewer", canSend: false, rooms: [w.room], agents: ["echo"] })).status).toBe(200);
-    const mia = await stream(w.mia), vics = await stream(vic), own = await stream(w.owner);
+    const mia = await stream(w.mia), own = await stream(w.owner);
     try {
-      expect((await call(w.owner, "PUT", "/api/roles/member", { perms: ["rooms.read", "agents.view"] })).status).toBe(200);
-      await until(() => mia.perms().length === 1);
-      expect(mia.perms()).toEqual([{ role: "member", perms: ["rooms.read", "agents.view"] }]);
-      // the event's set is what the session now lists
-      expect((await sessionOf(w.mia.cookie)).perms).toEqual(mia.perms()[0]?.perms);
-      // a save that changes nothing sends nothing
-      expect((await call(w.owner, "PUT", "/api/roles/member", { perms: ["rooms.read", "agents.view"] })).status).toBe(200);
-      expect((await call(w.owner, "PUT", "/api/roles/viewer", { perms: ["rooms.read"] })).status).toBe(200);
-      await until(() => vics.perms().length === 1);
+      expect((await call(w.owner, "PUT", "/api/roles/member", { perms: ["rooms.read", "agents.view"] })).status).toBe(410);
       await settle();
-      expect(vics.perms()).toEqual([{ role: "viewer", perms: ["rooms.read"] }]);
-      expect(mia.perms()).toHaveLength(1);
-      expect(own.perms()).toEqual([]);
-      // the role is read when the event is sent: mia, moved to viewer, gets the viewer role's next save
-      expect((await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "viewer", canSend: false, rooms: [w.room], agents: ["echo"] })).status).toBe(200);
-      expect((await call(w.owner, "PUT", "/api/roles/viewer", { perms: ["rooms.read", "agents.view"] })).status).toBe(200);
-      await until(() => mia.perms().length === 2);
-      expect(mia.perms()[1]).toEqual({ role: "viewer", perms: ["rooms.read", "agents.view"] });
-      expect((await call(w.owner, "PUT", "/api/roles/member", { perms: ROLE_DEFAULTS.member })).status).toBe(200);
-      await settle();
-      expect(mia.perms()).toHaveLength(2);
-      expect(own.perms()).toEqual([]);
-    } finally { mia.stop(); vics.stop(); own.stop(); }
+      expect([mia.perms(), own.perms()]).toEqual([[], []]);
+      expect((await sessionOf(w.mia.cookie)).perms).toEqual(ROLE_DEFAULTS.member);
+    } finally { mia.stop(); own.stop(); }
   });
 });

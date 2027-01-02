@@ -1,6 +1,8 @@
 // #1824 follow-up (lead #623) [automapal-orcie-be]: GET /api/org lists an agent a member holds agent.configure on by policy. The
 // browser routes (and the live view), GET /api/requests and the hire route (POST /api/org/agents) reach the same set of agents,
 // bounded by managerEligible as D125 is: a policy on HR or on an agent kept out of shared rooms reaches none of them.
+// D3667 slice 2 [automapal-orcie-be-2] (lead ruling #9607): stored policies are retired and configuring an agent is the owner's
+// alone, so POST /api/policies answers 410 and a member with no D125 agents reaches none of these routes, for any agent.
 import { request } from "node:http";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,10 +75,11 @@ async function world() {
   const lee = { cookie, csrf: (await j(await fetch(`${srv.url}/api/session`, { headers: { cookie } }))).csrfToken as string };
   const leeId = ((await j(await call(owner, "GET", "/api/people"))).people as any[]).find((p) => p.email === "lee@example.com").id as string;
   expect((await call(owner, "POST", `/api/people/${leeId}/approve`, { role: "member", canSend: true, rooms: [] })).status).toBe(200);
+  /** D3667: the old agent.configure allow for Lee on `agentId`, which is retired. */
   const allow = async (agentId: string) => {
     const r = await call(owner, "POST", "/api/policies", { principal: `person:${leeId}`, effect: "allow", perm: "agent.configure", resource: `agent:${agentId}` });
-    expect(r.status).toBe(201);
-    return (await j(r)).id as string;
+    expect(r.status).toBe(410);
+    expect(await j(r)).toMatchObject({ code: "retired" });
   };
   /** What Lee reaches for `agentId` on each route: [org, requests, browser, live view, hire]. */
   let hires = 0;
@@ -99,26 +102,18 @@ async function world() {
   return { owner, bea, ned, zed, hr, lee, leeId, allow, reach, refused, ask };
 }
 
-describe("#1824 the agents a member configures by policy reach the browser, requests and hire", () => {
-  it("an allow agent.configure on one agent opens its browser, its requests and hiring under it; a revoke closes them", async () => {
+describe("#1824 the agents a member configures: D3667, the owner's alone", () => {
+  it("an agent.configure allow answers 410, and the member reaches no agent's browser, requests or hiring", async () => {
     const w = await world();
     expect(await w.reach(w.bea)).toEqual(w.refused);
-    const id = await w.allow(w.bea);
-    expect(await w.reach(w.bea)).toEqual({ org: true, requests: [w.bea], browser: 200, live: 101, hire: 201 });
-    // Zed is still out of reach, so its request is not listed and its browser and hiring stay refused.
-    expect(await w.reach(w.zed)).toEqual({ ...w.refused, requests: [w.bea] });
-    // Hiring under "me" makes the member a D125 manager, which a policy on one agent does not.
-    expect((await call(w.lee, "POST", "/api/org/agents", { name: "Mine", reportsTo: "me" })).status).toBe(404);
-    // An open live view closes on the next re-check once the policy is revoked.
-    const view = await openView(`/api/agents/${w.bea}/browser/live`, w.lee.cookie);
-    expect(view.status).toBe(101);
-    const closed = new Promise<boolean>((res) => { view.sock!.on("close", () => res(true)); setTimeout(() => res(false), 6000).unref(); });
-    expect((await call(w.owner, "DELETE", `/api/policies/${id}`)).status).toBe(204);
-    expect(await closed).toBe(true);
+    await w.allow(w.bea);
     expect(await w.reach(w.bea)).toEqual(w.refused);
+    expect(await w.reach(w.zed)).toEqual(w.refused);
+    // Hiring under "me" makes the member a D125 manager, which stays the owner's to allow.
+    expect((await call(w.lee, "POST", "/api/org/agents", { name: "Mine", reportsTo: "me" })).status).toBe(404);
   });
 
-  it("managerEligible bounds it: a policy on HR or on an agent out of shared rooms reaches none of the routes", async () => {
+  it("managerEligible's agents (HR, out of shared rooms) stay out of reach", async () => {
     const w = await world();
     await w.allow(w.ned);
     await w.allow(w.hr);
@@ -126,40 +121,21 @@ describe("#1824 the agents a member configures by policy reach the browser, requ
     expect(await w.reach(w.hr)).toEqual(w.refused);
   });
 
-  it("lee, by policy only, is told of bea's new request and can answer one of bea's listed requests (lead #8399)", async () => {
+  it("lee is not told of bea's requests and cannot answer one (lead #8399)", async () => {
     const w = await world();
     expect((await call(w.lee, "PUT", "/api/me/notifications/test-chat", { on: true })).status).toBe(200);
-    const toLee = () => sent.filter((x) => x.personId === w.leeId).map((x) => x.title);
-    // Before the policy Lee is not told, after it Lee is told of Bea's and never of Zed's.
-    await w.ask(w.bea);
-    expect(toLee()).toEqual([]);
     await w.allow(w.bea);
     await w.ask(w.bea);
-    await w.ask(w.zed);
     await new Promise((r) => setTimeout(r, 60));
-    expect(toLee()).toEqual(["Bea needs your decision"]);
-    // Every request GET /api/requests lists for Lee, Lee can answer.
-    const listed = (await j(await call(w.lee, "GET", "/api/requests?state=open"))).requests as Array<{ id: number; agentId: string }>;
-    expect(listed.map((r) => r.agentId)).toEqual([w.bea, w.bea, w.bea]);
-    const r = await call(w.lee, "POST", `/api/requests/${listed[0]!.id}/answer`, { option: 0 });
-    expect(r.status).toBe(200);
-    const zedReq = ((await j(await call(w.owner, "GET", "/api/requests?state=open"))).requests as Array<{ id: number; agentId: string }>).find((x) => x.agentId === w.zed)!;
-    expect((await call(w.lee, "POST", `/api/requests/${zedReq.id}/answer`, { option: 0 })).status).toBe(404);
-    // An explicit deny of agent.run on Bea still refuses the answer, as it does a D125 manager's.
-    expect((await call(w.owner, "POST", "/api/policies", { principal: `person:${w.leeId}`, effect: "deny", perm: "agent.run", resource: `agent:${w.bea}` })).status).toBe(201);
-    expect((await call(w.lee, "POST", `/api/requests/${listed[1]!.id}/answer`, { option: 0 })).status).toBe(403);
+    expect(sent.filter((x) => x.personId === w.leeId)).toEqual([]);
+    const beaReq = ((await j(await call(w.owner, "GET", "/api/requests?state=open"))).requests as Array<{ id: number; agentId: string }>).find((x) => x.agentId === w.bea)!;
+    expect((await call(w.lee, "POST", `/api/requests/${beaReq.id}/answer`, { option: 0 })).status).toBe(404);
   });
 
-  // Lead #625 [automapal-orcie-be]: the 201 body of a hire under a policy-managed agent shows that agent as the manager, as the
-  // agent reached by policy is one of Lee's (orgAgentIds); a managedBy set would blank it.
-  it("a hire under an agent Lee configures by policy answers 201 with that agent as its manager", async () => {
+  it("a hire under bea by lee is refused (lead #625)", async () => {
     const w = await world();
     await w.allow(w.bea);
-    const r = await call(w.lee, "POST", "/api/org/agents", { name: "Pia", reportsTo: w.bea, role: "Analyst", team: "Ops" });
-    expect(r.status).toBe(201);
-    const body = await j(r);
-    expect(body).toEqual({ id: expect.any(String), name: "Pia", role: "Analyst", team: "Ops", manager: w.bea });
-    const pia = ((await j(await call(w.owner, "GET", "/api/agents"))).agents as Array<{ id: string; name: string }>).find((a) => a.name === "Pia");
-    expect(pia?.id).toBe(body.id);
+    expect((await call(w.lee, "POST", "/api/org/agents", { name: "Pia", reportsTo: w.bea, role: "Analyst", team: "Ops" })).status).toBe(404);
+    expect(((await j(await call(w.owner, "GET", "/api/agents"))).agents as Array<{ name: string }>).some((a) => a.name === "Pia")).toBe(false);
   });
 });

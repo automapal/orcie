@@ -53,14 +53,12 @@ async function world() {
 }
 
 describe("Q187 DELETE /api/people/:id", { timeout: 60_000 }, () => {
-  it("removes a member: 204, every sign-in ends, grants, policy rows and DM cap go, off the list, past lines read \"Removed person\", audited", async () => {
+  it("removes a member: 204, every sign-in ends, grants and DM cap go, no person rows in policies, off the list, past lines read \"Removed person\", audited", async () => {
     const w = await world();
     const mia = await w.member("mia@example.com");
     const second = await login({ as: "person", email: "mia@example.com" });
     expect((await call(mia, "POST", `/api/conversations/${w.room}/messages`, { text: "hello from mia", clientMessageId: "q187a" })).status).toBe(201);
     await srv!.idle();
-    const pol = await call(w.owner, "POST", "/api/policies", { principal: `person:${mia.id}`, effect: "allow", perm: "agent.configure", resource: "agent:echo" });
-    expect(pol.status).toBe(201);
     const before = openSqlitePeople(dir, "default", new Date());
     try { expect(before.grants(mia.id).rooms).toEqual([w.room]); } finally { (before as { close?: () => void }).close?.(); }
 
@@ -82,12 +80,11 @@ describe("Q187 DELETE /api/people/:id", { timeout: 60_000 }, () => {
     expect(line).toMatchObject({ senderId: mia.id, senderName: "Removed person" });
     const kinds = await w.audit();
     expect(kinds.filter((e) => e.kind === "person.removed").map((e) => e.detail)).toEqual([`${mia.id} (member) by owner`]);
-    expect(kinds.some((e) => e.kind === "policy.set" && e.detail?.includes(`person:${mia.id}`) && e.detail.startsWith("-allow"))).toBe(true);
     // gone means gone: a second DELETE is 404, and signing in again makes a new pending person with a new id
     expect((await call(w.owner, "DELETE", `/api/people/${mia.id}`)).status).toBe(404);
   });
 
-  it("refuses: yourself 409, the first owner's record 409, a co-owner removing a co-owner 403, a member 404, an unknown id 404", async () => {
+  it("refuses: yourself 409, the first owner's record 409, a member 404, an unknown id 404; a co-owner may remove a co-owner (D3667 §7 D)", async () => {
     const w = await world();
     const mia = await w.member("mia@example.com");
     const bo = await w.member("bo@example.com"), cy = await w.member("cy@example.com");
@@ -102,12 +99,9 @@ describe("Q187 DELETE /api/people/:id", { timeout: 60_000 }, () => {
     const rec = await call(bo2, "DELETE", "/api/people/owner");
     expect(rec.status).toBe(409);
     expect(await rec.text()).toMatch(/"code":"owner_record"/);
-    const co = await call(bo2, "DELETE", `/api/people/${cy.id}`);
-    expect(co.status).toBe(403);
-    expect(await co.text()).toMatch(/"code":"first_owner_only"/);
     expect((await call(bo2, "DELETE", `/api/people/${bo.id}`)).status).toBe(409); // not yourself, co-owner too
-    // the first owner may remove a co-owner; a co-owner may remove a member
-    expect((await call(w.owner, "DELETE", `/api/people/${cy.id}`)).status).toBe(204);
+    // D3667 §7 D (lead #9632): owners are equal, so a co-owner may remove a co-owner, and a member
+    expect((await call(bo2, "DELETE", `/api/people/${cy.id}`)).status).toBe(204);
     expect((await call(bo2, "DELETE", `/api/people/${mia.id}`)).status).toBe(204);
     expect((await w.people()).map((x) => x.id).sort()).toEqual(["owner", bo.id].sort());
   });

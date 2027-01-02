@@ -43,6 +43,8 @@ export function createHiring(d: {
   accounts?: { check: (providerId: string, accountId: string) => Promise<{ code: string; error: string } | undefined>; first: (providerId: string) => Promise<string | undefined> };
   /** Starts a hired agent's container (fire and forget). */
   started?: (agentId: string) => void;
+  /** D3667 slice 2 [automapal-orcie-be-2] (§2): the agent that made a room with create_room becomes its room owner. */
+  roomCreated?: (roomId: string, agentId: string) => void;
   caps?: HireCaps;
   /**
    * #206: sets an agent's team, manager (agent id, "" = the owner) and responsibilities with the owner's PATCH rules (D125);
@@ -178,6 +180,7 @@ export function createHiring(d: {
       if (parsed.value.connectorConsent !== undefined || parsed.value.agentIds.some((x) => d.store.agent(x)?.providerId === "connected")) return refuse(ctx, name, "a connected agent joins a room only when the owner adds it");
       const room = d.store.createRoom(parsed.value);
       if (room === "no-agent") return refuse(ctx, name, "an agent in agentIds does not exist");
+      d.roomCreated?.(room.id, ctx.agentId);
       d.audit.record({ kind: "hr.room_created", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `created ${room.title}` }, d.clock.now());
       d.store.publishEvent({ type: "conversation", conversationId: room.id, unread: 0 });
       return `created room ${room.title} (id ${room.id})`;

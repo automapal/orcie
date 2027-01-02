@@ -185,7 +185,8 @@ describe("#1632 acceptance audit", { timeout: 60_000 }, () => {
     const ann = () => w.people().then((ps) => ps.find((p) => p.email === "ann@acme.example"));
     expect(await ann()).toMatchObject({ state: "approved", role: "member" });
     await w.signIn({ sub: "u-1", email: "ann@acme.example", groups: ["Guests"] });
-    expect(await ann()).toMatchObject({ role: "viewer" });
+    // D3667 §7 C [automapal-orcie-be-2]: a group mapped to viewer gives member.
+    expect(await ann()).toMatchObject({ role: "member" });
     await w.signIn({ sub: "u-1", email: "ann@acme.example", groups: ["Staff"] });
     expect(await ann()).toMatchObject({ role: "member" });
   });
