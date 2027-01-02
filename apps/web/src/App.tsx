@@ -1812,9 +1812,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           onClearReport={isOwner ? async () => { await api.clearAgentReport(profileAgent.id); setAllAgents((list) => list.map((a) => { if (a.id !== profileAgent.id) return a; const { report: _gone, ...rest } = a as typeof a & { report?: unknown }; return rest as typeof a; })); } : undefined}
           rooms={isOwner ? unarchived(conversations).filter((c) => c.kind === "room" && (c.memberIds ?? []).includes(profileAgent.id)).map((c) => ({ id: c.id, title: c.title, purpose: c.purpose })) : undefined}
           onOpenRoom={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }}
-          peerBudget={isOwner && sharedAgentsOk && profileAgent.kind !== "external" ? <PeerBudgetField api={api} agentId={profileAgent.id} onSignedOut={goSignedOut} /> : undefined}
+          peerBudget={isOwner && sharedAgentsOk ? <PeerBudgetField api={api} agentId={profileAgent.id} onSignedOut={goSignedOut} /> : undefined}
           access={isOwner ? <AccessTable api={api} kind="agent" id={profileAgent.id} isOwner policyVersion={policyVersion} onSignedOut={goSignedOut} /> : undefined}
-          peerConversations={isOwner && sharedAgentsOk && profileAgent.kind !== "external" ? <PeerConversations api={api} agentId={profileAgent.id} name={profileAgent.name} onSignedOut={goSignedOut}
+          peerConversations={isOwner && sharedAgentsOk ? <PeerConversations api={api} agentId={profileAgent.id} name={profileAgent.name} onSignedOut={goSignedOut}
             onOpen={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }} /> : undefined}
           sharing={isOwner ? <SharingPanel key={profileAgent.id} api={api} agentId={profileAgent.id} name={profileAgent.name} external={profileAgent.kind === "external"} people={orgPeople}
             rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, name: c.title }))} onSignedOut={goSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} /> : undefined}
