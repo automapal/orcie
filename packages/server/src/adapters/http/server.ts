@@ -10262,6 +10262,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!r) return notFound(res);
           if (r === "not-archived") return send(res, 409, { error: "archive the room first", code: "not_archived" });
           for (const fid of r.fileIds) if (store.fileRowExists?.(fid) !== true) fileDisk.remove(fid);
+          // Q171 / #85 [automapal-orcie-be-3]: a channel binding's files still scanning or held for this room go with it: the
+          // quarantine folder is removed, and a held file can no longer be let in to write bytes and a row for a room that is gone.
+          for (const b of channelStore.inConversation(id!)) channelFilesIn.revoke(b.bindingId);
           pluginRuntimeStore.dropTargetsIn(id!); // #1601 §3.1 [automapal-orcie-be-2]: a deleted room is no plugin's target
           audit.record({ kind: "room.deleted", detail: `${id}: ${r.messages} messages, ${r.fileIds.length} files` }, clock.now());
           recheckTodos();
