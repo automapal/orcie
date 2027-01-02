@@ -101,6 +101,7 @@ describe("#635 audit: the owner's sign-in holds after hand-back", () => {
     expect(spec).toContain('join(__dirname, "..", "fixtures", "p635-browser-server.mjs")');
     expect(harness).toMatch(/import \{ startServer \} from "\.\.\/\.\.\/server\/dist\/adapters\/http\/server\.js";[\s\S]*await startServer\(/);
     expect(harness).not.toMatch(/sidecars\.touch\(|createBrowserSidecars\(|browser\/release/);
+    expect(spec).toMatch(/await s\.advance\(IDLE_MS\);\s*\/\/[^\n]*\n\s*await s\.release\(\);\s*await s\.sweepAfter\(30_000\);/); // only the route's touch can keep it
     expect(spec).not.toMatch(/sidecars\.touch\(|createBrowserSidecars\(/);
   });
 });

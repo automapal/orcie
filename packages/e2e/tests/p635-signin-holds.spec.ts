@@ -62,6 +62,7 @@ async function serverWith(profile: string, mode: "headless-shell" | "restart") {
     await ctl("/idle");
   };
   const sweepAfter = (ms: number) => ctl("/sweep", { ms });
+  const advance = (ms: number) => ctl("/advance", { ms }); // the clock only: no sweep runs
   const help = () => ctl("/help"); // request_browser_help marks it in the sidecar
   /** Navigate the sidecar's page (the agent's, or the owner's through the live view: the same browser); its h1. */
   const goto = async (url: string) => (await ctl<{ h1: string }>("/goto", { url })).h1;
@@ -72,7 +73,7 @@ async function serverWith(profile: string, mode: "headless-shell" | "restart") {
     await fetch(`${ready.control}/stop`, { method: "POST" }).catch(() => child.kill("SIGTERM"));
     await gone;
   };
-  return { agent, call, turnNow, release, sweepAfter, help, goto, state, stop };
+  return { agent, call, turnNow, release, sweepAfter, advance, help, goto, state, stop };
 }
 
 let site: Server;
@@ -111,6 +112,9 @@ test("#635: a sign-in made while the owner holds the browser survives hand-back;
     for (let i = 0; i < 30; i++) await s.sweepAfter(30_000);
     expect((await s.state()).removed, "held by the owner: kept").toEqual([]);
     expect(await s.goto(`${siteUrl}/login`)).toBe("Signed in"); // the owner, through the live view
+    // Then the idle time passes with no sweep: the sweeps' busy refresh (#635) last ran before it, so from here only the
+    // release route's touch can keep the browser (Q158: without it, the sweep below removes it).
+    await s.advance(IDLE_MS);
 
     // Hand-back: the owner's POST /browser/release (its route touches the sidecar), then the next 30 s sweep runs before the resumed turn.
     await s.release();

@@ -96,6 +96,7 @@ const ctl = createServer(async (req, res) => {
       }
       case "/idle": await srv.idle(); return ok({});
       case "/help": runtime.control = { holder: "agent", pending: true }; return ok({}); // request_browser_help marks it in the sidecar
+      case "/advance": now += Number(body.ms ?? 0); return ok({}); // the clock only, no sweep
       case "/sweep": now += Number(body.ms ?? 0); await srv.browserSweep(); return ok({});
       case "/goto": { const p = await runtime.page(); await p.goto(body.url); return ok({ h1: await p.locator("h1").textContent({ timeout: 2_000 }) }); }
       case "/state": return ok({ starts: runtime.starts, removed: runtime.removed, opened: runtime.opened });
