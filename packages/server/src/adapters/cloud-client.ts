@@ -201,18 +201,25 @@ export function createCloudSignIn(o: {
     async chatCall(b, req) {
       const instanceId = api.instanceId();
       if (!instanceId) return { kind: "error", code: "cloud_refused" };
+      // The cloud's wire (cloud chat-google.ts call()): body is a JSON object, and there is no media field (the cloud tells a
+      // download from the media/ path); it answers {status, content_type, body (base64url)} whatever the body is.
+      let body: unknown;
+      if (req.body !== undefined) {
+        try { body = JSON.parse(req.body); } catch { return { kind: "error", code: "bad_params" }; }
+        if (typeof body !== "object" || body === null || Array.isArray(body)) return { kind: "error", code: "bad_params" };
+      }
       const r = await signedPost("/api/v1/chat/call", { instance_id: instanceId, provider: b.provider, space: b.space, binding_ref: b.bindingRef, method: req.method, path: req.path,
-        ...(req.query ? { query: req.query } : {}), ...(req.body !== undefined ? { body: req.body } : {}), ...(req.media ? { media: true } : {}),
+        ...(req.query ? { query: req.query } : {}), ...(body !== undefined ? { body } : {}),
         nonce: randomBytes(18).toString("base64url"), iat: o.nowS() }, SIGN_CHAT_CALL, req.media ? CHAT_CALL_MAX.media : CHAT_CALL_MAX.body);
       if (r.status === 0 || r.status >= 500) return { kind: "error", code: "cloud_unreachable" };
       if (r.status === 429) return { kind: "error", code: "rate_limited" };
       if (r.status === 403 && r.json?.["error"] === "path_not_allowed") return { kind: "error", code: "path_not_allowed" };
       if (r.status !== 200) return { kind: "error", code: "cloud_refused" };
-      const status = r.json?.["status"], body = r.json?.["body"], h = r.json?.["headers"];
-      const ct = typeof h === "object" && h !== null ? (h as Record<string, unknown>)["content-type"] : undefined;
-      if (!HTTP_STATUS(status) || typeof body !== "string" || (ct !== undefined && (typeof ct !== "string" || ct.length > 200))) return { kind: "error", code: "bad_response" };
-      const headers: Record<string, string> = typeof ct === "string" ? { "content-type": ct } : {};
-      return { kind: "ok", status, headers, body };
+      const status = r.json?.["status"], got = r.json?.["body"], ct = r.json?.["content_type"];
+      if (!HTTP_STATUS(status) || typeof got !== "string" || !/^[A-Za-z0-9_-]*$/.test(got) || (ct !== undefined && (typeof ct !== "string" || ct.length > 200))) return { kind: "error", code: "bad_response" };
+      const headers: Record<string, string> = typeof ct === "string" && ct !== "" ? { "content-type": ct } : {};
+      const raw = Buffer.from(got, "base64url");
+      return { kind: "ok", status, headers, body: req.media ? raw.toString("base64") : raw.toString("utf8") };
     },
     authorizeUrl(p) {
       const q = new URLSearchParams({ instance: api.instanceId() ?? "", purpose: p.purpose, state: p.state, nonce: p.nonce, redirect_uri: p.redirectUri });
