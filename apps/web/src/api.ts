@@ -21,6 +21,7 @@ import { FILE_ID_PATTERN, type ChannelHeldFile } from "./contract";
 import { channelBindingCreatedOf, channelBindingOf, isPairCode, pluginChannelsOf, roomChannelsOf, type ChannelBinding, type ChannelBindingCreated, type ChannelGrant, type ChannelSenders, type NewChannelBinding, type PluginChannelsView, type RoomChannel } from "./channelBindings";
 import { entryFilesOf } from "./channelFiles";
 import { PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_OAUTH_LIMITS, PLUGIN_OAUTH_SCOPE, type PluginChannelJwt, type PluginOAuthDecl, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_LIMITS, PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_SECRET_NAME, type PluginBadge, type PluginChatChannelEntry, type PluginGrants, type PluginManifest, type PluginSecretSlot } from "./contract";
+import { PLUGIN_SETTING_NEEDS, PLUGIN_SETTINGS_LIMITS, type PluginSetting, type PluginSettingOption } from "./contract"; // Q160 [automapal-orcie-fe-3]
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, AgentPluginToolsView, McpToolApproval, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
@@ -4147,6 +4148,56 @@ function channelJwtOf(v: unknown): PluginChannelJwt | undefined {
   if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(issuer) && !/^https:\/\/[^/?#\s]+/.test(issuer)) return undefined;
   return httpsHostOf(j.jwksUrl, 2048) ? { issuer, jwksUrl: j.jwksUrl as string } : undefined;
 }
+/** Q160 (#2038 §6.2) [automapal-orcie-fe-3]: `manifest.settings`, well-formed entries only (the SDK's rules). A choice with a bad
+ *  option is left out; a field whose `when` names a choice or value that wasn't kept is left out, and a secret field must fill one of
+ *  the kept top-level slots, at most once. */
+export function settingsOf(v: unknown, secrets: readonly PluginSecretSlot[]): PluginSetting[] {
+  if (!Array.isArray(v)) return [];
+  const word = (x: unknown): x is string => typeof x === "string" && x.length <= 32 && PLUGIN_PORT_ID.test(x);
+  const text = (x: unknown, max: number) => (typeof x === "string" && x.length > 0 ? x.slice(0, max) : undefined);
+  const out: PluginSetting[] = [];
+  const choices = new Map<string, readonly string[]>();
+  const slots = new Set<string>();
+  for (const e of (v as unknown[]).slice(0, PLUGIN_SETTINGS_LIMITS.entries)) {
+    if (typeof e !== "object" || e === null) continue;
+    const s = e as Record<string, unknown>;
+    const label = text(s.label, PLUGIN_LIMITS.labelChars);
+    if (!word(s.id) || !label || out.some((x) => x.id === s.id)) continue;
+    const sid = s.id;
+    if (s.type === "choice") {
+      const raw = Array.isArray(s.options) ? (s.options as unknown[]) : [];
+      if (raw.length < PLUGIN_SETTINGS_LIMITS.optionsMin || raw.length > PLUGIN_SETTINGS_LIMITS.optionsMax) continue;
+      const options = raw.flatMap((o): PluginSettingOption[] => {
+        if (typeof o !== "object" || o === null) return [];
+        const x = o as Record<string, unknown>;
+        const l = text(x.label, PLUGIN_LIMITS.labelChars);
+        const needs = PLUGIN_SETTING_NEEDS.find((n) => n === x.needs);
+        const notice = text(x.notice, PLUGIN_SETTINGS_LIMITS.noticeChars);
+        if (!word(x.value) || !l || ("needs" in x && !needs) || ("notice" in x && !notice)) return [];
+        return [{ value: x.value, label: l, ...(needs ? { needs } : {}), ...(notice ? { notice } : {}) }];
+      });
+      const values = options.map((o) => o.value);
+      if (options.length !== raw.length || new Set(values).size !== values.length || options.every((o) => o.needs)) continue;
+      choices.set(sid, values);
+      out.push({ id: sid, type: "choice", label, options });
+      continue;
+    }
+    let when: Record<string, string> | undefined;
+    if ("when" in s) {
+      const w = s.when;
+      if (typeof w !== "object" || w === null || Array.isArray(w)) continue;
+      const pairs = Object.entries(w as Record<string, unknown>);
+      if (pairs.length === 0 || !pairs.every(([k, x]) => typeof x === "string" && (choices.get(k) ?? []).includes(x))) continue;
+      when = Object.fromEntries(pairs) as Record<string, string>;
+    }
+    if (s.type === "audience") out.push({ id: sid, type: "audience", label, ...(when ? { when } : {}) });
+    else if (s.type === "secret" && typeof s.slot === "string" && secrets.some((x) => x.name === s.slot) && !slots.has(s.slot)) {
+      slots.add(s.slot);
+      out.push({ id: sid, type: "secret", label, slot: s.slot, ...(when ? { when } : {}) });
+    }
+  }
+  return out;
+}
 /** The upload answer, or undefined when it isn't one. Malformed ports, hosts and slots are left out, so the form can't offer them. */
 export function pluginPendingOf(v: unknown): PluginPending | undefined {
   if (typeof v !== "object" || v === null) return undefined;
@@ -4214,6 +4265,7 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
     return [{ id: e.id, label, ...(typeof e.hook === "string" ? { hook: e.hook } : {}), ...(jwt ? { jwt } : {}), ...(secretsOk.length ? { secrets: secretsOk } : {}), ...(files ? { files } : {}) }];
   }), (e) => e.id).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.channelsEntries);
   if (channels.length) ports.channels = channels;
+  const settings = settingsOf(m.settings, secrets);
   const runtime = m.runtime === "node20" ? m.runtime : "node20";
   return {
     pendingId: o.pendingId,
@@ -4222,6 +4274,7 @@ export function pluginPendingOf(v: unknown): PluginPending | undefined {
     manifest: {
       id, name, version, author: str(m.author, PLUGIN_LIMITS.authorChars) ?? "", orcieApi: str(m.orcieApi, 40) ?? "", entry: str(m.entry, 255) ?? "", runtime,
       ports, net, ...(oauth ? { oauth } : {}), ...(secrets.length ? { secrets } : {}), ...(people.length ? { people: [...new Set(people)] } : {}), ...(tools.length ? { tools } : {}),
+      ...(settings.length ? { settings } : {}),
     },
   };
 }
