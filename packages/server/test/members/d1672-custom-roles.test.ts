@@ -128,12 +128,8 @@ describe("#1672 slice 4 custom roles (§12 item 4)", () => {
     // a role:member policy doesn't reach a custom-role holder: the custom role is the role policies see
     await w.set("role:member", "deny", "agent.configure", `agent:${w.B}`);
     expect((await limits(w.mia, w.B)).status).toBe(200);
-    // a viewer-based role can't send
-    expect((await call(w.owner, "POST", "/api/roles", { name: "audit", label: "Auditors", base: "viewer" })).status).toBe(201);
-    const v = await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "audit", canSend: true, rooms: [w.room] });
-    expect(v.status).toBe(200);
-    expect(await json(v)).toMatchObject({ role: "viewer", customRole: "audit", canSend: false });
-    expect((await limits(w.mia, w.B)).status).toBe(404);
+    // D3667 slice 1 (Q192) [automapal-orcie-fe]: a viewer base is refused now (space roles are owner and member only)
+    expect((await call(w.owner, "POST", "/api/roles", { name: "audit", label: "Auditors", base: "viewer" })).status).toBe(400);
   });
 
   it("DELETE: built-in roles can't be deleted; a role in use or the default answers 409; deleting drops its policies, audited", async () => {

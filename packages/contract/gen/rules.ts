@@ -11,7 +11,7 @@ export type MemberStreamEventStatus = "idle" | "working" | "browsing" | "stopped
 export type OwnerStreamEventType = "message" | "conversation" | "agent" | "typing" | "session-revoked" | "resync";
 export type OwnerStreamEventStatus = "idle" | "working" | "browsing" | "stopped" | "unhealthy";
 export type PersonViewState = "pending" | "approved" | "disabled";
-export type PersonViewRole = "owner" | "member" | "viewer";
+export type PersonViewRole = "owner" | "member";
 export type PersonPatchState = "approved" | "disabled";
 export type SigninSourceViewKind = "google" | "password" | "plugin";
 export type SigninSourceViewState = "ok" | "unavailable";
@@ -19,7 +19,7 @@ export type SigninSourceSettingKind = "google" | "password" | "plugin";
 export type SigninSourceSettingState = "ok" | "unavailable";
 export type SigninOutcomeSignin = "failed" | "rate_limited" | "disabled";
 export type PeopleRefusalError = "pending" | "not_found" | "owner_record" | "bad_request";
-export type SessionBodyRole = "owner" | "member" | "viewer";
+export type SessionBodyRole = "owner" | "member";
 export type SessionBodyPersonState = "pending" | "approved" | "disabled";
 export type SessionBodyVia = "local" | "public" | "lan" | "tailscale";
 export type SessionBodyLocale = "en" | "zh-CN";
@@ -400,8 +400,7 @@ export const RULES = {
       "kind": "string",
       "allowed": [
         "owner",
-        "member",
-        "viewer"
+        "member"
       ],
       "required": true
     },
@@ -646,8 +645,7 @@ export const RULES = {
       "kind": "string",
       "allowed": [
         "owner",
-        "member",
-        "viewer"
+        "member"
       ],
       "required": true
     },

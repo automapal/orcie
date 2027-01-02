@@ -65,7 +65,7 @@ export function AccessTable({ api, kind, id, isOwner, policyVersion = 0, onSigne
     // verbs follows kind; policyVersion and reload read the table again.
   }, [api, resource, open, isOwner, policyVersion, reload, fail]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const candidates = people.filter((p) => p.state === "approved" && (p.role === "member" || p.role === "viewer"));
+  const candidates = people.filter((p) => p.state === "approved" && p.role === "member");
   const personOf = (principal: string) => (principal.startsWith("person:") ? people.find((p) => p.id === principal.slice(7)) : undefined);
 
   // Who the add form gives to: a person while there is one to pick, else a group when a source reports groups.

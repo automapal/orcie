@@ -14,7 +14,7 @@ message PersonView {
   // Verified email from Google, lowercased; "" for the owner when signed in only with the local link.
   string email = 3 [(rules).required = true];
   string state = 4 [(rules) = {allowed: ["pending", "approved", "disabled"], required: true}];
-  string role = 5 [(rules) = {allowed: ["owner", "member", "viewer"], required: true}];
+  string role = 5 [(rules) = {allowed: ["owner", "member"], required: true}];
   string created_at = 6 [(rules).required = true];
   optional string last_seen_at = 7;
   // The person has a Google account bound (for the owner: linked in Settings).

@@ -87,7 +87,7 @@ describe("D115: People for co-owners", () => {
     fireEvent.click(within(rows[1]!).getByTestId("person-2fa-reset-confirm"));
     await waitFor(() => expect(resetOwnerTwoFactor).toHaveBeenCalledWith("p-co"));
   });
-  it("Make a member sends member/viewer access (the demote)", async () => {
+  it("Make a member sends member access (the demote)", async () => {
     const setAccess = vi.fn(async () => undefined);
     mount(true, { setAccess });
     const rows = await screen.findAllByTestId("person-row");
@@ -95,7 +95,8 @@ describe("D115: People for co-owners", () => {
     expect(screen.getByTestId("edit-access-demote-note")).toHaveTextContent("a member");
     expect(screen.queryByTestId("access-role-owner")).toBeNull();
     fireEvent.click(screen.getByTestId("edit-access-save"));
-    await waitFor(() => expect(setAccess).toHaveBeenCalledWith("p-co", { role: "viewer", canSend: false, rooms: [] }));
+    // D3667 slice 1 (Q192) [automapal-orcie-fe]: no viewer role; the demote is a member
+    await waitFor(() => expect(setAccess).toHaveBeenCalledWith("p-co", { role: "member", canSend: false, rooms: [] }));
   });
   it("a co-owner can't manage the other owner", async () => {
     mount(false);

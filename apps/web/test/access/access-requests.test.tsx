@@ -38,7 +38,7 @@ describe("access requests on the Needs you page (D78)", () => {
     expect(screen.queryAllByTestId("access-agent")).toHaveLength(0);
     expect(screen.getByTestId("access-nothing")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("access-approve-confirm"));
-    await waitFor(() => expect(approveAccess).toHaveBeenCalledWith("p_ann", { role: "viewer", rooms: [] }));
+    await waitFor(() => expect(approveAccess).toHaveBeenCalledWith("p_ann", { role: "member", rooms: [] }));
   });
   it("sends exactly what the owner ticked, and canSend only with the send choice", async () => {
     const approveAccess = vi.fn(async () => ({}));
