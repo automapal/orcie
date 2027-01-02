@@ -22,6 +22,8 @@ type DeliverResult = PluginPluginCalls["channel.deliver"][1];
 type VerifyResult = PluginPluginCalls["hook.verify"][1];
 type OAuthParams = PluginPluginCalls["oauth.token"][0];
 type OAuthResult = PluginPluginCalls["oauth.token"][1];
+type CloudCallParams = PluginPluginCalls["cloud.call"][0];
+type CloudCallResult = PluginPluginCalls["cloud.call"][1];
 
 /** A binding as the host keeps it: "pairing" until a group sends its code, "on" once bound, "revoked" after `revoke`. */
 export interface HarnessBinding {
@@ -79,6 +81,8 @@ export interface HarnessOptions {
   readonly now?: () => number;
   /** #1795 §14.3 [automapal-orcie-be-4]: the answer to `oauth.token`. Default: a fixed test token, good for an hour. */
   readonly oauth?: (p: OAuthParams) => OAuthResult | Promise<OAuthResult>;
+  /** Q150c (#2038 §6.1) [automapal-orcie-fe-3]: the answer to `cloud.call`. Default `{error: {code: "not_shared"}}`, as for an own-mode binding. */
+  readonly cloudCall?: (p: CloudCallParams) => CloudCallResult | Promise<CloudCallResult>;
 }
 
 export interface PluginHarness {
@@ -95,6 +99,8 @@ export interface PluginHarness {
   readonly logs: PluginPluginCalls["log"][0][];
   /** #1795: each `oauth.token` call, as sent. */
   readonly oauthCalls: OAuthParams[];
+  /** Q150c: each `cloud.call`, as sent. */
+  readonly cloudCalls: CloudCallParams[];
   readonly kv: Map<string, string>;
   /** Any host call. A refusal rejects with a PluginError. */
   call(method: string, params: Record<string, unknown>): Promise<unknown>;
@@ -114,7 +120,7 @@ export interface PluginHarness {
   /** §3.4: a request on a binding's hook URL. An unknown or revoked key answers 404 without waking the plugin. */
   channelHook(hookKey: string, req?: { headers?: Record<string, string>; body?: string }): Promise<PluginHostCalls["hook.request"][1]>;
   /** §4: the agent replies in a binding's thread (default: the latest delivery's). A revoked binding's reply is dropped. */
-  reply(bindingRef: string, r: { text: string; thread?: string; files?: readonly HarnessReplyFile[] }): Promise<PluginHostCalls["channel.reply"][1] | { dropped: "revoked" }>;
+  reply(bindingRef: string, r: { text: string; thread?: string; files?: readonly HarnessReplyFile[]; mode?: "cloud" | "own" }): Promise<PluginHostCalls["channel.reply"][1] | { dropped: "revoked" }>;
   /** #1794 §3.2: core asks for one file a delivery named; the plugin fills a fresh one-use `saveRef` (see `saved`). */
   fileGet(bindingRef: string, key: string): Promise<PluginHostCalls["channel.file_get"][1] & { saveRef: string }>;
   readonly saved: HarnessSaved[];
@@ -160,6 +166,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
   const fetches: FetchParams[] = [];
   const logs: PluginPluginCalls["log"][0][] = [];
   const oauthCalls: OAuthParams[] = [];
+  const cloudCalls: CloudCallParams[] = [];
   const kv = new Map<string, string>();
   const threads = new Map<string, number>();
   const keys = new Map<string, PostResult>();
@@ -343,24 +350,27 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
     const r = requests.get(p.requestId);
     let result: VerifyResult;
     if (r === undefined || now() - r.at > L.requestIdTtlMs || r.verifies >= L.verifiesPerRequest) result = { ok: false, code: "no_request" };
+    // #2038 §5: the harness opens no request from a cloud push, so `cloud` never passes here.
+    else if (p.scheme.type === "cloud" || p.slot === undefined) { r.verifies++; result = { ok: false, code: "bad_signature" }; }
     else {
+      const q = p as Extract<PluginPluginCalls["hook.verify"][0], { slot: string }>;
       r.verifies++;
       const row = r.bindingRef !== undefined ? bindings.find((b) => b.bindingRef === r.bindingRef) : undefined;
       const entry = row !== undefined ? channelEntry(row.channel) : undefined;
-      const slot = (entry?.secrets ?? []).find((s) => s.name === p.slot);
-      const jwt = p.scheme.type === "jwt-rs256";
+      const slot = (entry?.secrets ?? []).find((s) => s.name === q.slot);
+      const jwt = q.scheme.type === "jwt-rs256";
       // #1795: `jwt-rs256` reads only a binding's audience slot on an entry with `jwt`; no other scheme reads an audience slot.
       const scoped = row !== undefined
         ? slot !== undefined && (jwt ? isPluginAudienceSlot(slot) && entry?.jwt !== undefined : !isPluginAudienceSlot(slot))
-        : !jwt && !channelSlots.has(p.slot);
-      const secret = row !== undefined ? row.secrets[p.slot] : grants.secrets.includes(p.slot) ? opts.secrets?.[p.slot] : undefined;
+        : !jwt && !channelSlots.has(q.slot);
+      const secret = row !== undefined ? row.secrets[q.slot] : grants.secrets.includes(q.slot) ? opts.secrets?.[q.slot] : undefined;
       if (!scoped) result = { ok: false, code: "secret_scope" };
       else if (secret === undefined || secret === "") result = { ok: false, code: "no_secret" };
-      else if (p.scheme.type === "jwt-rs256") result = verifyJwt(r, p.scheme, entry!.jwt!.issuer, secret);
-      else result = verifyScheme(r, p.scheme, secret);
+      else if (q.scheme.type === "jwt-rs256") result = verifyJwt(r, q.scheme, entry!.jwt!.issuer, secret);
+      else result = verifyScheme(r, q.scheme, secret);
       if (result.ok) r.verified = true;
     }
-    verifies.push({ requestId: p.requestId, slot: p.slot, result });
+    verifies.push({ requestId: p.requestId, slot: p.slot ?? "", result }); // a `cloud` check names no slot
     return result;
   }
 
@@ -436,6 +446,9 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       case "oauth.token":
         oauthCalls.push(p as OAuthParams);
         return (await opts.oauth?.(p as OAuthParams)) ?? { accessToken: "harness-test-token", expiresAt: now() + 3_600_000 };
+      case "cloud.call":
+        cloudCalls.push(p as unknown as CloudCallParams);
+        return (await opts.cloudCall?.(p as unknown as CloudCallParams)) ?? { error: { code: "not_shared" } };
       default:
         throw new PluginError("unknown_method");
     }
@@ -537,7 +550,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       await readyNow;
     },
     get ready() { return ready; },
-    registered, posts, fetches, logs, oauthCalls, kv, saved, uploads,
+    registered, posts, fetches, logs, oauthCalls, cloudCalls, kv, saved, uploads,
     lastPost: () => results.at(-1),
     call,
     callTool: (name, input, c = { agent: "ag_test" }) => call("tool.call", { name, input, call: c }) as Promise<PluginHostCalls["tool.call"][1]>,
@@ -582,7 +595,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       const out = channelEntry(row.channel)?.files?.out === true;
       if (!out && (r.files ?? []).length > 0) {
         const res = await (call("channel.reply", {
-          bindingRef, group: row.group ?? "", replyTo, threadRef: thread, text: r.text, key: String(++seq),
+          bindingRef, group: row.group ?? "", replyTo, threadRef: thread, text: r.text, key: String(++seq), ...(r.mode !== undefined ? { mode: r.mode } : {}),
         }) as Promise<PluginHostCalls["channel.reply"][1]>);
         return "ok" in res ? { ok: true as const, files: (r.files ?? []).map(() => ({ error: "files_off" })) } : res;
       }
@@ -594,7 +607,7 @@ export function pluginHarness(plugin: Plugin, opts: HarnessOptions): PluginHarne
       });
       try {
         return await (call("channel.reply", {
-          bindingRef, group: row.group ?? "", replyTo, threadRef: thread, text: r.text, key: String(++seq), ...(refs.length > 0 ? { files: refs } : {}),
+          bindingRef, group: row.group ?? "", replyTo, threadRef: thread, text: r.text, key: String(++seq), ...(refs.length > 0 ? { files: refs } : {}), ...(r.mode !== undefined ? { mode: r.mode } : {}),
         }) as Promise<PluginHostCalls["channel.reply"][1]>);
       } finally {
         for (const f of refs) fileRefs.delete(f.fileRef);

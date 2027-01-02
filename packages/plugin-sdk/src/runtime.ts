@@ -116,6 +116,10 @@ export interface Orcie {
     /** `"Bearer <token>"` for an Authorization header; a refusal throws PluginError with its code. */
     bearer(p: PluginPluginCalls["oauth.token"][0]): Promise<string>;
   };
+  /** Q150c (#2038 §6.1) [automapal-orcie-fe-3]: a provider call made by the cloud, for a shared-mode binding only. The host's answer as is. */
+  readonly cloud: {
+    call(p: PluginPluginCalls["cloud.call"][0]): Promise<PluginPluginCalls["cloud.call"][1]>;
+  };
 }
 
 export type HookRequest = PluginHostCalls["hook.request"][0];
@@ -168,6 +172,8 @@ export interface ChannelReply {
   readonly key: string;
   /** #1794 §6: the files core let go with this reply (empty when none). Each `fileRef` is good only until the reply returns. */
   readonly files: readonly PluginChannelReplyFile[];
+  /** Q150c (#2038 §6.1) [automapal-orcie-fe-3]: `cloud` for a shared-mode binding: send the reply with `orcie.cloud.call`. Otherwise `own`. */
+  readonly mode: "cloud" | "own";
 }
 /** #1794 §6: how one reply file went; `{error}` holds a short code such as `upload_failed`. */
 export type ChannelReplyFileResult = { ok: true } | { error: string };
@@ -357,6 +363,7 @@ export function definePlugin(def: PluginDefinition): Plugin {
           return `Bearer ${r.accessToken}`;
         },
       },
+      cloud: { call: (p) => call("cloud.call", p) },
     };
 
     function channelDef(id: string | undefined): ChannelDefinition | undefined {
@@ -387,7 +394,7 @@ export function definePlugin(def: PluginDefinition): Plugin {
         bindingRef: p.bindingRef, channel: b.channel, ...(b.tenant !== undefined ? { tenant: b.tenant } : {}), group: p.group,
         ...(b.groupLabel !== undefined ? { groupLabel: b.groupLabel } : {}), replyTo: p.replyTo, threadRef: p.threadRef,
         text: String(p.text).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.replyTextChars), key: p.key,
-        files: Array.isArray(p.files) ? p.files : [],
+        files: Array.isArray(p.files) ? p.files : [], mode: p.mode === "cloud" ? "cloud" : "own",
       };
       let given: unknown;
       try {

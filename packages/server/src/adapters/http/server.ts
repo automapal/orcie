@@ -125,6 +125,8 @@ import { createNameStatement, nameHeldBy } from "../name-statement.js";
 import { loadPeerIdentity, instanceIdOf } from "../peer-identity.js";
 import { CLOUD_URL, createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type DisconnectReason, type NameClaimRefusal } from "../cloud-client.js";
 import { InstanceLimits, openTunnel } from "@orcie/relay";
+import { createCloudPushIntake } from "../../domain/cloud-push-intake.js";
+import { createCloudCall } from "../../domain/cloud-call.js";
 import { tarCommand } from "../platform.js";
 import { instanceCertSource, defaultTlsDir } from "../instance-tls-cert.js";
 import { ensureInstanceTlsKey, TLS_KEY_FILE } from "../instance-tls-key.js";
@@ -1964,6 +1966,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   channelsSweep.unref();
   const pluginHost = createPluginRuntime({ notifier, prefs: notifyPrefs, store: pluginRuntimeStore, serverKey, audit, now: () => clock.now(), channels,
     oauth: pluginOAuth,
+    // Q150c (#2038 §6.1) [automapal-orcie-fe-3]: `cloud.call`, set up with the cloud client further down (called only once plugins run).
+    cloudCall: (pid, params, scope) => pluginCloudCall.call(pid, params, scope),
+    isSharedScope: (pid, scope) => pluginCloudCall.isShared(pid, scope),
     processes: opts.plugins?.processes ?? (() => { throw new Error("no plugin runtime"); }),
     // #1440 slice 3 [automapal-orcie-be-4]: a plugin's `fetch`. No slot can be set yet (secret storage comes with the settings slice),
     // so a `{{secret:..}}` answers secret_not_set.
@@ -11288,6 +11293,25 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   let c1Stopped = false;
   let c1Polling = false;
   const c1Again = (ms: number) => { if (c1Stopped) return; clearTimeout(c1Timer); c1Timer = setTimeout(() => { void c1Connect(); }, ms); c1Timer.unref(); };
+  // Q150c (#2038 §5): chat pushes from the cloud. Until Q159 stores shared-mode bindings (reach, space, a stored ref) there is no
+  // shared-mode binding and no pair code, so every push is refused with no_binding before its body is looked at.
+  // Q150c (#2038 §6.1) [automapal-orcie-fe-3]: until Q159 stores a binding's reach, space and ref, no binding is shared-mode, so
+  // every `cloud.call` is answered `not_shared`.
+  const pluginCloudCall = createCloudCall({
+    sharedBinding: () => undefined,
+    send: (b, req) => cloud.chatCall?.(b, req) ?? Promise.resolve({ kind: "error" as const, code: "cloud_unreachable" as const }),
+    nowMs: () => clock.now().getTime(),
+    audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); },
+  });
+  const cloudPushes = createCloudPushIntake({
+    verify: (token, body) => cloud?.verifyPush?.(token, body) ?? { ok: false, reason: "unknown_kid" },
+    hasSharedBinding: () => false,
+    hasLiveCode: () => false,
+    cloudBinding: () => undefined,
+    openRequest: (pid, path, bid, headers, body, via) => channels.openRequest(pid, path, bid, headers, body, via),
+    hookRequest: (pid, params) => pluginHost.callPlugin(pid, "hook.request", params),
+    audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); },
+  });
   const c1Connect = async (): Promise<void> => {
     const name = cloudStore.nameState().active;
     if (c1Stopped || c1Tunnel || !relay || staticPublic || !cloud?.instanceId() || !name) return;
@@ -11298,6 +11322,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       relay: relay.url, ...(relay.tunnelHost ? { tunnelHost: relay.tunnelHost } : {}), ...(relay.ca ? { ca: relay.ca } : {}),
       name, instanceId: cloud.instanceId()!, key: createPrivateKey(loadPeerIdentity(opts.dataDir).keyPem),
       target: { host: "127.0.0.1", port }, publicHost: c1PublicHost(name), passthrough: c1Cert, limits: c1Limits, enabled: () => cloudStore.cloudAccess(),
+      onPush: cloudPushes.onPush, onPushDelivered: (e, body) => { void cloudPushes.onPushDelivered(e, body); }, onPushDropped: cloudPushes.onPushDropped,
       onState: (st) => {
         if (c1Stopped) return; // a state change arriving after stop() must not write to a closed audit database
         if (st.kind === "ready") { c1Tunnel_state = "ready"; c1Backoff = 1000; c1Why = ""; audit.record({ kind: "cloud.tunnel_up", detail: name }, clock.now()); }

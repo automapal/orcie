@@ -410,6 +410,19 @@ export type PluginHookVerifyScheme =
   | { type: "token"; field: string; header?: undefined }
   /** #1795 §14.2: a token signed by the chat service, checked against the entry's `jwt` and the binding's audience slot. */
   | { type: "jwt-rs256"; header: string; prefix?: string };
+/** #2038 §5 [automapal-orcie-fe-3]: no slot; `ok` only for a request core opened from a cloud push whose envelope it checked. */
+export type PluginHookVerifyCloud = { type: "cloud" };
+/** [automapal-orcie-fe-3] Q150c (#2038 §6.1): `cloud.call`, a provider API call made by the cloud for a shared-mode binding. */
+export const PLUGIN_CLOUD_CALL_LIMITS = { perMinute: 60, mediaBytesPerDay: 50 * 1024 * 1024, bodyBytes: 1024 * 1024, mediaBytes: 10 * 1024 * 1024, pathChars: 512, queryKeys: 16 } as const;
+export const PLUGIN_CLOUD_CALL_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+/** The codes `cloud.call` answers `{error: {code}}` with. `not_shared`: the plugin isn't working for a shared-mode binding. */
+export const PLUGIN_CLOUD_CALL_CODES = ["bad_params", "not_shared", "rate_limited", "path_not_allowed", "cloud_refused", "cloud_unreachable", "bad_response"] as const;
+export type PluginCloudCallCode = (typeof PLUGIN_CLOUD_CALL_CODES)[number];
+/** `path` is relative to the provider's API root (`spaces/…`, `media/…`); `body` is JSON text; `media` asks for the body as base64. */
+export interface PluginCloudCallRequest {
+  method: (typeof PLUGIN_CLOUD_CALL_METHODS)[number]; path: string; query?: Record<string, string>; body?: string; media?: boolean;
+}
+export type PluginCloudCallResult = { status: number; headers: Record<string, string>; body: string } | { error: { code: PluginCloudCallCode } };
 
 /** `orcie-plugin.json` (§2). Unknown fields are refused, so every permission is one of the typed fields. */
 export interface PluginManifest {
@@ -509,8 +522,9 @@ export interface PluginHostCalls {
   "tool.call": [{ name: string; input: Record<string, unknown>; call: { agent: string; person?: string; thread?: string } }, { text: string } | { error: { code: string; message?: string } }];
   /** #1662 §4: send the agent's reply into the bound group. `key` is idempotent across the plugin's retries. */
   /** #1794 §6: `files[]` go out with the text under the same `key`; the plugin answers each file `{ok}` or `{error}`, in order. */
+  /** Q150c (#2038 §6.1) [automapal-orcie-fe-3]: `mode` is `cloud` for a shared-mode binding, whose reply goes out by `cloud.call`; absent is own mode. */
   "channel.reply": [
-    { bindingRef: string; group: string; replyTo: string; threadRef: string; text: string; key: string; files?: readonly PluginChannelReplyFile[] },
+    { bindingRef: string; group: string; replyTo: string; threadRef: string; text: string; key: string; files?: readonly PluginChannelReplyFile[]; mode?: "cloud" | "own" },
     { ok: true; files?: readonly ({ ok: true } | { error: string })[] } | { error: { code: string } },
   ];
   /** #1794 §3.2: fetch one delivered file into the quarantine slot `saveRef`, with `fetch` `saveTo`. */
@@ -531,7 +545,10 @@ export interface PluginPluginCalls {
     files?: readonly PluginChannelDeliverFile[];
   }, { seq: number; thread: string; duplicate?: true }];
   /** #1662 §3.4: check the current `hook.request` against a binding secret slot, without the secret reaching the plugin. */
-  "hook.verify": [{ requestId: string; scheme: PluginHookVerifyScheme; slot: string }, { ok: true } | { ok: false; code: PluginHookVerifyCode }];
+  "hook.verify": [
+    { requestId: string; scheme: PluginHookVerifyScheme; slot: string } | { requestId: string; scheme: PluginHookVerifyCloud; slot?: undefined },
+    { ok: true } | { ok: false; code: PluginHookVerifyCode },
+  ];
   /** #1601 §3.2: post into the room the owner chose for `entry`. `as` is "self" (the default) or a personRef; `thread` a threadRef. */
   "messages.post": [{ entry: string; text: string; as?: string; thread?: string; key?: string }, { thread: string; seq: number }];
   "ready": [Record<string, never>, { ok: true }];
@@ -543,6 +560,8 @@ export interface PluginPluginCalls {
   "log": [{ level: "debug" | "info" | "warn" | "error"; text: string }, { ok: true }];
   /** #1795 §14.3: an access token from the manifest's `oauth.tokenUrl`, minted with a key slot. The key never reaches the plugin. */
   "oauth.token": [{ slot: string; scope: string }, { accessToken: string; expiresAt: number } | { error: { code: PluginOAuthCode } }];
+  /** Q150c (#2038 §6.1): only while the plugin works for a shared-mode binding; core adds the binding's provider, space and ref. */
+  "cloud.call": [PluginCloudCallRequest, PluginCloudCallResult];
 }
 export type PluginHostMethod = keyof PluginHostCalls;
 export type PluginPluginMethod = keyof PluginPluginCalls;

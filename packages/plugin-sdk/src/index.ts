@@ -13,7 +13,7 @@ export {
   PLUGIN_CHANNEL_VENDOR_ID, isChannelVendorId, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY,
   // #1795 §14 [automapal-orcie-be-4]: oauth.token with an RS256 key slot.
   PLUGIN_OAUTH_LIMITS, PLUGIN_OAUTH_CODES, PLUGIN_OAUTH_SCOPE, type PluginOAuthCode, type PluginOAuthDecl, type PluginKeySecretSlot,
-  type PluginChatChannelEntry, type PluginHookVerifyScheme, type PluginChannelDeliverError, type PluginChannelPairError, type PluginHookVerifyCode,
+  type PluginChatChannelEntry, type PluginHookVerifyScheme, type PluginHookVerifyCloud, type PluginCloudCallRequest, type PluginCloudCallResult, type PluginCloudCallCode, type PluginChannelDeliverError, type PluginChannelPairError, type PluginHookVerifyCode,
   type PluginMessageAs, type PluginPostError, type PluginToolLabel, type PluginMessagesEntry, type PluginToolDecl,
   type PluginRuntime, type PluginPeopleGrant, type PluginPortEntry, type PluginNotifyEntry, type PluginHookEntry, type PluginPorts,
   type PluginSecretSlot, type PluginHostSecretSlot, type PluginUrlSecretSlot, type PluginManifest, type PluginSignatureFile, type PluginBadge, type PluginGrants, type PluginNotice,
