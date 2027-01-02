@@ -6,10 +6,10 @@ import { ownServer } from "./own-server";
 // #1672 [automapal-orcie-fe-2]: the browser side of the d1672 criteria, on a server of this spec's own (be-3 covers the API).
 //  (19) a member who holds agent.configure on agent B only (a person policy) can edit B, and agent C shows no edit UI;
 //  (20) the same for room.manage on room X vs room Y;
-//  (22) the agent and room settings list the people with access;
 //  (25) the owner revokes the policy while the member's page is open, and the edit UI goes within 5 s with no reload.
-// "Edit UI" is what App.tsx gates on these grants: for an agent, the header's managed-profile button and its ManagedAgentProfile
-// (with the access table); for a room, the room's access table and RoomAdminsPanel's manage controls (no room-admins-readonly).
+// "Edit UI" is what App.tsx gates on these grants: for an agent, the header's managed-profile button and its ManagedAgentProfile;
+// for a room, RoomAdminsPanel's manage controls (no room-admins-readonly). Q200 (D3667) took the access tables out of the web
+// app, so (22) went with them [automapal-orcie-fe-3].
 const srv = ownServer("fe2-1672-access");
 test.beforeAll(async () => { await srv.setup(); });
 test.afterAll(async () => { await srv.teardown(); });
@@ -86,7 +86,6 @@ test("(19) agent.configure on B only: the member can edit B, and C shows no edit
   await page.getByTestId("managed-profile").click();
   const panel = page.getByTestId("managed-agent-profile");
   await expect(panel).toHaveAttribute("data-agent", agents.B.id);
-  await expect(panel.getByTestId("access-who")).toBeVisible();
   await page.context().close();
 });
 
@@ -94,59 +93,15 @@ test("(20) room.manage on X only: the member manages X, and Y shows no edit UI",
   const page = await open(browser, ann.cookies);
   await row(page, rooms.Y).click();
   await expect(page.getByTestId("room-admins")).toBeVisible();
-  await expect(page.getByTestId("access-who")).toHaveCount(0);
   await page.getByTestId("room-admins").click();
   await expect(page.getByTestId("room-admins-readonly")).toBeVisible();
   await page.keyboard.press("Escape");
 
   await row(page, rooms.X).click();
-  await expect(page.getByTestId("access-who")).toBeVisible();
   await page.getByTestId("room-admins").click();
   await expect(page.getByTestId("room-admins-list")).toBeVisible();
   await expect(page.getByTestId("room-admins-readonly")).toHaveCount(0);
   await page.context().close();
-});
-
-test("(22) the agent and room settings show the people with access", async ({ browser }) => {
-  const page = await open(browser, owner.cookies);
-  // The owner's agent settings for B.
-  await row(page, agents.B.dmId).click();
-  await page.getByTestId("edit-profile").click();
-  const who = page.getByTestId("access-who");
-  await who.getByTestId("access-who-toggle").click();
-  await expect(who.getByTestId("access-row-role:owner")).toBeVisible();
-  await expect(who.getByTestId(`access-row-person:${ann.id}`)).toBeVisible();
-  await expect(who.getByTestId(`access-cell-person:${ann.id}-agent.configure`)).toHaveAttribute("data-effect", "allow");
-  await expect(who.getByTestId("access-remove").first()).toBeVisible();
-  // ...and C's, where Ann holds no configure policy.
-  await page.keyboard.press("Escape");
-  await row(page, agents.C.dmId).click();
-  await page.getByTestId("edit-profile").click();
-  const whoC = page.getByTestId("access-who");
-  await whoC.getByTestId("access-who-toggle").click();
-  await expect(whoC.getByTestId("access-row-role:owner")).toBeVisible();
-  await expect(whoC.getByTestId(`access-cell-person:${ann.id}-agent.configure`)).toHaveCount(0);
-
-  // The owner's room settings for X.
-  await page.goto(`${srv.base()}/`);
-  await row(page, rooms.X).click();
-  const roomWho = page.getByTestId("access-who");
-  await roomWho.getByTestId("access-who-toggle").click();
-  await expect(roomWho.getByTestId("access-row-role:owner")).toBeVisible();
-  await expect(roomWho.getByTestId(`access-row-person:${ann.id}`)).toBeVisible();
-  await expect(roomWho.getByTestId(`access-cell-person:${ann.id}-room.manage`)).toHaveAttribute("data-effect", "allow");
-  await page.context().close();
-
-  // The member's read-only view of X's table lists people too, with no owner controls.
-  const m = await open(browser, ann.cookies);
-  await row(m, rooms.X).click();
-  const mWho = m.getByTestId("access-who");
-  await mWho.getByTestId("access-who-toggle").click();
-  await expect(mWho.getByTestId(`access-row-person:${ann.id}`)).toBeVisible();
-  await expect(mWho.getByTestId(`access-cell-person:${ann.id}-room.manage`)).toHaveAttribute("data-effect", "allow");
-  await expect(mWho.getByTestId("access-remove")).toHaveCount(0);
-  await expect(mWho.getByTestId("access-add")).toHaveCount(0);
-  await m.context().close();
 });
 
 /** Marks the page, so a reload (which drops the mark) fails the test. */
@@ -156,14 +111,12 @@ const marked = (page: Page) => page.evaluate(() => (window as unknown as { __d16
 test("(25) revoking room.manage while X is open removes the edit UI within 5 s, with no reload", async ({ browser }) => {
   const page = await open(browser, ann.cookies);
   await row(page, rooms.X).click();
-  await expect(page.getByTestId("access-who")).toBeVisible();
   await page.getByTestId("room-admins").click();
   await expect(page.getByTestId("room-admins-list")).toBeVisible();
   await expect(page.getByTestId("room-admins-readonly")).toHaveCount(0);
   await mark(page);
 
   expect((await owner.call("DELETE", `/api/policies/${policy.room}`)).status).toBe(204);
-  await expect(page.getByTestId("access-who")).toHaveCount(0, { timeout: 5000 });
   // The open panel re-reads canManage on policy.changed.
   await expect(page.getByTestId("room-admins-readonly")).toBeVisible({ timeout: 5000 });
   expect(await marked(page)).toBe(true);
@@ -175,12 +128,11 @@ test("(25) revoking agent.configure while B is open removes the edit UI within 5
   await memberDm(page, agents.B.name).click();
   await expect(page.getByTestId("managed-profile")).toBeVisible();
   await page.getByTestId("managed-profile").click();
-  await expect(page.getByTestId("managed-agent-profile").getByTestId("access-who")).toBeVisible();
+  await expect(page.getByTestId("managed-agent-profile")).toHaveAttribute("data-agent", agents.B.id);
   await mark(page);
 
   expect((await owner.call("DELETE", `/api/policies/${policy.agent}`)).status).toBe(204);
   await expect(page.getByTestId("managed-profile")).toHaveCount(0, { timeout: 5000 });
-  await expect(page.getByTestId("access-who")).toHaveCount(0, { timeout: 5000 });
   expect(await marked(page)).toBe(true);
   await page.context().close();
 });

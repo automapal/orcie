@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { signInAsOwner } from "./helpers";
 
-// #287 [automapal-orcie-fe-3]: Settings → Connections (pairing codes, other Orcies, sharing, invites, the shared name) by keyboard,
+// #287 [automapal-orcie-fe-3]: Settings → Connections (pairing codes, other Orcies, their agents, invites, the shared name) by keyboard,
 // at 1280 and 390, in English and 简体中文. Each control that hides itself leaves focus on the control that takes its place, the
 // error text is tied to its box, a hovered primary button keeps its text readable, and nothing scrolls sideways.
 // The repo has no axe-core. If ORCIE_AXE names an axe.min.js file, each step is also checked with axe (WCAG 2.2 AA plus best
@@ -116,19 +116,8 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) for (const zh of [false
     await axeClean(page, `${at} fingerprint`);
     await expect.poll(() => focused(page)).toBe("pair-row-check@p2");
 
-    // Share agents: the budget's error is tied to its box.
+    // Their agents (Q200, D3667, took out the per-peer share panel [automapal-orcie-fe-3]).
     await open();
-    await row1.getByTestId("pair-row-share").focus(); await page.keyboard.press("Enter");
-    await expect(page.getByTestId("share-panel")).toBeVisible();
-    await axeClean(page, `${at} share`);
-    const budget = page.locator('[data-testid="share-row"][data-id="echo"]').getByTestId("share-budget");
-    await budget.fill("abc");
-    await expect(budget).toHaveAttribute("aria-invalid", "true");
-    await expect(budget).toHaveAccessibleDescription(await page.locator('[data-testid="share-row"][data-id="echo"]').getByTestId("share-budget-bad").innerText());
-    await axeClean(page, `${at} share bad budget`);
-    expect(await overflow(page), `${at} share`).toBeLessThanOrEqual(0);
-    await page.getByTestId("share-close").focus(); await page.keyboard.press("Enter");
-    await expect.poll(() => focused(page)).toBe("pair-row-share@p1");
     await row1.getByTestId("pair-row-theirs").focus(); await page.keyboard.press("Enter");
     await axeClean(page, `${at} theirs`);
 

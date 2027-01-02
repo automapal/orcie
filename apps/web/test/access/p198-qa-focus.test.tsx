@@ -4,7 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Api, type PendingRoomRequest } from "../../src/api";
-import { PeerBudgetField, PeerSharesPanel } from "../../src/PeerShares";
+import { PeerBudgetField } from "../../src/PeerShares";
 import { PeerAgentsPanel, RemoteDmView } from "../../src/RemoteAgents";
 import { PendingRoomRequests, RoomApplyForm, consentText } from "../../src/RoomApply";
 import { RoomSharing, type RemoteMember, type SharedOrg } from "../../src/RoomSharing";
@@ -16,37 +16,7 @@ const focused = () => document.activeElement as HTMLElement | null;
 const row = (testid: string, attr: string, v: string) => screen.getAllByTestId(testid).find((e) => e.getAttribute(attr) === v)!;
 const refuse = () => { throw new ApiError(500, "internal"); };
 
-describe("C3 share screen", () => {
-  const ADA = { agentId: "agent_ada", name: "Ada", role: "", shared: false, budgetPct: 25 };
-  const BEN = { agentId: "agent_ben", name: "Ben", role: "", shared: true, budgetPct: 40 };
-  const panel = (shareAgent: () => Promise<unknown>) => {
-    const api = { ownSharedAgents: async () => ({ agents: [ADA, BEN] }), shareAgent: vi.fn(shareAgent), unshareAgent: vi.fn(async () => undefined) } as unknown as Api;
-    render(<PeerSharesPanel api={api} peer={{ id: "peer_1", name: "Studio" }} onClose={vi.fn()} onSignedOut={vi.fn()} />);
-  };
-
-  it("share toggle: focus goes back to that row's checkbox after a share and after a refusal", async () => {
-    panel(async () => ({ ...ADA, shared: true }));
-    await screen.findAllByTestId("share-row");
-    fireEvent.click(within(row("share-row", "data-id", "agent_ada")).getByTestId("share-toggle"));
-    await waitFor(() => expect(focused()).toBe(within(row("share-row", "data-id", "agent_ada")).getByTestId("share-toggle")));
-    cleanup();
-    panel(async () => refuse());
-    await screen.findAllByTestId("share-row");
-    fireEvent.click(within(row("share-row", "data-id", "agent_ada")).getByTestId("share-toggle"));
-    await screen.findByTestId("share-error");
-    await waitFor(() => expect(focused()).toBe(within(row("share-row", "data-id", "agent_ada")).getByTestId("share-toggle")));
-  });
-
-  it("budget Save hides once saved: focus goes to that row's budget box", async () => {
-    panel(async () => ({ ...BEN, budgetPct: 50 }));
-    await screen.findAllByTestId("share-row");
-    const ben = row("share-row", "data-id", "agent_ben");
-    fireEvent.change(within(ben).getByTestId("share-budget"), { target: { value: "50" } });
-    fireEvent.click(within(ben).getByTestId("share-budget-save"));
-    await waitFor(() => expect(within(row("share-row", "data-id", "agent_ben")).queryByTestId("share-budget-save")).toBeNull());
-    await waitFor(() => expect(focused()).toBe(within(row("share-row", "data-id", "agent_ben")).getByTestId("share-budget")));
-  });
-
+describe("C3 peer budget (Q200 removed the per-peer share screen) [automapal-orcie-fe-3]", () => {
   it("the agent's total peer budget: focus goes back to its box after Save", async () => {
     const api = { peerBudget: async () => ({ totalPct: 20 }), setPeerBudget: vi.fn(async () => ({ totalPct: 30 })) } as unknown as Api;
     render(<PeerBudgetField api={api} agentId="agent_ada" />);

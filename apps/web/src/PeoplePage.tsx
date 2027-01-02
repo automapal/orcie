@@ -9,8 +9,6 @@ import type { PersonView, SessionView } from "./contract";
 import { ago, until } from "./relativeTime";
 import { Invites } from "./Invites";
 import { InviteLinks } from "./InviteLinks";
-import { RolesPoliciesSection } from "./RolesPoliciesSection";
-import { PersonAccess } from "./PersonAccess";
 import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
 import { PASSWORD_TEXT } from "./Password";
 import { forbiddenText, tryAgainText } from "./notEncrypted";
@@ -132,7 +130,7 @@ export function managesLine(ids: readonly string[], agents: readonly { id: strin
   return t("people.manages.named", { count: ids.length, names: rest > 0 ? t("people.manages.more", { names: list, count: rest }) : list });
 }
 
-export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agents, twoFactor, onSetUpTwoFactor, policyVersion }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined; /** #1775 follow-up: false, no second step set up, so Roles & policies says so without a refused call. */ twoFactor?: boolean | undefined; /** #1672 slice 5: opens two-step setup from Roles & policies. */ onSetUpTwoFactor?: (() => void) | undefined; rooms?: readonly RoomOpt[]; /** D116: agents a member may be let DM (workers, not HR). */ agents?: readonly GrantAgent[] | undefined; /** #1672 slice 5: bumped on policy.changed. */ policyVersion?: number }) {
+export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agents }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined; rooms?: readonly RoomOpt[]; /** D116: agents a member may be let DM (workers, not HR). */ agents?: readonly GrantAgent[] | undefined; }) {
   const titleRef = useFocusOnOpen(); // #463: the title takes focus when the page opens
   const tr = useT();
   // [automapal-orcie-fe-3] Lead #370: each row's buttons are described by the row's name, so "Turn off" says whose it is.
@@ -145,7 +143,6 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
   const [editing, setEditing] = useState<string | undefined>(undefined);
   const [saved, setSaved] = useState<string | undefined>(undefined);
   const [reset, setReset] = useState<{ id: string; url: string } | undefined>(undefined);
-  const [accessOpen, setAccessOpen] = useState<string | undefined>(undefined); // #1672 slice 5 [automapal-orcie-fe-2]: Person → Access
   // Board #232 [automapal-orcie-fe-4]: a button that hides itself (Turn off, Cancel, Save, Done) hands focus to the next
   // control in the same row instead of dropping it on the page.
   const focusAfter = useFocusAfter();
@@ -257,8 +254,6 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                   <div className="admin-actions">
                     {p.state === "pending" && !p.deniedUntil && onOpenNeeds ? <button type="button" data-testid="person-answer" aria-describedby={`${rowId}-p${i}`} onClick={onOpenNeeds}>{tr("people.answer")}</button> : null}
                     {p.state === "approved" ? <button type="button" data-testid="person-edit-access" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => openEdit(p)}>{tr("people.editAccess")}</button> : null}
-                    {p.state === "approved" ? <button type="button" data-testid="person-access-open" aria-expanded={accessOpen === p.id} aria-label={tr("access.person.openLabel", { name: p.displayName })}
-                      onClick={() => setAccessOpen((o) => (o === p.id ? undefined : p.id))}>{tr("access.person.open")}</button> : null}
                     {p.state === "disabled" ? <button type="button" data-testid="person-approve" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"), tr("people.done.on", { name: p.displayName }))}>{tr("people.on")}</button> : null}
                     {p.roleByHand === true ? <button type="button" data-testid="person-role-to-groups" aria-describedby={`${rowId}-p${i}`} aria-disabled={off}
                       onClick={() => void act(p.id, () => api.clearRoleByHand(p.id), inRow(p.id, p.state === "approved" ? "person-edit-access" : p.state === "disabled" ? "person-approve" : "person-disable"), inRow(p.id, "person-role-to-groups"), tr("people.done.toGroups", { name: p.displayName }))}>{tr("people.toGroups")}</button> : null}
@@ -270,16 +265,12 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                       : <button type="button" data-testid="person-disable" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(p.id, inRow(p.id, "person-disable-cancel"))}>{tr("people.off")}</button>) : null}
                   </div>
                 ) : null}
-                {accessOpen === p.id && p.state === "approved" && p.role !== "owner" ? <PersonAccess api={api} person={p} onSignedOut={onSignedOut} policyVersion={policyVersion}
-                  agents={(agents ?? []).map((a) => ({ id: a.id, name: a.name }))} rooms={(rooms ?? []).map((r) => ({ id: r.id, name: r.title }))} /> : null}
                 {reset?.id === p.id ? <ResetLink url={reset.url} onDone={() => { setReset(undefined); focusAfter(inRow(p.id, "person-reset")); }} /> : null}
               </li>
             ))}
           </ul>
           <Invites api={api} rooms={rooms ?? []} onSignedOut={onSignedOut} agents={agents} />
           <InviteLinks api={api} rooms={rooms ?? []} onSignedOut={onSignedOut} agents={agents} />
-          {/* #1672 slice 5 [automapal-orcie-fe-3]: Roles & policies replaces the #1633 per-key Roles section here. */}
-          <RolesPoliciesSection api={api} onSignedOut={onSignedOut} twoFactor={twoFactor} onSetUpTwoFactor={onSetUpTwoFactor} rooms={rooms} agents={agents} />
           <h2 tabIndex={-1} data-testid="signins-title">{tr("people.signins")}</h2>
           <p className="admin-sub page-lead">{tr("people.signins.lead")}</p>
           <ul className="admin-list">
