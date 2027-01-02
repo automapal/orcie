@@ -21,11 +21,20 @@ export const openChannelSecret = (serverKey: Buffer, bindingId: string, slot: st
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
+/** The bindings table as #2035 left it: `conversation_id` and `agent_id` may be NULL (a `room` binding only, §15.1). */
+const BINDINGS = (name: string) => `${name} (workspace_id TEXT NOT NULL, binding_id TEXT NOT NULL, plugin_id TEXT NOT NULL,
+      channel_id TEXT NOT NULL, tenant TEXT, group_id TEXT, group_label TEXT NOT NULL, conversation_id TEXT, agent_id TEXT,
+      grant_kind TEXT NOT NULL, senders TEXT NOT NULL, state TEXT NOT NULL, broken_reason TEXT, created_by TEXT NOT NULL,
+      created_at INTEGER NOT NULL, revoked_at INTEGER, revoked_by TEXT, pair_hash TEXT, pair_expires_at INTEGER, hook_hash TEXT,
+      last_delivery_at INTEGER, files TEXT, mode TEXT NOT NULL DEFAULT 'agent' CHECK (mode IN ('agent','room')), agent_ids TEXT,
+      PRIMARY KEY (workspace_id, binding_id))`;
+
 type BRow = {
   binding_id: string; plugin_id: string; channel_id: string; tenant: string | null; group_id: string | null; group_label: string;
-  conversation_id: string; agent_id: string; grant_kind: string; senders: string; state: string; broken_reason: string | null;
+  conversation_id: string | null; agent_id: string | null; grant_kind: string; senders: string; state: string; broken_reason: string | null;
   created_by: string; created_at: number | bigint; revoked_at: number | bigint | null; revoked_by: string | null;
   pair_expires_at: number | bigint | null; hook_hash: string | null; last_delivery_at: number | bigint | null; files: string | null;
+  mode: string; agent_ids: string | null;
 };
 type SRow = { rule_id: string; sender_hash: string; rule: string; label: string; created_by: string; created_at: number | bigint };
 
@@ -38,14 +47,7 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS channel_tenants (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, tenant TEXT NOT NULL,
       PRIMARY KEY (workspace_id, plugin_id, tenant));
-    CREATE TABLE IF NOT EXISTS channel_bindings (workspace_id TEXT NOT NULL, binding_id TEXT NOT NULL, plugin_id TEXT NOT NULL,
-      channel_id TEXT NOT NULL, tenant TEXT, group_id TEXT, group_label TEXT NOT NULL, conversation_id TEXT NOT NULL, agent_id TEXT NOT NULL,
-      grant_kind TEXT NOT NULL, senders TEXT NOT NULL, state TEXT NOT NULL, broken_reason TEXT, created_by TEXT NOT NULL,
-      created_at INTEGER NOT NULL, revoked_at INTEGER, revoked_by TEXT, pair_hash TEXT, pair_expires_at INTEGER, hook_hash TEXT,
-      last_delivery_at INTEGER, PRIMARY KEY (workspace_id, binding_id));
-    CREATE UNIQUE INDEX IF NOT EXISTS channel_bindings_live ON channel_bindings (workspace_id, plugin_id, channel_id, tenant, group_id)
-      WHERE state IN ('pairing', 'on');
-    CREATE INDEX IF NOT EXISTS channel_bindings_conv ON channel_bindings (workspace_id, conversation_id);
+    CREATE TABLE IF NOT EXISTS ${BINDINGS("channel_bindings")};
     CREATE TABLE IF NOT EXISTS channel_senders (workspace_id TEXT NOT NULL, binding_id TEXT NOT NULL, rule_id TEXT NOT NULL,
       sender_hash TEXT NOT NULL, rule TEXT NOT NULL, label TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL,
       PRIMARY KEY (workspace_id, binding_id, sender_hash));
@@ -60,15 +62,40 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
     CREATE TABLE IF NOT EXISTS channel_pair_fails (workspace_id TEXT NOT NULL, plugin_id TEXT NOT NULL, at INTEGER NOT NULL);
   `);
   // #1794 §9 [automapal-orcie-be-4]: the binding's file settings (JSON); older rows have none and take the defaults.
-  if (!(db.prepare("PRAGMA table_info(channel_bindings)").all() as Array<{ name: string }>).some((c) => c.name === "files")) db.exec("ALTER TABLE channel_bindings ADD COLUMN files TEXT");
+  const hasCol = (name: string) => (db.prepare("PRAGMA table_info(channel_bindings)").all() as Array<{ name: string }>).some((c) => c.name === name);
+  if (!hasCol("files")) db.exec("ALTER TABLE channel_bindings ADD COLUMN files TEXT");
+  // #2035 §15.1 [automapal-orcie-be]: a table made before #2035 has NOT NULL room and agent and no mode; SQLite can't relax a
+  // column, so copy it. Its rows become `agent` bindings (choice 15). The check runs again inside the write lock, so two stores
+  // opening at once copy it once.
+  if (!hasCol("mode")) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!hasCol("mode")) {
+        const old = "workspace_id, binding_id, plugin_id, channel_id, tenant, group_id, group_label, conversation_id, agent_id, grant_kind, senders, "
+          + "state, broken_reason, created_by, created_at, revoked_at, revoked_by, pair_hash, pair_expires_at, hook_hash, last_delivery_at, files";
+        db.exec(`DROP INDEX IF EXISTS channel_bindings_live; DROP INDEX IF EXISTS channel_bindings_conv;
+          CREATE TABLE ${BINDINGS("channel_bindings_d2035")};
+          INSERT INTO channel_bindings_d2035 (${old}, mode) SELECT ${old}, 'agent' FROM channel_bindings;
+          DROP TABLE channel_bindings;
+          ALTER TABLE channel_bindings_d2035 RENAME TO channel_bindings;`);
+      }
+      db.exec("COMMIT");
+    } catch (e) { db.exec("ROLLBACK"); throw e; }
+  }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS channel_bindings_live ON channel_bindings (workspace_id, plugin_id, channel_id, tenant, group_id)
+      WHERE state IN ('pairing', 'on');
+    CREATE INDEX IF NOT EXISTS channel_bindings_conv ON channel_bindings (workspace_id, conversation_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS channel_bindings_room ON channel_bindings (workspace_id, conversation_id) WHERE mode = 'room';
+  `);
   setupDone();
   const cols = "binding_id, plugin_id, channel_id, tenant, group_id, group_label, conversation_id, agent_id, grant_kind, senders, state, "
-    + "broken_reason, created_by, created_at, revoked_at, revoked_by, pair_expires_at, hook_hash, last_delivery_at, files";
+    + "broken_reason, created_by, created_at, revoked_at, revoked_by, pair_expires_at, hook_hash, last_delivery_at, files, mode, agent_ids";
   const q = {
     tenants: db.prepare("SELECT tenant FROM channel_tenants WHERE workspace_id=? AND plugin_id=? ORDER BY tenant"),
     dropTenants: db.prepare("DELETE FROM channel_tenants WHERE workspace_id=? AND plugin_id=?"),
     addTenant: db.prepare("INSERT OR IGNORE INTO channel_tenants (workspace_id, plugin_id, tenant) VALUES (?,?,?)"),
-    insert: db.prepare(`INSERT INTO channel_bindings (workspace_id, ${cols}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
+    insert: db.prepare(`INSERT INTO channel_bindings (workspace_id, ${cols}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
     get: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND plugin_id=? AND binding_id=?`),
     byId: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND binding_id=?`),
     list: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND plugin_id=? ORDER BY created_at, rowid`),
@@ -77,7 +104,7 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
     setPair: db.prepare("UPDATE channel_bindings SET pair_hash=?, pair_expires_at=? WHERE workspace_id=? AND binding_id=? AND state='pairing'"),
     byPair: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND plugin_id=? AND pair_hash=? AND state='pairing'`),
     pair: db.prepare("UPDATE channel_bindings SET tenant=?, group_id=?, group_label=COALESCE(?, group_label), state='on', pair_hash=NULL, "
-      + "pair_expires_at=NULL WHERE workspace_id=? AND binding_id=? AND state='pairing'"),
+      + "pair_expires_at=NULL, conversation_id=COALESCE(?, conversation_id), agent_id=COALESCE(?, agent_id) WHERE workspace_id=? AND binding_id=? AND state='pairing'"),
     find: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND plugin_id=? AND channel_id=? AND tenant=? AND group_id=? `
       + "ORDER BY CASE WHEN state='revoked' THEN 1 ELSE 0 END, created_at DESC, rowid DESC LIMIT 1"),
     hook: db.prepare("UPDATE channel_bindings SET hook_hash=? WHERE workspace_id=? AND binding_id=?"),
@@ -123,7 +150,9 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
   const row = (r: BRow): ChannelBindingRow => ({
     bindingId: r.binding_id, pluginId: r.plugin_id, channelId: r.channel_id,
     ...(r.tenant !== null ? { tenant: r.tenant } : {}), ...(r.group_id !== null ? { group: r.group_id } : {}),
-    groupLabel: r.group_label, conversationId: r.conversation_id, agentId: r.agent_id,
+    groupLabel: r.group_label, ...(r.conversation_id !== null ? { conversationId: r.conversation_id } : {}),
+    ...(r.agent_id !== null ? { agentId: r.agent_id } : {}), mode: r.mode === "room" ? "room" : "agent",
+    ...(r.agent_ids !== null ? { agentIds: JSON.parse(r.agent_ids) as string[] } : {}),
     grant: r.grant_kind as ChannelBindingRow["grant"], senders: r.senders as ChannelBindingRow["senders"], state: r.state as ChannelBindingRow["state"],
     ...(r.broken_reason !== null ? { brokenReason: r.broken_reason as "no_agent" | "no_room" } : {}),
     createdBy: r.created_by, createdAt: Number(r.created_at),
@@ -144,9 +173,10 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
     setTenants: (pid, list) => txn(() => { q.dropTenants.run(workspaceId, pid); for (const t of list) q.addTenant.run(workspaceId, pid, t); }),
     create: (b) => {
       try {
-        q.insert.run(workspaceId, b.bindingId, b.pluginId, b.channelId, b.tenant ?? null, b.group ?? null, b.groupLabel, b.conversationId, b.agentId,
+        q.insert.run(workspaceId, b.bindingId, b.pluginId, b.channelId, b.tenant ?? null, b.group ?? null, b.groupLabel, b.conversationId ?? null, b.agentId ?? null,
           b.grant, b.senders, b.state, b.brokenReason ?? null, b.createdBy, b.createdAt, b.revokedAt ?? null, b.revokedBy ?? null,
-          b.pairExpiresAt ?? null, null, b.lastDeliveryAt ?? null, b.files ? JSON.stringify(b.files) : null);
+          b.pairExpiresAt ?? null, null, b.lastDeliveryAt ?? null, b.files ? JSON.stringify(b.files) : null,
+          b.mode ?? "agent", b.agentIds ? JSON.stringify(b.agentIds) : null);
         return "ok";
       } catch (e) { if (unique(e)) return "group_bound"; throw e; }
     },
@@ -157,8 +187,8 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
     withAgent: (aid) => (q.withAgent.all(workspaceId, aid) as BRow[]).map(row),
     setPairCode: (bid, hash, exp) => { q.setPair.run(hash, exp, workspaceId, bid); },
     byPairCode: (pid, hash) => one(q.byPair.get(workspaceId, pid, hash)),
-    pair: (bid, tenant, group, label) => {
-      try { return Number(q.pair.run(tenant, group, label ?? null, workspaceId, bid).changes) === 1 ? "ok" : "group_bound"; }
+    pair: (bid, tenant, group, label, room) => {
+      try { return Number(q.pair.run(tenant, group, label ?? null, room?.conversationId ?? null, room?.agentId ?? null, workspaceId, bid).changes) === 1 ? "ok" : "group_bound"; }
       catch (e) { if (unique(e)) return "group_bound"; throw e; }
     },
     find: (pid, cid, tenant, group) => one(q.find.get(workspaceId, pid, cid, tenant, group)),

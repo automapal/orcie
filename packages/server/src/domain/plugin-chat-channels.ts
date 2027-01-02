@@ -6,7 +6,7 @@ import {
   PLUGIN_CHAT_CHANNEL_LIMITS as L, PLUGIN_CHANNEL_FILE_LIMITS as FL, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY, PLUGIN_UNSAFE_TEXT, PLUGIN_CHANNEL_FILE_TYPES, channelFileMediaType, isChannelVendorId, isPluginAudienceSlot,
   type ChannelBindingFilesView, type PluginChannelDeliverFile, type PluginChatChannelEntry, type PluginGrants, type PluginHookVerifyCode, type PluginHookVerifyScheme,
 } from "@orcie/contract";
-import type { ChannelBindingFiles, ChannelBindingRow, ChannelGrant, ChannelKeys, ChannelSenders, ChannelStore } from "../ports.js";
+import type { ChannelBindingFiles, ChannelBindingRow, ChannelGrant, ChannelMode, ChannelKeys, ChannelSenders, ChannelStore } from "../ports.js";
 import { PluginRpcError } from "./plugin-rpc.js";
 import { openChannelSecret, sealChannelSecret } from "../adapters/sqlite-channels.js";
 import { createJwksCache, type JwksFetch } from "./plugin-jwks.js";
@@ -57,6 +57,9 @@ export interface GuestPost {
   readonly entryLabel: string;
   /** #1794 §5 [automapal-orcie-be-4]: the line has files; post it but wake the agent only through the returned `wake`. */
   readonly holdWake?: boolean;
+  /** #2035 §15 [automapal-orcie-be]: the room the line goes to, and the one agent it wakes (null: post it and wake nobody). */
+  readonly conversationId: string;
+  readonly wakeAgent: string | null;
 }
 
 /** #1794 §5 [automapal-orcie-be-4]: `wake` starts the held turn once `after` settles (the files' turn wait), or now without it. */
@@ -99,6 +102,55 @@ export interface PluginChannelsDeps {
   filesIn?(binding: ChannelBindingRow, messageKey: string, files: readonly PluginChannelDeliverFile[], posted: { seq: number; senderLabel?: string }): Promise<unknown> | void;
   /** #1794 §7 [automapal-orcie-be-4]: the binding was revoked (by the owner or a plugin remove): its running and held files end. */
   filesRevoked?(bindingId: string): void;
+  /**
+   * #2035 §15.2 [automapal-orcie-be]: makes the chat group's room (kind "room", `channel` set) with the agents in this order and
+   * `createdBy` as its creator; undefined when it can't. Without it a `room` binding can't pair.
+   */
+  createChatRoom?(r: { title: string; agentIds: readonly string[]; createdBy: string; channel: { pluginId: string; bindingId: string } }): string | undefined;
+  /** #2035 §15.2: drops a room made by `createChatRoom` when the pair that needed it failed. */
+  dropChatRoom?(conversationId: string): void;
+  /** #2035 §15.3: the room's agents in join order; `wakeable` when a guest line may wake it (§15.4). */
+  roomAgents?(conversationId: string): ReadonlyArray<{ id: string; name: string; wakeable: boolean }>;
+  /** #2035 §15.3: the agent that last answered in the thread whose top is `threadSeq`. */
+  lastAnswerer?(conversationId: string, threadSeq: number): string | undefined;
+  /** #2035 §15.3: the roster reply to the group, in the line's thread (channel-replies.ts `roster`). */
+  roster?(pluginId: string, bindingId: string, conversationId: string, threadSeq: number, text: string): void;
+  /** #2035 §15.3: the workspace language for the roster reply; "en" without it. */
+  locale?(): string;
+}
+
+/** #2035 §15.3 [automapal-orcie-be]: a room agent as the picker sees it. */
+export interface ChatRoomAgent { readonly id: string; readonly name: string; readonly wakeable: boolean }
+const nameKey = (s: string) => s.normalize("NFKC").toLowerCase();
+/**
+ * #2035 §15.3: who a guest line wakes. `{ agent }` names a wakeable agent (or falls to the default / last answerer);
+ * `{ roster: true }` is `@Word` with no such agent, or no name and no default: nobody wakes and core sends the roster.
+ */
+export function pickChatAgent(text: string, agents: readonly ChatRoomAgent[], fallback: string | undefined): { agent: string } | { roster: true } {
+  const t = nameKey(text.trimStart());
+  const live = agents.filter((a) => a.wakeable && a.name.trim() !== "").map((a) => ({ id: a.id, key: nameKey(a.name) }))
+    .sort((x, y) => [...y.key].length - [...x.key].length);
+  const at = t.startsWith("@");
+  const rest = at ? t.slice(1) : t;
+  for (const a of live) {
+    if (!rest.startsWith(a.key)) continue;
+    const next = rest.slice(a.key.length, a.key.length + 1);
+    if (at ? next === "" || /^[\s,:]$/u.test(next) : next === "," || next === ":") return { agent: a.id };
+  }
+  if (at && /^[^\s@]/u.test(rest)) return { roster: true };
+  const f = fallback !== undefined && live.some((a) => a.id === fallback) ? fallback : undefined;
+  return f !== undefined ? { agent: f } : { roster: true };
+}
+/** #2035 §15.3: core's roster text, in the workspace language (en or zh-CN). Only wakeable agents are named. */
+export function chatRosterText(agents: readonly ChatRoomAgent[], defaultId: string | undefined, locale: string): string {
+  const zh = locale.toLowerCase().startsWith("zh");
+  const live = agents.filter((a) => a.wakeable);
+  if (live.length === 0) return zh ? "这个聊天室里还没有智能体。" : "No agents in this room yet.";
+  const names = live.map((a) => `${a.name}${a.id === defaultId ? (zh ? "（默认）" : " (default)") : ""}`);
+  const eg = (live.find((a) => a.id !== defaultId) ?? live[0])!.name;
+  return zh
+    ? `这里没有这个名字的智能体。这个聊天室里的智能体：${names.join("、")}。请以名字开头，例如“@${eg} 你的问题”。`
+    : `No agent by that name here. Agents in this room: ${names.join(", ")}. Start with a name, like "@${eg} your question".`;
 }
 
 /** #1794 §3.1 [automapal-orcie-be-4]: one `files[]` entry is `{key, name, size?, contentType?}` with a 1–512 character key. */
@@ -108,8 +160,10 @@ export const isDeliverFile = (f: unknown): f is PluginChannelDeliverFile => isOb
   && (f.contentType === undefined || typeof f.contentType === "string");
 
 export interface ChannelBindingView {
-  readonly bindingId: string; readonly channelId: string; readonly groupLabel: string; readonly conversationId: string;
-  readonly agentId: string; readonly grant: ChannelGrant; readonly senders: ChannelSenders; readonly state: ChannelBindingRow["state"];
+  readonly bindingId: string; readonly channelId: string; readonly groupLabel: string;
+  /** #2035 §15.1: absent on a `room` binding until it pairs. `agentId` is the default agent there, absent when it has none. */
+  readonly conversationId?: string; readonly agentId?: string;
+  readonly mode: ChannelMode; readonly agentIds?: readonly string[]; readonly grant: ChannelGrant; readonly senders: ChannelSenders; readonly state: ChannelBindingRow["state"];
   readonly broken?: "no_agent" | "no_room"; readonly pairExpiresAt?: string; readonly hookAddress?: string; readonly lastDeliveryAt?: string;
   readonly deliveredToday: number; readonly refusedToday: number;
   readonly rules: Array<{ ruleId: string; rule: "allow" | "block"; label: string }>; readonly createdAt: string;
@@ -246,8 +300,22 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     if (!b || b.channelId !== p.channel || (b.pairExpiresAt ?? 0) <= t) { store.addPairFail(pid, t); refusePair(pid, undefined, "bad_code", tg); }
     const bid = (b as ChannelBindingRow).bindingId;
     const gl = p.groupLabel === undefined ? undefined : label(p.groupLabel, L.groupLabelChars);
-    if (store.pair(bid, p.tenant as string, p.group as string, gl) !== "ok") refusePair(pid, bid, "group_bound", tg);
     const pb = b as ChannelBindingRow;
+    if (pb.mode === "room") {
+      // #2035 §15.1 [automapal-orcie-be]: the room is made first and dropped again when the pair fails, so a refused pair keeps
+      // no room and doesn't spend the code (the stores are separate connections, so this is the one transaction's compensation).
+      const ids = [...(pb.agentIds ?? [])];
+      const title = gl ?? (pb.groupLabel !== "" ? pb.groupLabel : `Chat group ${store.list(pid).filter((x) => x.mode === "room" && x.conversationId !== undefined).length + 1}`);
+      const cid = deps.createChatRoom?.({ title, agentIds: ids, createdBy: pb.createdBy, channel: { pluginId: pid, bindingId: bid } });
+      if (cid === undefined) throw new PluginRpcError("internal");
+      let ok: "ok" | "group_bound" = "group_bound";
+      try { ok = store.pair(bid, p.tenant as string, p.group as string, gl, { conversationId: cid, ...(ids[0] !== undefined ? { agentId: ids[0] } : {}) }); }
+      finally { if (ok !== "ok") try { deps.dropChatRoom?.(cid); } catch { /* the room stays empty; the pair is refused either way */ } }
+      if (ok !== "ok") refusePair(pid, bid, "group_bound", tg);
+      audit("channel.paired", `${pid} ${bid} ${cid} room ${pb.grant}${tg}`);
+      return { bindingRef: bindingRef(pid, ctx.installId, bid) };
+    }
+    if (store.pair(bid, p.tenant as string, p.group as string, gl) !== "ok") refusePair(pid, bid, "group_bound", tg);
     audit("channel.paired", `${pid} ${bid} ${pb.conversationId} ${pb.agentId} ${pb.grant}${tg}`);
     return { bindingRef: bindingRef(pid, ctx.installId, bid) };
   };
@@ -274,7 +342,10 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     if (!b || b.state === "pairing") return refuse(pid, undefined, "unbound_group", undefined, tg);
     if (b.state === "revoked") return refuse(pid, b.bindingId, "revoked");
     const bid = b.bindingId;
-    const why = !deps.canPost(b.conversationId) ? "no_room" : !deps.isAgentMember(b.conversationId, b.agentId) ? "no_agent" : undefined;
+    // #2035 §15.2: an agent leaving never breaks a `room` binding; only the room going does.
+    const isRoom = b.mode === "room";
+    const bcid = b.conversationId ?? "";
+    const why = !bcid || !deps.canPost(bcid) ? "no_room" : !isRoom && !deps.isAgentMember(bcid, b.agentId ?? "") ? "no_agent" : undefined;
     if (why && (b.state !== "broken" || b.brokenReason !== why)) {
       store.update(bid, { state: "broken", brokenReason: why });
       b = { ...b, state: "broken", brokenReason: why };
@@ -297,7 +368,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     // §5
     const t = now();
     const keys = keysOf(p.event as string, p.message as string);
-    const cid = b.conversationId;
+    const cid = bcid;
     const res = store.reserve(pid, bid, keys, t, cap);
     if (res.kind === "dup") {
       foldAudit(`dup ${bid}`, t, (n) => ["channel.duplicate", `${pid} ${bid} ${n}`]);
@@ -330,8 +401,18 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       const info = deps.pluginInfo(pid);
       const pname = info?.name ?? ctx.name ?? pid;
       const senderName = `${guestName(sender.name)} (guest · ${pname} · ${b.groupLabel})`;
+      // #2035 §15.3: in a `room` binding core picks the one agent the line wakes; an `agent` binding wakes its agent as before.
+      let wakeAgent: string | null = isRoom ? null : b.agentId ?? null;
+      let roster: ChatRoomAgent[] | undefined;
+      if (isRoom) {
+        const agents = [...(deps.roomAgents?.(cid) ?? [])];
+        const last = parentSeq !== undefined ? deps.lastAnswerer?.(cid, parentSeq) : undefined;
+        const live = (id: string | undefined) => (id !== undefined && agents.some((a) => a.id === id && a.wakeable) ? id : undefined);
+        const pick = pickChatAgent(text, agents, live(last) ?? b.agentId);
+        if ("agent" in pick) wakeAgent = pick.agent; else roster = agents;
+      }
       const posted = deps.postGuest({
-        binding: b, senderId: guestId(bid, sh), senderName, text,
+        binding: b, conversationId: cid, wakeAgent, senderId: guestId(bid, sh), senderName, text,
         ...(parentSeq !== undefined ? { parentSeq } : {}), entryLabel: entry.label, ...(fs.length > 0 ? { holdWake: true } : {}),
       });
       // #1794 §5 [automapal-orcie-be-4]: a held turn always wakes, after the files' wait or (on a throw below) at once.
@@ -342,7 +423,8 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
         for (const k of [`b ${bid}`, `s ${bid} ${sh}`, `i ${pid}`, `d ${pid}`]) windows.get(k)?.push(t);
         store.update(bid, { lastDeliveryAt: t });
         bump(bid, "delivered");
-        audit("channel.delivered", `${pid} ${bid} ${cid} ${posted.seq}`);
+        audit("channel.delivered", `${pid} ${bid} ${cid} ${posted.seq}${isRoom ? ` ${wakeAgent ?? "none"}` : ""}`);
+        if (roster) try { deps.roster?.(pid, bid, cid, posted.threadSeq, chatRosterText(roster, b.agentId, deps.locale?.() ?? "en")); } catch { /* the line stays posted */ }
         if (fs.length > 0) filesWait = deps.filesIn?.(b, keys.message, fs as PluginChannelDeliverFile[], { seq: posted.seq, senderLabel: senderName });
       } finally { posted.wake?.(filesWait ?? undefined); }
       return { seq: posted.seq, thread: `${posted.threadSeq}.${ctx.threadRef(cid, posted.threadSeq)}` };
@@ -464,7 +546,9 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     const c = counts(b.bindingId);
     const files = filesOf(b, infoEntry(b.pluginId, b.channelId));
     return {
-      bindingId: b.bindingId, channelId: b.channelId, groupLabel: b.groupLabel, conversationId: b.conversationId, agentId: b.agentId,
+      bindingId: b.bindingId, channelId: b.channelId, groupLabel: b.groupLabel,
+      ...(b.conversationId !== undefined ? { conversationId: b.conversationId } : {}), ...(b.agentId !== undefined ? { agentId: b.agentId } : {}),
+      mode: b.mode ?? "agent", ...(b.mode === "room" ? { agentIds: [...(b.agentIds ?? [])] } : {}),
       grant: b.grant, senders: b.senders, state: b.state, ...(b.state === "broken" && b.brokenReason ? { broken: b.brokenReason } : {}),
       ...(b.state === "pairing" && b.pairExpiresAt !== undefined ? { pairExpiresAt: iso(b.pairExpiresAt) } : {}),
       ...(hookAddress ? { hookAddress } : {}), ...(b.lastDeliveryAt !== undefined ? { lastDeliveryAt: iso(b.lastDeliveryAt) } : {}),
@@ -540,9 +624,14 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     if (!gl) throw new ChannelOpError("bad_label", 400);
     const tenants = store.tenants(pid);
     if (!tenants.length) throw new ChannelOpError("no_tenants", 400);
-    room(o.conversationId, o.agentId);
     if ((o.tenant === undefined) !== (o.group === undefined)) throw new ChannelOpError("bad_params", 400);
     const byHand = o.tenant !== undefined;
+    // #2035 §15 [automapal-orcie-be]: no conversationId is a chat-room binding: pairing makes the room with the ticked agents.
+    const isRoom = o.conversationId === undefined;
+    if (isRoom) {
+      const ids = o.agentIds;
+      if (byHand || !Array.isArray(ids) || !ids.every((x) => typeof x === "string" && x !== "") || new Set(ids).size !== ids.length) throw new ChannelOpError("bad_params", 400);
+    } else room(o.conversationId, o.agentId);
     if (byHand && (!isChannelVendorId(o.tenant, L.tenantChars) || !tenants.includes(o.tenant))) throw new ChannelOpError("bad_tenant", 400);
     if (byHand && !isChannelVendorId(o.group, L.groupChars)) throw new ChannelOpError("bad_params", 400);
     const secrets = o.secrets === undefined ? {} : o.secrets;
@@ -550,7 +639,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     const row: ChannelBindingRow = {
       bindingId: randomBytes(16).toString("hex"), pluginId: pid, channelId: e.id,
       ...(byHand ? { tenant: o.tenant as string, group: o.group as string } : {}), groupLabel: gl,
-      conversationId: o.conversationId as string, agentId: o.agentId as string, grant, senders: o.senders,
+      ...(isRoom ? { mode: "room" as const, agentIds: [...(o.agentIds as string[])] } : { mode: "agent" as const, conversationId: o.conversationId as string, agentId: o.agentId as string }), grant, senders: o.senders,
       state: byHand ? "on" : "pairing", createdBy: who, createdAt: now(), hasHookKey: false,
     };
     if (store.create(row) !== "ok") throw new ChannelOpError("taken", 409);
@@ -703,9 +792,22 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     try { return openChannelSecret(deps.serverKey(), bid, slot, sealed); } catch { return undefined; }
   };
 
+  /**
+   * #2035 §15.2 [automapal-orcie-be]: an agent left a chat room. Where it was a live `room` binding's default, the earliest-added
+   * agent still in the room (`remaining`, in member order) takes over, or none. Audited `channel.binding <pid> <bid> default <id|none>`.
+   */
+  const agentLeft = (conversationId: string, agentId: string, remaining: readonly string[]) => {
+    for (const b of store.inConversation(conversationId)) {
+      if (b.mode !== "room" || b.state === "revoked" || b.agentId !== agentId) continue;
+      const next = remaining.find((x) => x !== agentId);
+      store.update(b.bindingId, { agentId: next ?? null });
+      audit("channel.binding", `${b.pluginId} ${b.bindingId} default ${next ?? "none"}`);
+    }
+  };
+
   return {
     call, isChannelHook, lookup, openRequest, view, setTenants, create, patch, revoke, pairAgain, newHookKey, addSender, dropSender,
-    setSecret, roomChannels, removePlugin, sweep, bindingSecret,
+    setSecret, roomChannels, removePlugin, sweep, bindingSecret, agentLeft,
     /** For tests and the room's guest id: the guest id of a sender. */
     guestIdOf: (bid: string, tenant: string, senderId: string) => guestId(bid, senderHash(bid, tenant, senderId)),
     /** #1794 [automapal-orcie-be-4]: the binding's handle as `channel.deliver` gives it, for `channel.file_get`; undefined once uninstalled. */
