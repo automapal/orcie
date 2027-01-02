@@ -7,7 +7,7 @@
 import { createPublicKey, randomBytes, sign, type KeyObject } from "node:crypto";
 import { verifyPushEnvelope, type PushClaims } from "../domain/cloud-push.js";
 import type { CloudCallSend, SharedBinding } from "../domain/cloud-call.js";
-import { PLUGIN_CLOUD_CALL_LIMITS, type PluginCloudCallRequest } from "@orcie/contract";
+import { PLUGIN_CLOUD_CALL_LIMITS, type PluginCloudCallWire } from "@orcie/contract";
 import { acceptsKeyList, liveKeys, verifyAssertion, verifyKeyList, type CloudClaims, type Checked, type KeyList, type Purpose } from "../domain/cloud-signin.js";
 import type { CloudStore } from "./sqlite-cloud.js";
 
@@ -39,7 +39,7 @@ export interface CloudSignIn {
   /** Q150c (#2038 §5): checks a chat push envelope against the held live keys, spending its jti. Unset on a fake. */
   verifyPush?(token: string, body: Buffer): Checked<PushClaims>;
   /** Q150c (#2038 §6.1): asks the cloud to make a provider call for a shared-mode binding, signed with the instance key. Unset on a fake. */
-  chatCall?(b: SharedBinding, req: PluginCloudCallRequest): Promise<CloudCallSend>;
+  chatCall?(b: SharedBinding, req: PluginCloudCallWire): Promise<CloudCallSend>;
   /** Q159 (#2038 §4): registers a pairing code's hash with the cloud, live until `expS` (epoch seconds, at most 10 minutes out). Unset on a fake. */
   chatCode?(provider: string, codeHash: string, expS: number): Promise<ChatCodeAnswer>;
   /** Q159 (#2038 §4): core paired `space`; the cloud writes its map row to `bindingRef`. Unset on a fake. */
