@@ -102,7 +102,8 @@ describe("protocol fields (§2, §3, §6)", () => {
   });
   it("adds channel.file_get, host to plugin", () => {
     expectTypeOf<PluginHostCalls["channel.file_get"]>().toEqualTypeOf<[
-      { bindingRef: string; key: string; saveRef: string }, { ok: true } | { error: { code: string } },
+      // Q165 [automapal-orcie-be-3]: mode says cloud for a shared-mode binding.
+      { bindingRef: string; key: string; saveRef: string; mode?: "cloud" | "own" }, { ok: true } | { error: { code: string } },
     ]>();
   });
   it("adds files[] to channel.reply, answered per file", () => {
