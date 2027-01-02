@@ -26,6 +26,7 @@ import { PeoplePage } from "./PeoplePage";
 import { holds, useAccessMe } from "./useAccessMe";
 import { OrgChart, type OrgChartAgent, type OrgPerson } from "./OrgChart";
 import { t, useLocale, useT } from "./i18n";
+import { memberLabelOf } from "./senderLabel";
 import { bothNodes } from "./commands";
 import { GetStarted, getStartedProgress } from "./GetStarted";
 import { AgentMenu } from "./AgentMenu";
@@ -208,8 +209,8 @@ function useMatches(query: string): boolean {
 
 /** D116: the member a member DM belongs to, as the owners' view names them (absent until the server sends it). */
 function memberNameOf(c: ConversationView): string | undefined {
-  const m = (c as { member?: { name?: unknown } }).member;
-  return typeof m?.name === "string" && m.name.length > 0 && m.name.length <= 60 ? m.name : undefined;
+  const n = memberLabelOf((c as { member?: { name?: unknown; code?: unknown } }).member); // Q202: a removed person in this language
+  return n !== undefined && n.length <= 60 ? n : undefined;
 }
 
 /** D125: whether a room's member list offers "Agents you manage": a member's room view, agents they manage, and not read-only. */

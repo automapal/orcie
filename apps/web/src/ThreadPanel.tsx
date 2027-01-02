@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { MessageBox } from "./MessageBox";
 import { UntrustedReplyMark } from "./ConnectedAgents";
 import { t, useT } from "./i18n";
+import { senderLabel } from "./senderLabel";
 import { PendingItem, spokenText, usePendingFocus } from "./MessagePane";
 import { MessageText } from "./MessageText";
 import { shortTime } from "./timeline";
@@ -41,7 +42,7 @@ export function ThreadPanel({ parent, replies, isOwner, pending = [], error, loa
     if (from === undefined) { setSaid([]); return; }
     if (newest <= from) return;
     const fresh = sorted.filter((m) => m.seq > from && m.senderRole === "agent").slice(-3);
-    if (fresh.length > 0) setSaid((s) => [...s, ...fresh.map((m) => ({ seq: m.seq, text: tr("pane.said", { name: m.senderName, text: spokenText(m.text) }) }))].slice(-3));
+    if (fresh.length > 0) setSaid((s) => [...s, ...fresh.map((m) => ({ seq: m.seq, text: tr("pane.said", { name: senderLabel(m), text: spokenText(m.text) }) }))].slice(-3));
   }, [newest, loaded, threadKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // #272 [automapal-orcie-frontend]: Escape while an input method is composing (pinyin) cancels the composition; it closed the
   // whole thread, so the draft's place and focus were lost mid-word. Only an Escape outside a composition closes it.
@@ -59,15 +60,15 @@ export function ThreadPanel({ parent, replies, isOwner, pending = [], error, loa
         <button type="button" data-testid="thread-close" onClick={onClose} aria-label={t("thread.closeLabel")}>{t("thread.close")}</button>
       </header>
       {error ? <p data-testid="thread-error" id={errorId} role="alert" className="error">{t("thread.error")}</p> : null}
-      <div className="thread-parent" data-testid="thread-parent" role="group" aria-label={t("thread.parent", { name: parent.senderName })}>
-        <span className="author">{parent.senderName}</span>
+      <div className="thread-parent" data-testid="thread-parent" role="group" aria-label={t("thread.parent", { name: senderLabel(parent) })}>
+        <span className="author">{senderLabel(parent)}</span>
         <div className="text"><MessageText text={parent.text} /></div>
       </div>
       {!loaded && !error ? <p className="admin-sub" role="status" data-testid="thread-loading">{t("common.loading")}</p> : null}
       <ol className="thread-replies" aria-label={t("thread.replies")}>
         {sorted.map((r) => (
           <li key={r.seq} data-testid="thread-reply" data-seq={r.seq} className={`message role-${r.senderRole}`}>
-            <header><span className="author">{r.senderName}</span><time dateTime={r.createdAt}>{shortTime(r.createdAt)}</time>{isOwner && r.senderRole === "agent" && connectedSender?.(r.senderId) ? <UntrustedReplyMark /> : isOwner && r.tainted ? <span className="tainted">{t("thread.tainted")}</span> : null}</header>
+            <header><span className="author">{senderLabel(r)}</span><time dateTime={r.createdAt}>{shortTime(r.createdAt)}</time>{isOwner && r.senderRole === "agent" && connectedSender?.(r.senderId) ? <UntrustedReplyMark /> : isOwner && r.tainted ? <span className="tainted">{t("thread.tainted")}</span> : null}</header>
             <div className="text"><MessageText text={r.text} /></div>
           </li>
         ))}

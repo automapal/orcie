@@ -2,6 +2,7 @@ import type { NoticeAction } from "./noticeActions";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MessageItem } from "./MessageItem";
 import { useT } from "./i18n";
+import { senderLabel } from "./senderLabel";
 import { unsentReason } from "./unsent";
 export { unsentReason } from "./unsent";
 import { buildTimeline } from "./timeline";
@@ -136,7 +137,7 @@ export function MessagePane(props: MessagePaneProps) {
     heard.current = Math.max(newest, from ?? 0);
     if (from === undefined || newest <= from) return;
     const fresh = posts.filter((m) => m.seq > from && m.senderRole === "agent").slice(-3);
-    if (fresh.length > 0) setSaid((s) => [...s, ...fresh.map((m) => ({ seq: m.seq, text: tr("pane.said", { name: m.senderName, text: spokenText(m.text) }) }))].slice(-3));
+    if (fresh.length > 0) setSaid((s) => [...s, ...fresh.map((m) => ({ seq: m.seq, text: tr("pane.said", { name: senderLabel(m), text: spokenText(m.text) }) }))].slice(-3));
   }, [newest, historyLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function toEnd() { const el = scroller.current; if (el) el.scrollTop = el.scrollHeight; setAtEnd(true); setMissed(0); }

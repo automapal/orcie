@@ -399,6 +399,7 @@
  "mirror.grant.err": "Couldn't change this. Try again.",
  "mirror.grant.loadFailed": "Couldn't load what {name} may do here.",
  "msg.tainted.title": "Written after it read outside content (a web page, a file or someone else's message). Check it before you act on it.",
+ "sender.removedPerson": "Removed person",
  "msg.who": "Message from {name} at {time}",
  "msg.who.plugin": "Message from {name} (plugin) at {time}",
  "msg.who.via": "Message from {name} via {plugin} at {time}",

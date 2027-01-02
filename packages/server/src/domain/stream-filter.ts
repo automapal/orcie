@@ -1,16 +1,16 @@
-import { noticeVisibleToMembers, deliveryVisible, OWNER_ONLY_EVENT_TYPES, type DeliveryFailure, type MessageDelivery, type NoticeCode } from "@orcie/contract";
+import { noticeVisibleToMembers, deliveryVisible, OWNER_ONLY_EVENT_TYPES, type DeliveryFailure, type MessageDelivery, type NoticeCode, type SenderCode } from "@orcie/contract";
 
 /**
  * Who reads a stream. The owner sees everything; a member sees only the conversations granted to them and the agents
  * they share one with (spec 01, web-ui design §8 and §9). Members arrive with L2; the filter is in place before them.
  */
 export type Viewer =
-  | { readonly role: "owner"; /** #1444: whose stream this is; a "notify" event goes only to that person. */ readonly personId?: string; /** D115: another owner's direct message is not this owner's to see. */ hides?(conversationId: string): boolean; /** D153: a scoped owner's in-scope agents; when set, only conversation-bound events pass. */ scope?(agentId: string): boolean; /** D115: an owner line shows the owner's current name, looked up from senderId. */ named?(m: { senderId: string; senderRole: string; senderName: string }): string }
+  | { readonly role: "owner"; /** #1444: whose stream this is; a "notify" event goes only to that person. */ readonly personId?: string; /** D115: another owner's direct message is not this owner's to see. */ hides?(conversationId: string): boolean; /** D153: a scoped owner's in-scope agents; when set, only conversation-bound events pass. */ scope?(agentId: string): boolean; /** D115: an owner line shows the owner's current name, looked up from senderId. */ named?(m: { senderId: string; senderRole: string; senderName: string }): string | { readonly name: string; readonly code: SenderCode } }
   | {
       readonly role: "member";
       /** #1444: whose stream this is; a "notify" event goes only to that person. */
       readonly personId?: string;
-      named?(m: { senderId: string; senderRole: string; senderName: string }): string;
+      named?(m: { senderId: string; senderRole: string; senderName: string }): string | { readonly name: string; readonly code: SenderCode };
       /** #1633: the role this person holds now, read fresh per event; a "perms.changed" event goes only to that role's streams. */
       roleNow?(): string | undefined;
       /** #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): the role's name now, a custom role's own (roleNow stays the base). */
@@ -28,7 +28,9 @@ export const OWNER_VIEWER: Viewer = { role: "owner" };
  */
 export function messageForViewer<M extends { readonly senderName?: string; readonly tainted?: boolean; readonly delivery?: MessageDelivery; readonly deliveryFailure?: DeliveryFailure; readonly noticeCode?: NoticeCode; readonly noticeAgentId?: string }>(viewer: Viewer, m: M): M {
   const nm = viewer.named && typeof (m as any).senderRole === "string" ? viewer.named(m as any) : undefined;
-  if (nm !== undefined && nm !== (m as any).senderName) m = { ...m, senderName: nm };
+  // Q202 [automapal-orcie-fe-2]: a removed person's line carries the code the client translates, with the English beside it.
+  if (typeof nm === "object") m = { ...m, senderName: nm.name, senderCode: nm.code };
+  else if (nm !== undefined && nm !== (m as any).senderName) m = { ...m, senderName: nm };
   if (viewer.role === "owner") return m;
   const { tainted: _drop, noticeAgentId: _agent, delivery: _d, deliveryFailure: _df, ...rest } = m as M & { delivery?: unknown; deliveryFailure?: unknown };
   return (rest.noticeCode !== undefined && !noticeVisibleToMembers(rest.noticeCode) ? { ...rest, noticeCode: "agent-unavailable" } : rest) as M;

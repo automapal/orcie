@@ -1,7 +1,7 @@
 // Conversation views. Spec 01 sections 1, 6 and 8.
 import type { RoomPolicy } from "./rooms.js";
 import type { InvitePendingView, MirrorInfo, RemoteMemberView, SharedWithView } from "./room-views.js";
-import type { MessageView } from "./events.js";
+import type { MessageView, SenderCode } from "./events.js";
 
 /** C3 `peerdm`: a paired Orcie's owner talking to one of our shared agents (owner read-only, never in the sidebar list). */
 export type ConversationKind = "owner-dm" | "room" | "agent-pair" | "member-dm" | "peerdm";
@@ -39,7 +39,7 @@ export interface ConversationView {
   /** D106, the owner's view of a room only: the agent a post naming nobody wakes (set, or the earliest-joined agent member). Absent with no agent member. */
   readonly ownerFacing?: string;
   /** D116, the owners' view of a member DM only: whose chat it is, by cleaned display name (no email or id). */
-  readonly member?: { readonly name: string };
+  readonly member?: { readonly name: string; /** Q202: `removed_person` when that person was removed; `name` is then the English fallback. */ readonly code?: SenderCode };
   /** A member's view of a room only: who can read it, by cleaned display name. No emails, roles, grants or ids. `you` marks the member. */
   readonly people?: readonly { readonly name: string; readonly you?: true }[];
   /**
