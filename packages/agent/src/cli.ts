@@ -232,12 +232,26 @@ const COMMANDS: readonly Command[] = [
     },
   },
   {
-    name: "create_room", usage: `create_room "<title>" <agentId>... [--agentId <id>]...`,
+    name: "create_room", usage: `create_room "<title>" [<agentId>...] [--agentId <id>]...`,
     run: (p) => {
-      need(p, 1, `create_room "<title>" <agentId>...`);
+      need(p, 1, `create_room "<title>" [<agentId>...]`);
+      // D3667 slice 6 (Q197) [automapal-orcie-be]: no ids is allowed; an agent that is not HR is put in the room it creates.
       const ids = [...p.pos.slice(1), ...many(p, "agentId")].filter((s) => s !== "");
-      if (!ids.length) throw new UsageError(`create_room "<title>" <agentId>...`);
       return { title: p.pos[0], agentIds: ids };
+    },
+  },
+  // D3667 slice 6 (Q197) [automapal-orcie-be]: a room's members, and a room owner's actions.
+  { name: "room_members", usage: `room_members ["#room"]`, run: (p) => { noFlags(p, `room_members ["#room"]`); if (p.pos.length > 1) throw new UsageError(`room_members ["#room"]`); const o: Record<string, unknown> = {}; put(o, "room", p.pos[0]); return o; } },
+  {
+    name: "manage_room", usage: `manage_room "#room" <add|remove|promote|demote> <agent name or person id> | manage_room "#room" <approve|reject> <invite id>`,
+    run: (p) => {
+      const u = `manage_room "#room" <add|remove|promote|demote|approve|reject> <who or invite id>`;
+      need(p, 3, u); noFlags(p, u);
+      if (p.pos.length > 3) throw new UsageError(u);
+      const [room, action, target] = p.pos as [string, string, string];
+      if (action === "approve" || action === "reject") return { room, action, inviteId: target };
+      if (!["add", "remove", "promote", "demote"].includes(action)) throw new UsageError(u);
+      return { room, action, who: target };
     },
   },
 ];
