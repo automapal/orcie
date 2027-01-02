@@ -1,6 +1,6 @@
 // byo-agents §9.7 [automapal-orcie-fe-3]: the status card of an external agent's open claim, shown beside the typing line.
 // "task 3f9c1a2b" (the claim id's first 8 characters), the total time and the time on the current step, and "waiting for the
-// session" with the queue behind it. Both start times are the server's (the claim and its step, kept across a restart); the
+// session" with the queue behind it; "waiting for the owner" (an open ask_owner) and "offline, reconnecting" (#1631 gap 5). Both start times are the server's (the claim and its step, kept across a restart); the
 // card only counts from them, so a reloaded page shows the same times. It is not a live region: the times tick every second,
 // and the typing line's polite status already says who is working.
 // #1631 gap 6 [automapal-orcie-fe-3]: the card names its state (working, waiting, stalled, offline, blocked, done). While the
@@ -20,8 +20,9 @@ export type ExternalCardState = "working" | "waiting" | "stalled" | "offline" | 
 export function cardState(c: ExternalCardView, hold: ExternalCardHold | undefined): ExternalCardState {
   if (c.done) return "done";
   if (hold) return hold.kind;
+  if (c.offline) return "offline"; // #1631 gap 5 [automapal-orcie-fe-2]: the server saw its connector's heartbeat stop
   if (c.stalled) return "stalled";
-  if (c.waiting) return "waiting";
+  if (c.waiting || c.owner) return "waiting";
   return "working";
 }
 
@@ -165,9 +166,11 @@ function Card({ id, c, name, hold, now }: { id: string; c: ExternalCardView; nam
         {onStep ? <> <span data-testid="room-external-card-step-time">{tr("externalCard.stepTime", { time: onStep })}</span></> : null}</> : null}
       {c.waiting ? <> · <span data-testid="room-external-card-waiting">{tr("externalCard.waiting")}</span>
         {c.waiting.queued > 0 ? <> <span data-testid="room-external-card-queued">{tr("externalCard.queued", { count: c.waiting.queued })}</span></> : null}</> : null}
+      {c.owner ? <> · <span data-testid="room-external-card-owner">{tr("externalCard.owner")}</span></> : null}
       {c.stalled ? <> · <span className="external-card-stalled" data-testid="room-external-card-stalled">{tr("externalCard.stalled", { n: stalledMinutes(c, now) })}</span></> : null}
       {hold?.kind === "blocked" ? <> · <span className="external-card-hold" data-testid="room-external-card-blocked">{tr(`externalCard.blocked.${hold.why}`)}</span></> : null}
       {hold?.kind === "offline" ? <> · <span className="external-card-hold" data-testid="room-external-card-offline">{tr("externalCard.offline")}</span></> : null}
+      {!hold && c.offline ? <> · <span className="external-card-hold" data-testid="room-external-card-offline">{tr("externalCard.reconnecting")}</span></> : null}
     </li>
   );
 }

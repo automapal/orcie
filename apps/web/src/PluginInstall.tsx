@@ -7,10 +7,14 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ApiError, PluginRefusedError, SignedOutError, type Api, type PluginApproval, type PluginPending } from "./api";
 import type { AgentView, ConversationView } from "./contract";
-import { useT, type TKey } from "./i18n";
+import { useLocale, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 import { targetRooms } from "./pluginAgentPorts";
 import { PluginApproveForm } from "./PluginApproveForm";
+
+/** Q152 (#1440) [automapal-orcie-fe-3]: the "write your first plugin" guide, in the reader's language (docs/guide). */
+export const FIRST_PLUGIN_DOC = { en: "https://github.com/automapal/orcie/blob/main/docs/guide/first-plugin.md",
+  "zh-CN": "https://github.com/automapal/orcie/blob/main/docs/guide/first-plugin.zh-CN.md" } as const;
 
 /** The refusals §7 names; any other code reads as `err.other`. */
 const REFUSALS = ["bad_tar", "too_big", "bad_manifest", "api_mismatch", "bad_signature", "author_changed", "id_taken", "needs_docker"] as const;
@@ -29,6 +33,7 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
   opened?: { pending: PluginPending; seq: number } | undefined;
 }) {
   const tr = useT();
+  const locale = useLocale();
   const trRef = useRef(tr); trRef.current = tr;
   const id = useId();
   /** undefined until probed; null means this server has no plugin host (404), and nothing shows. */
@@ -191,6 +196,9 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
   return (
     <section className="plugins-install" aria-labelledby={`${id}-h`}>
       <h3 id={`${id}-h`}>{tr("plugins.install")}</h3>
+      <p className="admin-sub" data-testid="plugins-guide">{tr("plugins.guide.lead")}{" "}
+        <a href={FIRST_PLUGIN_DOC[locale]} target="_blank" rel="noopener noreferrer" data-testid="plugins-guide-link">
+          {tr("plugins.guide.link")}<span className="sr-only"> {tr("plugins.guide.newTab")}</span></a></p>
       {docker === false ? <span className="sr-only" id={`${id}-docker`}>{tr("plugins.needDocker")}</span> : null}
       {note ? <p className="admin-ok" role="status" tabIndex={-1} ref={noteRef} data-testid="plugins-note">{note}</p> : null}
       {expired ? <>

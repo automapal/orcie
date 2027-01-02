@@ -19,6 +19,7 @@ import { Invites } from "./invites.js";
 import { Registry } from "./registry.js";
 import { newWrappingKey } from "./seal.js";
 import { createCloudServer } from "./server.js";
+import { ChatGoogle, relayPusher, serviceAccountToken } from "./chat-google.js";
 import { watchSite } from "./site.js";
 
 export function initWrappingKey(path: string): { id: string; publicKey: string } {
@@ -57,9 +58,12 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
       dns: cf,
       acme: acmeClient({ directory: cfg.certs.acmeDirectory, accountKey: createPrivateKey(readFileSync(cfg.certs.accountKeyPath, "utf8")), ...(cfg.certs.contact ? { contact: cfg.certs.contact } : {}) }),
     });
-    registry.onRevoke = (id) => names.instanceRevoked(id);
     revokeTimer = setInterval(() => { void certs?.retryRevokes(); sweep(); }, 10 * 60_000); revokeTimer.unref();
   }
+  // D2038: the shared Google Chat app; a revoked or removed instance loses its spaces.
+  const chat = cfg.chat ? new ChatGoogle({ dbPath: `${cfg.dataDir}/cloud.db`, registry, store, names, project: cfg.chat.project, issuer: cfg.publicOrigin, pusher: relayPusher({ url: cfg.chat.pushUrl, key: createPrivateKey(readFileSync(cfg.chat.pushKeyPath, "utf8")) }), token: serviceAccountToken({ keyJson: readFileSync(cfg.chat.saKeyPath, "utf8") }), log }) : undefined;
+  registry.onRevoke = (id) => { if (certs) names.instanceRevoked(id); chat?.instanceGone(id); };
+  registry.onRemove = (id) => chat?.instanceGone(id);
   const activity = new Activity({ dbPath: `${cfg.dataDir}/cloud.db` });
   const activityTimer = setInterval(() => { try { activity.nightly(); } catch { /* tried again next hour */ } }, 3_600_000); activityTimer.unref();
   const adminSub = process.env["ORCIE_CLOUD_ADMIN_SUB"]; // D135: the owner's Google `sub`; unset: no /admin
@@ -69,9 +73,9 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const googleSecret = readFileSync(cfg.googleClientSecretPath, "utf8").trim();
   if (!googleSecret) throw new ConfigError("google_not_configured");
   const google = createGoogleClient({ clientId: cfg.googleClientId, clientSecret: () => googleSecret });
-  const { server } = createCloudServer({ store, registry, names, invites, activity, ...(certs ? { certs } : {}), ...(lanDns ? { lanDns } : {}), google, ...(cfg.idp ? { idp: { check: createIdpChecker({ project: cfg.idp.project }).check, api: createIdpApi({ apiKey: cfg.idp.apiKey }) } } : {}), subSecret: subSecret(cfg.dataDir), ...(adminSub ? { adminSub } : {}), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: watchSite(cfg.siteDir) } : {}), ...(cfg.releasesDir ? { releasesDir: cfg.releasesDir } : {}) });
+  const { server } = createCloudServer({ store, registry, names, invites, activity, ...(certs ? { certs } : {}), ...(lanDns ? { lanDns } : {}), google, ...(cfg.idp ? { idp: { check: createIdpChecker({ project: cfg.idp.project }).check, api: createIdpApi({ apiKey: cfg.idp.apiKey }) } } : {}), subSecret: subSecret(cfg.dataDir), ...(adminSub ? { adminSub } : {}), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: watchSite(cfg.siteDir) } : {}), ...(cfg.releasesDir ? { releasesDir: cfg.releasesDir } : {}), ...(chat ? { chat } : {}) });
   server.listen(cfg.port, cfg.host);
-  return { close: () => { server.close(); store.close(); registry.close(); names.close(); invites.close(); activity.close(); clearInterval(activityTimer); clearTimeout(revokeTimer); certs?.close(); } };
+  return { close: () => { server.close(); store.close(); registry.close(); names.close(); invites.close(); activity.close(); clearInterval(activityTimer); clearTimeout(revokeTimer); certs?.close(); chat?.close(); } };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
