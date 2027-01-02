@@ -405,6 +405,8 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       }
       const b = blocked(agentId);
       if (b) { refuse(agentId, `ask while ${b}`); return out(423, { error: `this agent is stopped (${b}); nothing was asked`, code: "blocked" }); }
+      // Q154 [automapal-orcie-be-3]: an ask is a side channel like send_message, so it waits while a peer's DM awaits its answer.
+      if (d.peerDm?.open(agentId)) { refuse(agentId, "ask while a peer's message waits for its answer"); return out(403, { error: "refused: a peer's message waits for your answer; answer it with reply first", code: "tainted" }); }
       const texts = [body["title"], body["body"], ...(Array.isArray(body["options"]) ? body["options"] : [])].filter((x): x is string => typeof x === "string");
       if (texts.some((x) => d.external.containsLiveToken(x))) { refuse(agentId, "an ask holding a live agent token; nothing was asked"); return out(400, { error: "the request holds a live agent token; nothing was asked", code: "contains_token" }); }
       const r = d.ask(agentId, c, Object.fromEntries(Object.entries(body).filter(([k]) => k !== "claimId" && k !== "conversationId")));
@@ -512,6 +514,8 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
     // #1669 [automapal-orcie-be]: personal to-dos (d1669 §4–§6).
     const svc = route === "/todos" || route.startsWith("/todos/") ? d.todos?.() : undefined;
     if (svc) {
+      // Q154 [automapal-orcie-be-3]: assigning or withdrawing a to-do waits, like send_message, while a peer's DM awaits its answer.
+      if (req.method === "POST" && d.peerDm?.open(agentId)) { refuse(agentId, "todo while a peer's message waits for its answer"); return out(403, { error: "refused: a peer's message waits for your answer; answer it with reply first", code: "tainted" }); }
       const claimRoom = () => {
         const given = typeof body["conversationId"] === "string" ? body["conversationId"] : u.searchParams.get("conversationId") ?? undefined;
         if (given !== undefined && visible(agentId, given) && d.external.openClaim(agentId, given)) return given;
