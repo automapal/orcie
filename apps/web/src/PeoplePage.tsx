@@ -49,7 +49,7 @@ function ResetLink({ url, onDone }: { url: string; onDone: () => void }) {
 export function scopeLine(p: PersonView, rooms: readonly RoomOpt[]): string {
   const g = p.grants ?? { rooms: [], agents: [] };
   const rn = g.rooms.map((id) => rooms.find((r) => r.id === id)?.title).filter((t): t is string => !!t);
-  return [rn.length ? rn.join(t("people.listSep")) : t("people.scope.noRooms"), t(p.role === "viewer" || !p.canSend ? "people.scope.readOnly" : "people.scope.canPost")].join(" · ");
+  return [rn.length ? rn.join(t("people.listSep")) : t("people.scope.noRooms"), t(!p.canSend ? "people.scope.readOnly" : "people.scope.canPost")].join(" · ");
 }
 function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError, errorId }: { /** #251 [automapal-orcie-fe]: the page's failed-save message, while it shows. */ errorId?: string | undefined; p: PersonView; api: Api; rooms: readonly RoomOpt[]; agents?: readonly GrantAgent[] | undefined; onDone: () => void; onCancel: () => void; onError: (e: unknown) => void }) {
   const tr = useT();
@@ -205,6 +205,12 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
     ? <InlineConfirm ask={tr("people.signout.ask", { name: p.displayName })} cancelTestid="person-signout-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-signout"))}>
         <button type="button" className="danger" data-testid="person-signout-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.signOutPerson(p.id), inRow(p.id, "person-signout"), inRow(p.id, "person-signout"), tr("people.done.signout", { name: p.displayName }))}>{tr("people.signout.confirm")}</button></InlineConfirm>
     : <button type="button" data-testid="person-signout" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(`signout:${p.id}`, inRow(p.id, "person-signout-cancel"))}>{tr("people.signout")}</button>;
+  // Q187 [automapal-orcie-fe-2]: remove a person for good, beside Turn off; the confirm names them. The row goes, so focus goes
+  // to the page heading.
+  const removeAction = (p: PersonView, i: number) => confirming === `remove:${p.id}`
+    ? <InlineConfirm ask={tr("people.remove.ask", { name: p.displayName })} cancelTestid="person-remove-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-remove"))}>
+        <button type="button" className="danger" data-testid="person-remove-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.removePerson(p.id), { testid: "people-title" }, inRow(p.id, "person-remove"), tr("people.done.remove", { name: p.displayName }))}>{tr("people.remove.confirm", { name: p.displayName })}</button></InlineConfirm>
+    : <button type="button" className="danger" data-testid="person-remove" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(`remove:${p.id}`, inRow(p.id, "person-remove-cancel"))}>{tr("people.remove")}</button>;
 
   return (
     <section className="admin" data-testid="people-page" aria-label={tr("side.people")}>
@@ -251,6 +257,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                           <button type="button" className="danger" data-testid="person-disable-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"), inRow(p.id, "person-approve"), inRow(p.id, "person-disable"), tr("people.done.off", { name: p.displayName }))}>{tr("people.off")}</button></InlineConfirm>
                       : <button type="button" data-testid="person-disable" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(p.id, inRow(p.id, "person-disable-cancel"))}>{tr("people.off")}</button>)
                       : <button type="button" data-testid="person-approve" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"), tr("people.done.on", { name: p.displayName }))}>{tr("people.on")}</button>}
+                    {removeAction(p, i)}
                   </div>
                 ) : null}
                 {p.role !== "owner" && editing !== p.id ? (
@@ -268,6 +275,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                       ? <InlineConfirm ask={tr("people.off.ask", { name: p.displayName })} cancelTestid="person-disable-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-disable"))}>
                           <button type="button" className="danger" data-testid="person-disable-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"), inRow(p.id, "person-approve"), inRow(p.id, "person-disable"), tr("people.done.off", { name: p.displayName }))}>{tr("people.off")}</button></InlineConfirm>
                       : <button type="button" data-testid="person-disable" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(p.id, inRow(p.id, "person-disable-cancel"))}>{tr("people.off")}</button>) : null}
+                    {removeAction(p, i)}
                   </div>
                 ) : null}
                 {accessOpen === p.id && p.state === "approved" && p.role !== "owner" ? <PersonAccess api={api} person={p} onSignedOut={onSignedOut} policyVersion={policyVersion}

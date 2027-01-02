@@ -60,9 +60,9 @@ describe("#1672 slice 5 Api: policies and custom roles", () => {
       return json({ roles: [], defaultRole: "member", custom: [{ name: "support", label: " Support ", base: "viewer" }, { name: "Bad", label: "x", base: "member" }, { name: "ops", base: "owner" }] });
     });
     await a.session();
-    await expect(a.customRoles()).resolves.toEqual({ custom: [{ name: "support", label: "Support", base: "viewer" }], defaultRole: "member" });
-    await expect(a.createRole({ name: "support", label: "  Support ", base: "viewer" })).resolves.toEqual({ name: "support", label: "Support", base: "viewer" });
-    expect(sent).toEqual([{ name: "support", label: "Support", base: "viewer" }]);
+    await expect(a.customRoles()).resolves.toEqual({ custom: [{ name: "support", label: "Support", base: "member" }], defaultRole: "member" });
+    await expect(a.createRole({ name: "support", label: "  Support ", base: "member" })).resolves.toEqual({ name: "support", label: "Support", base: "member" });
+    expect(sent).toEqual([{ name: "support", label: "Support", base: "member" }]);
     await expect(a.createRole({ name: "x", label: "X", base: "member" })).rejects.toMatchObject({ code: "bad_request" });
     const err = await a.deleteRole("support").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
@@ -99,16 +99,16 @@ function fake(opts: { policies?: Policy[]; custom?: CustomRole[] | undefined; ov
 
 describe("#1672 slice 5 Settings → People → Roles & policies", () => {
   it("one tab per role with arrow, Home and End keys; only the shown panel is in the page", async () => {
-    render(<RolesPoliciesSection api={fake({ custom: [{ name: "support", label: "Support", base: "viewer" }] })} onSignedOut={() => {}} />);
+    render(<RolesPoliciesSection api={fake({ custom: [{ name: "support", label: "Support", base: "member" }] })} onSignedOut={() => {}} />);
     const member = await screen.findByTestId("roles-policies-tab-member");
     const tabs = within(screen.getByTestId("roles-policies-tabs")).getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Member", "Viewer", "Support", "Sign-in groups"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Member", "Support", "Sign-in groups"]);
     expect(member.getAttribute("aria-selected")).toBe("true");
-    expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1, -1, -1]);
+    expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1, -1]); // D3667 slice 1 (Q192) [automapal-orcie-fe]: no Viewer tab
     fireEvent.keyDown(member, { key: "ArrowRight" });
-    expect(document.activeElement).toBe(screen.getByTestId("roles-policies-tab-viewer"));
+    expect(document.activeElement).toBe(screen.getByTestId("roles-policies-tab-support"));
     expect(screen.getByTestId("roles-policies-panel-member").hidden).toBe(true);
-    expect(screen.getByTestId("roles-policies-panel-viewer").hidden).toBe(false);
+    expect(screen.getByTestId("roles-policies-panel-support").hidden).toBe(false);
     fireEvent.keyDown(document.activeElement!, { key: "End" });
     expect(document.activeElement).toBe(screen.getByTestId("roles-policies-groups-tab"));
     fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
@@ -240,7 +240,7 @@ describe("#1672 slice 5 Settings → People → Roles & policies", () => {
     const api = fake({ over: { customRoles: vi.fn(async () => { throw new ApiError(404, "not_found"); }) } });
     render(<RolesPoliciesSection api={api} onSignedOut={() => {}} />);
     await screen.findByTestId("roles-policies-tab-member");
-    expect(within(screen.getByTestId("roles-policies-tabs")).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Member", "Viewer", "Sign-in groups"]);
+    expect(within(screen.getByTestId("roles-policies-tabs")).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Member", "Sign-in groups"]);
     expect(screen.queryByTestId("roles-policies-new")).toBeNull();
   });
 
@@ -266,13 +266,13 @@ describe("#1672 slice 5 Settings → People → Roles & policies", () => {
     fireEvent.click(screen.getByTestId("roles-policies-new-submit"));
     expect(screen.getByTestId("roles-policies-new-error").textContent).toMatch(/already exists/);
     fireEvent.change(name, { target: { value: "support" } });
-    fireEvent.change(screen.getByTestId("roles-policies-new-base"), { target: { value: "viewer" } });
+    fireEvent.change(screen.getByTestId("roles-policies-new-base"), { target: { value: "member" } });
     fireEvent.click(screen.getByTestId("roles-policies-new-submit"));
     const tab = await screen.findByTestId("roles-policies-tab-support");
     await waitFor(() => expect(tab.getAttribute("aria-selected")).toBe("true"));
-    expect(api.createRole).toHaveBeenCalledWith({ name: "support", label: "Support", base: "viewer" });
+    expect(api.createRole).toHaveBeenCalledWith({ name: "support", label: "Support", base: "member" });
     expect(screen.queryByTestId("roles-policies-new-form")).toBeNull();
-    expect(screen.getByTestId("roles-policies-builtin-room.read").textContent).toContain("From role Viewer");
+    expect(screen.getByTestId("roles-policies-builtin-room.read").textContent).toContain("From role Member");
   });
 
   it("Escape closes the new-role form and focus goes back to New role", async () => {
@@ -286,7 +286,7 @@ describe("#1672 slice 5 Settings → People → Roles & policies", () => {
 
   it("deleting a role people still have says how many; deleting a free one goes back to Member", async () => {
     let refuse = true;
-    const api = fake({ custom: [{ name: "support", label: "Support", base: "viewer" }] });
+    const api = fake({ custom: [{ name: "support", label: "Support", base: "member" }] });
     const del = api.deleteRole;
     api.deleteRole = vi.fn(async (n: string) => {
       if (refuse) throw new ApiError(409, "role_in_use", undefined, undefined, undefined, { inUse: { people: 2, groups: 1 } });
@@ -324,7 +324,7 @@ describe("#1672 slice 5 Settings → People → Roles & policies", () => {
 
   it("zh-CN joins the two in-use sentences with no space", async () => {
     act(() => setLocale("zh-CN"));
-    const api = fake({ custom: [{ name: "support", label: "Support", base: "viewer" }], over: { deleteRole: vi.fn(async () => { throw new ApiError(409, "role_in_use", undefined, undefined, undefined, { inUse: { people: 2, groups: 1 } }); }) } });
+    const api = fake({ custom: [{ name: "support", label: "Support", base: "member" }], over: { deleteRole: vi.fn(async () => { throw new ApiError(409, "role_in_use", undefined, undefined, undefined, { inUse: { people: 2, groups: 1 } }); }) } });
     render(<RolesPoliciesSection api={api} onSignedOut={() => {}} />);
     fireEvent.click(await screen.findByTestId("roles-policies-tab-support"));
     fireEvent.click(screen.getByTestId("roles-policies-delete"));

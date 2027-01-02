@@ -36,7 +36,7 @@ describe("Invites (D78)", () => {
     fireEvent.click(screen.getByTestId("access-role-viewer"));
     fireEvent.change(screen.getByTestId("invite-email"), { target: { value: "ro@example.test" } });
     fireEvent.click(screen.getByTestId("invite-create"));
-    await waitFor(() => expect(createInvite).toHaveBeenLastCalledWith({ email: "ro@example.test", role: "viewer", rooms: [] }));
+    await waitFor(() => expect(createInvite).toHaveBeenLastCalledWith({ email: "ro@example.test", role: "member", rooms: [] }));
   });
   it("a send invite carries canSend and the picked room", async () => {
     const createInvite = vi.fn(async () => inv("dd44dd44dd44dd44", "open"));

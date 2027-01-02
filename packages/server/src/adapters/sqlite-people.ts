@@ -116,8 +116,9 @@ export interface PeopleStore {
    */
   removePending(sub: string): string | undefined;
   /**
-   * D3667 slice 2 [automapal-orcie-be-2] (§3, Remove from space): deletes a person with their grants, denial, posts, pins, DM turn
-   * counts and sign-in links, in one transaction; never the first owner. False when there was no such person.
+   * D3667 slice 2 [automapal-orcie-be-2] (§3, Remove from space) and Q187 [automapal-orcie-fe-2]: deletes a person for good, with their
+   * grants, denial, posts, DM turns and cap, pins and sign-in links, in one transaction. Never the first owner's row. Returns false for an
+   * unknown id or the first owner. Their past messages are not here (they stay, shown as "Removed person").
    */
   remove(id: string): boolean;
   /** Pending people who are not denied: the ones holding one of the owner's request slots. */
@@ -377,11 +378,10 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       if (id === OWNER_ID) return false;
       db.exec("BEGIN IMMEDIATE");
       try {
-        for (const t of ["people_grants", "people_denials", "member_posts", "people_pins", "member_dm_turns"]) q(`DELETE FROM ${t} WHERE workspace_id=? AND person_id=?`).run(workspaceId, id);
+        if (Number(q("DELETE FROM people WHERE workspace_id=? AND id=?").run(workspaceId, id).changes) !== 1) { db.exec("ROLLBACK"); return false; }
+        for (const t of ["people_grants", "people_denials", "member_posts", "member_dm_turns", "people_pins"]) q(`DELETE FROM ${t} WHERE workspace_id=? AND person_id=?`).run(workspaceId, id);
         dropLinks(id);
-        const gone = Number(q("DELETE FROM people WHERE workspace_id=? AND id=?").run(workspaceId, id).changes) === 1;
-        db.exec("COMMIT");
-        return gone;
+        db.exec("COMMIT"); return true;
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
     clearDenial(id) { q("DELETE FROM people_denials WHERE workspace_id=? AND person_id=?").run(workspaceId, id); },

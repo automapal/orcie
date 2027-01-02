@@ -29,7 +29,7 @@ export function PersonAccess({ api, person, agents, rooms, policyVersion = 0, on
   const [perm, setPerm] = useState<Permission>(verbs[0]!);
   const [resource, setResource] = useState("*");
   const [effect, setEffect] = useState<PolicyEffect>("allow");
-  const roleName = tr(`people.roles.role.${person.role === "viewer" ? "viewer" : "member"}` as TKey);
+  const roleName = tr("people.roles.role.member" as TKey);
 
   const fail = useCallback((e: unknown) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }

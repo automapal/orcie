@@ -197,6 +197,10 @@ export interface Store {
   roomCreator?(roomId: string): string | undefined;
   /** #1659 slice 3: sets or (null) clears the room's creator. */
   setRoomCreator?(roomId: string, by: string | null): void;
+  /** Q187 / D3667 §3 [automapal-orcie-fe-2]: every room this person created (is room owner of). */
+  roomsCreatedBy?(personId: string): string[];
+  /** Q187 / D3667 §3 [automapal-orcie-fe-2]: archives (read-only) this person's own owner-DMs and member-DMs; returns their ids. ownerDmsOf then skips them. */
+  closePersonDms?(personId: string): string[];
   /** D91 point 4: adds one line to the room's note (the room_note tool). "full" when the note would pass `max` characters (nothing is changed); undefined when there is no such room. */
   appendRoomNote?(roomId: string, line: string, max: number): "ok" | "full" | undefined;
   /** The agent leaves the room; its messages stay. */
@@ -204,7 +208,7 @@ export interface Store {
   addRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "no-agent";
   /** D115: a co-owner's own direct message with an agent (`dm-<agent>-<person>`), made on first need. Returns its id. */
   ensureCoOwnerDm(agentId: string, personId: string): string | undefined;
-  /** D115: every owner-DM of this agent: the first owner's (`agent.dmId`) and each co-owner's, as `{conversationId, personId}`. */
+  /** D115: every owner-DM of this agent: the first owner's (`agent.dmId`) and each co-owner's, as `{conversationId, personId}`. A removed co-owner's (archived, Q187) is left out. */
   ownerDmsOf(agentId: string): Array<{ conversationId: string; personId: string }>;
   /** D115: whose direct message this is (the first owner is "owner"); undefined for rooms and agent pairs. */
   dmOwnerOf(conversationId: string): string | undefined;
