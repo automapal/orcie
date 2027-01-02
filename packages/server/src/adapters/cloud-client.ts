@@ -5,6 +5,9 @@
 // The assertion never passes through the browser: the instance fetches it with the one-time code, server to server.
 // Only the pinned cloud address is ever called, with no redirects followed.
 import { createPublicKey, randomBytes, sign, type KeyObject } from "node:crypto";
+import { verifyPushEnvelope, type PushClaims } from "../domain/cloud-push.js";
+import type { CloudCallSend, SharedBinding } from "../domain/cloud-call.js";
+import { PLUGIN_CLOUD_CALL_LIMITS, type PluginCloudCallRequest } from "@orcie/contract";
 import { acceptsKeyList, liveKeys, verifyAssertion, verifyKeyList, type CloudClaims, type Checked, type KeyList, type Purpose } from "../domain/cloud-signin.js";
 import type { CloudStore } from "./sqlite-cloud.js";
 
@@ -33,6 +36,10 @@ export interface CloudSignIn {
   exchange(p: { code: string; purpose: Purpose; nonce: string }): Promise<Checked<CloudClaims & { idToken?: string }>>;
   /** Fetches the key list: at most once in 5 minutes (the background job and an unknown kid share that window). */
   refreshKeys(): Promise<void>;
+  /** Q150c (#2038 §5): checks a chat push envelope against the held live keys, spending its jti. Unset on a fake. */
+  verifyPush?(token: string, body: Buffer): Checked<PushClaims>;
+  /** Q150c (#2038 §6.1): asks the cloud to make a provider call for a shared-mode binding, signed with the instance key. Unset on a fake. */
+  chatCall?(b: SharedBinding, req: PluginCloudCallRequest): Promise<CloudCallSend>;
   /**
    * Registration, step 1: sends the instance's public key; returns where the owner approves (on the cloud, after Google) and a
    * `finish` that proves the key by signing the challenge and stores the instance id once the owner has approved.
@@ -78,14 +85,14 @@ export type ConnectPoll =
 export type NameAvailability = { available: true } | { available: false; reason: "taken" | "held" | "reserved" | "invalid" };
 export type NameClaimRefusal = "name_invalid" | "name_reserved" | "name_taken" | "name_held" | "not_registered" | "cloud_unreachable" | "refused";
 
-async function capped(r: Response): Promise<string | undefined> {
-  if (Number(r.headers.get("content-length") ?? "0") > MAX_BYTES || !r.body) { await r.body?.cancel().catch(() => undefined); return r.body ? undefined : ""; }
+async function capped(r: Response, max = MAX_BYTES): Promise<string | undefined> {
+  if (Number(r.headers.get("content-length") ?? "0") > max || !r.body) { await r.body?.cancel().catch(() => undefined); return r.body ? undefined : ""; }
   const reader = r.body.getReader(); const parts: Uint8Array[] = []; let n = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     n += value.length;
-    if (n > MAX_BYTES) { await reader.cancel().catch(() => undefined); return undefined; }
+    if (n > max) { await reader.cancel().catch(() => undefined); return undefined; }
     parts.push(value);
   }
   return Buffer.concat(parts).toString("utf8");
@@ -101,6 +108,10 @@ export const SIGN_CERT_GET = "orcie-c1-cert-get\n";
 export const SIGN_LAN_ADDRESS = "orcie-d144-lan-address\n";
 export const SIGN_D84_REGISTER = "orcie-d84-register\n";
 export const SIGN_MEMBERS = "orcie-3242-members\n";
+export const SIGN_CHAT_CALL = "orcie-c1-chat-call\n";
+/** A chat call's answer wraps the body in JSON: room for the escaping, and base64 for media. */
+const CHAT_CALL_MAX = { body: 2 * PLUGIN_CLOUD_CALL_LIMITS.bodyBytes + 65_536, media: Math.ceil((PLUGIN_CLOUD_CALL_LIMITS.mediaBytes * 4) / 3) + 65_536 };
+const HTTP_STATUS = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 100 && v <= 599;
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes, base64url
 
@@ -155,12 +166,12 @@ export function createCloudSignIn(o: {
     parsed = { token, list: v.value };
   };
   /** A C1 call signed with the instance key over SIGN_CLAIM + the raw body. Status 0: the cloud couldn't be reached. */
-  const signedPost = async (path: string, body: Record<string, unknown>, label = SIGN_CLAIM): Promise<{ status: number; json?: Record<string, unknown> }> => {
+  const signedPost = async (path: string, body: Record<string, unknown>, label = SIGN_CLAIM, max = MAX_BYTES): Promise<{ status: number; json?: Record<string, unknown> }> => {
     const raw = JSON.stringify(body);
     try {
       const r = await doFetch(`${base}${path}`, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(15_000),
         headers: { "content-type": "application/json", "orcie-instance-signature": sign(null, Buffer.from(label + raw), o.instanceKey).toString("base64url") }, body: raw });
-      const text = await capped(r);
+      const text = await capped(r, max);
       let json: unknown; try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
       return { status: r.status, ...(typeof json === "object" && json !== null && !Array.isArray(json) ? { json: json as Record<string, unknown> } : {}) };
     } catch { return { status: 0 }; }
@@ -182,6 +193,27 @@ export function createCloudSignIn(o: {
       } catch { return undefined; }
     },
     available: () => api.instanceId() !== undefined && liveKeys(held(), o.nowS()).length > 0,
+    verifyPush(token, body) {
+      const instanceId = api.instanceId();
+      if (!instanceId) return { ok: false, reason: "aud" };
+      return verifyPushEnvelope(token, body, { ...(o.issuer ? { issuer: o.issuer } : {}), keys: liveKeys(held(), o.nowS()), instanceId, nowS: o.nowS(), useJti: (j, exp) => o.store.useJti(j, exp, o.nowS()) });
+    },
+    async chatCall(b, req) {
+      const instanceId = api.instanceId();
+      if (!instanceId) return { kind: "error", code: "cloud_refused" };
+      const r = await signedPost("/api/v1/chat/call", { instance_id: instanceId, provider: b.provider, space: b.space, binding_ref: b.bindingRef, method: req.method, path: req.path,
+        ...(req.query ? { query: req.query } : {}), ...(req.body !== undefined ? { body: req.body } : {}), ...(req.media ? { media: true } : {}),
+        nonce: randomBytes(18).toString("base64url"), iat: o.nowS() }, SIGN_CHAT_CALL, req.media ? CHAT_CALL_MAX.media : CHAT_CALL_MAX.body);
+      if (r.status === 0 || r.status >= 500) return { kind: "error", code: "cloud_unreachable" };
+      if (r.status === 429) return { kind: "error", code: "rate_limited" };
+      if (r.status === 403 && r.json?.["error"] === "path_not_allowed") return { kind: "error", code: "path_not_allowed" };
+      if (r.status !== 200) return { kind: "error", code: "cloud_refused" };
+      const status = r.json?.["status"], body = r.json?.["body"], h = r.json?.["headers"];
+      const ct = typeof h === "object" && h !== null ? (h as Record<string, unknown>)["content-type"] : undefined;
+      if (!HTTP_STATUS(status) || typeof body !== "string" || (ct !== undefined && (typeof ct !== "string" || ct.length > 200))) return { kind: "error", code: "bad_response" };
+      const headers: Record<string, string> = typeof ct === "string" ? { "content-type": ct } : {};
+      return { kind: "ok", status, headers, body };
+    },
     authorizeUrl(p) {
       const q = new URLSearchParams({ instance: api.instanceId() ?? "", purpose: p.purpose, state: p.state, nonce: p.nonce, redirect_uri: p.redirectUri });
       return `${base}/signin?${q}`;

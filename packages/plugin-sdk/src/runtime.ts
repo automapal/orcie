@@ -116,6 +116,10 @@ export interface Orcie {
     /** `"Bearer <token>"` for an Authorization header; a refusal throws PluginError with its code. */
     bearer(p: PluginPluginCalls["oauth.token"][0]): Promise<string>;
   };
+  /** Q150c (#2038 §6.1) [automapal-orcie-fe-3]: a provider call made by the cloud, for a shared-mode binding only. The host's answer as is. */
+  readonly cloud: {
+    call(p: PluginPluginCalls["cloud.call"][0]): Promise<PluginPluginCalls["cloud.call"][1]>;
+  };
 }
 
 export type HookRequest = PluginHostCalls["hook.request"][0];
@@ -357,6 +361,7 @@ export function definePlugin(def: PluginDefinition): Plugin {
           return `Bearer ${r.accessToken}`;
         },
       },
+      cloud: { call: (p) => call("cloud.call", p) },
     };
 
     function channelDef(id: string | undefined): ChannelDefinition | undefined {

@@ -189,6 +189,8 @@ interface OpenRequest {
   readonly pluginId: string; readonly path: string; readonly bindingId?: string;
   readonly headers: Readonly<Record<string, string>>; readonly body: Buffer; readonly at: number; readonly bytes: number;
   verifies: number; verified: boolean; used: boolean;
+  /** #2038 §5: opened from a cloud push whose envelope core checked; only `{type: "cloud"}` verifies it. */
+  readonly cloud: boolean;
 }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -436,13 +438,22 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
 
   const verify = async (ctx: PluginChannelsCtx, p: Record<string, unknown>): Promise<{ ok: true } | { ok: false; code: PluginHookVerifyCode }> => {
     const pid = ctx.pluginId;
-    const scheme = parseScheme(p.scheme);
-    if (typeof p.requestId !== "string" || typeof p.slot !== "string" || !scheme) throw new PluginRpcError("bad_params");
+    const cloud = isObj(p.scheme) && p.scheme.type === "cloud";
+    const scheme = cloud ? undefined : parseScheme(p.scheme);
+    if (cloud ? Object.keys(p.scheme as object).length !== 1 || p.slot !== undefined : typeof p.slot !== "string" || !scheme) throw new PluginRpcError("bad_params");
+    if (typeof p.requestId !== "string") throw new PluginRpcError("bad_params");
     const t = now();
     const r = requests.get(p.requestId);
     if (!r || r.pluginId !== pid || t - r.at > L.requestIdTtlMs || r.verifies >= L.verifiesPerRequest) return { ok: false, code: "no_request" };
     r.verifies += 1;
-    const fail = (code: PluginHookVerifyCode) => { audit("plugin.hook", `${pid} ${r.path} ${r.bindingId ?? "-"} 401 ${code}`); return { ok: false as const, code }; };
+    const fail = (code: PluginHookVerifyCode) => { audit("plugin.hook", `${pid} ${r.path} ${r.bindingId ?? "-"} 401 ${code}${r.cloud ? " via:cloud" : ""}`); return { ok: false as const, code }; };
+    // #2038 §5: `cloud` passes only a request core opened from a checked push, and a pushed request passes nothing else.
+    if (cloud || r.cloud) {
+      if (!cloud || !r.cloud) return fail("bad_signature");
+      r.verified = true;
+      return { ok: true };
+    }
+    if (!scheme || typeof p.slot !== "string") throw new PluginRpcError("bad_params");
     // The binding's own slots on its hook, the install's slots on the install-wide hook.
     let value: string | undefined;
     const jwt = scheme.type === "jwt-rs256";
@@ -524,7 +535,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
   };
   /** A hook request's id for `hook.verify` (and, keyed, `channel.deliver`): a keyed request verifies with its binding's slots, an
    *  install-wide one with the install's (§3.4). Every open request counts against one cap, by count and bytes: past it the oldest go first. */
-  const openRequest = (pid: string, path: string, bindingId: string | undefined, headers: Readonly<Record<string, string>>, body: Buffer): string => {
+  const openRequest = (pid: string, path: string, bindingId: string | undefined, headers: Readonly<Record<string, string>>, body: Buffer, via: "hook" | "cloud" = "hook"): string => {
     const t = now();
     dropOld(t);
     const id = `rq_${randomBytes(9).toString("base64url")}`;
@@ -535,7 +546,7 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       if (requests.size < HOOK_REQUESTS_MAX && requestBytes + bytes <= HOOK_REQUEST_BYTES_MAX) break;
       dropRequest(k, r);
     }
-    requests.set(id, { pluginId: pid, path, bindingId, headers: h, body, at: t, bytes, verifies: 0, verified: false, used: false });
+    requests.set(id, { pluginId: pid, path, bindingId, headers: h, body, at: t, bytes, verifies: 0, verified: false, used: false, cloud: via === "cloud" && bindingId !== undefined });
     requestBytes += bytes;
     return id;
   };

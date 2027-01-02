@@ -113,6 +113,8 @@ export interface PluginHostDeps {
     token(pluginId: string, params: unknown, scope?: { readonly bindingId: string; readonly channelId: string }): Promise<unknown>;
     drop(pluginId: string, bindingId?: string): void;
   };
+  /** Q150c (#2038 §6.1) [automapal-orcie-fe-3]: `cloud.call`; unset, it answers `not_implemented`. */
+  readonly cloudCall?: (pluginId: string, params: unknown, scope?: { readonly bindingId: string; readonly channelId: string }) => Promise<unknown>;
 }
 
 export interface PluginHost {
@@ -551,6 +553,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
         if (!deps.oauth) throw new PluginRpcError("not_implemented");
         return deps.oauth.token(s.plugin.pluginId, params, scopes.get(s.plugin.pluginId));
+      }
+      case "cloud.call": {
+        // Q150c (#2038 §6.1) [automapal-orcie-fe-3]: only for the binding this plugin works for right now, and only a shared-mode one.
+        if (s.run !== r || r.rpc.closed) throw new PluginRpcError("closed");
+        if (!deps.cloudCall) throw new PluginRpcError("not_implemented");
+        return deps.cloudCall(s.plugin.pluginId, params, scopes.get(s.plugin.pluginId));
       }
       case "kv.get": case "kv.put": case "kv.delete": {
         // [automapal-orcie-be-4] §4: one store per plugin, 1 MB in total (keys and values, UTF-8), wiped by remove (§7).

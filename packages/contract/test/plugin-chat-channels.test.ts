@@ -4,7 +4,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   PLUGIN_AGENT_LIMITS, PLUGIN_CHANNEL_DELIVER_ERRORS, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_CHANNEL_PAIR_ERRORS, PLUGIN_CHANNEL_VENDOR_ID,
   PLUGIN_CHAT_CHANNEL_LIMITS, PLUGIN_HOOK_KEY, PLUGIN_HOOK_VERIFY_CODES, PLUGIN_HOOK_VERIFY_SCHEMES, isChannelVendorId,
-  type PluginChannelDeliverFile, type PluginChannelReplyFile, type PluginChatChannelEntry, type PluginHookVerifyScheme, type PluginHostCalls, type PluginPluginCalls, type PluginPorts,
+  type PluginChannelDeliverFile, type PluginChannelReplyFile, type PluginChatChannelEntry, type PluginHookVerifyCloud, type PluginHookVerifyScheme, type PluginHostCalls, type PluginPluginCalls, type PluginPorts,
 } from "../src/index.js";
 
 describe("chat-channel limits (§2, §3, §4, §5, §7)", () => {
@@ -76,7 +76,7 @@ describe("the chat-channel protocol types (§2, §3.3, §3.4)", () => {
       files?: readonly PluginChannelDeliverFile[]; // #1794 §3.1 [automapal-orcie-be-2]
     }>();
     expectTypeOf<PluginPluginCalls["channel.deliver"][1]>().toEqualTypeOf<{ seq: number; thread: string; duplicate?: true }>();
-    expectTypeOf<PluginPluginCalls["hook.verify"]>().toEqualTypeOf<[{ requestId: string; scheme: PluginHookVerifyScheme; slot: string }, { ok: true } | { ok: false; code: (typeof PLUGIN_HOOK_VERIFY_CODES)[number] }]>();
+    expectTypeOf<PluginPluginCalls["hook.verify"]>().toEqualTypeOf<[{ requestId: string; scheme: PluginHookVerifyScheme; slot: string } | { requestId: string; scheme: PluginHookVerifyCloud; slot?: undefined }, { ok: true } | { ok: false; code: (typeof PLUGIN_HOOK_VERIFY_CODES)[number] }]>();
     expectTypeOf<{ port: "channels"; id: string }>().toMatchTypeOf<PluginPluginCalls["register"][0]>();
   });
   it("has the verify schemes' shapes", () => {
