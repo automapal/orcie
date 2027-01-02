@@ -1878,6 +1878,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       return Promise.resolve({});
     },
     markChannelRemoved: (bid) => { store.markChannelRemoved?.(bid); },
+    // Q159 [automapal-orcie-fe-2]: no entry takes the shared app yet (Q166 adds the manifest's reach); the cloud is bound late.
+    cloudReach: () => undefined,
+    cloud: {
+      chatCode: (p, h, e) => cloud.chatCode?.(p, h, e) ?? Promise.resolve({ kind: "cloud_unreachable" as const }),
+      chatBind: (p, s, r) => cloud.chatBind?.(p, s, r) ?? Promise.resolve({ kind: "cloud_unreachable" as const }),
+      chatUnbind: (p, s) => cloud.chatUnbind?.(p, s) ?? Promise.resolve({ kind: "cloud_unreachable" as const }),
+    },
     // #2035 §15.2 [automapal-orcie-be]: pairing a chat group makes its room; a failed pair drops it again (archive, then delete).
     createChatRoom: (r) => {
       const v = store.createRoom({ title: r.title, agentIds: r.agentIds, createdBy: r.createdBy });
@@ -10723,9 +10730,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const o = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
           switch (key) {
             case "PUT /api/plugins/:id/channels/tenants": return channelOp(res, 200, () => channels.setTenants(id!, o["tenants"], who));
-            case "POST /api/plugins/:id/channels/bindings": return channelOp(res, 201, () => channels.create(id!, v, who));
+            case "POST /api/plugins/:id/channels/bindings": return channelOp(res, 201, () => channels.createCloud(id!, v, who));
             case "PATCH /api/plugins/:id/channels/bindings/:bid": return channelOp(res, 200, () => channels.patch(id!, bid, v, who));
-            case "POST /api/plugins/:id/channels/bindings/:bid/pair": return channelOp(res, 200, () => channels.pairAgain(id!, bid, who));
+            case "POST /api/plugins/:id/channels/bindings/:bid/pair": return channelOp(res, 200, () => channels.pairAgainCloud(id!, bid, who));
             case "POST /api/plugins/:id/channels/bindings/:bid/hook-key": return channelOp(res, 200, () => channels.newHookKey(id!, bid, who));
             case "POST /api/plugins/:id/channels/bindings/:bid/senders": return channelOp(res, 200, () => channels.addSender(id!, bid, v, who));
             case "POST /api/channels/bindings/:bid/senders": return channelOp(res, 200, () => channels.addSender(undefined, bid, v, who));
@@ -11300,9 +11307,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   });
   const cloudPushes = createCloudPushIntake({
     verify: (token, body) => cloud?.verifyPush?.(token, body) ?? { ok: false, reason: "unknown_kid" },
-    hasSharedBinding: () => false,
-    hasLiveCode: () => false,
-    cloudBinding: () => undefined,
+    hasSharedBinding: () => channels.hasSharedBinding(),
+    hasLiveCode: () => channels.hasLiveCode(),
+    cloudBinding: (ref) => channels.cloudBinding(ref),
+    pair: (claims, body) => channels.pairFromCloud(claims, body),
     openRequest: (pid, path, bid, headers, body, via) => channels.openRequest(pid, path, bid, headers, body, via),
     hookRequest: (pid, params) => pluginHost.callPlugin(pid, "hook.request", params),
     audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); },

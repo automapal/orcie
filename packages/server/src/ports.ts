@@ -1119,7 +1119,8 @@ export interface ChannelBindingRow {
   readonly grant: ChannelGrant;
   readonly senders: ChannelSenders;
   readonly state: ChannelState;
-  readonly brokenReason?: "no_agent" | "no_room";
+  /** Q159 (#2038 §4): `cloud_bind` when the cloud would not record the space after pairing. */
+  readonly brokenReason?: ChannelBrokenReason;
   readonly createdBy: string;
   readonly createdAt: number;
   readonly revokedAt?: number;
@@ -1130,7 +1131,16 @@ export interface ChannelBindingRow {
   readonly lastDeliveryAt?: number;
   /** #1794 §9 [automapal-orcie-be-4]: the owner's file settings; absent until first set (in on, out off, the 10 MB cap, no let-in types). */
   readonly files?: ChannelBindingFiles;
+  /** Q159 (#2038 §6.2) [automapal-orcie-fe-2]: `cloud` when the install was in cloud mode at create; absent reads as `own`. */
+  readonly reach?: "cloud" | "own";
+  /** Q159: the entry's opaque `cloud` label (e.g. `google`), set with `reach: "cloud"`. */
+  readonly cloudProvider?: string;
+  /** Q159 §4: the space the cloud pushed the code from, set at pairing; kept after revoke so the unbind can retry. */
+  readonly cloudSpace?: string;
+  /** Q159 §5: the binding_ref the cloud holds for the space, stored because it can't be worked back from the HMAC's inputs. */
+  readonly bindingRef?: string;
 }
+export type ChannelBrokenReason = "no_agent" | "no_room" | "cloud_bind";
 /** #1794 §9: what the owner set on a binding; the manifest's `files` still bounds it (plugin-chat-channels.ts `filesOf`). */
 export interface ChannelBindingFiles { readonly in: boolean; readonly out: boolean; readonly maxBytes: number; readonly letIn: readonly string[] }
 export interface ChannelSenderRule { readonly ruleId: string; readonly senderHash: string; readonly rule: "allow" | "block"; readonly label: string; readonly createdBy: string; readonly createdAt: number }
@@ -1148,9 +1158,12 @@ export interface ChannelBindingPatch {
   readonly grant?: ChannelGrant;
   readonly senders?: ChannelSenders;
   readonly state?: "on" | "broken";
-  readonly brokenReason?: "no_agent" | "no_room" | null;
+  readonly brokenReason?: ChannelBrokenReason | null;
   readonly lastDeliveryAt?: number;
   readonly files?: ChannelBindingFiles;
+  /** Q159: set at cloud pairing. */
+  readonly cloudSpace?: string;
+  readonly bindingRef?: string;
 }
 /** #1662 §3–§6: core's chat-channel rows. Vendor ids only in bindings and routes; dedupe keys and sender ids only as hashes. */
 export interface ChannelStore {
@@ -1170,6 +1183,12 @@ export interface ChannelStore {
   setPairCode(bindingId: string, codeHash: string, expiresAt: number): void;
   /** §3.2: the `pairing` row whose open code has this hash (expired codes included, the caller checks). */
   byPairCode(pluginId: string, codeHash: string): ChannelBindingRow | undefined;
+  /** Q159 §4: as byPairCode, under any plugin (a cloud pair push names no install). */
+  byPairCodeAny(codeHash: string): ChannelBindingRow | undefined;
+  /** Q159 §5: the binding (any state) holding this binding_ref. */
+  byBindingRef(bindingRef: string): ChannelBindingRow | undefined;
+  /** Q159 §5: the live cloud pair codes (pairing, unexpired at `at`) and the cloud bindings that are on. */
+  cloudLive(at: number): { codes: number; on: number };
   /** Spends the code and turns the row on; `group_bound` when the group is already bound under the channel. */
   pair(bindingId: string, tenant: string, group: string, groupLabel?: string,
     /** #2035 §15.1: a `room` binding's new room, and its default agent (the first ticked one). */
