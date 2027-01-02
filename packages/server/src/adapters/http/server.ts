@@ -7757,7 +7757,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               limitReached = true;
               if (t.notify) {
                 store.append({ conversationId: id!, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(["member.dm_limit"]), text: "The limit for today is reached" });
-                for (const d of store.ownerDmsOf(md.agentId)) store.append({ conversationId: d.conversationId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(["member.dm_limit_owner", { name: memberLabel(me), limit: people.dmCap(me.id), agent: store.agent(md.agentId)?.name ?? "the agent" }]), text: `${memberLabel(me)} reached today's limit of ${people.dmCap(me.id)} turns with ${store.agent(md.agentId)?.name ?? "the agent"}; their later posts today are stored but start no turn.` });
+                for (const d of store.ownerDmsOf(md.agentId)) store.append({ conversationId: d.conversationId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(["member.dm_limit_owner", { name: memberLabel(me), limit: people.dmCap(me.id), ...(store.agent(md.agentId) ? { agent: store.agent(md.agentId)!.name } : {}) }]), text: `${memberLabel(me)} reached today's limit of ${people.dmCap(me.id)} turns with ${store.agent(md.agentId)?.name ?? "the agent"}; their later posts today are stored but start no turn.` });
                 audit.record({ kind: "member_dm.limit_reached", detail: `${me.id}: ${md.agentId}` }, clock.now());
               }
             }

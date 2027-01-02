@@ -657,6 +657,22 @@ describe("byo-agents §9.6: a bring-your-own agent in a mirror", () => {
     expect(turns).toHaveLength(1);
     expect(changed.length).toBeGreaterThanOrEqual(6);
   });
+  // Q172 [automapal-orcie-be-3]: the agent is gone by the time the host refuses: the notice sends no empty name (the web then
+  // says "the agent" in the person's language).
+  it("a refusal for an agent that is gone sends no agent name", async () => {
+    const saved = own["me3"]!;
+    const g = createRoomGuest({ ...deps(), store: mirrors!, ownAgent: (id) => own[id], createMirrorConversation: () => `conv_${++convN}`,
+      notify: () => {}, show: () => {}, turn: () => {}, notice: (c, text, reason) => { notices.push({ c, text, reason }); },
+      selfOrg: () => "Home Org", notifyOrgAdded: () => {}, changed: () => {} });
+    try {
+      await g.hooks.invited(invite());
+      expect(g.addAgent("conv_1", "me3")).toEqual({ ok: true });
+      delete own["me3"];
+      g.hooks.agentAnswer({ peerId: "pH", org: "Host Org", roomId: "room1", agentId: "me3", accept: false });
+      expect(notices.at(-1)).toMatchObject({ c: "conv_1", text: "Host Org did not accept the agent in the room." });
+      expect(notices.at(-1)!.reason).toEqual(["room.external_refused_by_host", { host: "Host Org" }]);
+    } finally { own["me3"] = saved; }
+  });
   it("leaving or a pairing cut drops a waiting ask, so a later answer is refused", async () => {
     const g = guest();
     await g.hooks.invited(invite()); await g.hooks.invited(invite("pH", "room2"));
