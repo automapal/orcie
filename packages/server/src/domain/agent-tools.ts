@@ -6,6 +6,7 @@ import type { VaultTools } from "./vault-tools.js";
 import type { FileTools } from "./file-tools.js";
 import type { SelfEdit } from "./self-edit.js";
 import type { TaskTools } from "./task-tools.js";
+import type { RoomOwnerTools } from "./room-owner-tools.js";
 
 
 /** Tools refused during a tainted turn (spec 04.5): they read or write the owner's private memory and conversations. */
@@ -23,7 +24,9 @@ export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_r
   "use_approval",
   // D63: a file goes out to people from share_file, so never from a tainted turn. fetch_file is not gated: it only brings a
   // file of the agent's own conversations into its storage, and taints the rest of the turn unless the owner uploaded it.
-  "share_file"]);
+  "share_file",
+  // D3667 slice 6 (Q197) [automapal-orcie-be]: room-owner actions change who is in a room, so never from untrusted input.
+  "room_members", "manage_room"]);
 // room_note (D91 point 4) is not in GATED: it is refused in a tainted turn relaxed or not (stricter), in tool-gate.ts and its case below.
 // request_browser_help is not gated (D45): in a tainted turn it reaches the owner without the agent's words; see browser-state.ts.
 
@@ -159,7 +162,7 @@ export interface TodoTools { call(ctx: ToolContext, name: TodoToolName, args: un
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number, conversationId?: string) => void, taskTools?: TaskTools, report?: (ctx: ToolContext, text: string) => string, audit?: AuditLog, selfEdit?: SelfEdit, roomNotes?: RoomNotes, todos?: TodoTools): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number, conversationId?: string) => void, taskTools?: TaskTools, report?: (ctx: ToolContext, text: string) => string, audit?: AuditLog, selfEdit?: SelfEdit, roomNotes?: RoomNotes, todos?: TodoTools, roomOwners?: RoomOwnerTools): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args, io) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
     if (guarded(ctx) && GATED.has(name) && !(ctx.memberDm === true && MEMBER_DM_TOOLS.has(name))) throw new Error("not available while handling untrusted input");
@@ -362,6 +365,18 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         if (!todos) throw new Error("unknown tool");
         if (ctx.memberDm === true) throw new Error("not available in this conversation");
         return todos.call(ctx, name, args);
+      case "room_members":
+      case "manage_room": {
+        // D3667 slice 6 (Q197) [automapal-orcie-be]: the room is one of the agent's own rooms, by "#name" or id (default: this
+        // conversation); the room-owner model decides whether the agent may act in it.
+        if (!roomOwners) throw new Error("unknown tool");
+        if (ctx.memberDm === true) throw new Error("not available in this conversation");
+        const a = obj(args, name === "room_members" ? ["room"] : ["room", "action", "who", "inviteId"]);
+        const raw = a["room"];
+        const roomId = raw === undefined ? ctx.conversationId
+          : memory.rooms(ctx.agentId, ctx.conversationId).some((r) => r.id === raw) ? (raw as string) : roomByName(memory, ctx, raw);
+        return roomOwners.call(ctx, name, roomId, a);
+      }
       default:
         throw new Error("unknown tool");
     }

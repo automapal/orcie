@@ -7,6 +7,7 @@ import type { HostResources } from "./resources.js";
 import { defaultModel, modelSupported, PROVIDER_ORDER } from "@orcie/contract";
 import { checkModelFor, listsWith, providerNotSignedIn } from "./provider-models.js";
 import { parseHirePlan, type HirePlans } from "./hire-plan.js";
+import type { RoomPrincipal } from "./room-owner-tools.js";
 
 /** Spec 02.3: a cap on total agents and on hires per hour. Both are configurable defaults (00.4.9). Owner #495: no cap per turn, so one request can hire a whole team. */
 export const HIRE_CAPS = { maxAgents: 40, perHour: 10 } as const;
@@ -53,6 +54,11 @@ export function createHiring(d: {
   plans?: HirePlans;
   /** The owners' ids and names (display name, room label), so "reports to <owner's name>" means the owner, not an unknown agent. */
   ownerNames?: () => readonly string[];
+  /**
+   * D3667 slice 6 (Q197) [automapal-orcie-be]: the room-owner model's create hook (the creating agent becomes the room's first
+   * room owner). With it, create_room is open to every agent, not only HR.
+   */
+  roomCreated?: (roomId: string, creator: RoomPrincipal) => void;
 }): HiringTools {
   const refuse = (ctx: ToolContext, name: string, reason: string): never => {
     d.audit.record({ kind: "hr.refused", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `${name}: ${reason}` }, d.clock.now());
@@ -91,9 +97,29 @@ export function createHiring(d: {
     if (Object.keys(out).length === 0) return { ok: false, error: "org: give team, manager or responsibilities" };
     return { ok: true, org: out };
   };
+  /** create_room, for HR (in the owner's own message) or, with `joins`, any agent, which is put in the room it makes. */
+  const createRoom = (ctx: ToolContext, name: string, args: unknown, joins: boolean): string => {
+    const parsed = parseCreateRoom(args);
+    if (!parsed.ok) return refuse(ctx, name, parsed.error);
+    // #229: only the owner can agree to send a room's messages to a connected agent's service.
+    if (parsed.value.connectorConsent !== undefined || parsed.value.agentIds.some((x) => d.store.agent(x)?.providerId === "connected")) return refuse(ctx, name, "a connected agent joins a room only when the owner adds it");
+    const agentIds = joins && !parsed.value.agentIds.includes(ctx.agentId) ? [ctx.agentId, ...parsed.value.agentIds] : parsed.value.agentIds;
+    const room = d.store.createRoom({ ...parsed.value, agentIds });
+    if (room === "no-agent") return refuse(ctx, name, "an agent in agentIds does not exist");
+    d.roomCreated?.(room.id, { kind: "agent", id: ctx.agentId });
+    d.audit.record({ kind: joins ? "agent.room_created" : "hr.room_created", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `created ${room.title}` }, d.clock.now());
+    d.store.publishEvent({ type: "conversation", conversationId: room.id, unread: 0 });
+    return `created room ${room.title} (id ${room.id})${d.roomCreated ? "; you are its room owner: manage_room adds and removes members" : ""}`;
+  };
   return {
     call(ctx, name, args) {
       const caller = d.store.agent(ctx.agentId);
+      // D3667 slice 6 (Q197) [automapal-orcie-be]: any agent can create a room and becomes its room owner; the taint gate
+      // (GATED) still refuses it while handling untrusted input. Hiring and the org stay HR's, in the owner's own message.
+      if (name === "create_room" && caller && caller.role !== "hr" && d.roomCreated) {
+        if (ctx.tainted || ctx.memberDm === true) return refuse(ctx, name, "not available in this conversation");
+        return createRoom(ctx, name, args, true);
+      }
       if (caller?.role !== "hr") return refuse(ctx, name, "only the HR agent can do that");
       if (name === "propose_plan") {
         // A plan hires nothing: allowed in any turn of HR's own DM, marked tainted when the turn is.
@@ -172,15 +198,7 @@ export function createHiring(d: {
         const m = org.org.manager;
         return `${target.name}: ${Object.keys(org.org).join(", ")} updated${m === undefined ? "" : `; reports to ${m ? d.store.agent(m)?.name ?? m : "the owner"}`}`;
       }
-      const parsed = parseCreateRoom(args);
-      if (!parsed.ok) return refuse(ctx, name, parsed.error);
-      // #229: only the owner can agree to send a room's messages to a connected agent's service.
-      if (parsed.value.connectorConsent !== undefined || parsed.value.agentIds.some((x) => d.store.agent(x)?.providerId === "connected")) return refuse(ctx, name, "a connected agent joins a room only when the owner adds it");
-      const room = d.store.createRoom(parsed.value);
-      if (room === "no-agent") return refuse(ctx, name, "an agent in agentIds does not exist");
-      d.audit.record({ kind: "hr.room_created", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `created ${room.title}` }, d.clock.now());
-      d.store.publishEvent({ type: "conversation", conversationId: room.id, unread: 0 });
-      return `created room ${room.title} (id ${room.id})`;
+      return createRoom(ctx, name, args, false);
     },
   };
 }

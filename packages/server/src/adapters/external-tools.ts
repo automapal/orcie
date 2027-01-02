@@ -796,7 +796,7 @@ export const EXTERNAL_TOOLS: readonly ExternalTool[] = [
   },
   {
     "name": "create_room",
-    "description": "HR only. Create a room with existing agents when the owner asked for it in your direct message.",
+    "description": "Create a room with existing agents. You are put in it and become its room owner (HR creates rooms only when the owner asked for it in your direct message). Not available after you read untrusted content in this turn.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -818,6 +818,60 @@ export const EXTERNAL_TOOLS: readonly ExternalTool[] = [
       "required": [
         "title",
         "agentIds"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "room_members",
+    "description": "List who is in a room and who its room owners are. If you are a room owner, also lists invites waiting for approval, with their ids.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "The room, by #name or id; defaults to this conversation.",
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "manage_room",
+    "description": "Room owners only: add or remove a member, promote or demote a room owner, or approve or reject a waiting invite (ids from room_members). The room's first owner can't be removed or demoted. Not available after you read untrusted content in this turn.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "The room, by #name or id; defaults to this conversation.",
+          "maxLength": 80
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "add",
+            "remove",
+            "promote",
+            "demote",
+            "approve",
+            "reject"
+          ]
+        },
+        "who": {
+          "type": "string",
+          "description": "For add, remove, promote, demote: an agent's name or id, or a person's id.",
+          "maxLength": 80
+        },
+        "inviteId": {
+          "type": "string",
+          "description": "For approve, reject: the invite id from room_members.",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "action"
       ],
       "additionalProperties": false
     }

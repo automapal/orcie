@@ -141,11 +141,21 @@ const ALL_TOOLS: readonly ToolDef[] = [
       agent: str("The agent's name or id.", 64),
       ...ORG_ARG.properties,
     }, required: ["agent"], additionalProperties: false } },
-  { name: "create_room", description: "HR only. Create a room with existing agents when the owner asked for it in your direct message.",
+  { name: "create_room", description: "Create a room with existing agents. You are put in it and become its room owner (HR creates rooms only when the owner asked for it in your direct message). Not available after you read untrusted content in this turn.",
     inputSchema: { type: "object", properties: {
       title: str("Room title, up to 60 characters.", 60),
       agentIds: { type: "array", items: str("Agent id.", 64), maxItems: 50 },
     }, required: ["title", "agentIds"], additionalProperties: false } },
+  // D3667 slice 6 (Q197) [automapal-orcie-be]: room-owner actions (docs/design/d3667-workspace-permissions.md).
+  { name: "room_members", description: "List who is in a room and who its room owners are. If you are a room owner, also lists invites waiting for approval, with their ids.",
+    inputSchema: { type: "object", properties: { room: str("The room, by #name or id; defaults to this conversation.", 80) }, additionalProperties: false } },
+  { name: "manage_room", description: "Room owners only: add or remove a member, promote or demote a room owner, or approve or reject a waiting invite (ids from room_members). The room's first owner can't be removed or demoted. Not available after you read untrusted content in this turn.",
+    inputSchema: { type: "object", properties: {
+      room: str("The room, by #name or id; defaults to this conversation.", 80),
+      action: { type: "string", enum: ["add", "remove", "promote", "demote", "approve", "reject"] },
+      who: str("For add, remove, promote, demote: an agent's name or id, or a person's id.", 80),
+      inviteId: str("For approve, reject: the invite id from room_members.", 64),
+    }, required: ["action"], additionalProperties: false } },
   { name: "vault_list", description: "List the logins the owner has granted you (service, account and login address; never a password).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "vault_fill", description: "Sign in with a granted vault login without ever seeing the password: the platform puts the account and password into the sign-in form open in your browser, then you press the sign-in button yourself. It works even after you have browsed in this turn, but only on the entry's own site and into a form that submits there. Returns filled, or why not (origin_mismatch, form_mismatch, no_field, owner_holds, no_site, no_browser, page_scripted: you ran a page script on that site, so it can't be filled in this browser). On a two-page sign-in, call it on each page.",

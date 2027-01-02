@@ -71,10 +71,20 @@ describe("#372 orcie-tool CLI: argument mapping", () => {
     expect(buildCall(["check_todo", "td_1"])).toEqual({ name: "check_todo", args: { todoId: "td_1" } });
     expect(buildCall(["withdraw_todo", "td_1"])).toEqual({ name: "withdraw_todo", args: { todoId: "td_1" } });
   });
+  it("D3667 slice 6 (Q197) [automapal-orcie-be]: maps create_room with no ids and the room-owner commands", () => {
+    expect(buildCall(["create_room", "Design"]).args).toEqual({ title: "Design", agentIds: [] });
+    expect(buildCall(["room_members"])).toEqual({ name: "room_members", args: {} });
+    expect(buildCall(["room_members", "#design"]).args).toEqual({ room: "#design" });
+    expect(buildCall(["manage_room", "#design", "add", "@scout"]).args).toEqual({ room: "#design", action: "add", who: "@scout" });
+    expect(buildCall(["manage_room", "#design", "demote", "p_1"]).args).toEqual({ room: "#design", action: "demote", who: "p_1" });
+    expect(buildCall(["manage_room", "#design", "approve", "inv_1"]).args).toEqual({ room: "#design", action: "approve", inviteId: "inv_1" });
+    expect(buildCall(["manage_room", "#design", "reject", "inv_1"]).args).toEqual({ room: "#design", action: "reject", inviteId: "inv_1" });
+  });
   it("explains usage instead of calling the tool when arguments are missing or wrong", () => {
     for (const bad of [["assign_todo", "p_1"], ["assign_todo", "p_1", "t", "--link", "no-bar"], ["assign_todo", "p_1", "t", "--link", "label|"], ["check_todo"], ["withdraw_todo"], ["check_todo", "td_1", "--x", "y"],
       ["remember"], ["recall"], ["read_room"], ["read_room", "#x", "--limit", "no"], ["send_message", "#x"], ["remind_me", "20m"], ["still_working", "soon"],
-      ["ask_owner", "maybe", "t"], ["ask_owner", "decision"], ["check_request", "abc"], ["share_file"], ["hire_agent"], ["hire_agent", "x", "--cpus", "1"], ["set_agent_org"], ["create_room", "t"], ["propose_plan"],
+      ["ask_owner", "maybe", "t"], ["ask_owner", "decision"], ["check_request", "abc"], ["share_file"], ["hire_agent"], ["hire_agent", "x", "--cpus", "1"], ["set_agent_org"], ["create_room"], ["propose_plan"],
+      ["room_members", "#a", "#b"], ["manage_room", "#a", "add"], ["manage_room", "#a", "kick", "x"], ["manage_room", "#a", "add", "x", "y"], ["manage_room", "#a", "add", "x", "--who", "y"],
       ["read_room", "--json", "[1]"], ["read_room", "--json", "not json"], ["remember", "--unknown"]]) {
       expect(usageErr(bad), bad.join(" ")).toMatch(/.+/);
     }

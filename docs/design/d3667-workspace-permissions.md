@@ -110,6 +110,11 @@ get wrong.
 4. web: People page and person page (§4), remove the policy table.
 5. web: room Members panel with approvals.
 6. agent tools: room owner actions for agents (add, remove, approve).
+   [automapal-orcie-be] Done in Q197: `create_room` is open to every agent (HR's stays owner-message-only), which is put in
+   the room and becomes its first room owner; `room_members` lists the room (and, for a room owner, its waiting invites);
+   `manage_room` takes `add`, `remove`, `promote`, `demote` (with `who`) or `approve`, `reject` (with `inviteId`), always
+   with the calling agent as the actor. All three are refused while handling untrusted input and in a member's DM, and host
+   agents are not offered them. The checks are the room-owner model's (slice 2, Q193); server.ts wires it once Q193 lands.
 
 ## 7. Decisions (owner #3670)
 
