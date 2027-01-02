@@ -109,11 +109,15 @@ export function lanHttpsCheck(t: LanTlsFacts, now = Date.now()): DoctorCheck {
   const name = "Home network HTTPS";
   // #187 re-walk: no home network to serve on (a cloud VM's /32): say so rather than talk about a certificate for a link that can't open.
   if (t.noLanInterface === true) return { id: "lan-https", code: "lan-https.no_lan_interface", name: "Home network", level: "warn", detail: NO_LAN_INTERFACE, fix: t.linked ? "Open Orcie at its cloud address (you sign in with your Automapal account)." : "On this machine, `sudo orcie signin` gives a sign-in link; from another computer, use an SSH tunnel." };
-  if (t.https) return { id: "lan-https", code: "lan-https.ok", ...(days !== undefined ? { params: { days } } : {}), name, level: "ok", detail: days !== undefined ? `serving, certificate good for ${days} more days` : "serving" };
+  // Q174 (#181) [automapal-orcie-be]: the row names the certificate's end date and a queued order's time (UTC), and a wait keeps its code.
+  const until = t.notAfter !== undefined && !Number.isNaN(Date.parse(t.notAfter)) ? new Date(t.notAfter).toISOString().slice(0, 10) : undefined;
+  if (t.https) return { id: "lan-https", code: "lan-https.ok", ...(days !== undefined && until ? { params: { days, until: [until] } } : {}), name, level: "ok", detail: days !== undefined && until ? `serving, certificate good until ${until} (${days} more days)` : "serving" };
   if (!t.linked) return { id: "lan-https", code: "lan-https.not_linked", name, level: "warn", detail: "needs this server linked to the Automapal cloud; the plain http link works meanwhile", fix: "Run `sudo orcie connect` on the server." };
-  if (t.state === "queued") return { id: "lan-https", code: "lan-https.queued", ...(t.readyBy !== undefined ? { params: { readyBy: t.readyBy } } : {}), name, level: "warn", detail: "the certificate is queued (a weekly limit); the plain http link works meanwhile", fix: "Nothing to do: it goes on by itself." };
+  if (t.state === "queued") return { id: "lan-https", code: "lan-https.queued", ...(t.readyBy !== undefined ? { params: { readyBy: t.readyBy } } : {}), name, level: "warn", detail: `the certificate is queued${t.readyBy !== undefined ? ` until ${new Date(t.readyBy * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""} (a weekly limit); the plain http link works meanwhile`, fix: "Nothing to do: it goes on by itself." };
   if (t.state === "error") return { id: "lan-https", code: "lan-https.problem", params: { error: [(t.error ?? "error").slice(0, 40)] }, name, level: "warn", detail: `the certificate isn't ready (${(t.error ?? "error").slice(0, 40)}); the plain http link works meanwhile`, fix: "It retries by itself; `orcie lan status` shows when." };
-  return { id: "lan-https", code: "lan-https.waiting", params: { state: [t.state] }, name, level: "warn", detail: "the certificate is on its way; the plain http link works meanwhile", fix: "Give it a few minutes; `orcie lan status` shows how it goes." };
+  const why = t.error !== undefined ? t.error.slice(0, 40) : undefined;
+  const doing = t.state === "ordering" ? "is being ordered" : t.state === "renewing" ? "is being renewed" : t.state === "waiting" ? `waits to be ordered again${why ? ` (${why})` : ""}` : "is on its way";
+  return { id: "lan-https", code: "lan-https.waiting", params: { state: [t.state], ...(why ? { error: [why] } : {}) }, name, level: "warn", detail: `the certificate ${doing}; the plain http link works meanwhile`, fix: "Give it a few minutes; `orcie lan status` shows how it goes." };
 }
 
 /**
