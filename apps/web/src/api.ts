@@ -2506,6 +2506,10 @@ export class Api {
   async signOutPerson(personId: string): Promise<void> {
     await this.call<unknown>("POST", `/api/people/${Api.id(personId)}/signout`, {});
   }
+  /** Q187 [automapal-orcie-fe-2]: removes a person for good (owner only; never yourself or the first owner); 204. */
+  async removePerson(personId: string): Promise<void> {
+    await this.call<unknown>("DELETE", `/api/people/${Api.id(personId)}`);
+  }
   /** D109: a password member changes their own password; their other sign-ins end. */
   async changePassword(current: string, next: string): Promise<void> {
     await this.call<unknown>("PUT", "/api/me/password", { current, next }, { refusal401: true });
