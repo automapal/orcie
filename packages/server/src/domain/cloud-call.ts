@@ -16,7 +16,7 @@ import type { PluginFetchSaveSlot } from "../adapters/plugin-fetch.js";
 // known up front, so it is counted toward the 50 MB a day when the cloud is asked, and refused when it would go past it.
 //
 // Q164 [automapal-orcie-be-4] (RULING #9425): or `upload.fileRef`, exactly one of the two. Core reads the file with the resolver
-// `fetch`'s `bodyFile` uses, so only a ref channel-files-out gave the running reply is taken; any other is `bad_params`. The file's
+// `fetch`'s `bodyFile` uses, so only a ref channel-files-out gave the running reply is taken; any other is `file_scope` (RULING #9427). The file's
 // own size is held to the 10 MB, and counted toward the day. The cloud gets the bytes as `data`; it never sees the ref.
 import { PLUGIN_CLOUD_CALL_LIMITS as L, PLUGIN_CLOUD_CALL_METHODS, type PluginCloudCallCode, type PluginCloudCallRequest, type PluginCloudCallResult, type PluginCloudCallUpload, type PluginCloudCallWire } from "@orcie/contract";
 import type { ChannelFileOpen } from "./channel-files-out.js";
@@ -31,7 +31,7 @@ export interface CloudCallDeps {
   audit(kind: string, detail: string): void;
   /** Q165: takes a file_get saveRef's slot (one use), as pluginFetcher's `saveSlot`. Without it `saveTo` is `not_shared`. */
   saveSlot?(pluginId: string, ref: string): PluginFetchSaveSlot | "save_used" | "revoked";
-  /** Q164: opens a `channel.reply` fileRef, as pluginFetcher's `openFile`. Without it an `upload.fileRef` is `bad_params`. */
+  /** Q164: opens a `channel.reply` fileRef, as pluginFetcher's `openFile`. Without it an `upload.fileRef` is `file_scope`. */
   openFile?(pluginId: string, scope: { readonly bindingId: string } | undefined, fileRef: string): ChannelFileOpen | { readonly error: string };
 }
 
@@ -133,7 +133,7 @@ export function createCloudCall(deps: CloudCallDeps) {
     // Q164: the ref must be one this reply was given, on this binding; the resolver says which file and whether it may go.
     const f = deps.openFile ? deps.openFile(pluginId, scope, up.fileRef) : { error: "file_scope" };
     if ("error" in f) {
-      const code: PluginCloudCallCode = f.error === "revoked" || f.error === "too_large" ? f.error : "bad_params";
+      const code: PluginCloudCallCode = f.error === "revoked" || f.error === "too_large" ? f.error : "file_scope";
       audit(`${what} ${code}`);
       return err(code);
     }

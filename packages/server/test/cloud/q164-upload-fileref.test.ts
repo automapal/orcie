@@ -1,6 +1,6 @@
 // [automapal-orcie-be-4] Q164 (RULING #9425): `cloud.call`'s `upload` takes exactly one of `data` (base64) or `fileRef`, plus
 // `content_type`. Core opens a fileRef with the resolver `fetch`'s `bodyFile` uses (channel-files-out `open`, the real one here),
-// so only a ref this reply was given on this binding is taken; any other is `bad_params`. The 10 MB cap is on the file's size,
+// so only a ref this reply was given on this binding is taken; any other is `file_scope` (RULING #9427). The 10 MB cap is on the file's size,
 // and its bytes count toward the 50 MB a day. The cloud gets the file as `data`, never the ref.
 import { describe, expect, it } from "vitest";
 import { PLUGIN_CLOUD_CALL_LIMITS as L, type PluginCloudCallWire } from "@orcie/contract";
@@ -53,23 +53,24 @@ describe("Q164 cloud.call upload by fileRef [automapal-orcie-be-4]", () => {
     expect(w.audits).toEqual(["POST spaces/{}/attachments:upload 200"]);
   });
 
-  it("an unknown ref is bad_params, and nothing is sent", async () => {
+  it("an unknown ref is file_scope, and nothing is sent", async () => {
     const w = world();
     w.give(Buffer.alloc(5));
-    expect(await w.up("cf_nope")).toEqual({ error: { code: "bad_params" } });
+    expect(await w.up("cf_nope")).toEqual({ error: { code: "file_scope" } });
     expect(w.sent).toEqual([]);
   });
 
-  it("a ref given to another plugin, or another binding, is bad_params too", async () => {
+  it("a ref given to another plugin, or another binding, is file_scope too", async () => {
     const w = world();
-    expect(await w.up(w.give(Buffer.alloc(5), { pluginId: "other" }))).toEqual({ error: { code: "bad_params" } });
-    expect(await w.up(w.give(Buffer.alloc(5), { bindingId: "b2" }))).toEqual({ error: { code: "bad_params" } });
+    expect(await w.up(w.give(Buffer.alloc(5), { pluginId: "other" }))).toEqual({ error: { code: "file_scope" } });
+    expect(await w.up(w.give(Buffer.alloc(5), { bindingId: "b2" }))).toEqual({ error: { code: "file_scope" } });
+    expect(w.audits).toEqual(["POST spaces/{}/attachments:upload file_scope", "POST spaces/{}/attachments:upload file_scope"]);
     expect(w.sent).toEqual([]);
   });
 
-  it("without a resolver wired, a fileRef is bad_params", async () => {
+  it("without a resolver wired, a fileRef is file_scope", async () => {
     const w = world({ withOpen: false });
-    expect(await w.up("cf_1")).toEqual({ error: { code: "bad_params" } });
+    expect(await w.up("cf_1")).toEqual({ error: { code: "file_scope" } });
     expect(w.sent).toEqual([]);
   });
 

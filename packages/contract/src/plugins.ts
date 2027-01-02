@@ -417,11 +417,12 @@ export const PLUGIN_CLOUD_CALL_LIMITS = { perMinute: 60, mediaBytesPerDay: 50 * 
 export const PLUGIN_CLOUD_CALL_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 /** The codes `cloud.call` answers `{error: {code}}` with. `not_shared`: the plugin isn't working for a shared-mode binding. */
 /** Q165 [automapal-orcie-be-3]: with `saveTo`, also `save_used` (the saveRef is gone or used), `too_large` (over the slot's cap) and `revoked`. */
-export const PLUGIN_CLOUD_CALL_CODES = ["bad_params", "not_shared", "rate_limited", "path_not_allowed", "cloud_refused", "cloud_unreachable", "bad_response", "save_used", "too_large", "revoked"] as const;
+/** Q164 [automapal-orcie-be-4] (RULING #9427): `file_scope`, an `upload.fileRef` this reply wasn't given on this binding. */
+export const PLUGIN_CLOUD_CALL_CODES = ["bad_params", "not_shared", "rate_limited", "path_not_allowed", "cloud_refused", "cloud_unreachable", "bad_response", "save_used", "too_large", "revoked", "file_scope"] as const;
 export type PluginCloudCallCode = (typeof PLUGIN_CLOUD_CALL_CODES)[number];
 /** Q163 [automapal-orcie-be-2]: a file to upload: `data` is base64 (as a download gives it) or base64url, at most `mediaBytes` decoded. */
 /** Q164 [automapal-orcie-be-4]: or `fileRef`, a `channel.reply` file of the running reply (as `fetch`'s `bodyFile`); core reads it.
- * Exactly one of the two; a fileRef's `content_type` must be the file's own, and the file at most `mediaBytes`. */
+ * Exactly one of the two (else `bad_params`); a ref this reply wasn't given on this binding is `file_scope`; the file at most `mediaBytes`. */
 export type PluginCloudCallUpload = { content_type: string; data: string; fileRef?: undefined } | { content_type: string; fileRef: string; data?: undefined };
 /** Q164: what core hands the cloud: a fileRef already read into `data`. */
 export type PluginCloudCallWire = Omit<PluginCloudCallRequest, "upload" | "saveTo"> & { upload?: { content_type: string; data: string } };
