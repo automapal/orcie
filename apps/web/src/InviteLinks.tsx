@@ -8,8 +8,8 @@ import { tryAgainText } from "./notEncrypted";
 import { copyText } from "./copyText";
 import { ApiError, SignedOutError, type Api, type InviteLinkCreated, type InviteLinkRow, type InviteLinkState, type ScopeConfirmView } from "./api";
 import { ScopeConfirm, scopeConfirmOfError, scopeIds } from "./ScopeConfirm";
-import { GrantsPicker, scopeIncomplete, useGrants, type GrantAgent } from "./GrantsPicker";
-import { ownerScopeLine } from "./ownerScopeText";
+import { scopeIncomplete, useGrants, type GrantAgent } from "./GrantsPicker";
+import { RolePicker } from "./RolePicker";
 import { until } from "./relativeTime";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { InlineConfirm } from "./InlineConfirm";
@@ -81,7 +81,7 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
   const { busy, start, end, isBusy } = useBusy();
   // D153 slice 2 [automapal-orcie-fe-2]: a 409 scope_confirm names the agents; yes sends the same link again with those ids.
   const [scopeAsk, setScopeAsk] = useState<ScopeConfirmView | undefined>(undefined);
-  const grants = useGrants("member", undefined, { agents: agents !== undefined });
+  const grants = useGrants("member");
   // D115: an owner link is single-use only (the server refuses more).
   const multi = several && grants.state.choice !== "owner";
   const linkField = useRef<HTMLInputElement>(null);
@@ -169,7 +169,7 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
           </label>
           {/* [automapal-orcie-fe-3] QA-1 of 1321: while the card asks, the picker keeps what it asks about and the card's Cancel and
               Confirm are the only actions. */}
-          <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} scopeAgents={agents} busy={busy || !!scopeAsk} errorId={errRef} />
+          <RolePicker name="link" state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} busy={busy || !!scopeAsk} errorId={errRef} />
           {scopeAsk ? <ScopeConfirm view={scopeAsk} busy={busy} onConfirm={() => void create(undefined, scopeIds(scopeAsk))}
             onCancel={() => { if (isBusy()) return; setScopeAsk(undefined); focusAfter({ testid: "link-create" }); }} /> : null}
           {scopeAsk ? null : <div className="req-options">
@@ -187,8 +187,8 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
                 <div className="admin-main">
                   <span className="admin-name" id={`link-${l.id}-uses`} data-testid="link-uses-text">{usesLine(l)}</span>
                   <span className="admin-sub"><span data-testid="link-state">{tr(STATE_KEY[st])}</span>{st === "active" ? ` · ${tr("people.expires", { when: until(l.expiresAt) })}` : ""}
-                    {/* D153: a co-owner link says what it makes them owner of. */}
-                    {l.role === "owner" ? <> · <span data-testid="link-owner-scope">{l.ownerScope ? `${tr("people.links.coOwner")}: ${ownerScopeLine(l.ownerScope, agents)}` : tr("people.links.coOwner")}</span></> : ` · ${tr("people.links.access", { access: tr(l.role === "viewer" ? "people.scope.readOnly" : "people.links.readSend"), rooms: roomsWord(l.rooms.length) })}`}
+                    {/* D3667 §4 (Q195) [automapal-orcie-fe-4]: the link says the role it gives. */}
+                    {" · "}<span data-testid="link-role">{tr(l.role === "owner" ? "people.role.owner" : "people.role.member")}</span>
                     {l.uses > 1 ? ` · ${tr(l.letInWithoutAsking ? "people.links.noAsking" : "people.links.youLetIn")}` : ""}</span>
                 </div>
                 {st === "active" ? (

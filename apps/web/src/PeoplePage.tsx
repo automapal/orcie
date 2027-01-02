@@ -1,17 +1,14 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useFocusOnOpen } from "./focusOnOpen";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { InlineConfirm } from "./InlineConfirm";
 import { copyText } from "./copyText";
-import { ApiError, DM_CAP_DEFAULT, DM_CAP_MAX, SignedOutError, dmCapOf, ownerScopeOf, type Api } from "./api";
-import { ownerScopeLine } from "./ownerScopeText";
+import { ApiError, SignedOutError, type Api } from "./api";
 import type { PersonView, SessionView } from "./contract";
 import { ago, until } from "./relativeTime";
 import { Invites } from "./Invites";
-import { InviteLinks } from "./InviteLinks";
-import { RolesPoliciesSection } from "./RolesPoliciesSection";
-import { PersonAccess } from "./PersonAccess";
-import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
+import { InviteLinks, roomsWord } from "./InviteLinks";
+import type { GrantAgent } from "./GrantsPicker";
 import { PASSWORD_TEXT } from "./Password";
 import { forbiddenText, tryAgainText } from "./notEncrypted";
 import { t, useT } from "./i18n";
@@ -45,66 +42,6 @@ function ResetLink({ url, onDone }: { url: string; onDone: () => void }) {
   );
 }
 
-/** "#General, #Design · can post". Names come from the room list; an id no longer in it is left out. */
-export function scopeLine(p: PersonView, rooms: readonly RoomOpt[]): string {
-  const g = p.grants ?? { rooms: [], agents: [] };
-  const rn = g.rooms.map((id) => rooms.find((r) => r.id === id)?.title).filter((t): t is string => !!t);
-  return [rn.length ? rn.join(t("people.listSep")) : t("people.scope.noRooms"), t(p.role === "viewer" || !p.canSend ? "people.scope.readOnly" : "people.scope.canPost")].join(" · ");
-}
-function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError, errorId }: { /** #251 [automapal-orcie-fe]: the page's failed-save message, while it shows. */ errorId?: string | undefined; p: PersonView; api: Api; rooms: readonly RoomOpt[]; agents?: readonly GrantAgent[] | undefined; onDone: () => void; onCancel: () => void; onError: (e: unknown) => void }) {
-  const tr = useT();
-  const grants = useGrants("viewer", { choice: p.role === "member" && p.canSend ? "member" : "viewer", rooms: p.grants?.rooms ?? [], agents: p.grants?.agents ?? [] }, { agents: agents !== undefined });
-  const [saving, setSaving] = useState(false);
-  // #334 [automapal-orcie-fe-2]: Save and Cancel are aria-disabled while saving, so Save keeps focus; the ref turns back a second
-  // press in the same tick, and Escape (which cancels) checks it too.
-  const going = useRef(false);
-  const held = () => saving || going.current;
-  function cancel() { if (!held()) onCancel(); }
-  function onKey(e: KeyboardEvent<HTMLElement>) {
-    if (e.key !== "Escape" || e.defaultPrevented) return;
-    e.preventDefault(); e.stopPropagation();
-    cancel();
-  }
-  // D116: the member's turns a day with agents. Empty means the default; shown once an agent is ticked.
-  const capNow = dmCapOf(p);
-  const [cap, setCap] = useState(capNow === undefined ? "" : String(capNow));
-  const capN = cap.trim() === "" ? null : Number(cap.trim());
-  const capBad = capN !== null && (!Number.isInteger(capN) || capN < 1 || capN > DM_CAP_MAX);
-  const showCap = agents !== undefined && grants.state.agents.size > 0 && grants.state.choice !== "owner";
-  // [automapal-orcie-fe-3] Lead #370: the field is named by its label text only; the note (or why the number is refused) describes it.
-  const capId = useId();
-  async function save() {
-    if (held() || (showCap && capBad)) return;
-    going.current = true;
-    setSaving(true);
-    try {
-      const b = grants.body();
-      // A member who can read but not post stays a member when the owner leaves them read only.
-      await api.setAccess(p.id, { role: b.role === "member" || p.role === "member" ? "member" : "viewer", canSend: b.canSend === true, rooms: b.rooms ?? [], ...(b.agents ? { agents: b.agents } : {}) });
-      if (showCap && capN !== (capNow ?? null)) await api.setDmCap(p.id, capN);
-      onDone();
-    } catch (e) { onError(e); } finally { going.current = false; setSaving(false); }
-  }
-  return (
-    <div className="access-picker" data-testid="edit-access-form" onKeyDown={onKey}>
-      {p.role === "owner" ? <p className="req-meta warn" data-testid="edit-access-demote-note">{tr("people.edit.demoteNote", { name: p.displayName })}</p> : null}
-      <GrantsPicker name={`edit-${p.id}`} rooms={rooms} state={grants.state} onChange={grants.set} agents={agents} errorId={errorId} />
-      {showCap ? (
-        <label className="access-cap"><span id={`${capId}-label`}>{tr("people.edit.cap")}</span>
-          <input type="number" aria-labelledby={`${capId}-label`} aria-describedby={`${capId}-note`} inputMode="numeric" min={1} max={DM_CAP_MAX} step={1} data-testid="edit-access-dm-cap" value={cap} placeholder={String(DM_CAP_DEFAULT)}
-            aria-invalid={capBad} onChange={(e) => setCap(e.target.value)} />
-          <span className="hint" id={`${capId}-note`} data-testid="edit-access-dm-cap-note">{capBad ? tr("people.edit.capBad", { max: DM_CAP_MAX, def: DM_CAP_DEFAULT })
-            : tr("people.edit.capNote", { def: DM_CAP_DEFAULT })}</span>
-        </label>
-      ) : null}
-      <div className="req-options">
-        <button type="button" className="primary" data-testid="edit-access-save" aria-describedby={errorId} disabled={showCap && capBad} aria-disabled={saving} onClick={() => void save()}>{tr("people.save")}</button>
-        <button type="button" data-testid="edit-access-cancel" aria-disabled={saving} onClick={cancel}>{tr("common.cancel")}</button>
-      </div>
-    </div>
-  );
-}
-
 /** What the owner sees of a member's own two-step (D78). Only for people who can sign in. */
 const STATE_WORD: Readonly<Record<PersonView["state"], string>> = Object.defineProperties({} as Record<PersonView["state"], string>, {
   pending: { get: () => t("people.state.pending"), enumerable: true },
@@ -112,27 +49,39 @@ const STATE_WORD: Readonly<Record<PersonView["state"], string>> = Object.defineP
   disabled: { get: () => t("people.state.disabled"), enumerable: true },
 });
 
+/** D3667 §4: the rooms a person is in. Q192 sends `rooms` with a room-owner flag; until then the room grants, none owned. */
+type PersonRoom = { id: string; roomOwner: boolean };
+export function personRooms(p: PersonView): PersonRoom[] {
+  const r = (p as { rooms?: unknown }).rooms;
+  if (Array.isArray(r)) return r.flatMap((x: unknown) => x && typeof x === "object" && typeof (x as { id?: unknown }).id === "string" ? [{ id: (x as { id: string }).id, roomOwner: (x as { roomOwner?: unknown }).roomOwner === true }] : []);
+  return (p.grants?.rooms ?? []).map((id) => ({ id, roomOwner: false }));
+}
+
 function refusalText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "owner_record") return t("people.err.ownerRecord");
-    if (e.code === "bad_cap") return t("people.err.badCap", { max: DM_CAP_MAX });
+    // D3667 §3 (Q195) [automapal-orcie-fe-4]: the first owner stays, and a space always keeps one owner.
+    if (e.code === "first_owner") return t("people.err.firstOwner");
+    if (e.code === "last_owner") return t("people.err.lastOwner");
     if (e.code === "not_found" || e.status === 404) return t("people.err.notFound");
     if (e.status === 403) return forbiddenText(e);
   }
   return tryAgainText(e);
 }
 
-/** Owner only (spec 04 section 1): approve or turn off people, and see and end sign-ins. */
-/** D125: what a person manages, named from the agent list (an agent it can't name is counted, never shown by id). */
-export function managesLine(ids: readonly string[], agents: readonly { id: string; name: string }[] | undefined): string {
-  const names = ids.flatMap((id) => { const a = agents?.find((x) => x.id === id); return a ? [a.name] : []; });
-  const shown = names.slice(0, 5), rest = ids.length - shown.length;
-  if (shown.length === 0) return t("people.manages.unnamed", { count: ids.length });
-  const list = shown.join(t("people.listSep"));
-  return t("people.manages.named", { count: ids.length, names: rest > 0 ? t("people.manages.more", { names: list, count: rest }) : list });
-}
-
-export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agents, twoFactor, onSetUpTwoFactor, policyVersion }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined; /** #1775 follow-up: false, no second step set up, so Roles & policies says so without a refused call. */ twoFactor?: boolean | undefined; /** #1672 slice 5: opens two-step setup from Roles & policies. */ onSetUpTwoFactor?: (() => void) | undefined; rooms?: readonly RoomOpt[]; /** D116: agents a member may be let DM (workers, not HR). */ agents?: readonly GrantAgent[] | undefined; /** #1672 slice 5: bumped on policy.changed. */ policyVersion?: number }) {
+/** D3667 §4 (Q195) [automapal-orcie-fe-4]: each person's name, role (owner or member), rooms count and last seen. Owners see the
+ *  controls: Make owner / Make member and Remove from space, and Invite person (email or link) at the top. A person's own page
+ *  (opened from the row) shows their role and rooms. No policy rows. `readOnly` is the members' list (no controls). */
+export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agents, readOnly = false }: {
+  api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined;
+  /** Kept for the caller; Q200 drops Roles & policies, which used them. */
+  twoFactor?: boolean | undefined; onSetUpTwoFactor?: (() => void) | undefined; policyVersion?: number;
+  rooms?: readonly RoomOpt[];
+  /** Passed on to the invite forms. */
+  agents?: readonly GrantAgent[] | undefined;
+  /** A member's view: the list only. */
+  readOnly?: boolean;
+}) {
   const titleRef = useFocusOnOpen(); // #463: the title takes focus when the page opens
   const tr = useT();
   // [automapal-orcie-fe-3] Lead #370: each row's buttons are described by the row's name, so "Turn off" says whose it is.
@@ -142,20 +91,18 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
   const [error, setError] = useState<string | undefined>(undefined);
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState<string | undefined>(undefined);
-  const [editing, setEditing] = useState<string | undefined>(undefined);
-  const [saved, setSaved] = useState<string | undefined>(undefined);
   const [reset, setReset] = useState<{ id: string; url: string } | undefined>(undefined);
-  const [accessOpen, setAccessOpen] = useState<string | undefined>(undefined); // #1672 slice 5 [automapal-orcie-fe-2]: Person → Access
-  // Board #232 [automapal-orcie-fe-4]: a button that hides itself (Turn off, Cancel, Save, Done) hands focus to the next
+  const [open, setOpen] = useState<string | undefined>(undefined);
+  // Board #232 [automapal-orcie-fe-4]: a button that hides itself (Turn off, Cancel, Done) hands focus to the next
   // control in the same row instead of dropping it on the page.
   const focusAfter = useFocusAfter();
   const inRow = (id: string, testid: string): FocusTo => ({ testid, row: id, rowTestid: "person-row", rowAttr: "id" });
   const inSession = (id: string, testid: string): FocusTo => ({ testid, row: id, rowTestid: "session-row", rowAttr: "id" });
 
   const load = useCallback(async () => {
-    try { const [p, s] = await Promise.all([api.people(), api.sessions()]); setPeople(p); setSessions(s); }
+    try { const [p, s] = await Promise.all([api.people(), readOnly ? Promise.resolve([]) : api.sessions()]); setPeople(p); setSessions(s); }
     catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setError(refusalText(e)); }
-  }, [api, onSignedOut]);
+  }, [api, onSignedOut, readOnly]);
   useEffect(() => { void load(); }, [load]);
 
   // #334 [automapal-orcie-fe-2]: row buttons are aria-disabled, not disabled, while a change runs, and a confirm strip stays
@@ -182,13 +129,6 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
     const next = sessions[i + 1] ?? sessions[i - 1];
     return next && next.id !== id ? inSession(next.id, "session-revoke") : { testid: "signins-title" };
   }
-  function openEdit(p: PersonView) {
-    if (held()) return;
-    setEditing(p.id); setSaved(undefined); setError(undefined);
-    focusAfter(inRow(p.id, `access-role-${p.role === "member" && p.canSend ? "member" : "viewer"}`));
-  }
-  // Saving always leaves a member (a co-owner is demoted), so after Save focus goes to Edit access; Cancel goes back to the opener.
-  const opener = (p: PersonView) => p.role === "owner" ? "person-demote" : "person-edit-access";
   // D109: a one-time reset link (24 h) the owner sends to a member who set a password. Shown once, only on that row.
   async function makeReset(id: string) {
     if (held()) return;
@@ -199,18 +139,44 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
     finally { going.current = false; setBusy(undefined); }
   }
   const nameOf = (id: string) => people?.find((p) => p.id === id)?.displayName ?? tr("people.someone");
+  const roomName = (id: string) => rooms?.find((r) => r.id === id)?.title;
   const pending = (people ?? []).filter((p) => p.state === "pending" && !p.deniedUntil);
+  // D3667 §3: the first owner can't be removed or made a member, nor can the last owner. You don't remove or turn off yourself here.
+  const owners = (people ?? []).filter((p) => p.role === "owner");
+  const self = sessions.find((s) => s.current)?.personId;
+  const fixedOwner = (p: PersonView) => p.role === "owner" && (p.id === "owner" || owners.length <= 1);
+  const isOwner = (p: PersonView) => p.role === "owner";
+  // D115 (server rule first_owner_only): only the first owner manages another owner or makes one; a co-owner sees no such button.
+  const manages = (p: PersonView) => !isOwner(p) || api.firstOwner;
+  const d = (i: number) => `${rowId}-p${i}`;
+
+  // D3667 §4: Make owner / Make member, two steps. The button keeps its test id either way, so focus comes back to it.
+  const roleAction = (p: PersonView, i: number) => {
+    if (p.state !== "approved" || p.id === self || fixedOwner(p) || !api.firstOwner) return null;
+    const to = isOwner(p) ? "member" : "owner";
+    return confirming === `role:${p.id}`
+      ? <InlineConfirm ask={tr(to === "owner" ? "people.makeOwner.ask" : "people.makeMember.ask", { name: p.displayName })} cancelTestid="person-role-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-role-change"))}>
+          <button type="button" className={to === "owner" ? "primary" : "danger"} data-testid="person-role-confirm" aria-disabled={off}
+            onClick={() => void act(p.id, () => api.setSpaceRole(p.id, to), inRow(p.id, "person-role-change"), inRow(p.id, "person-role-change"), tr(to === "owner" ? "people.done.makeOwner" : "people.done.makeMember", { name: p.displayName }))}>
+            {tr(to === "owner" ? "people.makeOwner" : "people.makeMember")}</button></InlineConfirm>
+      : <button type="button" data-testid="person-role-change" data-to={to} aria-describedby={d(i)} aria-disabled={off} onClick={ask(`role:${p.id}`, inRow(p.id, "person-role-cancel"))}>{tr(to === "owner" ? "people.makeOwner" : "people.makeMember")}</button>;
+  };
   // #1660 §5 [automapal-orcie-fe-2]: end every sign-in of one approved person (owner only, two steps); focus stays on the opener.
-  const signOutAction = (p: PersonView, i: number) => p.state !== "approved" ? null : confirming === `signout:${p.id}`
+  const signOutAction = (p: PersonView, i: number) => p.state !== "approved" || p.id === "owner" || !manages(p) ? null : confirming === `signout:${p.id}`
     ? <InlineConfirm ask={tr("people.signout.ask", { name: p.displayName })} cancelTestid="person-signout-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-signout"))}>
         <button type="button" className="danger" data-testid="person-signout-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.signOutPerson(p.id), inRow(p.id, "person-signout"), inRow(p.id, "person-signout"), tr("people.done.signout", { name: p.displayName }))}>{tr("people.signout.confirm")}</button></InlineConfirm>
-    : <button type="button" data-testid="person-signout" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(`signout:${p.id}`, inRow(p.id, "person-signout-cancel"))}>{tr("people.signout")}</button>;
-  // Q187 [automapal-orcie-fe-2]: remove a person for good, beside Turn off; the confirm names them. The row goes, so focus goes
-  // to the page heading.
-  const removeAction = (p: PersonView, i: number) => confirming === `remove:${p.id}`
+    : <button type="button" data-testid="person-signout" aria-describedby={d(i)} aria-disabled={off} onClick={ask(`signout:${p.id}`, inRow(p.id, "person-signout-cancel"))}>{tr("people.signout")}</button>;
+  const onOffAction = (p: PersonView, i: number) => p.id === self || fixedOwner(p) || !manages(p) ? null : p.state === "disabled"
+    ? <button type="button" data-testid="person-approve" aria-describedby={d(i)} aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"), tr("people.done.on", { name: p.displayName }))}>{tr("people.on")}</button>
+    : confirming === p.id
+      ? <InlineConfirm ask={tr("people.off.ask", { name: p.displayName })} cancelTestid="person-disable-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-disable"))}>
+          <button type="button" className="danger" data-testid="person-disable-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"), inRow(p.id, "person-approve"), inRow(p.id, "person-disable"), tr("people.done.off", { name: p.displayName }))}>{tr("people.off")}</button></InlineConfirm>
+      : <button type="button" data-testid="person-disable" aria-describedby={d(i)} aria-disabled={off} onClick={ask(p.id, inRow(p.id, "person-disable-cancel"))}>{tr("people.off")}</button>;
+  // Q187 [automapal-orcie-fe-2]: remove a person for good; the confirm names them. The row goes, so focus goes to the page heading.
+  const removeAction = (p: PersonView, i: number) => p.id === self || fixedOwner(p) || !manages(p) ? null : confirming === `remove:${p.id}`
     ? <InlineConfirm ask={tr("people.remove.ask", { name: p.displayName })} cancelTestid="person-remove-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-remove"))}>
         <button type="button" className="danger" data-testid="person-remove-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.removePerson(p.id), { testid: "people-title" }, inRow(p.id, "person-remove"), tr("people.done.remove", { name: p.displayName }))}>{tr("people.remove.confirm", { name: p.displayName })}</button></InlineConfirm>
-    : <button type="button" className="danger" data-testid="person-remove" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(`remove:${p.id}`, inRow(p.id, "person-remove-cancel"))}>{tr("people.remove")}</button>;
+    : <button type="button" className="danger" data-testid="person-remove" aria-describedby={d(i)} aria-disabled={off} onClick={ask(`remove:${p.id}`, inRow(p.id, "person-remove-cancel"))}>{tr("people.remove")}</button>;
 
   return (
     <section className="admin" data-testid="people-page" aria-label={tr("side.people")}>
@@ -219,75 +185,70 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
         <h1 ref={titleRef} tabIndex={-1} data-testid="people-title">{tr("side.people")}</h1>
       </div>
-      <p className="admin-sub page-lead">{tr("people.lead")}</p>
+      <p className="admin-sub page-lead">{tr(readOnly ? "people.leadMember" : "people.lead")}</p>
       {error ? <p className="error" role="alert" data-testid="people-error" id={`${rowId}-err`}>{error}</p> : null}
       <p className="sr-only" role="status" data-testid="people-status">{said}</p>
       {people === undefined ? <p>{tr("common.loading")}</p> : (
         <>
-          {pending.length > 0 ? <p className="admin-note" data-testid="people-pending-note">{tr("people.pending", { count: pending.length })}</p> : null}
-          <ul className="admin-list">
-            {people.map((p, i) => (
-              <li key={p.id} className="admin-row" data-testid="person-row" data-id={p.id} data-state={p.state}>
-                <div className={editing === p.id ? "admin-main editing" : "admin-main"}>
-                  <span className="admin-name" id={`${rowId}-p${i}`}>{p.displayName}{p.role === "owner" && !sameWord(p.displayName, tr(p.id === "owner" ? "people.tag.owner" : "people.tag.coOwner")) ? <span className="admin-tag" data-testid="person-owner-tag">{tr(p.id === "owner" ? "people.tag.owner" : "people.tag.coOwner")}</span> : null}</span>
-                  <span className="admin-sub">{p.email || tr("people.localOnly")} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">{tr("people.denied", { when: until(p.deniedUntil) })}</span> : STATE_WORD[p.state]}{p.lastSeenAt ? ` · ${tr("people.seen", { when: ago(p.lastSeenAt) })}` : ""}</span>
-                  {p.role !== "owner" && p.state === "approved" ? <span className="admin-sub" data-testid="person-scope">{scopeLine(p, rooms ?? [])}</span> : null}
-                  {/* D153: a co-owner says what they own; GET /api/people sends ownerScope only for a scoped one. */}
-                  {p.role === "owner" && p.id !== "owner" ? <span className="admin-sub" data-testid="person-owner-scope">{ownerScopeLine(ownerScopeOf((p as { ownerScope?: unknown }).ownerScope), agents)}</span> : null}
-                  {p.role !== "owner" && p.manages && p.manages.agents.length > 0 ? <span className="admin-sub" data-testid="person-manages">{managesLine(p.manages.agents, agents)}</span> : null}
+          {/* D3667 §4: Invite person sits at the top. */}
+          {readOnly ? null : <>
+            <Invites api={api} rooms={rooms ?? []} onSignedOut={onSignedOut} agents={agents} />
+            <InviteLinks api={api} rooms={rooms ?? []} onSignedOut={onSignedOut} agents={agents} />
+          </>}
+          {!readOnly && pending.length > 0 ? <p className="admin-note" data-testid="people-pending-note">{tr("people.pending", { count: pending.length })}</p> : null}
+          <ul className="admin-list" data-testid="people-list">
+            {people.map((p, i) => {
+              const pr = personRooms(p);
+              const role = tr(isOwner(p) ? "people.role.owner" : "people.role.member");
+              const panelId = `${rowId}-panel${i}`;
+              return (
+              <li key={p.id} className="admin-row" data-testid="person-row" data-id={p.id} data-state={p.state} data-role={isOwner(p) ? "owner" : "member"}>
+                <div className="admin-main">
+                  <span className="admin-name"><span id={d(i)}>{p.displayName}</span>{sameWord(p.displayName, role) ? null : <span className="admin-tag" data-testid="person-role">{role}</span>}</span>
+                  <span className="admin-sub">{p.email || tr("people.localOnly")} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">{tr("people.denied", { when: until(p.deniedUntil) })}</span> : STATE_WORD[p.state]}
+                    {" · "}<span data-testid="person-rooms">{roomsWord(pr.length)}</span>
+                    {" · "}<span data-testid="person-seen">{p.lastSeenAt ? tr("people.seen", { when: ago(p.lastSeenAt) }) : tr("people.neverSeen")}</span></span>
                   {/* #1632 slice 4 [automapal-orcie-frontend] (d1632 §3): a role set by hand is left alone by the sign-in group maps. */}
-                  {p.role !== "owner" && p.roleByHand === true ? <span className="admin-sub" data-testid="person-role-by-hand">{tr("people.roleByHand")}</span> : null}
-                  {/* The live region stays mounted so "Saved" is read out; the test id is on it only while it says so. */}
-                  <span className={saved === p.id ? "admin-sub" : undefined} role="status" data-testid={saved === p.id ? "person-saved" : undefined}>{saved === p.id ? tr("people.saved") : ""}</span>
-                  {editing === p.id ? <EditAccess p={p} api={api} rooms={rooms ?? []} agents={agents} errorId={error ? `${rowId}-err` : undefined} onCancel={() => { setEditing(undefined); focusAfter(inRow(p.id, opener(p))); }}
-                      onError={(e) => { if (e instanceof SignedOutError) onSignedOut(); else setError(refusalText(e)); }}
-                      onDone={() => { setEditing(undefined); setSaved(p.id); focusAfter(inRow(p.id, "person-edit-access")); void load(); }} /> : null}
+                  {!readOnly && !isOwner(p) && p.roleByHand === true ? <span className="admin-sub" data-testid="person-role-by-hand">{tr("people.roleByHand")}</span> : null}
                 </div>
-                {p.role === "owner" && p.id !== "owner" && api.firstOwner && editing !== p.id ? (
-                  // D115: only the first owner manages a co-owner: make them a member (Edit access), clear their authenticator, or turn them off.
-                  <div className="admin-actions">
-                    <button type="button" data-testid="person-demote" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => openEdit(p)}>{tr("people.demote")}</button>
-                    {confirming === `2fa:${p.id}`
+                <div className="admin-actions">
+                  <button type="button" data-testid="person-open" aria-expanded={open === p.id} aria-controls={panelId} aria-describedby={d(i)} onClick={() => setOpen((o) => (o === p.id ? undefined : p.id))}>{tr("people.open")}</button>
+                  {readOnly ? null : <>
+                    {p.state === "pending" && !p.deniedUntil && onOpenNeeds ? <button type="button" data-testid="person-answer" aria-describedby={d(i)} onClick={onOpenNeeds}>{tr("people.answer")}</button> : null}
+                    {roleAction(p, i)}
+                    {!isOwner(p) && p.roleByHand === true ? <button type="button" data-testid="person-role-to-groups" aria-describedby={d(i)} aria-disabled={off}
+                      onClick={() => void act(p.id, () => api.clearRoleByHand(p.id), inRow(p.id, "person-open"), inRow(p.id, "person-role-to-groups"), tr("people.done.toGroups", { name: p.displayName }))}>{tr("people.toGroups")}</button> : null}
+                    {!isOwner(p) && p.state !== "pending" && p.email && !p.googleLinked ? <button type="button" data-testid="person-reset" aria-describedby={d(i)} aria-disabled={off} onClick={() => void makeReset(p.id)}>{tr("people.reset.title")}</button> : null}
+                    {/* D115: a co-owner's authenticator; the server lets only the first owner clear it. */}
+                    {isOwner(p) && p.id !== "owner" && api.firstOwner ? (confirming === `2fa:${p.id}`
                       ? <InlineConfirm ask={tr("people.2fa.ask", { name: p.displayName })} cancelTestid="person-2fa-reset-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-2fa-reset"))}>
                           <button type="button" className="danger" data-testid="person-2fa-reset-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.resetOwnerTwoFactor(p.id), inRow(p.id, "person-2fa-reset"), inRow(p.id, "person-2fa-reset"), tr("people.done.2fa", { name: p.displayName }))}>{tr("people.2fa.clear")}</button></InlineConfirm>
-                      : <button type="button" data-testid="person-2fa-reset" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(`2fa:${p.id}`, inRow(p.id, "person-2fa-reset-cancel"))}>{tr("people.2fa.reset")}</button>}
-                    {signOutAction(p, i)}
-                    {p.state !== "disabled" ? (confirming === p.id
-                      ? <InlineConfirm ask={tr("people.off.ask", { name: p.displayName })} cancelTestid="person-disable-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-disable"))}>
-                          <button type="button" className="danger" data-testid="person-disable-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"), inRow(p.id, "person-approve"), inRow(p.id, "person-disable"), tr("people.done.off", { name: p.displayName }))}>{tr("people.off")}</button></InlineConfirm>
-                      : <button type="button" data-testid="person-disable" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(p.id, inRow(p.id, "person-disable-cancel"))}>{tr("people.off")}</button>)
-                      : <button type="button" data-testid="person-approve" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"), tr("people.done.on", { name: p.displayName }))}>{tr("people.on")}</button>}
+                      : <button type="button" data-testid="person-2fa-reset" aria-describedby={d(i)} aria-disabled={off} onClick={ask(`2fa:${p.id}`, inRow(p.id, "person-2fa-reset-cancel"))}>{tr("people.2fa.reset")}</button>) : null}
+                    {p.id === self ? null : signOutAction(p, i)}
+                    {onOffAction(p, i)}
                     {removeAction(p, i)}
+                  </>}
+                </div>
+                {open === p.id ? (
+                  <div className="person-panel" id={panelId} data-testid="person-panel">
+                    <p data-testid="person-panel-role">{tr("people.panel.role", { role })}</p>
+                    {pr.length === 0 ? <p className="admin-sub" data-testid="person-panel-norooms">{tr("people.panel.noRooms")}</p> : (
+                      <ul className="person-rooms" aria-label={tr("people.panel.rooms")}>
+                        {pr.map((r) => (
+                          <li key={r.id} data-testid="person-panel-room" data-id={r.id}>{roomName(r.id) ?? tr("people.panel.unknownRoom")}
+                            {r.roomOwner ? <span className="admin-tag" data-testid="person-room-owner">{tr("people.roomOwner")}</span> : null}</li>
+                        ))}
+                      </ul>
+                    )}
+                    <p className="admin-sub" data-testid="person-panel-sentence">{tr("people.role.sentence")}</p>
                   </div>
                 ) : null}
-                {p.role !== "owner" && editing !== p.id ? (
-                  <div className="admin-actions">
-                    {p.state === "pending" && !p.deniedUntil && onOpenNeeds ? <button type="button" data-testid="person-answer" aria-describedby={`${rowId}-p${i}`} onClick={onOpenNeeds}>{tr("people.answer")}</button> : null}
-                    {p.state === "approved" ? <button type="button" data-testid="person-edit-access" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => openEdit(p)}>{tr("people.editAccess")}</button> : null}
-                    {p.state === "approved" ? <button type="button" data-testid="person-access-open" aria-expanded={accessOpen === p.id} aria-label={tr("access.person.openLabel", { name: p.displayName })}
-                      onClick={() => setAccessOpen((o) => (o === p.id ? undefined : p.id))}>{tr("access.person.open")}</button> : null}
-                    {p.state === "disabled" ? <button type="button" data-testid="person-approve" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"), tr("people.done.on", { name: p.displayName }))}>{tr("people.on")}</button> : null}
-                    {p.roleByHand === true ? <button type="button" data-testid="person-role-to-groups" aria-describedby={`${rowId}-p${i}`} aria-disabled={off}
-                      onClick={() => void act(p.id, () => api.clearRoleByHand(p.id), inRow(p.id, p.state === "approved" ? "person-edit-access" : p.state === "disabled" ? "person-approve" : "person-disable"), inRow(p.id, "person-role-to-groups"), tr("people.done.toGroups", { name: p.displayName }))}>{tr("people.toGroups")}</button> : null}
-                    {p.state !== "pending" && p.email && !p.googleLinked ? <button type="button" data-testid="person-reset" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => void makeReset(p.id)}>{tr("people.reset.title")}</button> : null}
-                    {signOutAction(p, i)}
-                    {p.state !== "disabled" ? (confirming === p.id
-                      ? <InlineConfirm ask={tr("people.off.ask", { name: p.displayName })} cancelTestid="person-disable-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-disable"))}>
-                          <button type="button" className="danger" data-testid="person-disable-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"), inRow(p.id, "person-approve"), inRow(p.id, "person-disable"), tr("people.done.off", { name: p.displayName }))}>{tr("people.off")}</button></InlineConfirm>
-                      : <button type="button" data-testid="person-disable" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(p.id, inRow(p.id, "person-disable-cancel"))}>{tr("people.off")}</button>) : null}
-                    {removeAction(p, i)}
-                  </div>
-                ) : null}
-                {accessOpen === p.id && p.state === "approved" && p.role !== "owner" ? <PersonAccess api={api} person={p} onSignedOut={onSignedOut} policyVersion={policyVersion}
-                  agents={(agents ?? []).map((a) => ({ id: a.id, name: a.name }))} rooms={(rooms ?? []).map((r) => ({ id: r.id, name: r.title }))} /> : null}
                 {reset?.id === p.id ? <ResetLink url={reset.url} onDone={() => { setReset(undefined); focusAfter(inRow(p.id, "person-reset")); }} /> : null}
               </li>
-            ))}
+              );
+            })}
           </ul>
-          <Invites api={api} rooms={rooms ?? []} onSignedOut={onSignedOut} agents={agents} />
-          <InviteLinks api={api} rooms={rooms ?? []} onSignedOut={onSignedOut} agents={agents} />
-          {/* #1672 slice 5 [automapal-orcie-fe-3]: Roles & policies replaces the #1633 per-key Roles section here. */}
-          <RolesPoliciesSection api={api} onSignedOut={onSignedOut} twoFactor={twoFactor} onSetUpTwoFactor={onSetUpTwoFactor} rooms={rooms} agents={agents} />
+          {readOnly ? null : <>
           <h2 tabIndex={-1} data-testid="signins-title">{tr("people.signins")}</h2>
           <p className="admin-sub page-lead">{tr("people.signins.lead")}</p>
           <ul className="admin-list">
@@ -306,6 +267,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
               </li>
             ))}
           </ul>
+          </>}
         </>
       )}
     </section>

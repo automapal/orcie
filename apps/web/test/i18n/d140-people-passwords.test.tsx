@@ -6,7 +6,7 @@ import { ApiError, type Api, type InviteLinkRow, type InviteRow } from "../../sr
 import type { PersonView, SessionView, VaultEntryView } from "../../src/contract";
 import { setLocale } from "../../src/i18n";
 import { LINK_TEXT, roomsWord, usesLine } from "../../src/InviteLinks";
-import { managesLine, PeoplePage } from "../../src/PeoplePage";
+import { PeoplePage } from "../../src/PeoplePage";
 import { codeHostWho, PasswordsPage, vaultErrorText, type VaultAgent } from "../../src/PasswordsPage";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
@@ -31,9 +31,9 @@ describe("D140 People page in Chinese", () => {
     expect(await screen.findByTestId("people-pending-note")).toHaveTextContent("有 1 位成员在等待你的批准。");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("成员");
     expect(screen.getByTestId("back").getAttribute("aria-label")).toBe("返回对话");
-    expect(screen.getByTestId("person-owner-tag").textContent).toBe("所有者");
+    expect(screen.getAllByTestId("person-role").map((e) => e.textContent)).toEqual(["所有者", "成员", "成员"]);
     expect(screen.getByTestId("person-answer").textContent).toBe("在“待你处理”中回复");
-    expect(screen.getByTestId("person-scope").textContent).toBe("没有房间 · 只读");
+    expect(screen.getAllByTestId("person-rooms")[0]!.textContent).toBe("暂无房间");
     expect(screen.getByTestId("person-reset").textContent).toBe("密码重置链接");
     expect(screen.getAllByTestId("person-disable")[0]!.textContent).toBe("停用");
     expect(screen.getByRole("heading", { name: "登录" })).toBeTruthy();
@@ -48,7 +48,7 @@ describe("D140 People page in Chinese", () => {
     expect(await screen.findByTestId("link-uses-text")).toHaveTextContent("已使用 3/10");
     expect(screen.getByTestId("link-state").textContent).toBe("有效");
     expect(screen.getByTestId("invite-links").getAttribute("aria-label")).toBe("邀请链接");
-    expect(screen.getByTestId("invite-links")).toHaveTextContent("只读，暂无房间");
+    expect(screen.getByTestId("link-role").textContent).toBe("成员");
     expect(screen.getByTestId("invite-links")).toHaveTextContent("由你逐个准入");
     fireEvent.click(screen.getByTestId("link-new"));
     expect(screen.getByTestId("link-form")).toHaveTextContent("谁可以使用");
@@ -62,7 +62,6 @@ describe("D140 People page in Chinese", () => {
 
   it("the helpers read the current language", () => {
     act(() => setLocale("zh-CN"));
-    expect(managesLine(["a", "b"], [{ id: "a", name: "Ada" }, { id: "b", name: "Bo" }])).toBe("管理 2 个智能体：Ada、Bo。可以给它们发消息。可在组织结构图的“汇报给”中更改。");
     expect(usesLine({ uses: 1, used: 0 })).toBe("单次使用");
     expect(roomsWord(3)).toBe("3 个房间");
     expect(LINK_TEXT.once).toBe("请现在复制：你不会再看到这个链接。任何拿到它的人都可以使用，直到用完、过期或被你撤销。");

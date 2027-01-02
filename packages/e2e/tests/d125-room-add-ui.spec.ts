@@ -33,14 +33,10 @@ for (const w of [1280, 390]) {
 
       // A member joins through a one-person link with read-and-send on the room.
       const join = async (b: Browser, email: string) => {
-        await page.goto(`${srv.base()}/people`);
-        const links = page.getByTestId("invite-links");
-        await links.getByTestId("link-new").click();
-        await links.getByTestId("access-role-member").click();
-        await links.getByTestId("access-room").first().check();
-        await links.getByTestId("link-create").click();
-        const path = new URL(await links.getByTestId("link-url").inputValue()).pathname;
-        await links.getByTestId("link-done").click();
+        // Q195 [automapal-orcie-fe-4]: the form has no rooms/agents now; the link is made through the API.
+        const made = await request.post("/api/invite-links", { data: { uses: 1, days: 7, role: "member", canSend: true, rooms: [general.id], agents: [] }, headers });
+        expect(made.status()).toBe(201);
+        const path = new URL(((await made.json()) as { url: string }).url).pathname;
         const ctx = await b.newContext({ viewport: size });
         const m = await ctx.newPage();
         await m.goto(`${srv.base()}${path}`);

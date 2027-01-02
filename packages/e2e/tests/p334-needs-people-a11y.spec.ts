@@ -75,7 +75,7 @@ async function mockPeople(page: Page) {
     { id: "sess_aaaaaaaaaaaaaaaa", personId: "owner", createdAt: iso(-600), lastUsedAt: iso(-1), current: true, secondFactorPassed: true },
     { id: "sess_bbbbbbbbbbbbbbbb", personId: "p_ann", createdAt: iso(-900), lastUsedAt: iso(-60), current: false, secondFactorPassed: false },
   ];
-  const sent = { states: 0, access: 0, revokes: 0, refuse: false, gates: [] as ReturnType<typeof hold>[] };
+  const sent = { states: 0, role: 0, revokes: 0, refuse: false, gates: [] as ReturnType<typeof hold>[] };
   const next = async () => { const h = hold(); sent.gates.push(h); await h.gate; };
   await page.route(/\/api\/people(\?|$)/, (r) => r.fulfill({ json: { people } }));
   await page.route(/\/api\/people\/[^/]+$/, async (r) => {
@@ -86,7 +86,14 @@ async function mockPeople(page: Page) {
     if (body?.state) p.state = body.state;
     return r.fulfill({ json: p });
   });
-  await page.route(/\/api\/people\/[^/]+\/access$/, async (r) => { sent.access++; await next(); return r.fulfill({ json: {} }); });
+  // D3667 §4 (Q195) [automapal-orcie-fe-4]: Make owner / Make member replaces Edit access.
+  await page.route(/\/api\/people\/[^/]+\/role$/, async (r) => {
+    sent.role++; await next();
+    const p = people.find((x) => r.request().url().endsWith(`/${x.id}/role`));
+    const body = r.request().postDataJSON() as { role?: string } | null;
+    if (p && body?.role) p.role = body.role;
+    return r.fulfill({ json: {} });
+  });
   await page.route(/\/api\/sessions(\?|$)/, (r) => r.fulfill({ json: { sessions } }));
   await page.route(/\/api\/sessions\/[^/]+\/revoke$/, async (r) => {
     sent.revokes++; await next();
@@ -230,30 +237,30 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) for (const zh of [false
     await expect.poll(() => focused(page)).toBe("person-disable@p_ann");
     await expect(status).toHaveText(zh ? "已重新启用 Ann Lee。" : "Ann Lee is turned back on.");
 
-    // Edit access: Escape cancels with focus on Edit access; Save twice is one write, and Escape waits while it runs.
-    await ann.getByTestId("person-edit-access").focus();
+    // Make owner (Q195): Escape cancels with focus on Make owner; Confirm twice is one write, and Escape waits while it runs.
+    const change = ann.getByTestId("person-role-change");
+    await change.focus();
     await page.keyboard.press("Enter");
-    const form = ann.getByTestId("edit-access-form");
-    await expect(form).toBeVisible();
-    if (w === 390) expect(await small(page, '[data-testid="edit-access-form"]')).toEqual([]);
-    await axeClean(page, `${at} edit access`);
-    await form.locator("button, input").first().focus();
+    await expect(ann.getByTestId("person-role-cancel")).toBeFocused();
+    if (w === 390) expect(await small(page, '[data-testid="people-page"]')).toEqual([]);
+    await axeClean(page, `${at} make owner`);
     await page.keyboard.press("Escape");
-    await expect(form).toHaveCount(0);
-    await expect(ann.getByTestId("person-edit-access")).toBeFocused();
+    await expect(ann.getByTestId("person-role-confirm")).toHaveCount(0);
+    await expect(change).toBeFocused();
     await page.keyboard.press("Enter");
-    const save = form.getByTestId("edit-access-save");
-    await save.focus();
-    await save.evaluate(twice);
-    await expect(save).toHaveAttribute("aria-disabled", "true");
-    await expect(form.getByTestId("edit-access-cancel")).toHaveAttribute("aria-disabled", "true");
-    await expect(save).toBeFocused();
+    const yes = ann.getByTestId("person-role-confirm");
+    await yes.focus();
+    await yes.evaluate(twice);
+    await expect(yes).toHaveAttribute("aria-disabled", "true");
+    await expect(ann.getByTestId("person-role-cancel")).toHaveAttribute("aria-disabled", "true");
+    await expect(yes).toBeFocused();
     await page.keyboard.press("Escape");
-    await expect(form).toBeVisible();
-    await expect.poll(() => sent.access).toBe(1);
+    await expect(yes).toBeVisible();
+    await expect.poll(() => sent.role).toBe(1);
     sent.gates[2]!.release();
-    await expect(form).toHaveCount(0);
-    await expect(ann.getByTestId("person-edit-access")).toBeFocused();
+    await expect(yes).toHaveCount(0);
+    await expect.poll(() => focused(page)).toBe("person-role-change@p_ann");
+    await expect(status).toHaveText(zh ? "Ann Lee 现在是所有者。" : "Ann Lee is now an owner.");
 
     // Ending a sign-in that is refused: the strip closes, focus goes back to End sign-in, and the error is said.
     sent.refuse = true;

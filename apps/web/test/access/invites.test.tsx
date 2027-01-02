@@ -22,31 +22,30 @@ describe("Invites (D78)", () => {
     expect(within(rows[2]!).queryByTestId("invite-revoke")).toBeNull();
     expect(rows[0]).toHaveTextContent(/expires on /); // past a week the date shows
   });
-  it("a new invite starts as 'read and send' with no rooms ticked and no agent list, and 'Read only' is one click", async () => {
+  // D3667 §4 (Q195) [automapal-orcie-fe-4]: an invite picks owner or member only; a member sees and chats with every agent.
+  it("a new invite starts as Member with no rooms or agent lists, and sends role member with canSend", async () => {
     const createInvite = vi.fn(async () => inv("dd44dd44dd44dd44", "open"));
     mount({ invites: vi.fn(async () => []), createInvite });
     fireEvent.click(await screen.findByTestId("invite-new"));
     expect(screen.getByTestId("access-role-member")).toBeChecked();
-    expect(screen.getAllByTestId("access-room").every((b) => !(b as HTMLInputElement).checked)).toBe(true);
+    expect(screen.queryByTestId("access-role-viewer")).toBeNull();
+    expect(screen.queryAllByTestId("access-room")).toHaveLength(0);
     expect(screen.queryAllByTestId("access-agent")).toHaveLength(0);
+    expect(screen.queryByTestId("access-role-owner")).toBeNull(); // only the first owner may invite an owner
+    expect(screen.getByTestId("role-picker-note")).toBeInTheDocument();
     fireEvent.change(screen.getByTestId("invite-email"), { target: { value: " Ann@Example.test " } });
     fireEvent.click(screen.getByTestId("invite-create"));
     await waitFor(() => expect(createInvite).toHaveBeenCalledWith({ email: "Ann@Example.test", role: "member", canSend: true, rooms: [] }));
-    fireEvent.click(await screen.findByTestId("invite-new"));
-    fireEvent.click(screen.getByTestId("access-role-viewer"));
-    fireEvent.change(screen.getByTestId("invite-email"), { target: { value: "ro@example.test" } });
-    fireEvent.click(screen.getByTestId("invite-create"));
-    await waitFor(() => expect(createInvite).toHaveBeenLastCalledWith({ email: "ro@example.test", role: "viewer", rooms: [] }));
   });
-  it("a send invite carries canSend and the picked room", async () => {
+  it("the first owner can invite an owner: role owner, no rooms", async () => {
     const createInvite = vi.fn(async () => inv("dd44dd44dd44dd44", "open"));
-    mount({ invites: vi.fn(async () => []), createInvite });
-    fireEvent.click(await screen.findByTestId("invite-new"));
+    mount({ firstOwner: true, invites: vi.fn(async () => [inv("aa11aa11aa11aa11", "open", { grants: { choice: "owner", rooms: [] } })]), createInvite });
+    expect(within((await screen.findAllByTestId("invite-row"))[0]!).getByTestId("invite-role")).toHaveTextContent("Owner");
+    fireEvent.click(screen.getByTestId("invite-new"));
     fireEvent.change(screen.getByTestId("invite-email"), { target: { value: "bo@example.test" } });
-    fireEvent.click(screen.getByTestId("access-role-member"));
-    fireEvent.click(screen.getByTestId("access-room"));
+    fireEvent.click(screen.getByTestId("access-role-owner"));
     fireEvent.click(screen.getByTestId("invite-create"));
-    await waitFor(() => expect(createInvite).toHaveBeenCalledWith({ email: "bo@example.test", role: "member", canSend: true, rooms: ["room1"] }));
+    await waitFor(() => expect(createInvite).toHaveBeenCalledWith({ email: "bo@example.test", role: "owner", rooms: [] }));
   });
   it("says so when an open invite already exists", async () => {
     mount({ invites: vi.fn(async () => []), createInvite: vi.fn(async () => { throw apiErr(409, "invite_exists"); }) });
@@ -76,7 +75,7 @@ describe("Invites: edit an open invite's choices (GAPS 148)", () => {
   it("Edit shows only on an open row whose current choices the server sent; it starts from them and saves them whole", async () => {
     const editInvite = vi.fn(async () => undefined);
     const invites = vi.fn(async () => [
-      inv("aa11aa11aa11aa11", "open", { grants: g("viewer", ["room1"]) }),
+      inv("aa11aa11aa11aa11", "open", { grants: g("member", ["room1"]) }),
       inv("bb22bb22bb22bb22", "open"),
       inv("cc33cc33cc33cc33", "used", { grants: g("member", []) }),
     ]);
@@ -90,11 +89,11 @@ describe("Invites: edit an open invite's choices (GAPS 148)", () => {
     expect(within(rows[2]!).queryByTestId("invite-edit-why")).toBeNull();
     fireEvent.click(within(rows[0]!).getByTestId("invite-edit"));
     const form = screen.getByTestId("invite-edit-form");
-    expect(within(form).getByTestId("access-role-viewer")).toBeChecked();
-    expect((within(form).getByTestId("access-room") as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(within(form).getByTestId("access-role-member"));
+    expect(within(form).getByTestId("access-role-member")).toBeChecked();
+    expect(within(form).queryAllByTestId("access-room")).toHaveLength(0);
     fireEvent.click(within(form).getByTestId("invite-edit-save"));
-    await waitFor(() => expect(editInvite).toHaveBeenCalledWith("aa11aa11aa11aa11", { role: "member", canSend: true, rooms: ["room1"] }));
+    // Q195: a member invite gives every agent, so the old room list is not sent back.
+    await waitFor(() => expect(editInvite).toHaveBeenCalledWith("aa11aa11aa11aa11", { role: "member", canSend: true, rooms: [] }));
     await waitFor(() => expect(screen.queryByTestId("invite-edit-form")).toBeNull());
     expect(invites).toHaveBeenCalledTimes(2);
   });

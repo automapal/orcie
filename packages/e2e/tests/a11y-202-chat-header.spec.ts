@@ -33,7 +33,7 @@ test.describe("#202 chat header a11y", () => {
   let managed: string[] = [];
   test.beforeAll(async ({ browser }) => {
     await srv.setup();
-    const { request, cookies, csrf } = await srv.owner();
+    const { request, csrf } = await srv.owner();
     const headers = { [CSRF]: csrf };
     // Hiring is capped at 10 agents an hour, so the four runs share these four agents.
     const make = async (name: string) => {
@@ -48,18 +48,10 @@ test.describe("#202 chat header a11y", () => {
     room = ((await (await request.post("/api/rooms", { data: { title: "header room", agentIds: [ada, bo] }, headers })).json()) as { id: string }).id;
     general = ((await (await request.get("/api/conversations")).json()) as { conversations: { id: string; kind: string }[] }).conversations.find((c) => c.kind === "room")!.id;
     // A member (Pat) joins through a one-person link with read-and-send on #General, as in d125-room-add-ui.
-    const ctx = await browser.newContext();
-    await ctx.addCookies(cookies);
-    const page = await ctx.newPage();
-    await page.goto(`${srv.base()}/people`);
-    const links = page.getByTestId("invite-links");
-    await links.getByTestId("link-new").click();
-    await links.getByTestId("access-role-member").click();
-    await links.getByTestId("access-room").first().check();
-    await links.getByTestId("link-create").click();
-    const path = new URL(await links.getByTestId("link-url").inputValue()).pathname;
-    await links.getByTestId("link-done").click();
-    await ctx.close();
+    // Q195 [automapal-orcie-fe-4]: the form has no rooms/agents now; the link is made through the API.
+    const made = await request.post("/api/invite-links", { data: { uses: 1, days: 7, role: "member", canSend: true, rooms: [general] }, headers });
+    expect(made.status()).toBe(201);
+    const path = new URL(((await made.json()) as { url: string }).url).pathname;
     const mctx = await browser.newContext();
     const m = await mctx.newPage();
     await m.goto(`${srv.base()}${path}`);

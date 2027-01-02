@@ -4,7 +4,8 @@ import { ownServer, totp } from "./own-server";
 // D115 on the page, real routes, a server of its own (a co-owner changes what room turns read, so not on the shared one):
 // the first owner makes a co-owner link on People; someone joins with an email and password, is held until they set up an
 // authenticator, then gets the owner's app with the first-owner-only parts of Settings left out; the first owner sees them
-// tagged Co-owner, clears their authenticator and makes them a member. At 1280 and 390.
+// tagged Owner and clears their authenticator. At 1280 and 390. Q195 [automapal-orcie-fe-4]: Make member needs the role
+// route (Q192/Q193), so it is left to the unit tests until the server has it.
 const noOverflow = (p: Page) => p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 for (const w of [1280, 390]) {
@@ -13,7 +14,7 @@ for (const w of [1280, 390]) {
     test.beforeAll(async () => { await srv.setup(); });
     test.afterAll(async () => { await srv.teardown(); });
 
-    test(`invite, enrol, limits, reset and demote at ${w}`, async ({ page, browser }) => {
+    test(`invite, enrol, limits and reset at ${w}`, async ({ page, browser }) => {
       const size = { width: w, height: w === 390 ? 844 : 800 };
       const { cookies } = await srv.owner();
       await page.context().addCookies(cookies);
@@ -24,14 +25,14 @@ for (const w of [1280, 390]) {
       await links.getByTestId("link-several").click();
       await links.getByTestId("access-role-owner").click();
       await expect(links.getByTestId("link-single")).toBeChecked();
-      await expect(links.getByTestId("access-owner-note")).toBeVisible();
+      await expect(links.getByTestId("role-picker-note")).toBeVisible();
       await expect(links.getByTestId("access-room")).toHaveCount(0);
       expect(await noOverflow(page)).toBe(0);
       await links.screenshot({ path: test.info().outputPath(`coowner-link-form-${w}.png`) });
       await links.getByTestId("link-create").click();
       const path = new URL(await links.getByTestId("link-url").inputValue()).pathname;
       await links.getByTestId("link-done").click();
-      await expect(links.getByTestId("link-row").first()).toContainText("co-owner");
+      await expect(links.getByTestId("link-row").first().getByTestId("link-role")).toHaveText("Owner");
 
       // They join with a password and must set up an authenticator before anything else.
       const email = `co${w}@example.test`;
@@ -68,22 +69,18 @@ for (const w of [1280, 390]) {
       await co.goto(`${srv.base()}/people`);
       await co.getByTestId("invite-links").getByTestId("link-new").click();
       await expect(co.getByTestId("access-role-owner")).toHaveCount(0);
-      await expect(co.getByTestId("person-demote")).toHaveCount(0);
+      await expect(co.getByTestId("person-role-change")).toHaveCount(0);
 
-      // The first owner sees them as Co-owner, clears their authenticator (their sign-in ends), then makes them a member.
+      // The first owner sees them as Owner and clears their authenticator (their sign-in ends).
       await page.reload();
       const row = page.getByTestId("person-row").filter({ hasText: email });
-      await expect(row.getByTestId("person-owner-tag")).toHaveText("Co-owner");
+      await expect(row.getByTestId("person-role")).toHaveText("Owner");
       expect(await noOverflow(page)).toBe(0);
       await row.screenshot({ path: test.info().outputPath(`coowner-row-${w}.png`) });
       await row.getByTestId("person-2fa-reset").click();
       await row.getByTestId("person-2fa-reset-confirm").click();
       await co.reload();
       await expect(co.getByTestId("signed-out")).toBeVisible();
-      await row.getByTestId("person-demote").click();
-      await expect(page.getByTestId("edit-access-demote-note")).toBeVisible();
-      await page.getByTestId("edit-access-save").click();
-      await expect(row.getByTestId("person-owner-tag")).toHaveCount(0);
       await ctx.close();
     });
   });

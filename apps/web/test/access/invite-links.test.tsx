@@ -80,9 +80,11 @@ describe("invite links in People (D113)", () => {
     expect((screen.getByTestId("link-single") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByTestId("link-days") as HTMLSelectElement).value).toBe("7");
     expect(screen.queryByTestId("link-auto")).toBeNull();
-    fireEvent.click(screen.getAllByTestId("access-room")[0]!);
+    // D3667 §4 (Q195) [automapal-orcie-fe-4]: Member by default, no room list.
+    expect(screen.getByTestId("access-role-member")).toBeChecked();
+    expect(screen.queryAllByTestId("access-room")).toHaveLength(0);
     fireEvent.click(screen.getByTestId("link-create"));
-    await waitFor(() => expect(api.createInviteLink).toHaveBeenCalledWith({ uses: 1, days: 7, role: "member", canSend: true, rooms: ["r1"] }));
+    await waitFor(() => expect(api.createInviteLink).toHaveBeenCalledWith({ uses: 1, days: 7, role: "member", canSend: true, rooms: [] }));
     const field = await screen.findByTestId("link-url") as HTMLInputElement;
     expect(field.value).toBe(URL_OK);
     expect(field.readOnly).toBe(true);
