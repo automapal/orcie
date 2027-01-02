@@ -115,6 +115,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** #1633 gap 7: one role for many people (PeopleBulkAccess), all or nothing; each keeps their rooms and agents. */
   { method: "PUT", pattern: "/api/people/access", access: "owner" },
   { method: "PATCH", pattern: "/api/people/:id", access: "owner" },
+  /** D3667 slice 2 [automapal-orcie-be-2] (§3): Remove from space. Not the first owner, not the last owner; 204. */
+  { method: "DELETE", pattern: "/api/people/:id", access: "owner" },
   /** L2.3: role (member or viewer), can-send, and the rooms and agents a member is granted. The owner's record is never changed. */
   { method: "PUT", pattern: "/api/people/:id/access", access: "owner" },
   /** #1632 slice 4: clears the set-by-hand mark, so the next sign-in's groups set the role again. */
@@ -316,6 +318,15 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/rooms/:id/admins", access: "viewer", perm: "rooms.read", resource: "room:id" },
   { method: "PUT", pattern: "/api/rooms/:id/admins/:personId", access: "member", perm: "agents.manage", verb: "room.manage", resource: "room:id" },
   { method: "DELETE", pattern: "/api/rooms/:id/admins/:personId", access: "member", perm: "agents.manage", verb: "room.manage", resource: "room:id" },
+  /**
+   * D3667 slice 2 [automapal-orcie-be-2] (docs/design/d3667-workspace-permissions.md §1.6, §2): a room member invites
+   * `{personId}` (202, waiting for a room owner; a room owner's invite adds at once, 200); room owners list, approve and
+   * decline the waiting ones; the inviter may cancel their own.
+   */
+  { method: "GET", pattern: "/api/rooms/:id/invites", access: "member", perm: "rooms.read", resource: "room:id" },
+  { method: "POST", pattern: "/api/rooms/:id/invites", access: "member", perm: "rooms.post", resource: "room:id" },
+  { method: "POST", pattern: "/api/rooms/:id/invites/:inviteId/approve", access: "member", perm: "agents.manage", verb: "room.manage", resource: "room:id" },
+  { method: "DELETE", pattern: "/api/rooms/:id/invites/:inviteId", access: "member", perm: "rooms.read", resource: "room:id" },
   { method: "GET", pattern: "/api/peers", access: "owner" },
   { method: "GET", pattern: "/api/peers/listener", access: "owner" },
   { method: "POST", pattern: "/api/peers/rooms/apply", access: "owner" },

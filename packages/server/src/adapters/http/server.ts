@@ -215,6 +215,7 @@ import { openSqliteRequests } from "../sqlite-requests.js";
 import { openSqliteNotificationPrefs } from "../sqlite-notification-prefs.js";
 import { badSubscription, fromB64u, guardedPushPost, loadVapidKeys, openSqlitePushSubscriptions, webPushChannel, WEB_PUSH_CHANNEL_ID } from "../web-push.js";
 import { openSqlitePolicies } from "../sqlite-policies.js";
+import { openSqliteRoomRoles, type RoomPrincipal } from "../sqlite-room-roles.js";
 import { BUILTIN_DEFAULTS, evaluate, denied, explicitlyAllowed, matching, type PolicyRow, type Subject, type Target } from "../../domain/policies.js";
 import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
 import { MEMBER_AGENT_ROUTES, MEMBER_BROWSER_ROUTES, memberOpenRoute } from "../../domain/member-reach.js";
@@ -1809,14 +1810,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // #1672 slice 2 [automapal-orcie-be-3]: the policy store; /api/roles keeps working through its role-deny shim (d1672 §7).
   const policiesStore = openSqlitePolicies(opts.dataDir, workspaceId);
   const roles = rolePerms(policiesStore);
+  // D3667 slice 2 [automapal-orcie-be-2] (docs/design/d3667-workspace-permissions.md §2, §5): room owners and waiting invites;
+  // opening it moves the workspace to fixed permissions once (stored policies and custom roles archived, viewers made members).
+  // From here on no stored policy row is read: the built-in sets of policies.ts are the whole of it.
+  const roomRoles = openSqliteRoomRoles(opts.dataDir, workspaceId, clock.now());
+  const NO_ROWS: readonly PolicyRow[] = [];
+  const policyRows = (): readonly PolicyRow[] => NO_ROWS;
+  const personP = (id: string): RoomPrincipal => ({ kind: "person", id });
+  /** The room owner a new room gets: its creator, a person or an agent that exists. */
+  const ownRoom = (roomId: string, by: string | undefined) => {
+    if (!by) return;
+    const p: RoomPrincipal | undefined = people.get(by) ? personP(by) : store.agent(by) ? { kind: "agent", id: by } : undefined;
+    if (p) roomRoles.addOwner(roomId, p, by, clock.now());
+  };
   // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12 item 4): a role name → its base level and, for a custom role, its own name.
   // member and viewer are built in; owner is never given this way; anything else must be a custom role that exists.
-  const resolveRole = (name: unknown): { base: "member" | "viewer"; custom: string | null } | undefined => {
-    if (name === "member" || name === "viewer") return { base: name, custom: null };
-    if (typeof name !== "string") return undefined;
-    const c = policiesStore.customRoles().find((r) => r.name === name);
-    return c ? { base: c.base, custom: c.name } : undefined;
-  };
+  // D3667 slice 2 (§2, §7 C): member is the only role given this way; "viewer" is still accepted and means member.
+  const resolveRole = (name: unknown): { base: "member" | "viewer"; custom: string | null } | undefined =>
+    name === "member" || name === "viewer" ? { base: "member", custom: null } : undefined;
   const roleBaseOf = (name: string) => resolveRole(name)?.base;
   const notifier = createNotifier({ prefs: notifyPrefs, audit, now: () => clock.now() });
   notifier.register({ id: "inbox", label: "In Orcie", defaultOn: true,
@@ -1895,9 +1906,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // #2035 §15.2 [automapal-orcie-be]: pairing a chat group makes its room; a failed pair drops it again (archive, then delete).
     createChatRoom: (r) => {
       const v = store.createRoom({ title: r.title, agentIds: r.agentIds, createdBy: r.createdBy });
-      return v === "no-agent" ? undefined : v.id;
+      if (v === "no-agent") return undefined;
+      ownRoom(v.id, r.createdBy);
+      return v.id;
     },
-    dropChatRoom: (cid) => { store.updateRoom(cid, { archived: true }); store.deleteRoom?.(cid); },
+    dropChatRoom: (cid) => { store.updateRoom(cid, { archived: true }); store.deleteRoom?.(cid); roomRoles.forgetRoom(cid); },
     // §15.1: the room's agents in the order they joined; wakeable = live, not paused and not a restricted (connected) agent.
     roomAgents: (cid) => {
       const live = new Set(store.agents().map((a) => a.id));
@@ -2766,6 +2779,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     setOrg: (id, org) => hrSetOrg(id, org),
     ownerNames: () => people.list().filter((o) => o.role === "owner").flatMap((o) => [o.id, o.displayName, ownerLabel(o)]),
     store, providerIds: hireableProviderIds, signedIn: providerSignedIn, accounts: { check: (pid, aid) => checkAccountPick(pid, aid), first: async (pid) => (await accountsOf(pid)).find((x) => x.signedIn)?.id }, models: (pid) => providers.models(pid), host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
+    roomCreated: (roomId, agentId) => ownRoom(roomId, agentId),
     started: (id) => {
       if (!opts.containers) return;
       const p = opts.containers.ensure(id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
@@ -4185,6 +4199,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // #1659 slice 3 [automapal-orcie-be-4]: a room's admins, listed for a room the scoped owner sees. Appointing and removing
     // them is full-owner-only, as adding a person is (d1659 §6, lead #7854): the PUT and DELETE are in no list, so 403 full_owner_only.
     "GET /api/rooms/:id/admins",
+    // D3667 slice 2 [automapal-orcie-be-2]: a room's waiting invites, listed for a room the scoped owner sees; approving and declining are full-owner-only.
+    "GET /api/rooms/:id/invites",
   ]);
   /** D153: routes whose handler filters or checks for a scoped owner itself. */
   /** #1317 decision 6: audit kinds a scoped owner never reads, even about an in-scope agent: people, invites, sign-in, secrets, the vault. */
@@ -4231,7 +4247,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const shareIx = new WeakMap<readonly PolicyRow[], Map<string, PolicyRow[]>>();
   const SHARE_VERBS: readonly string[] = SHARER_WRITABLE_VERBS;
   const shareIndex = (): Map<string, PolicyRow[]> => {
-    const rows = policiesStore.rows();
+    const rows = policyRows();
     let ix = shareIx.get(rows);
     if (!ix) {
       ix = new Map();
@@ -4269,7 +4285,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** Whether p reads room `rid` as a member does (canSee's room branch, without the DM and owner paths). */
   const readsRoom = (p: Person, rid: string): boolean => {
-    if (!evaluate(policiesStore.rows(), lightSubject(p), "room.read", { kind: "room", id: rid }).ok) return false;
+    if (!evaluate(policyRows(), lightSubject(p), "room.read", { kind: "room", id: rid }).ok) return false;
     const c = store.conversation(rid);
     return c?.kind === "room" && !c.archived && !mirrors.byConversation(rid);
   };
@@ -4278,7 +4294,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (p.role !== "member" || p.state !== "approved") return false;
     const rs = shareRows(agentId);
     if (!rs.length || !grantableAgent(agentId, pass.agents())) return false;
-    const all = policiesStore.rows(), s = lightSubject(p), t: Target = { kind: "agent", id: agentId };
+    const all = policyRows(), s = lightSubject(p), t: Target = { kind: "agent", id: agentId };
     if (evaluate(all, s, "agent.view", t, { conversation: { id: memberDmIdOf(agentId, p.id), kind: "dm" } }).ok) return true;
     return rs.some((r) => r.principalKind === "room" && r.perm === "agent.view" && readsRoom(p, r.principalId)
       && evaluate(all, s, "agent.view", t, { conversation: { id: r.principalId, kind: "room" } }).ok);
@@ -4298,8 +4314,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return p.role === "member" && a !== undefined && a.org.managerPerson === p.id && managerPersonOk(p.id) && managerEligible(a);
   };
   /** d1659 §3, §7: per request (a post, an inbox batch), never in canSee. The full subject: a D116 grant or D125 manager talks by default. */
-  const talksTo = (p: Person, agentId: string, ctx: CheckContext): boolean => evaluate(policiesStore.rows(), subjectOf(p), "agent.talk", { kind: "agent", id: agentId }, ctx).ok;
-  const executes = (p: Person, agentId: string, ctx: CheckContext): boolean => isSharer(p, agentId) || evaluate(policiesStore.rows(), subjectOf(p), "agent.execute", { kind: "agent", id: agentId }, ctx).ok;
+  const talksTo = (p: Person, agentId: string, ctx: CheckContext): boolean => evaluate(policyRows(), subjectOf(p), "agent.talk", { kind: "agent", id: agentId }, ctx).ok;
+  const executes = (p: Person, agentId: string, ctx: CheckContext): boolean => isSharer(p, agentId) || evaluate(policyRows(), subjectOf(p), "agent.execute", { kind: "agent", id: agentId }, ctx).ok;
   /** d1659 §7 `agent_rooms_only`: A is shared with a room p reads, and not with p or the workspace. */
   const roomsOnly = (p: Person, agentId: string): boolean => {
     const rs = shareRows(agentId);
@@ -4602,10 +4618,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return { id: p.id, role: p.customRole ?? p.role, ...(p.role !== "owner" ? { base: p.role } : {}), approved: p.state === "approved", canPost: p.role === "member" && p.state === "approved" && p.canSend,
       grantedRooms: g.rooms, grantedAgents: g.agents, get managedAgents() { return (managed ??= p.state === "approved" ? pass.managedBy(p.id) : []); }, get groups() { return (gs ??= groupsOf(p.id)); } };
   };
-  const check = (p: Person, perm: Permission, t: Target) => evaluate(policiesStore.rows(), subjectOf(p), perm, t);
+  const check = (p: Person, perm: Permission, t: Target) => evaluate(policyRows(), subjectOf(p), perm, t);
   // #1672 slice 2 [automapal-orcie-be-3]: `agent:granted` is list-only (the org chart); the per-agent routes read without it.
   const agentSubjectOf = (p: Person): Subject => ({ ...subjectOf(p), grantedAgents: [] });
-  const checkAgent = (p: Person, perm: Permission, aid: string) => evaluate(policiesStore.rows(), agentSubjectOf(p), perm, { kind: "agent", id: aid });
+  const checkAgent = (p: Person, perm: Permission, aid: string) => evaluate(policyRows(), agentSubjectOf(p), perm, { kind: "agent", id: aid });
   /**
    * #1672 GAP_ORG [automapal-orcie-be-2] (d1672 §2: agent.configure covers PATCH /api/org/agents/:id): the agents an approved member
    * edits from the web. The D125-managed ones as before, then every agent they hold agent.configure on by policy, if D125 would let a
@@ -4613,7 +4629,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    */
   const orgAgentIds = (p: Person): string[] => {
     if (!managerPersonOk(p.id)) return [];
-    const ids = managedBy(p.id), rows = policiesStore.rows(), sub = agentSubjectOf(p);
+    const ids = managedBy(p.id), rows = policyRows(), sub = agentSubjectOf(p);
     for (const a of store.agents()) {
       if (!ids.includes(a.id) && managerEligible(a) && evaluate(rows, sub, "agent.configure", { kind: "agent", id: a.id }).ok) ids.push(a.id);
     }
@@ -4631,7 +4647,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (p.state !== "approved") return false;
       const md = store.memberDmOf(cid); // D116: a member's DM is theirs alone, while the grant stands and the agent is still one the owner can share
       if (md !== undefined) return md.personId === p.id && memberDmGranted(p, md.agentId, pass);
-      if (!evaluate(policiesStore.rows(), (sub ??= subjectOf(p, pass)), "room.read", { kind: "room", id: cid }).ok) return false; // #1672: the room.read default (granted rooms), widened by allows, narrowed by denies
+      if (!evaluate(policyRows(), (sub ??= subjectOf(p, pass)), "room.read", { kind: "room", id: cid }).ok) return false; // #1672: the room.read default (granted rooms), widened by allows, narrowed by denies
       const conv = store.conversation(cid);
       if (conv?.archived) return false; // an archived room is out of sight for members: lists, reads, stream, search (owner rule, 2026-12-17)
       return conv?.kind === "room" && !mirrors.byConversation(cid); // C4: another Orcie's room is the owner's to read only
@@ -4688,7 +4704,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const viewAllowed = (pid: string, aid: string): boolean => {
     const now = people.get(pid);
     if (!now) return false;
-    const rows = policiesStore.rows(), sub = agentSubjectOf(now), t: Target = { kind: "agent", id: aid };
+    const rows = policyRows(), sub = agentSubjectOf(now), t: Target = { kind: "agent", id: aid };
     return explicitlyAllowed(rows, sub, "agent.view", t) && !denied(rows, sub, "agent.view", t) && now.state === "approved";
   };
   const viewerFor = (p: Person | undefined): Viewer => {
@@ -4760,9 +4776,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!c || c.kind !== "room") return false;
     if (p.role === "owner") return canSee(p, rid);
     if (p.role !== "member" || p.state !== "approved" || !readsRoom(p, rid)) return false;
-    const rows = policiesStore.rows(), sub = subjectOf(p), rt: Target = { kind: "room", id: rid };
-    if (denied(rows, sub, "room.manage", rt)) return false;
-    return explicitlyAllowed(rows, sub, "room.manage", rt) || store.roomCreator?.(rid) === p.id;
+    // D3667 slice 2 [automapal-orcie-be-2] (§2): a member is a room admin exactly when they are one of its room owners.
+    return roomRoles.isOwner(rid, personP(p.id));
   };
   /** d1659 §6: whether reader p may already talk to agent A in room `rid`, before A is in it (so never through `agent:in-room`). */
   const readerTalks = (p: Person, agentId: string, rid: string): boolean =>
@@ -4854,8 +4869,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       return rs.length > 0 && rs.every((r) => r.principalKind === "person" || r.principalKind === "group") && !talksTo(p, aid, { conversation: { id: rid, kind: "room" } });
     }).map((aid) => store.agent(aid)?.name ?? aid);
   /** d1659 §6: the appointed-admin rows of room `rid`, `(person, allow, room.manage, room:rid)`. */
-  const roomAdminRows = (rid: string) => policiesStore.rows().filter((r) =>
-    r.principalKind === "person" && r.effect === "allow" && r.perm === "room.manage" && r.resource === `room:${rid}`);
+  const roomAdminRows = (rid: string) => roomRoles.owners(rid).filter((o) => o.kind === "person");
   const forbiddenRoom = (rid: string) => ({ error: "forbidden_perm", code: "forbidden_perm", perm: "room.manage", resource: `room:${rid}` });
   /**
    * d1659 §6, a member adds agent A to room R (POST …/members with {agentId}, and D125's POST …/agents): a room admin, or the D125
@@ -4865,7 +4879,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const memberAddAgent = (me: Person, room: ConversationView, agentId: string, code: "agent_not_shared" | "room_members_not_granted" = "agent_not_shared"): { status: number; body: unknown } | undefined => {
     const admin = roomAdmin(me, room.id), nf = { status: 404, body: { error: "not_found" } };
     if (!admin) {
-      const rows = policiesStore.rows(), sub = subjectOf(me), rt: Target = { kind: "room", id: room.id };
+      const rows = policyRows(), sub = subjectOf(me), rt: Target = { kind: "room", id: room.id };
       if (!canSee(me, room.id)) return nf;
       const av = evaluate(rows, sub, "agent.configure", { kind: "agent", id: agentId });
       if (!av.reach) return nf;
@@ -4931,7 +4945,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const key = (id: string) => [...groupsOf(id)].sort().join("\n");
     const before = new Map(ids.map((id) => [id, key(id)]));
     const held = new Set(ids.flatMap((id) => groupsOf(id)));
-    const rows = held.size ? policiesStore.rows().filter((r) => r.principalKind === "group" && held.has(r.principalId)) : [];
+    const rows = held.size ? policyRows().filter((r) => r.principalKind === "group" && held.has(r.principalId)) : [];
     const lost = rows.length ? revokeSnapshotOf(rows.flatMap((r) => policyAgents(r.resource))) : () => {};
     return () => {
       const moved = ids.filter((id) => key(id) !== before.get(id));
@@ -6508,7 +6522,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const suggested = people.get(id!)?.suggestedRole;
           // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): a custom role is given too; with none given and no suggestion, the
           // workspace's default role. A suggestion whose custom role has since been deleted falls back to the default.
-          const role = b["role"] ?? (suggested !== undefined && resolveRole(suggested) ? suggested : policiesStore.defaultRole()), rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
+          const role = b["role"] ?? (suggested !== undefined && resolveRole(suggested) ? suggested : "member"), rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
           const given = resolveRole(role);
           if (!given || (b["canSend"] !== undefined && typeof b["canSend"] !== "boolean") || !rooms || !agentIds) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const person = people.get(id!);
@@ -6653,163 +6667,25 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return send(res, 200, { perDay: people.dmCap(person.id) });
         }
         // #1633 [automapal-orcie-be-4] (d1632 §5): Settings → People → Roles. Owner routes, so two-step and scoped owners are the gate's.
-        case "GET /api/roles": return send(res, 200, { roles: roles.list(), custom: policiesStore.customRoles(), defaultRole: policiesStore.defaultRole() });
-        // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12 item 4): custom roles, each on a base level (member or viewer), and the
-        // role a newly approved person gets. Owner routes behind the second step, as PUT /api/roles/:role. Built-in roles stay.
+        // D3667 slice 2 [automapal-orcie-be-2] (§2, §5): two space roles, fixed. Roles list owner and member only, with no custom
+        // roles; a newly approved person is a member. The policy table shows the fixed built-in rows only.
+        case "GET /api/roles": return send(res, 200, { roles: roles.list().filter((r) => r.role === "owner" || r.role === "member"), custom: [], defaultRole: "member" });
+        case "GET /api/settings/default-role": req.resume(); return send(res, 200, { role: "member" });
+        case "GET /api/policies": {
+          req.resume();
+          const wantP = url.searchParams.get("principal"), wantR = url.searchParams.get("resource");
+          const rows = BUILTIN_DEFAULTS.member.map((d) => ({ principal: "role:member", effect: "allow", perm: d.perm, resource: d.resource as string, builtin: true as const }));
+          return send(res, 200, { policies: rows.filter((r) => (wantP === null || r.principal === wantP) && (wantR === null || r.resource === wantR)), version: policiesStore.version() });
+        }
+        // D3667 §5: custom roles, role edits, the role default and stored policies are retired; their writes answer 410.
         case "POST /api/roles":
         case "DELETE /api/roles/:role":
-        case "GET /api/settings/default-role":
-        case "PUT /api/settings/default-role": {
-          const routeKey = `${method} ${hit.policy.pattern}`;
-          if (method === "GET") { req.resume(); return send(res, 200, { role: policiesStore.defaultRole() }); }
-          if (!secondStepPassed(session!)) {
-            req.resume();
-            audit.record({ kind: "owner.refused", detail: `${routeKey} needs_2fa` }, clock.now());
-            return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
-          }
-          const err = (status: number, code: string, extra: Record<string, unknown> = {}) => send(res, status, { error: code, code, ...extra });
-          if (method === "DELETE") {
-            req.resume();
-            const name = hit.params["role"] ?? "";
-            if ((BUILTIN_ROLES as readonly string[]).includes(name)) return err(409, "builtin_role");
-            if (!policiesStore.customRoles().some((r) => r.name === name)) return notFound(res);
-            const holders = people.list().filter((p) => p.customRole === name).map((p) => p.id);
-            const groups = signinSources.list().flatMap((src) => signinSourceStore.groupRoles(src.id).filter((g) => g.role === name).map((g) => ({ source: src.id, group: g.group })));
-            if (holders.length > 0 || groups.length > 0) return err(409, "role_in_use", { people: holders, groups });
-            if (policiesStore.defaultRole() === name) return err(409, "default_role");
-            const removed = policiesStore.removeCustomRole(name);
-            if (!removed) return notFound(res);
-            audit.record({ kind: "role.delete", detail: name }, clock.now());
-            for (const r of removed) audit.record({ kind: "policy.set", detail: `-${r.effect} ${r.perm} ${r.resource} ${r.principalKind}:${r.principalId}` }, clock.now());
-            store.publishEvent({ type: "policy.changed", version: policiesStore.version(), role: name });
-            recheckTodos();
-            res.writeHead(204); return void res.end();
-          }
-          const body = await readJson(req);
-          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
-          if (hit.policy.pattern === "/api/settings/default-role") {
-            if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "role") return err(400, "bad_request", { detail: "exactly {role}" });
-            if (b["role"] === "owner" || !resolveRole(b["role"])) return err(400, "unknown_role");
-            const before = policiesStore.defaultRole(), role = b["role"] as string;
-            policiesStore.setDefaultRole(role, clock.now());
-            audit.record({ kind: "role.default", detail: `${before}→${role}` }, clock.now());
-            return send(res, 200, { role });
-          }
-          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "base,label,name") return err(400, "bad_request", { detail: "exactly {name, label, base}" });
-          const name = b["name"], label = b["label"], base = b["base"];
-          if (typeof name === "string" && (BUILTIN_ROLES as readonly string[]).includes(name)) return err(409, "builtin_role");
-          if (!isCustomRoleName(name)) return err(400, "bad_request", { detail: "name is /^[a-z][a-z0-9-]{1,30}$/" });
-          if (typeof label !== "string" || label.trim().length === 0 || label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) return err(400, "bad_request", { detail: "label is 1-60 characters" });
-          if (base !== "member" && base !== "viewer") return err(400, "bad_request", { detail: "base is member or viewer" });
-          const made: CustomRole = { name, label: label.trim(), base };
-          if (!policiesStore.addCustomRole(made, clock.now())) return err(409, "exists");
-          audit.record({ kind: "role.create", detail: `${name} base=${base}` }, clock.now());
-          store.publishEvent({ type: "policy.changed", version: policiesStore.version(), role: name });
-          return send(res, 201, made);
-        }
-        case "PUT /api/roles/:role": {
-          // #1633: editing what a role may do needs the owner's second step, as other owner settings do.
-          if (!secondStepPassed(session!)) {
-            req.resume();
-            audit.record({ kind: "owner.refused", detail: "PUT /api/roles/:role needs_2fa" }, clock.now());
-            return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
-          }
-          const body = await readJson(req);
-          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
-          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "perms") return send(res, 400, { error: "bad_request", detail: "exactly {perms: string[]}" });
-          if (!isEditableRole(hit.params["role"] ?? "") && hit.params["role"] !== "owner") return notFound(res); // #1633: no such role
-          const r = roles.update(hit.params["role"] ?? "", b["perms"], clock.now());
-          if (!r.ok) return send(res, 400, { error: r.code, code: r.code, ...(r.perm ? { perm: r.perm } : {}) });
-          const role = hit.params["role"]!;
-          // D1632 §5a: "<role> -<key> +<key>", what the save turned off and back on.
-          const diff = [...r.before.filter((k) => !r.after.includes(k)).map((k) => `-${k}`), ...r.after.filter((k) => !r.before.includes(k)).map((k) => `+${k}`)];
-          audit.record({ kind: "roles.set", detail: `${role} ${diff.join(" ") || "(no change)"}` }, clock.now());
-          // D1632 §5a: open sessions of this role swap their session.perms without a reload (stream-filter: only that role's streams)
-          if (diff.length > 0) {
-            store.publishEvent({ type: "perms.changed", role, perms: r.after });
-            // #1672 slice 3 [automapal-orcie-be-3] (d1672 §8): the roles shim writes role rows, so it says so as the Policy API does
-            store.publishEvent({ type: "policy.changed", version: policiesStore.version(), role });
-          }
-          recheckTodos();
-          return send(res, 200, roles.list().find((x) => x.role === role));
-        }
-        // #1672 slice 3 [automapal-orcie-be-3] (d1672 §8): the Policy API. Owner routes (scoped owners get full_owner_only from
-        // scopedGate), each behind the owner's second step as PUT /api/roles is; every write is audited as policy.set.
-        case "GET /api/policies":
+        case "PUT /api/settings/default-role":
+        case "PUT /api/roles/:role":
         case "POST /api/policies":
-        case "DELETE /api/policies/:id": {
-          const routeKey = `${method} ${hit.policy.pattern}`;
-          if (!secondStepPassed(session!)) {
-            req.resume();
-            audit.record({ kind: "owner.refused", detail: `${routeKey} needs_2fa` }, clock.now());
-            return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
-          }
-          /** d1659 §9: the agents a row on `resource` can take talk from: that agent, that room's, or (all, `*`) every agent. */
-          const principalOf = (r: PolicyRow) => `${r.principalKind}:${r.principalId}`;
-          const shown = (r: PolicyRow) => ({ id: r.id, principal: principalOf(r), effect: r.effect, perm: r.perm, resource: r.resource });
-          const changed = (r: PolicyRow, sign: "+" | "-") => {
-            // #1672 criterion 10 [automapal-orcie-be-3]: who, like the share and room-admin lines.
-            audit.record({ kind: "policy.set", detail: `${sign}${r.effect} ${r.perm} ${r.resource} ${principalOf(r)} (by ${session!.person.id})` }, clock.now());
-            // §8: open sessions of the person or role it names re-read their access (stream-filter: owners and those holders)
-            const version = policiesStore.version();
-            // #1672 criterion 9: a group: row is neither a person nor a role, so tell each person whose stored sign-in groups hold it.
-            if (r.principalKind === "group") {
-              const holders = people.list().filter((p) => signinSourceStore.signinGroups(p.id).some((g) => `${g.source}:${g.group}` === r.principalId));
-              for (const p of holders) store.publishEvent({ type: "policy.changed", version, personId: p.id });
-              // Nobody holds it: owners still see the change (stream-filter sends one that names nobody to owners only).
-              if (holders.length === 0) store.publishEvent({ type: "policy.changed", version });
-            } else store.publishEvent({ type: "policy.changed", version, ...(r.principalKind === "person" ? { personId: r.principalId } : { role: r.principalId }) });
-            recheckTodos();
-          };
-          if (method === "GET") {
-            const wantP = url.searchParams.get("principal"), wantR = url.searchParams.get("resource");
-            const builtin = (["member", "viewer"] as const).flatMap((role) => BUILTIN_DEFAULTS[role].map((d) => ({ principal: `role:${role}`, effect: "allow", perm: d.perm, resource: d.resource as string, builtin: true as const })));
-            const rows = [...builtin, ...policiesStore.rows().map(shown)];
-            return send(res, 200, { policies: rows.filter((r) => (wantP === null || r.principal === wantP) && (wantR === null || r.resource === wantR)), version: policiesStore.version() });
-          }
-          if (method === "DELETE") {
-            const row = policiesStore.rows().find((r) => r.id === hit.params["id"]);
-            if (!row) return notFound(res);
-            const lost = revokeSnapshotOf(policyAgents(row.resource)); // d1659 §9: a revoke made here acts as the sharing PUT's does
-            if (!policiesStore.remove(row.id!)) return notFound(res);
-            changed(row, "-");
-            lost();
-            res.writeHead(204); return void res.end();
-          }
-          const body = await readJson(req);
-          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
-          const bad = (code: "bad_request" | "outside_ceiling" | "fixed_role", detail: string) => send(res, 400, { error: code, code, detail });
-          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "effect,perm,principal,resource" || (b["effect"] !== "allow" && b["effect"] !== "deny")) return bad("bad_request", "exactly {principal, effect: allow|deny, perm, resource}");
-          const perm = b["perm"], resource = b["resource"], effect = b["effect"] as "allow" | "deny";
-          if (!isPermission(perm)) return bad("bad_request", "unknown perm");
-          const pr = parsePrincipal(b["principal"]);
-          // v1 writes name a person, a role or a sign-in group; room and workspace principals (d1659) are later.
-          // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12): a role is member, viewer or a custom role that exists
-          // #1672 criterion 5 [automapal-orcie-be-3] (d1672 §2): a group is `group:<sourceId>:<group>` (parsePrincipal checks the
-          // shape).
-          if (!pr || (pr.kind !== "person" && pr.kind !== "role" && pr.kind !== "group")) return bad("bad_request", "principal is person:<id>, role:<name> or group:<sourceId>:<group>");
-          // The source must be one this workspace knows (GET /api/settings/signin); the plugin reports who is in the group, so a group
-          // nobody is in yet is still a valid row.
-          if (pr.kind === "group" && !signinSources.get(pr.id.slice(0, pr.id.indexOf(":")))) return bad("bad_request", "unknown sign-in source");
-          if (typeof resource !== "string" || !resourceFits(perm, resource)) return bad("bad_request", "resource does not fit the perm");
-          if (OWNER_ONLY_VERBS.includes(perm) || IMPLICIT_ONLY_VERBS.includes(perm)) return bad("outside_ceiling", `${perm} is not a policy's in v1`);
-          const res0 = parseResource(resource);
-          if (res0 && res0.kind === "room" && "id" in res0 && store.conversation(res0.id)?.kind !== "room") return bad("outside_ceiling", "a DM is never a policy's"); // §5 ceiling 1
-          if (pr.kind === "role" && pr.id === "owner") return bad("fixed_role", "owners are fixed");
-          if (pr.kind === "role" && !resolveRole(pr.id)) return bad("bad_request", "no such role");
-          if (pr.kind === "person") {
-            const who = people.get(pr.id);
-            if (!who) return bad("bad_request", "no such person");
-            if (who.role === "owner") return bad("fixed_role", "owners are fixed");
-          }
-          const want = { principalKind: pr.kind, principalId: pr.id, effect, perm, resource };
-          if (policiesStore.rows().some((r) => r.principalKind === want.principalKind && r.principalId === want.principalId && r.effect === effect && r.perm === perm && r.resource === resource)) return send(res, 409, { error: "exists", code: "exists" });
-          const lost = revokeSnapshotOf(policyAgents(resource));
-          const id = policiesStore.add({ ...want, createdBy: session!.person.id }, clock.now());
-          changed({ ...want, id }, "+");
-          lost();
-          return send(res, 201, { id, principal: `${pr.kind}:${pr.id}`, effect, perm, resource });
-        }
+        case "DELETE /api/policies/:id":
+          req.resume();
+          return send(res, 410, { error: "retired", code: "retired" });
         // #1672 slice 3 [automapal-orcie-be-3] (d1672 §8): who may do what on one agent or room, and why. The owner, a scoped owner
         // for an agent in scope, or a member who may configure that agent (manage that room); anyone else is not told it exists.
         case "GET /api/access":
@@ -6834,7 +6710,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const rows: Array<{ principal: string; name: string; perm: Permission; effect: "allow" | "deny"; via: "owner" | "person" | "role" | "group" | "scope"; group?: string; policyId?: string }> = [];
           // #1672 criterion 5, who-can (lead #652) [automapal-orcie-be-4]: a group row says so, and names its `<source>:<group>`.
           const why = (x: PolicyRow) => (x.principalKind === "person" ? { via: "person" as const } : x.principalKind === "group" ? { via: "group" as const, group: x.principalId } : { via: "role" as const });
-          const all = policiesStore.rows(), members = people.list().filter((p) => p.role !== "owner" && p.state === "approved");
+          const all = policyRows(), members = people.list().filter((p) => p.role !== "owner" && p.state === "approved");
           for (const v of verbs) {
             if (OWNER_ONLY_VERBS.includes(v) || IMPLICIT_ONLY_VERBS.includes(v)) continue;
             rows.push({ principal: "role:owner", name: "Owner", perm: v, effect: "allow", via: "owner" });
@@ -10161,6 +10037,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const { connectorConsent: _consent, ...roomBody } = parsed.value;
           const room = store.createRoom({ ...roomBody, createdBy: session!.person.id }); // #1659 slice 3 (d1659 §6): the creator is a room admin
           if (room === "no-agent") return notFound(res);
+          ownRoom(room.id, session!.person.id); // D3667 slice 2 [automapal-orcie-be-2] (§2): the creator is the room owner
           for (const aid of connectedIds) {
             connectors.consent(aid, room.id, session?.person.id ?? "owner", clock.now());
             delivery.advance?.(aid, room.id, store.conversation(room.id)?.lastSeq ?? 0);
@@ -10288,6 +10165,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // quarantine folder is removed, and a held file can no longer be let in to write bytes and a row for a room that is gone.
           for (const b of channelStore.inConversation(id!)) channelFilesIn.revoke(b.bindingId);
           pluginRuntimeStore.dropTargetsIn(id!); // #1601 §3.1 [automapal-orcie-be-2]: a deleted room is no plugin's target
+          roomRoles.forgetRoom(id!); // D3667 slice 2 [automapal-orcie-be-2]: its room owners and waiting invites go with it
           audit.record({ kind: "room.deleted", detail: `${id}: ${r.messages} messages, ${r.fileIds.length} files` }, clock.now());
           recheckTodos();
           store.publishEvent({ type: "resync" }); // every client refetches: the room leaves their lists
@@ -10991,48 +10869,132 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const out: SharedWithMe = { agents };
           return send(res, 200, out);
         }
-        // #1659 slice 3 [automapal-orcie-be-4] (d1659 §6, §10): a room's admins. Its readers list them; room.manage appoints and
-        // removes. The creator is an admin without a row; only an owner removes them (the creator mark is cleared).
+        // #1659 slice 3 [automapal-orcie-be-4] (d1659 §6, §10): a room's admins. Its readers list them.
+        // D3667 slice 2 [automapal-orcie-be-2] (§2): the admins are the room owners (room_roles), people and agents; a room owner
+        // (or a space owner) promotes and demotes them. The creator is a room owner like any other; `creator` still marks them.
         case "GET /api/rooms/:id/admins": {
           const me = session!.person, room = store.conversation(id!);
           if (!room || room.kind !== "room" || !canSee(me, room.id)) return notFound(res);
           const label = (p: Person) => (p.role === "owner" ? ownerName(p) : memberLabel(p));
+          const creator = store.roomCreator?.(room.id);
           const admins: Array<{ personId: string; name: string; creator: boolean }> = [];
-          const creator = store.roomCreator?.(room.id), cp = creator ? people.get(creator) : undefined;
-          if (cp) admins.push({ personId: cp.id, name: label(cp), creator: true });
-          for (const pid of roomAdminRows(room.id).map((r) => r.principalId)) {
-            const p = people.get(pid);
-            if (p && p.id !== cp?.id && !admins.some((a) => a.personId === p.id)) admins.push({ personId: p.id, name: label(p), creator: false });
+          const agentOwners: Array<{ agentId: string; name: string; creator: boolean }> = [];
+          for (const o of roomRoles.owners(room.id)) {
+            if (o.kind === "person") { const p = people.get(o.id); if (p) admins.push({ personId: p.id, name: label(p), creator: creator === p.id }); }
+            else { const a = store.agent(o.id); if (a) agentOwners.push({ agentId: a.id, name: a.name, creator: creator === a.id }); }
           }
-          return send(res, 200, { admins, canManage: roomAdmin(me, room.id) && !scopeOf(me) });
+          return send(res, 200, { admins, agents: agentOwners, canManage: roomAdmin(me, room.id) && !scopeOf(me) });
         }
         case "PUT /api/rooms/:id/admins/:personId":
         case "DELETE /api/rooms/:id/admins/:personId": {
           const me = session!.person, room = store.conversation(id!), pid = hit.params["personId"] ?? "";
           if (!room || room.kind !== "room" || !isValidId(pid)) return notFound(res);
-          if (!roomAdmin(me, room.id)) return me.role !== "owner" && readsRoom(me, room.id) ? send(res, 403, forbiddenRoom(room.id)) : notFound(res);
-          const p = people.get(pid);
-          if (!p) return notFound(res);
-          const line = (sign: "+" | "-") => audit.record({ kind: "room.admin", detail: `${sign}${p.id} ${room.id} (by ${me.id})` }, clock.now());
-          const isCreator = store.roomCreator?.(room.id) === p.id;
+          if (!roomAdmin(me, room.id) || scopeOf(me)) return me.role !== "owner" && readsRoom(me, room.id) ? send(res, 403, forbiddenRoom(room.id)) : notFound(res);
+          // The id names a person, or an agent in the room (D3667 §2: people or agents can be room owners).
+          const p = people.get(pid), ag = p ? undefined : store.agent(pid);
+          if (!p && !(ag && room.memberIds.includes(ag.id))) return notFound(res);
+          const who: RoomPrincipal = p ? personP(p.id) : { kind: "agent", id: ag!.id };
+          const line = (sign: "+" | "-") => audit.record({ kind: "room.admin", ...(ag ? { agentId: ag.id } : {}), detail: `${sign}${who.id} ${room.id} (by ${me.id})` }, clock.now());
           if (method === "PUT") {
-            if (p.role === "viewer") return send(res, 400, { error: "a viewer can't be a room admin", code: "viewer_cannot_admin" });
-            if (p.role === "owner" || isCreator) { res.writeHead(204).end(); return; }
-            if (p.state !== "approved" || !readsRoom(p, room.id)) return notFound(res);
-            if (!roomAdminRows(room.id).some((r) => r.principalId === p.id)) {
-              policiesStore.add({ principalKind: "person", principalId: p.id, effect: "allow", perm: "room.manage", resource: `room:${room.id}`, createdBy: me.id }, clock.now());
-              line("+");
-            }
+            if (p && p.role !== "owner" && (p.state !== "approved" || !readsRoom(p, room.id))) return notFound(res);
+            if (roomRoles.addOwner(room.id, who, me.id, clock.now())) line("+");
             res.writeHead(204).end();
             return;
           }
-          if (isCreator) {
-            if (me.role !== "owner") return send(res, 409, { error: "only an owner removes the room's creator as admin", code: "creator" });
-            store.setRoomCreator?.(room.id, null);
+          if (roomRoles.removeOwner(room.id, who)) line("-");
+          res.writeHead(204).end();
+          return;
+        }
+        // D3667 slice 2 [automapal-orcie-be-2] (§1.6, §4): a room member invites a person; the invite waits for a room owner, who
+        // approves (the person joins) or declines. A room owner's own invite adds the person at once. The inviter may cancel.
+        case "GET /api/rooms/:id/invites": {
+          const me = session!.person, room = store.conversation(id!);
+          if (!room || room.kind !== "room" || mirrors.byConversation(room.id)) return notFound(res);
+          if (!roomAdmin(me, room.id)) return me.role !== "owner" && readsRoom(me, room.id) ? send(res, 403, forbiddenRoom(room.id)) : notFound(res);
+          const name = (pid: string) => { const p = people.get(pid); return p ? (p.role === "owner" ? ownerName(p) : memberLabel(p)) : "Removed person"; };
+          return send(res, 200, { invites: roomRoles.invites(room.id).map((i) => ({ ...i, name: name(i.personId), invitedByName: name(i.invitedBy) })) });
+        }
+        case "POST /api/rooms/:id/invites": {
+          if (mirrors.byConversation(id!)) { req.resume(); return notFound(res); }
+          // Who may ask is checked before the body: someone outside the room gets the unknown-route 404 whatever they send.
+          const me = session!.person, room = store.conversation(id!);
+          if (me.role === "owner" && scopeOf(me)) { req.resume(); return send(res, 403, { error: "full_owner_only", code: "full_owner_only" }); }
+          if (!room || room.kind !== "room") { req.resume(); return notFound(res); }
+          const admin = roomAdmin(me, room.id);
+          if (!admin && (me.role === "owner" || !readsRoom(me, room.id))) { req.resume(); return notFound(res); }
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "personId" || typeof b["personId"] !== "string" || !isValidId(b["personId"])) return send(res, 400, { error: "bad_request" });
+          const pid = b["personId"];
+          if (room.archived) return send(res, 409, { error: "the room is archived", code: "archived" });
+          if (admin) {
+            const refused = addPersonToRoom(session!, room.id, pid);
+            if (refused) return send(res, refused.status, refused.body);
+            const c = store.conversation(room.id)!;
+            return send(res, 200, me.role === "owner" ? c : memberRoomView(me, c));
           }
-          const rows = roomAdminRows(room.id).filter((r) => r.principalId === p.id);
-          for (const r of rows) policiesStore.remove(r.id!);
-          if (isCreator || rows.length) line("-");
+          if (!canPost(me)) return send(res, 403, forbiddenRoom(room.id));
+          const p = people.get(pid);
+          if (!p || p.state !== "approved" || (p.role !== "member" && p.role !== "viewer")) return notFound(res);
+          if (people.grants(p.id).rooms.includes(room.id)) return send(res, 409, { error: "already in the room", code: "already_member" });
+          const invite = roomRoles.invite(room.id, p.id, me.id, clock.now());
+          audit.record({ kind: "room.invite", conversationId: room.id, detail: `${p.id} ${room.id} (by ${me.id})` }, clock.now());
+          return send(res, 202, { invite });
+        }
+        case "POST /api/rooms/:id/invites/:inviteId/approve": {
+          req.resume();
+          const me = session!.person, room = store.conversation(id!), iid = hit.params["inviteId"] ?? "";
+          if (me.role === "owner" && scopeOf(me)) return send(res, 403, { error: "full_owner_only", code: "full_owner_only" });
+          if (!room || room.kind !== "room" || mirrors.byConversation(room.id)) return notFound(res);
+          if (!roomAdmin(me, room.id)) return me.role !== "owner" && readsRoom(me, room.id) ? send(res, 403, forbiddenRoom(room.id)) : notFound(res);
+          if (room.archived) return send(res, 409, { error: "the room is archived", code: "archived" });
+          const waiting = roomRoles.invites(room.id).find((i) => i.id === iid);
+          if (!waiting) return notFound(res);
+          const refused = addPersonToRoom(session!, room.id, waiting.personId);
+          if (refused) return send(res, refused.status, refused.body);
+          roomRoles.takeInvite(room.id, iid);
+          audit.record({ kind: "room.invite_approved", conversationId: room.id, detail: `${waiting.personId} ${room.id} (invited by ${waiting.invitedBy}, approved by ${me.id})` }, clock.now());
+          const c = store.conversation(room.id)!;
+          return send(res, 200, me.role === "owner" ? c : memberRoomView(me, c));
+        }
+        case "DELETE /api/rooms/:id/invites/:inviteId": {
+          req.resume();
+          const me = session!.person, room = store.conversation(id!), iid = hit.params["inviteId"] ?? "";
+          if (me.role === "owner" && scopeOf(me)) return send(res, 403, { error: "full_owner_only", code: "full_owner_only" });
+          if (!room || room.kind !== "room" || mirrors.byConversation(room.id)) return notFound(res);
+          const admin = roomAdmin(me, room.id);
+          if (!admin && (me.role === "owner" || !readsRoom(me, room.id))) return notFound(res);
+          const waiting = roomRoles.invites(room.id).find((i) => i.id === iid);
+          if (!waiting) return notFound(res);
+          if (!admin && waiting.invitedBy !== me.id) return send(res, 403, forbiddenRoom(room.id));
+          roomRoles.takeInvite(room.id, iid);
+          audit.record({ kind: admin && waiting.invitedBy !== me.id ? "room.invite_declined" : "room.invite_cancelled", conversationId: room.id, detail: `${waiting.personId} ${room.id} (by ${me.id})` }, clock.now());
+          res.writeHead(204).end();
+          return;
+        }
+        // D3667 slice 2 [automapal-orcie-be-2] (§3): Remove from space. Owners only; the first owner, and yourself, can't be removed.
+        // In one step: every sign-in ends, they leave every room (rooms where they were the only room owner pass to the remover),
+        // the room invites they sent or received are cancelled, and the person row goes. Their DMs stay, read-only for owners.
+        case "DELETE /api/people/:id": {
+          req.resume();
+          const me = session!.person, person = people.get(id!);
+          if (!person) return send(res, 404, { error: "not_found" });
+          if (person.id === OWNER_ID) return send(res, 409, { error: "owner_record" });
+          if (person.id === me.id) return send(res, 409, { error: "you can't remove yourself", code: "self" });
+          if (person.role === "owner" && people.list().filter((x) => x.role === "owner" && x.state === "approved" && x.id !== person.id).length === 0) return send(res, 409, { error: "the last owner can't be removed", code: "last_owner" });
+          endAgentGrants({ personId: person.id });
+          cutStreams(sessions.deletePerson(person.id));
+          pushSubs.forget(person.id);
+          const passed: string[] = [];
+          for (const rid of roomRoles.ownedBy(personP(person.id))) {
+            roomRoles.removeOwner(rid, personP(person.id));
+            if (!roomRoles.owners(rid).length) { roomRoles.addOwner(rid, personP(me.id), me.id, clock.now()); passed.push(rid); }
+          }
+          const dropped = roomRoles.dropInvitesOf(person.id);
+          recheckTodos(person.id);
+          people.remove(person.id);
+          audit.record({ kind: "person.removed", detail: `${person.id} by ${me.id}${passed.length ? `; ${passed.length} room(s) passed to ${me.id}` : ""}${dropped ? `; ${dropped} invite(s) cancelled` : ""}` }, clock.now());
           res.writeHead(204).end();
           return;
         }
@@ -11908,7 +11870,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         delivery.close();
         audit.close();
         reminders.close(); tasks.close(); selfEditStore.close(); notices.close(); skillStore.close(); mcpStore.close();
-        requests.close(); notifyPrefs.close(); pushSubs.close(); policiesStore.close(); pluginRuntimeStore.close();
+        requests.close(); notifyPrefs.close(); pushSubs.close(); policiesStore.close(); roomRoles.close(); pluginRuntimeStore.close();
         control.close();
         activity.close();
         turns.close();

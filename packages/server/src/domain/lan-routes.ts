@@ -132,6 +132,11 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "PUT /api/agents/:id/sharing",
   "PUT /api/rooms/:id/admins/:personId",
   "DELETE /api/rooms/:id/admins/:personId",
+  // D3667 slice 2 [automapal-orcie-be-2]: removing a person from the space, and room invites (they let a person into a room).
+  "DELETE /api/people/:id",
+  "POST /api/rooms/:id/invites",
+  "POST /api/rooms/:id/invites/:inviteId/approve",
+  "DELETE /api/rooms/:id/invites/:inviteId",
   "POST /api/conversations/:id/mirror/leave",
   "POST /api/conversations/:id/orcies",
   "POST /api/conversations/:id/peers",
@@ -203,6 +208,7 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/agents/:id/sharing", // #1659 slice 1 [automapal-orcie-be-4]
   "GET /api/agents/shared-with-me",
   "GET /api/rooms/:id/admins",
+  "GET /api/rooms/:id/invites", // D3667 slice 2 [automapal-orcie-be-2]: the waiting invites, read only
   "GET /api/plugins", // #1440: no secret values in these three
   "GET /api/plugins/packages/:pendingId",
   "GET /api/plugins/:id/audit",
