@@ -816,7 +816,8 @@ export function createPluginHost(o: {
           audiences[d.id] = v;
           continue;
         }
-        if (!r.current.grants?.secrets.includes(d.slot)) return fail(400, "bad_body", { field: d.id });
+        // #9412 [automapal-orcie-be]: an ungranted slot may be left out; only a value for it is refused.
+        if (!r.current.grants?.secrets.includes(d.slot)) { if (v === undefined || v === "") continue; return fail(400, "bad_body", { field: d.id }); }
         if (v === undefined || v === "") { if (have.has(d.slot)) continue; return fail(400, "missing", { field: d.id }); }
         if (r.current.manifest.secrets?.find((x) => x.name === d.slot)?.key === "rs256" && !parseKey(v)) return fail(400, "bad_key", { field: d.id });
         secrets[d.slot] = v;
