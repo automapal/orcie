@@ -395,7 +395,7 @@ export interface PluginChatChannelEntry {
   readonly secrets?: readonly (PluginHostSecretSlot | PluginKeySecretSlot | PluginAudienceSlot)[];
   /** #1794 §2: without it, the entry carries text only. */
   readonly files?: PluginChatChannelFiles;
-  /** #2038 §6.2: the cloud provider that may feed this entry (an opaque label to core, like "google"). Needs `hook`. */
+  /** #2038 §6.2: the cloud provider that may feed this entry (an opaque label to core). Needs `hook`. */
   readonly cloud?: string;
 }
 /** #1795 §14.1: true for an audience slot. */
