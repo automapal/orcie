@@ -206,6 +206,7 @@ describe("#1659 acceptance audit", () => {
     expect([appoint.status, await j(appoint)]).toEqual([403, expect.objectContaining({ code: "forbidden_perm", perm: "room.manage", resource: `room:${ops}` })]);
   });
 
+  // Q201 [automapal-orcie-be]: D3667 §5 retires per-agent sharing, so the sharing guide is now a short page pointing to roles.md.
   it("6. en and zh-CN strings for every §11 key, and the sharing guide in both languages", () => {
     const en = JSON.parse(src("apps/web/src/i18n/en.json")) as Record<string, string>;
     const zh = JSON.parse(src("apps/web/src/i18n/zh-CN.json")) as Record<string, string>;
@@ -221,8 +222,9 @@ describe("#1659 acceptance audit", () => {
     }
     const guide = (f: string) => { expect(existsSync(join(ROOT, f)), f).toBe(true); return src(f); };
     const enDoc = guide("docs/guide/sharing.md"), zhDoc = guide("docs/guide/sharing.zh-CN.md");
-    for (const d of [enDoc, zhDoc]) expect(d.match(/^## [1-5]\. /gm)).toHaveLength(5);
-    for (const h of ["Share an agent", "What each grant does", "Room admins", "Shared with me", "Stop sharing"]) expect(enDoc).toContain(h);
-    for (const h of ["共享智能体", "房间管理员", "共享给我的", "停止共享"]) expect(zhDoc).toContain(h);
+    expect(enDoc).toContain("# Share an agent (retired)");
+    expect(enDoc).toContain("(roles.md)");
+    expect(zhDoc).toContain("# 共享智能体（已停用）");
+    expect(zhDoc).toContain("(roles.zh-CN.md)");
   });
 });

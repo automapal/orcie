@@ -14,7 +14,7 @@ source's join policy, which the owner sets in Settings → Sign-in:
 | --- | --- |
 | `invite` (the default) | is refused unless they came through an invite link |
 | `pending` | asks to join; the owner sees a card |
-| `auto` | joins as `member` or `viewer` (never owner), up to 20 a day; after that, asks to join |
+| `auto` | joins as `member` (never owner), up to 20 a day; after that, asks to join |
 
 To make it yours, change `authorizeUrl`, `exchange` and `net` for your provider. `EXAMPLE_IDP_TOKEN_URL` only exists so
 the tests can point the plugin at a local stand-in provider; Orcie never sets it.

@@ -42,8 +42,9 @@ describe("#1717 audit: HR's generated capabilities section", () => {
     expect(items.slice(0, guideItems.length)).toEqual(guideItems);
     expect(guideItems.map((l) => /\(docs\/guide\/([a-z0-9-]+\.md)\)$/.exec(l)?.[1])).toEqual(english);
     for (const l of items) expect(l).toMatch(/^- [^.].+\. Turn on: .+\. \(docs\/(guide|design)\/[a-z0-9-]+\.md\)$/);
-    // The issue's other examples are there: plugins, chat channels, permission policies, agents run on your own machine.
-    expect(S).toMatch(/Settings → Plugins/); expect(S).toMatch(/chat app/); expect(S).toMatch(/allow or deny one permission/); expect(S).toMatch(/run yourself/);
+    // The issue's other examples are there: plugins, chat channels, permissions. Q201 [automapal-orcie-be]: D3667 replaced
+    // policies with two roles and retired per-agent sharing (whose line named agents you run yourself), so the roles line is checked.
+    expect(S).toMatch(/Settings → Plugins/); expect(S).toMatch(/chat app/); expect(S).toMatch(/one of two roles, owner/);
   });
 
   it("3. the release build regenerates it: the server's build runs the generator before tsc, and the release binaries need that build", () => {
