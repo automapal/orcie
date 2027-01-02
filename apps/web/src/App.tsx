@@ -14,6 +14,7 @@ import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
 import { RoomChannelsBadge } from "./RoomChannelsBadge";
+import type { RoomChannel } from "./channelBindings";
 import { ActivityRow } from "./ActivityRow";
 import { DetailLoader, RelaxedHere } from "./CallDetail";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
@@ -368,6 +369,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const switchRefresh = useRef<{ running: boolean; again: boolean }>({ running: false, again: false });
   const triedIds = useRef(new Set<string>()); // one refetch per unknown id, so an id the list never shows (not granted) can't loop
   const [stopping, setStopping] = useState(false);
+  // #2035 §15.6: the open room's chat-group (`room`) binding, from the channel badge's fetch, for the header's default agent.
+  const [chatRoomOf, setChatRoomOf] = useState<{ roomId: string; ch: RoomChannel } | undefined>(undefined);
   const [newMarker, setNewMarker] = useState<{ id: string; unread: number; lastSeq: number } | undefined>(undefined);
   const [thread, setThread] = useState<{ seq: number; error?: string; loaded?: boolean } | undefined>(undefined);
   const threadOverlays = useMatches("(max-width: 900px)"); // #344: where the thread panel is drawn over the chat (styles.css)
@@ -1948,8 +1951,17 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onEditMemberProfile={editProfile}
               onManagedProfile={managedAgent && holds(agentMe, "agent.configure", true) ? () => setPanel("managed") : undefined}
               browserButton={browserButton}
+              chatRoom={chatRoomOf && chatRoomOf.roomId === selected.id && isOwner ? (() => { const ch = chatRoomOf.ch; return {
+                defaultAgentId: ch.agentId,
+                onMakeDefault: async (agentId: string) => {
+                  try { await api.editChannelBinding(ch.pluginId, ch.bindingId, { agentId }); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
+                  setChatRoomOf((c) => c && c.ch.bindingId === ch.bindingId ? { ...c, ch: { ...c.ch, agentId } } : c);
+                },
+              }; })() : undefined}
               channelBadge={selected.kind === "room" && isOwner && !selected.mirror
-                ? <RoomChannelsBadge key={selected.id} load={() => api.roomChannels(selected.id)} onRevoke={(b) => api.revokeRoomChannel(b)} /> : undefined}
+                ? <RoomChannelsBadge key={selected.id} load={() => api.roomChannels(selected.id)} onRevoke={(b) => api.revokeRoomChannel(b)}
+                  onLoaded={(cs) => { const ch = cs.find((c) => c.mode === "room" && c.state !== "revoked"); const roomId = selected.id;
+                    setChatRoomOf((cur) => ch ? { roomId, ch } : cur?.roomId === roomId ? undefined : cur); }} /> : undefined}
               roomControls={selected.kind === "room" && !isOwner && !selected.mirror ? (
                 // #1659 slice 5 [automapal-orcie-fe-3]: a member sees the room's admins; a room admin may add their managed agents.
                 <RoomAdminsPanel key={selected.id} api={api} roomId={selected.id} title={selected.title} isOwner={false}

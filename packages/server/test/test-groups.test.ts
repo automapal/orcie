@@ -47,6 +47,7 @@ describe("server test groups", () => {
     expect(groups.plugins).toContain("test/plugins/d1440-audit.test.ts"); // #1440 acceptance audit [automapal-orcie-fe-2]
     expect(groups.plugins).toContain("test/plugins/d1538-audit.test.ts"); // #1538 acceptance audit [automapal-orcie-frontend]
     expect(groups.plugins).toContain("test/plugins/d1592-audit.test.ts"); // #1592 acceptance audit [automapal-orcie-fe-3]
+    expect(groups.plugins).toContain("test/plugins/q170-inbound-quota-reserve.test.ts"); // Q170 #84 upload reserve audit [automapal-orcie-be-2]
     expect(groups.codehost).toContain("test/codehost/d1017-audit.test.ts"); // #1017 acceptance audit [automapal-orcie-frontend]
     expect(groups.external).toContain("test/external/d1661-audit.test.ts");
     expect(groups.external).toContain("test/external/d1631-audit.test.ts");
@@ -123,7 +124,7 @@ describe("server test groups", () => {
     expect(groups.tools).toEqual(expect.arrayContaining(["test/tools/memory.test.ts", "test/tools/self-edit-flow.test.ts", "test/tools/sqlite-activity.test.ts"]));
     expect(groups.units.some((f) => /^test\/(activity-|d124-|gpt-dm-ids|memory|profile|requests|search|self-edit|sqlite-activity|tasks)/.test(f))).toBe(false);
     // Slice 16 [automapal-orcie-be]: the 12 conversation router files (routing, wake cap, D87, D140, notices, reply last block, recall) are in test/router/.
-    expect(groups.router).toHaveLength(15); // + 1662-guest-wake (#1662 s2) [automapal-orcie-be-2], + d407-audit (#407 acceptance audit) [automapal-orcie-fe-4]; + d373-audit (#373) [automapal-orcie-fe-2]
+    expect(groups.router).toHaveLength(16); // + d183-audit (#183 acceptance audit) [automapal-orcie-be-3], + 1662-guest-wake (#1662 s2) [automapal-orcie-be-2], + d407-audit (#407 acceptance audit) [automapal-orcie-fe-4]; + d373-audit (#373) [automapal-orcie-fe-2]
     expect(groups.router).toEqual(expect.arrayContaining(["test/router/routing.test.ts", "test/router/wake-cap.test.ts", "test/router/d87-claim.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d140-locale|d140d-language|d87-claim|d87-history|fake-echo-no-mention|notice-codes|notice-gate|notice-reasons|recall-full-history|reply-last-block|routing|wake-cap)\.test\.ts$/.test(f))).toBe(false);
     // Slice 20 [automapal-orcie-be-4]: the 20 install files (install.sh, launcher, server install, update, #643 SEA CLI, #643's release binaries, #213 launcher PATH [automapal-orcie-be-2]) are in test/install/.
@@ -145,8 +146,10 @@ describe("server test groups", () => {
     // #453 audit [automapal-orcie-be] adds the Q58 audit (15).
     // Q65 [automapal-orcie-be-4]: + d641-audit (#641 acceptance audit), so 16.
     // Q174 [automapal-orcie-be]: + q174-doctor-lan-https-audit (#181), so 18.
-    // Q177 #193 audit [automapal-orcie-be-2]: + d193-audit, so 19.
-    expect(groups.ops).toHaveLength(19); // plus d385-audit (#385 acceptance audit) [automapal-orcie-be]
+    // [automapal-commander] rebuild: + d213-audit (Q178 #213 audit) [automapal-orcie-be], so 19.
+    // [automapal-commander] rebuild: + d179-audit (#179 audit, Q176) [automapal-orcie-be-4], so 20.
+    // Q177 #193 audit [automapal-orcie-be-2]: + d193-audit, so 21.
+    expect(groups.ops).toHaveLength(21); // plus d385-audit (#385 acceptance audit) [automapal-orcie-be], + d213-audit (Q178 #213 audit) [automapal-orcie-be], + d179-audit (#179 audit, Q176) [automapal-orcie-be-4]
     expect(groups.ops).toEqual(expect.arrayContaining(["test/ops/ops.test.ts", "test/ops/fleet-cli.test.ts", "test/ops/d131-export.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d131-|data-dir-lock|doctor-route|drain-|fleet-|ops\.|stack\.)/.test(f))).toBe(false);
     // Slice 22 [automapal-orcie-be-4]: the 7 http files (route table, static files, keep-alive, test switches) are in test/http/.
