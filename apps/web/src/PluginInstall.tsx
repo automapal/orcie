@@ -9,6 +9,7 @@ import { ApiError, PluginRefusedError, SignedOutError, type Api, type PluginAppr
 import type { AgentView, ConversationView } from "./contract";
 import { useLocale, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
+import { formatLocation } from "./routes";
 import { targetRooms } from "./pluginAgentPorts";
 import { PluginApproveForm } from "./PluginApproveForm";
 
@@ -21,7 +22,9 @@ const REFUSALS = ["bad_tar", "too_big", "bad_manifest", "api_mismatch", "bad_sig
 const TWO_FACTOR = ["needs_2fa", "2fa_setup_required", "not_enrolled", "2fa_required"];
 
 type Step = { at: "closed" } | { at: "file" } | { at: "approve"; pending: PluginPending };
-type Focus = "install" | "file" | "note" | "error" | undefined;
+type Focus = "install" | "file" | "note" | "error" | "confirm" | undefined;
+/** Q169: a settings save the server wants confirmed (409 `confirm_needed`): the plugin is installed, its settings not saved yet. */
+type Pending = { id: string; name: string; values: Readonly<Record<string, string>>; count: number };
 
 export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onChanged, opened }: {
   api: Api; onSignedOut: () => void; onSetUpTwoFactor?: (() => void) | undefined;
@@ -66,6 +69,8 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
    *  option that needs it; until read (or if the read fails) such an option can't be picked. */
   const wantsCloud = !!pending?.manifest.settings?.some((x) => x.type === "choice" && x.options.some((o) => o.needs === "cloud"));
   const [cloudLinked, setCloudLinked] = useState<boolean | undefined>(undefined);
+  const [confirm, setConfirm] = useState<Pending | undefined>(undefined);
+  const confirmCancelRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     let live = true;
@@ -79,10 +84,11 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
 
   useEffect(() => {
     if (!focus) return;
-    const el = focus === "install" ? installRef.current : focus === "file" ? fileRef.current : focus === "note" ? noteRef.current : errorRef.current;
+    const el = focus === "install" ? installRef.current : focus === "file" ? fileRef.current : focus === "note" ? noteRef.current
+      : focus === "confirm" ? confirmCancelRef.current : errorRef.current;
     el?.focus();
     setFocus(undefined);
-  }, [focus, step, note, error, expired]);
+  }, [focus, step, note, error, expired, confirm]);
 
   useEffect(() => {
     if (!review || busyRef.current) return;
@@ -154,7 +160,7 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
     try { await work(); } finally { busyRef.current = false; setBusy(false); }
   };
 
-  const open = () => { if (docker === false) return; setNote(undefined); setExpired(false); setError(undefined); setNeeds2fa(false); setStep({ at: "file" }); setFocus("file"); };
+  const open = () => { if (docker === false) return; setConfirm(undefined); setNote(undefined); setExpired(false); setError(undefined); setNeeds2fa(false); setStep({ at: "file" }); setFocus("file"); };
   const close = () => {
     if (busyRef.current) return;
     if (step.at === "approve") void api.cancelPluginUpload(step.pending.pendingId).then(() => changedRef.current?.(), () => { /* it expires on its own */ });
@@ -169,15 +175,46 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
       setStep({ at: "approve", pending });
     } catch (e) { fail(e); setFocus("error"); }
   });
-  const approve = (a: PluginApproval) => run(async () => {
+  /** Q169 (#2038 §6.2) [automapal-orcie-fe-3]: save the card's settings answers once it is installed (a fresh install has no
+   *  settings to save into before, and an update's are the old version's). Nothing is saved on a refusal; the plugin stays installed. */
+  const saveSettings = async (id: string, name: string, values: Readonly<Record<string, string>>, confirmed: boolean) => {
+    try {
+      const r = await api.savePluginSettings(id, values, confirmed);
+      setConfirm(undefined);
+      setNote("held" in r ? rich(tr("plugins.settings.save.held"), { name }) : rich(tr("plugins.installed.note"), { name }));
+      setFocus("note");
+    } catch (e) {
+      setConfirm(undefined);
+      if (e instanceof SignedOutError) { onSignedOut(); return; }
+      const code = e instanceof ApiError ? e.code : undefined;
+      if (code === "confirm_needed") {
+        setConfirm({ id, name, values, count: (e as ApiError).extra?.count ?? 0 }); setFocus("confirm");
+        return;
+      }
+      if (code && TWO_FACTOR.includes(code)) { setNeeds2fa(true); setError(rich(tr("plugins.settings.save.failed"), { name })); setFocus("error"); return; }
+      setError(code === "not_registered" ? <>
+        {rich(tr("plugins.settings.save.failed"), { name })} {tr("plugins.settings.needsCloud")}{" "}
+        <a href={formatLocation({ kind: "settings", section: "connections" })} data-testid="plugin-settings-save-cloud-link">{tr("plugins.settings.cloudLink")}</a>
+      </> : rich(tr("plugins.settings.save.failed"), { name }));
+      setFocus("error");
+    }
+  };
+  const confirmSave = () => run(async () => { if (confirm) await saveSettings(confirm.id, confirm.name, confirm.values, true); });
+  const cancelSave = () => {
+    if (busyRef.current || !confirm) return;
+    setConfirm(undefined); setNote(rich(tr("plugins.settings.save.kept"), { name: confirm.name })); setFocus("note");
+  };
+  const approve = (a: PluginApproval, values?: Readonly<Record<string, string>>) => run(async () => {
     if (step.at !== "approve") return;
     setError(undefined); setNeeds2fa(false);
+    const { id: pluginId, name } = step.pending.manifest;
     try {
-      await api.approvePlugin(step.pending.manifest.id, a);
+      await api.approvePlugin(pluginId, a);
       setStep({ at: "closed" });
-      setNote(rich(tr("plugins.installed.note"), { name: step.pending.manifest.name }));
-      setFocus("note");
       onChanged?.();
+      if (values) { await saveSettings(pluginId, name, values, false); return; }
+      setNote(rich(tr("plugins.installed.note"), { name }));
+      setFocus("note");
     } catch (e) {
       if (e instanceof ApiError && e.status === 410) {
         setStep({ at: "file" }); setError(tr("plugins.approve.expired")); setFocus("file"); onChanged?.();
@@ -212,7 +249,21 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
         <button type="button" data-testid="plugins-choose-file" aria-disabled={docker === false}
           aria-describedby={docker === false ? `${id}-docker` : undefined} onClick={open}>{tr("plugins.approve.chooseFile")}</button>
       </> : null}
+      {confirm ? (
+        <div className="mcp-endpoint-form plugins-install-card" role="alertdialog" aria-labelledby={`${id}-confirm`} aria-describedby={`${id}-confirm-d`}
+          data-testid="plugin-settings-confirm" data-count={confirm.count}
+          onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); cancelSave(); } }}>
+          <p id={`${id}-confirm`}><strong>{tr("plugins.settings.confirm.title")}</strong></p>
+          <p id={`${id}-confirm-d`}>{rich(tr("plugins.settings.confirm.body"), { name: confirm.name, count: String(confirm.count) })}</p>
+          <div className="row">
+            <button type="button" data-testid="plugin-settings-confirm-ok" aria-disabled={busy} onClick={() => void confirmSave()}>
+              {busy ? tr("common.confirm.busy") : tr("plugins.settings.confirm.ok")}</button>
+            <button type="button" ref={confirmCancelRef} data-testid="plugin-settings-confirm-cancel" aria-disabled={busy} onClick={cancelSave}>{tr("common.cancel")}</button>
+          </div>
+        </div>
+      ) : null}
       {step.at === "closed" ? errorLine : null}
+      {step.at === "closed" ? twoFactor : null}
       {step.at === "closed" ? (
         <button type="button" ref={installRef} data-testid="plugins-install" aria-disabled={docker === false}
           aria-describedby={docker === false ? `${id}-docker` : undefined} onClick={open}>{tr("plugins.install")}</button>
@@ -240,7 +291,7 @@ export function PluginInstall({ api, onSignedOut, onSetUpTwoFactor, review, onCh
       {step.at === "approve" ? (
         <div className="plugins-install-card" data-testid="plugins-install-card" onKeyDown={onEscape}>
           <PluginApproveForm key={step.pending.pendingId} pending={step.pending} busy={busy} error={!!error} errorId={errorId}
-            onApprove={(a) => void approve(a)} onCancel={close}
+            onApprove={(a, values) => void approve(a, values)} onCancel={close}
             rooms={rooms} agents={agents} cloudLinked={cloudLinked} loadThreads={(roomId) => api.messages(roomId, { topOnly: true, limit: 20 })} />
           {errorLine}
           {twoFactor}
