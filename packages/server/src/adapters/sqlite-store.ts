@@ -614,6 +614,12 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     setRoomCreator(roomId, by) {
       q("UPDATE conversations SET created_by=? WHERE workspace_id=? AND id=? AND kind='room'").run(by ?? "", workspaceId, roomId);
     },
+    roomsCreatedBy(personId) {
+      return (q("SELECT id FROM conversations WHERE workspace_id=? AND kind='room' AND created_by=? ORDER BY id").all(workspaceId, personId) as Array<{ id: string }>).map((r) => r.id);
+    },
+    closePersonDms(personId) {
+      return (q("UPDATE conversations SET archived=1 WHERE workspace_id=? AND archived=0 AND ((kind='owner-dm' AND owner_person=?) OR (kind='member-dm' AND member_person=?)) RETURNING id").all(workspaceId, personId, personId) as Array<{ id: string }>).map((r) => r.id);
+    },
     roomPolicy(roomId) {
       return policyOf((q("SELECT policy FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId) as { policy: string | null } | undefined)?.policy);
     },
@@ -676,7 +682,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     },
     ownerDmsOf(agentId) {
       const first = q("SELECT dm_id FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, agentId) as { dm_id: string } | undefined;
-      const co = q("SELECT id, owner_person FROM conversations WHERE workspace_id=? AND dm_agent=? AND owner_person IS NOT NULL ORDER BY id").all(workspaceId, agentId) as Array<{ id: string; owner_person: string }>;
+      const co = q("SELECT id, owner_person FROM conversations WHERE workspace_id=? AND dm_agent=? AND owner_person IS NOT NULL AND archived=0 ORDER BY id").all(workspaceId, agentId) as Array<{ id: string; owner_person: string }>;
       return [...(first ? [{ conversationId: first.dm_id, personId: "owner" }] : []), ...co.map((r) => ({ conversationId: r.id, personId: r.owner_person }))];
     },
     dmOwnerOf(cid) {

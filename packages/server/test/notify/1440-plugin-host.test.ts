@@ -385,12 +385,14 @@ describe("#1440 personRef and person.forget (§4, §7)", () => {
     expect(b.store.queuedForgets("feishu")).toHaveLength(1);
   });
 
-  it("the server calls forgetPerson on each of the 3 person-delete paths", () => {
+  it("the server calls forgetPerson on each of the 4 person-delete paths", () => {
     const src = readFileSync(join(__dirname, "../../src/adapters/http/server.ts"), "utf8");
     expect(src).toMatch(/notifyPrefs\.forget\(id\);\s*void pluginHost\.forgetPerson\(id\);/);
     expect(src).toMatch(/for \(const id of gone\) \{ notifyPrefs\.forget\(id\); void pluginHost\.forgetPerson\(id\);/);
     expect(src).toMatch(/notifyPrefs\.forget\(r\.tookOver\);\s*void pluginHost\.forgetPerson\(r\.tookOver\);/);
-    expect(src.match(/notifyPrefs\.forget\(/g)).toHaveLength(3);
+    // Q187 Remove person (DELETE /api/people/:id): plugins drop the removed person too (spec §7) [automapal-orcie-fe-2]
+    expect(src).toMatch(/notifyPrefs\.forget\(person\.id\);\s*void pluginHost\.forgetPerson\(person\.id\);/);
+    expect(src.match(/notifyPrefs\.forget\(/g)).toHaveLength(4);
   });
 });
 

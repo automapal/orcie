@@ -28,14 +28,10 @@ test.describe("member org chart and browser button", () => {
 
     // A one-person member link that lets them DM Dev and Solo.
     await page.context().addCookies(cookies);
-    await page.goto(`${srv.base()}/people`);
-    const links = page.getByTestId("invite-links");
-    await links.getByTestId("link-new").click();
-    await links.getByTestId("access-role-member").click();
-    for (const name of ["Dev", "Solo"]) await links.locator("label", { hasText: new RegExp(`^\\s*${name}\\s*$`) }).getByTestId("access-agent").check();
-    await links.getByTestId("link-create").click();
-    const path = new URL(await links.getByTestId("link-url").inputValue()).pathname;
-    await links.getByTestId("link-done").click();
+    // Q195 [automapal-orcie-fe-4]: the form has no rooms/agents now; the link is made through the API.
+    const made = await request.post("/api/invite-links", { data: { uses: 1, days: 7, role: "member", canSend: true, rooms: [], agents: [dev, solo] }, headers });
+    expect(made.status()).toBe(201);
+    const path = new URL(((await made.json()) as { url: string }).url).pathname;
     const ctx = await browser.newContext();
     const m = await ctx.newPage();
     await m.goto(`${srv.base()}${path}`);

@@ -1,5 +1,5 @@
-// D115 on the page: only the first owner is offered "Co-owner" on an invite or a link; an owner link is single-use and
-// sends no rooms or canSend.
+// D115 on the page: only the first owner is offered "Owner" on an invite or a link; an owner link is single-use and
+// sends no rooms or canSend. D3667 §4 (Q195) [automapal-orcie-fe-4]: roles are owner or member only.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Invites } from "../../src/Invites";
@@ -16,13 +16,11 @@ describe("D115: Co-owner choice", () => {
     fireEvent.click(await screen.findByTestId("invite-new"));
     expect(screen.queryByTestId("access-role-owner")).toBeNull();
   });
-  it("email invite as co-owner: role owner, no rooms, no canSend; the rooms list and its note go", async () => {
+  it("email invite as owner: role owner, no rooms, no canSend", async () => {
     const createInvite = vi.fn(async () => ({ id: "dd44dd44dd44dd44", email: "a@x.test", status: "open", createdAt: when(0), expiresAt: when(86_400_000) }));
     render(<Invites api={{ invites: vi.fn(async () => []), createInvite, firstOwner: true } as unknown as Api} rooms={rooms} onSignedOut={() => undefined} />);
     fireEvent.click(await screen.findByTestId("invite-new"));
-    fireEvent.click(screen.getByTestId("access-room"));
     fireEvent.click(screen.getByTestId("access-role-owner"));
-    expect(screen.getByTestId("access-owner-note")).toHaveTextContent("authenticator");
     expect(screen.queryByTestId("access-room")).toBeNull();
     fireEvent.change(screen.getByTestId("invite-email"), { target: { value: "a@x.test" } });
     fireEvent.click(screen.getByTestId("invite-create"));
@@ -76,31 +74,33 @@ describe("D115: People for co-owners", () => {
     const api = { people: vi.fn(async () => [person("owner", { role: "owner", displayName: "Boss" }), person("p-co", { role: "owner", displayName: "Max" })]), sessions: vi.fn(async () => []), invites: vi.fn(async () => []), firstOwner, ...extra } as unknown as Api;
     render(<PeoplePage api={api} onSignedOut={() => undefined} rooms={[]} />);
   };
-  it("tags the first owner and a co-owner apart; the first owner can manage the co-owner only", async () => {
+  it("tags both owners Owner; the first owner can manage the co-owner only", async () => {
     const resetOwnerTwoFactor = vi.fn(async () => undefined);
     mount(true, { resetOwnerTwoFactor });
     const rows = await screen.findAllByTestId("person-row");
-    expect(within(rows[0]!).getByTestId("person-owner-tag")).toHaveTextContent("Owner");
-    expect(within(rows[1]!).getByTestId("person-owner-tag")).toHaveTextContent("Co-owner");
+    expect(within(rows[0]!).getByTestId("person-role")).toHaveTextContent("Owner");
+    expect(within(rows[1]!).getByTestId("person-role")).toHaveTextContent("Owner");
+    expect(within(rows[0]!).queryByTestId("person-role-change")).toBeNull(); // the first owner stays an owner
     expect(within(rows[0]!).queryByTestId("person-2fa-reset")).toBeNull();
     fireEvent.click(within(rows[1]!).getByTestId("person-2fa-reset"));
     fireEvent.click(within(rows[1]!).getByTestId("person-2fa-reset-confirm"));
     await waitFor(() => expect(resetOwnerTwoFactor).toHaveBeenCalledWith("p-co"));
   });
-  it("Make a member sends member/viewer access (the demote)", async () => {
-    const setAccess = vi.fn(async () => undefined);
-    mount(true, { setAccess });
+  it("Make member asks first, then sets the co-owner's role to member", async () => {
+    const setSpaceRole = vi.fn(async () => undefined);
+    mount(true, { setSpaceRole });
     const rows = await screen.findAllByTestId("person-row");
-    fireEvent.click(within(rows[1]!).getByTestId("person-demote"));
-    expect(screen.getByTestId("edit-access-demote-note")).toHaveTextContent("a member");
-    expect(screen.queryByTestId("access-role-owner")).toBeNull();
-    fireEvent.click(screen.getByTestId("edit-access-save"));
-    await waitFor(() => expect(setAccess).toHaveBeenCalledWith("p-co", { role: "viewer", canSend: false, rooms: [] }));
+    const change = within(rows[1]!).getByTestId("person-role-change");
+    expect(change).toHaveAttribute("data-to", "member");
+    fireEvent.click(change);
+    expect(setSpaceRole).not.toHaveBeenCalled();
+    fireEvent.click(within(rows[1]!).getByTestId("person-role-confirm"));
+    await waitFor(() => expect(setSpaceRole).toHaveBeenCalledWith("p-co", "member"));
   });
   it("a co-owner can't manage the other owner", async () => {
     mount(false);
     await screen.findAllByTestId("person-row");
-    expect(screen.queryByTestId("person-demote")).toBeNull();
+    expect(screen.queryByTestId("person-role-change")).toBeNull();
     expect(screen.queryByTestId("person-2fa-reset")).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 // D153 (owner #1704) [automapal-orcie-fe-2]: what a co-owner owns, in words, for an invite row, an invite link and People.
-// Named from the agent list like D125's managesLine: an agent it can't name is counted, never shown by id.
+// Named from the agent list like D125's old managesLine: an agent it can't name is counted, never shown by id.
 import type { OwnerScope } from "./api";
 import { t } from "./i18n";
 

@@ -2506,6 +2506,15 @@ export class Api {
   async signOutPerson(personId: string): Promise<void> {
     await this.call<unknown>("POST", `/api/people/${Api.id(personId)}/signout`, {});
   }
+  /** Q187 [automapal-orcie-fe-2]: removes a person for good (owner only; never yourself or the first owner); 204. */
+  async removePerson(personId: string): Promise<void> {
+    await this.call<unknown>("DELETE", `/api/people/${Api.id(personId)}`);
+  }
+  /** D3667 §3 (Q195) [automapal-orcie-fe-4]: Make owner / Make member. Q192's PUT /api/people/:id/role; 409 first_owner or
+   *  last_owner when the first owner or the last owner would stop being one. */
+  async setSpaceRole(personId: string, role: "owner" | "member"): Promise<void> {
+    await this.call<unknown>("PUT", `/api/people/${Api.id(personId)}/role`, { role });
+  }
   /** D109: a password member changes their own password; their other sign-ins end. */
   async changePassword(current: string, next: string): Promise<void> {
     await this.call<unknown>("PUT", "/api/me/password", { current, next }, { refusal401: true });

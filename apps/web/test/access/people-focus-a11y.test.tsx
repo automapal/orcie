@@ -24,12 +24,13 @@ function mountPeople(start: PersonView[]) {
     people = people.map((p) => (p.id === id ? { ...p, state } : p));
     return people.find((p) => p.id === id)!;
   });
-  const api = { people: vi.fn(async () => people), sessions: vi.fn(async () => []), invites: vi.fn(async () => []), setAccess: vi.fn(async () => undefined), setPersonState } as unknown as Api;
+  const setSpaceRole = vi.fn(async (id: string, role: "owner" | "member") => { people = people.map((p) => (p.id === id ? { ...p, role } : p)); });
+  const api = { people: vi.fn(async () => people), sessions: vi.fn(async () => []), invites: vi.fn(async () => []), setPersonState, setSpaceRole, firstOwner: true } as unknown as Api;
   render(<PeoplePage api={api} onSignedOut={() => undefined} rooms={[]} />);
-  return { setPersonState };
+  return { setPersonState, setSpaceRole };
 }
 
-describe("People: focus after Turn off, Approve and Edit access", () => {
+describe("People: focus after Turn off, Approve and Make owner", () => {
   it("the confirm is a group named by its question, takes focus on Cancel, and Escape returns to Turn off", async () => {
     mountPeople([person("mia", { canSend: true, grants: { rooms: [], agents: [] } })]);
     const row = await screen.findByTestId("person-row");
@@ -52,21 +53,24 @@ describe("People: focus after Turn off, Approve and Edit access", () => {
     press(within(row).getByTestId("person-approve"));
     await waitFor(() => expect(within(row).getByTestId("person-disable")).toHaveFocus());
   });
-  it("Edit access focuses the checked role; Cancel and Save return to Edit access, and Saved is spoken from a mounted status", async () => {
-    mountPeople([person("mia", { canSend: true, grants: { rooms: [], agents: [] } })]);
-    const row = await screen.findByTestId("person-row");
-    const status = row.querySelector('[role="status"]');
-    expect(status, "the status line is there before it says anything").not.toBeNull();
+  // D3667 §4 (Q195) [automapal-orcie-fe-4]: Make owner replaces Edit access; its confirm takes focus and hands it back.
+  it("Make owner focuses Cancel; Cancel and Confirm return to the role button, and the change is spoken from a mounted status", async () => {
+    // The first owner is listed too, so mia is never the last owner (who stays fixed, D3667 §3).
+    const { setSpaceRole } = mountPeople([person("owner", { role: "owner" }), person("mia", { canSend: true, grants: { rooms: [], agents: [] } })]);
+    const row = (await screen.findAllByTestId("person-row")).find((r) => r.getAttribute("data-id") === "mia")!;
+    const status = screen.getByTestId("people-status");
     expect(status).toHaveTextContent("");
-    press(within(row).getByTestId("person-edit-access"));
-    await waitFor(() => expect(within(row).getByTestId("access-role-member")).toHaveFocus());
-    press(within(row).getByTestId("edit-access-cancel"));
-    await waitFor(() => expect(within(row).getByTestId("person-edit-access")).toHaveFocus());
-    press(within(row).getByTestId("person-edit-access"));
-    press(within(row).getByTestId("edit-access-save"));
-    await waitFor(() => expect(within(row).getByTestId("person-edit-access")).toHaveFocus());
-    expect(within(row).getByTestId("person-saved")).toHaveTextContent("Saved");
-    expect(row.querySelector('[role="status"]')).toBe(status);
+    press(within(row).getByTestId("person-role-change"));
+    await waitFor(() => expect(within(row).getByTestId("person-role-cancel")).toHaveFocus());
+    press(within(row).getByTestId("person-role-cancel"));
+    await waitFor(() => expect(within(row).getByTestId("person-role-change")).toHaveFocus());
+    press(within(row).getByTestId("person-role-change"));
+    press(within(row).getByTestId("person-role-confirm"));
+    await waitFor(() => expect(within(row).getByTestId("person-role-change")).toHaveFocus());
+    expect(setSpaceRole).toHaveBeenCalledWith("mia", "owner");
+    expect(within(row).getByTestId("person-role-change")).toHaveAttribute("data-to", "member");
+    expect(screen.getByTestId("people-status")).toBe(status);
+    expect(status).toHaveTextContent("mia is now an owner.");
   });
 });
 

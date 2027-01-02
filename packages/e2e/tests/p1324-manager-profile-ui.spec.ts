@@ -13,25 +13,18 @@ const overflow = (p: import("@playwright/test").Page) => p.evaluate(() => docume
 test.describe("#1324 a manager reads a managed agent's profile", () => {
   test.describe.configure({ mode: "serial" });
   let path = "", agentId = "";
-  test.beforeAll(async ({ browser }) => {
+  test.beforeAll(async () => {
     await srv.setup();
-    const { request, cookies, csrf } = await srv.owner();
+    const { request, csrf } = await srv.owner();
     const headers = { [CSRF]: csrf };
     const r = await request.post("/api/agents", { data: { name: "Dev", providerId: "fake" }, headers });
     expect(r.status()).toBe(201);
     agentId = ((await r.json()) as { id: string }).id;
     expect((await request.put(`/api/agents/${agentId}/runbooks/deploy`, { data: { text: "# Deploy\nRun tests." }, headers })).status()).toBe(200);
-    const ctx = await browser.newContext();
-    await ctx.addCookies(cookies);
-    const page = await ctx.newPage();
-    await page.goto(`${srv.base()}/people`);
-    const links = page.getByTestId("invite-links");
-    await links.getByTestId("link-new").click();
-    await links.getByTestId("access-role-member").click();
-    await links.getByTestId("access-agent").first().check();
-    await links.getByTestId("link-create").click();
-    path = new URL(await links.getByTestId("link-url").inputValue()).pathname;
-    await ctx.close();
+    // Q195 [automapal-orcie-fe-4]: the form has no rooms/agents now; the link is made through the API.
+    const made = await request.post("/api/invite-links", { data: { uses: 1, days: 7, role: "member", canSend: true, rooms: [], agents: [agentId] }, headers });
+    expect(made.status()).toBe(201);
+    path = new URL(((await made.json()) as { url: string }).url).pathname;
   });
   test.afterAll(async () => { await srv.teardown(); });
 

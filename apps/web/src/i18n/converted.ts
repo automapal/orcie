@@ -34,7 +34,7 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/NeedsPage.tsx": ["NeedsPage", "RequestCard"],
   "src/TasksPage.tsx": ["TasksPage"],
   "src/RemindersPage.tsx": ["RemindersPage"],
-  "src/PeoplePage.tsx": ["ResetLink", "EditAccess", "PeoplePage"],
+  "src/PeoplePage.tsx": ["ResetLink", "PeoplePage"],
   "src/RolesPoliciesSection.tsx": ["RolesPoliciesSection", "RolePanel", "AddForm", "NewRoleForm"], // #1672 slice 5 [automapal-orcie-fe-3]
   "src/Invites.tsx": ["Invites", "EditInvite"],
   "src/InviteLinks.tsx": ["InviteLinks"],

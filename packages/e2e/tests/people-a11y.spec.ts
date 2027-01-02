@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { signInAsOwner } from "./helpers";
 
 // Board #232 a11y pass on the People page and its Invites and Invite links panels: en and zh-CN, at 390 and 1280 px.
-// Every button that hides itself (Turn off, Approve, Edit access, Reset password, Sign out a session, Invite, Edit, Revoke,
+// Every button that hides itself (Turn off, Approve, Make owner, Reset password, Sign out a session, Invite, Edit, Revoke,
 // New link, Done) must hand keyboard focus to the next useful control instead of dropping it on the page. Each confirm
 // strip must take focus on its Cancel button and close on Escape. The page must not scroll sideways at 390 px. When
 // ORCIE_AXE points at axe.min.js, each state also gets an axe-core run (WCAG 2.0/2.1/2.2 A/AA + best-practice) that must
@@ -44,7 +44,7 @@ async function mock(page: Page): Promise<void> {
   const people = [
     { id: "owner", displayName: "Olivia Owner", email: "owner@example.test", state: "approved", role: "owner", lastSeenAt: when(-1) },
     { id: "p_ann", displayName: "Ann Lee with a longer display name", email: "ann.lee.with.a.long.address@example.test", state: "approved", role: "member", canSend: true, grants: { rooms: [], agents: [] }, lastSeenAt: when(-60) },
-    { id: "p_bob", displayName: "Bob", email: "bob@example.test", state: "pending", role: "viewer", lastSeenAt: when(-5) },
+    { id: "p_bob", displayName: "Bob", email: "bob@example.test", state: "pending", role: "member", lastSeenAt: when(-5) },
   ];
   await page.route(/\/api\/people(\?|$)/, (r) => r.fulfill({ json: { people } }));
   await page.route(/\/api\/people\/[^/]+$/, (r) => {
@@ -53,7 +53,13 @@ async function mock(page: Page): Promise<void> {
     if (body?.state) p.state = body.state;
     return r.fulfill({ json: p });
   });
-  await page.route(/\/api\/people\/[^/]+\/access$/, (r) => r.fulfill({ json: {} }));
+  // D3667 §4 (Q195) [automapal-orcie-fe-4]: Make owner / Make member replaces Edit access.
+  await page.route(/\/api\/people\/[^/]+\/role$/, (r) => {
+    const p = people.find((x) => r.request().url().endsWith(`/${x.id}/role`));
+    const body = r.request().postDataJSON() as { role?: string } | null;
+    if (p && body?.role) p.role = body.role;
+    return r.fulfill({ json: {} });
+  });
   await page.route(/\/api\/members\/[^/]+\/password-reset$/, (r) => r.fulfill({ json: { url: `${new URL(r.request().url()).origin}/reset/abcdefabcdefabcdefabcdef` } }));
   const sessions = [
     { id: "sess_aaaaaaaaaaaaaaaa", personId: "owner", createdAt: when(-600), lastUsedAt: when(-1), current: true, secondFactorPassed: true },
@@ -110,16 +116,23 @@ for (const locale of ["en", "zh-CN"] as const) for (const width of [390, 1280] a
     await check(page, "people");
     const ann = page.locator('[data-testid="person-row"][data-id="p_ann"]');
 
-    // Edit access: focus goes to the role that is checked; Cancel and Save both return to Edit access.
-    await press(ann.getByTestId("person-edit-access"));
-    await expect(ann.getByTestId("access-role-member")).toBeFocused();
-    await check(page, "edit access");
-    await press(ann.getByTestId("edit-access-cancel"));
-    await expect(ann.getByTestId("person-edit-access")).toBeFocused();
-    await press(ann.getByTestId("person-edit-access"));
-    await press(ann.getByTestId("edit-access-save"));
-    await expect(ann.getByTestId("person-edit-access")).toBeFocused();
-    await expect(ann.getByTestId("person-saved")).toBeVisible();
+    // Make owner: focus goes to Cancel; Cancel and Confirm both return to the role button, which then offers Make member.
+    const change = ann.getByTestId("person-role-change");
+    await expect(change).toHaveAttribute("data-to", "owner");
+    await press(change);
+    await expect(ann.getByTestId("person-role-cancel")).toBeFocused();
+    await check(page, "make owner");
+    await press(ann.getByTestId("person-role-cancel"));
+    await expect(change).toBeFocused();
+    await press(change);
+    await press(ann.getByTestId("person-role-confirm"));
+    await expect(change).toBeFocused();
+    await expect(change).toHaveAttribute("data-to", "member");
+    // And back, so the rest of the walk still has a member.
+    await press(change);
+    await press(ann.getByTestId("person-role-confirm"));
+    await expect(change).toBeFocused();
+    await expect(change).toHaveAttribute("data-to", "owner");
 
     // Reset password: focus goes to the link; Done returns to Reset password.
     await press(ann.getByTestId("person-reset"));

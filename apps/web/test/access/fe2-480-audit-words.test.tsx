@@ -112,7 +112,7 @@ describe("a tag that repeats the name is left off", () => {
     const api = { people: vi.fn(async () => [person("owner", name)]), sessions: vi.fn(async () => []) } as unknown as Api;
     render(<PeoplePage api={api} onSignedOut={() => undefined} />);
     const [row] = await screen.findAllByTestId("person-row");
-    const el = row!.querySelector("[data-testid=person-owner-tag]");
+    const el = row!.querySelector("[data-testid=person-role]");
     if (name === "Sam") expect(el).toHaveTextContent(tag);
     else expect(el).toBeNull();
   });

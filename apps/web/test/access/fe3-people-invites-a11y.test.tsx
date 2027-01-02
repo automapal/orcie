@@ -1,7 +1,7 @@
 // [automapal-orcie-fe-3] Lead #370: People, Invite links and invites by name, by keyboard and screen reader. A busy Revoke keeps
 // its confirm (Cancel aria-disabled) and focus; what a revoke, send, decline or cancel did is said in a status line that is
 // always there; a second Copy is read out again and a failed one puts focus in the link; row buttons are described by the
-// person's name; the daily cap's note is its description, not part of its name; Accept and Decline leave focus somewhere real.
+// person's name; Accept and Decline leave focus somewhere real.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Api, InviteLinkRow, InviteView } from "../../src/api";
@@ -81,7 +81,7 @@ describe("Invite links", () => {
 
 const person = (id: string, over: Partial<PersonView> = {}): PersonView => ({ id, displayName: `Name ${id}`, email: `${id}@example.com`, state: "approved", role: "member", canSend: true, createdAt: "2026-12-04T10:00:00Z", googleLinked: true, grants: { rooms: [], agents: [] }, ...over } as PersonView);
 function mountPeople(list: PersonView[], extra: Record<string, unknown> = {}, agents?: { id: string; name: string }[]) {
-  const api = { people: vi.fn(async () => list), sessions: vi.fn(async () => []), invites: vi.fn(async () => []), setAccess: vi.fn(async () => undefined), ...extra } as unknown as Api;
+  const api = { people: vi.fn(async () => list), sessions: vi.fn(async () => []), invites: vi.fn(async () => []), firstOwner: true, ...extra } as unknown as Api;
   render(<PeoplePage api={api} onSignedOut={noop} rooms={[]} agents={agents} />);
 }
 
@@ -90,21 +90,8 @@ describe("People", () => {
     mountPeople([person("mia"), person("ola", { state: "disabled" })]);
     const rows = await screen.findAllByTestId("person-row");
     expect(within(rows[0]!).getByTestId("person-disable")).toHaveAccessibleDescription(/Name mia/);
-    expect(within(rows[0]!).getByTestId("person-edit-access")).toHaveAccessibleDescription(/Name mia/);
+    expect(within(rows[0]!).getByTestId("person-role-change")).toHaveAccessibleDescription(/Name mia/);
     expect(within(rows[1]!).getByTestId("person-approve")).toHaveAccessibleDescription(/Name ola/);
-  });
-
-  it("the daily cap is named by its label; its note is its description", async () => {
-    mountPeople([person("mia", { grants: { rooms: [], agents: ["a2"] } })], { setDmCap: vi.fn() }, [{ id: "a1", name: "Alvin" }, { id: "a2", name: "Bea" }]);
-    press(await screen.findByTestId("person-edit-access"));
-    const cap = await screen.findByTestId("edit-access-dm-cap");
-    const note = screen.getByTestId("edit-access-dm-cap-note").textContent ?? "";
-    expect(note).not.toBe("");
-    expect(cap).toHaveAccessibleDescription(note);
-    const name = cap.getAttribute("aria-labelledby") ? document.getElementById(cap.getAttribute("aria-labelledby")!)?.textContent ?? "" : "";
-    expect(name).not.toBe("");
-    expect(cap).toHaveAccessibleName(name);
-    expect(name).not.toContain(note);
   });
 
   it("a failed copy of a reset link puts focus in the link", async () => {

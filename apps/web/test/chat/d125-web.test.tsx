@@ -5,7 +5,6 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import { Api, ApiError, managerConfirmOf, normalizeOrg } from "../../src/api";
 import { OrgChart, personManageable, type OrgChartAgent } from "../../src/OrgChart";
-import { managesLine } from "../../src/PeoplePage";
 
 const ag = (id: string, org: Record<string, string> = {}, over: Partial<OrgChartAgent> = {}): OrgChartAgent =>
   ({ id, name: id.toUpperCase(), status: "idle", dmId: `dm-${id}`, role: "worker", org: { manager: "", team: "", ...org }, ...over });
@@ -93,16 +92,5 @@ describe("D125 org chart", () => {
     expect(screen.getAllByTestId("org-person")).toHaveLength(1); // Sam manages nobody: not drawn
     fireEvent.click(within(screen.getAllByTestId("org-node")[0]!.closest(".onode-card")!).getByTestId("org-edit"));
     expect((screen.getByTestId("org-manager") as HTMLSelectElement).value).toBe("person:p_pat");
-  });
-});
-
-describe("D125 People", () => {
-  it("says what a person manages, by name, at most five", () => {
-    const agents = ["a", "b", "c", "d", "e", "f"].map((id) => ({ id, name: id.toUpperCase() }));
-    expect(managesLine(["a"], agents)).toBe("Manages 1 agent: A. They can message it. Change it with Reports to on the Org chart.");
-    // An agent it can't name is counted, never shown by its id (QA).
-    expect(managesLine(["a", "a_secret_id"], agents)).toBe("Manages 2 agents: A and 1 more. They can message them. Change it with Reports to on the Org chart.");
-    expect(managesLine(["a_secret_id"], agents)).toBe("Manages 1 agent. They can message it. Change it with Reports to on the Org chart.");
-    expect(managesLine(["a", "b", "c", "d", "e", "f", "zz"], agents)).toBe("Manages 7 agents: A, B, C, D, E and 2 more. They can message them. Change it with Reports to on the Org chart.");
   });
 });
