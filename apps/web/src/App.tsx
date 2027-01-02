@@ -61,7 +61,7 @@ import type { PermissionKey } from "./contract";
 import { parsePerms, samePerms, shellGates } from "./permGates";
 import { SettingsPage } from "./SettingsPage";
 import { connectorOf } from "./ConnectedAgents";
-import { PasswordsPage, type PasswordAsk } from "./PasswordsPage";
+import { PasswordsPage, vaultAgentOf, type PasswordAsk } from "./PasswordsPage";
 import { EnrollScreen } from "./TwoFactor";
 import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode, SetupTwoStepFirstScreen } from "./SignedOut";
 import { RoomSharing, sharingOf, withRemoteActivity, type PendingInvite, type RemoteMember, type SharedOrg } from "./RoomSharing";
@@ -1904,7 +1904,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           section={location.kind === "settings" ? location.section : undefined} onSection={(sec) => openPage("settings", sec)} /> : null}
         {panel === "none" && orgOpen && !isOwner && gates.agents ? <OrgChart agents={memberOrgAgents(managed, conversations)} onOpen={openDm} onBack={goHome} member /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome} ask={passwordAsk} onAskDone={() => setPasswordAsk(undefined)}
-          agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) }))} /> : null}
+          agents={allAgents.map(vaultAgentOf)} /> : null}
         {panel === "none" && memberOwnerPage ? (
           <section className="admin unknown-page" aria-label={tr("app.ownerOnly.label")}>
             <div className="admin-note unknown-card">
