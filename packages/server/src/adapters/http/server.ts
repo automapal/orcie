@@ -1946,6 +1946,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     now: () => clock.now().getTime(),
     quarantineDir: join(opts.dataDir, "quarantine"),
     storedBytes: () => store.fileBytes(),
+    // Q170 (#84) [automapal-orcie-be-2]: a guest file takes its bytes from the same instance budget as an owner's upload.
+    budget: () => uploads.start(),
   });
   // lead #8238 [automapal-orcie-be-4]: handle kept so stop() clears it with fileSweep.
   const channelFilesSweep = setInterval(() => { try { channelFilesIn.sweep(); } catch { /* the next sweep */ } }, CHANNEL_SWEEP_MS);

@@ -106,6 +106,7 @@ Facts on main that decide many rows:
 | 03.3 promises | add/list/done/cancel, in memory block | reminders-ui.spec "reminders and promises show per agent; overdue is marked; a reminder can be cancelled" | partly | Promises in the next turn's block not e2e |
 | 03.4 reminders | Delay or time; fires into DM; owner sees/cancels | reminders-ui.spec (above) | partly | Firing when due (built, server.ts fireDue) and survival across restart not e2e |
 | 03.5 files | Owner uploads 25 MB, forced downloads, agent share | none | not covered | NOT BUILT (`/api/files` 501, `features.files: false`) |
+| 03.5 upload quota (#84) | Bytes still arriving count against the stored caps (instance 5 GB, chat files 1 GB) | none (server: plugins/q170-inbound-quota-reserve; HTTP upload, agent file tools and peer fetch use uploadBudget) | partly | Unit/server only; the day's 200 MB inbound count still uses the claimed size (0 when none is claimed) [automapal-orcie-be-2] |
 | 03.6 search | Full-text index, visibility, CLI | none | not covered | NOT BUILT |
 | 03.7 retention | History kept; retired notes kept | none | not covered | - |
 
