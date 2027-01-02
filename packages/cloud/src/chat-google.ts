@@ -4,6 +4,12 @@
  * - `/hooks/google-chat`: Google's signed event (RS256 JWT by chat@system.gserviceaccount.com, `aud` = our project number), routed
  *   by space to the one Orcie paired with it, as a cloud-signed push through the relay. The answer to Google is synchronous and
  *   never waits on the Orcie beyond the relay's 5 s.
+ *   Q182 [automapal-orcie-be-3]: the same route also takes a Google Workspace add-on Chat event (a Chat app built as an add-on):
+ *   a Google ID token for the add-ons service agent of our project with `aud` = this endpoint's URL, and a body
+ *   `{commonEventObject, chat: {user, space, eventTime, <one payload>}}`. It is turned into the classic event shape before
+ *   routing and the push, so the instance sees one format; a synchronous answer is wrapped in
+ *   `hostAppDataAction.chatDataAction.createMessageAction`. Docs: developers.google.com/workspace/chat/verify-requests-from-chat,
+ *   developers.google.com/workspace/add-ons/concepts/event-objects, developers.google.com/workspace/add-ons/chat/build.
  * - `/api/v1/chat/codes`, `/spaces`, `/spaces/delete`, `/call`: the instance's signed calls (register a pairing code hash, bind and
  *   unbind a space, make an allow-listed Chat API call through the shared service account).
  *
@@ -17,6 +23,11 @@ import type { KeyStore } from "./keystore.js";
 
 export const CHAT_ISSUER = "chat@system.gserviceaccount.com";
 export const CHAT_CERTS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/chat@system.gserviceaccount.com";
+/** Q182: a Google ID token (add-on events) has either form of Google's issuer; its keys are Google's OAuth2 certificates. */
+export const ADDON_ISSUERS: readonly string[] = Object.freeze(["https://accounts.google.com", "accounts.google.com"]);
+export const GOOGLE_ID_CERTS_URL = "https://www.googleapis.com/oauth2/v3/certs";
+/** The add-ons service agent Google signs an add-on event's token as, for a project number. */
+export const addonEmail = (project: string): string => `service-${project}@gcp-sa-gsuiteaddons.iam.gserviceaccount.com`;
 export const CHAT_API = "https://chat.googleapis.com";
 export const SIGN_CHAT_CODE = "orcie-c1-chat-code\n";
 export const SIGN_CHAT_BIND = "orcie-c1-chat-bind\n";
@@ -147,6 +158,8 @@ export interface ChatGoogleOptions {
   readonly project: string;
   /** The envelope's `iss` (the cloud's public origin). */
   readonly issuer: string;
+  /** Q182: this route's public URL, the `aud` of an add-on event's token. Default `${issuer}/hooks/google-chat`. */
+  readonly endpoint?: string;
   readonly pusher: Pusher;
   /** An access token for the shared service account (scope chat.bot), or undefined when none can be had now. */
   readonly token: () => Promise<string | undefined>;
@@ -158,6 +171,42 @@ export interface ChatGoogleOptions {
 }
 
 type Signed = { body: Record<string, unknown>; instanceId: string };
+type Certs = { keys: Map<string, KeyObject>; until: number; fetched: number };
+/** Which of Google's two formats a request came in (Q182). */
+type Format = "classic" | "addon";
+/** Q182: the add-on payload field → the classic event type it stands for (event-objects doc, "Chat event object"). */
+const ADDON_TYPES: ReadonlyArray<readonly [string, string]> = [
+  ["messagePayload", "MESSAGE"], ["addedToSpacePayload", "ADDED_TO_SPACE"], ["removedFromSpacePayload", "REMOVED_FROM_SPACE"],
+  ["appCommandPayload", "APP_COMMAND"], ["buttonClickedPayload", "CARD_CLICKED"], ["widgetUpdatedPayload", "WIDGET_UPDATED"],
+];
+/** The payload fields carried over into the classic shape as they are. */
+const ADDON_KEEP = ["message", "thread", "appCommandMetadata", "configCompleteRedirectUri", "isDialogEvent", "dialogEventType", "interactionAdd"] as const;
+
+/**
+ * Q182 [automapal-orcie-be-3]: an add-on Chat event in the classic shape: `type` from the one payload present (none, or one we
+ * don't know, is `UNKNOWN`), `space` from the payload or else `chat.space`, `user` and `eventTime` from `chat`, the payload's
+ * message/thread/command fields, and `commonEventObject` as `common`. Undefined when the body isn't an add-on Chat event.
+ */
+function fromAddon(ev: Record<string, unknown>): Record<string, unknown> | undefined {
+  const chat = ev["chat"];
+  if (!isObj(chat)) return undefined;
+  const found = ADDON_TYPES.find(([f]) => isObj(chat[f]));
+  const payload = found ? (chat[found[0]] as Record<string, unknown>) : {};
+  const out: Record<string, unknown> = { type: found ? found[1] : "UNKNOWN", format: "addon" };
+  const space = isObj(payload["space"]) ? payload["space"] : chat["space"];
+  if (space !== undefined) out["space"] = space;
+  if (chat["user"] !== undefined) out["user"] = chat["user"];
+  if (chat["eventTime"] !== undefined) out["eventTime"] = chat["eventTime"];
+  for (const k of ADDON_KEEP) if (payload[k] !== undefined) out[k] = payload[k];
+  if (isObj(ev["commonEventObject"])) out["common"] = ev["commonEventObject"];
+  return out;
+}
+
+/** Q182: an answer to an add-on event: a message goes in createMessageAction; an empty `{}` (or no body) stays as it is. */
+function asAddon(r: ChatReply): ChatReply {
+  if (r.status !== 200 || !r.body || Object.keys(r.body).length === 0) return r;
+  return reply(200, { hostAppDataAction: { chatDataAction: { createMessageAction: { message: r.body } } } });
+}
 
 export class ChatGoogle {
   private readonly db: DatabaseSync;
@@ -167,11 +216,14 @@ export class ChatGoogle {
   private readonly hit: (key: string, perMinute: number) => boolean;
   /** §7: shared by every call to the Chat API through the service account, whichever instance asked. */
   private readonly bucket: { take(): boolean };
-  private certs: { keys: Map<string, KeyObject>; until: number; fetched: number } = { keys: new Map(), until: 0, fetched: -Infinity };
-  private certsInFlight: Promise<void> | undefined;
+  /** Per certificate URL (the classic Chat issuer's, and Google's ID-token keys for add-on events). */
+  private readonly certs = new Map<string, Certs>();
+  private readonly certsInFlight = new Map<string, Promise<void>>();
+  private readonly endpoint: string;
 
   constructor(private readonly o: ChatGoogleOptions) {
     this.nowMs = o.nowMs ?? Date.now;
+    this.endpoint = o.endpoint ?? `${o.issuer}/hooks/google-chat`;
     this.doFetch = o.doFetch ?? fetch;
     this.lim = { ...LIMITS, ...o.limits };
     this.hit = windows(this.nowMs);
@@ -212,11 +264,20 @@ export class ChatGoogle {
 
   // ---- Google's token ----
 
-  private async loadCerts(): Promise<void> {
-    this.certsInFlight ??= (async () => {
-      this.certs.fetched = this.nowMs();
+  private cache(url: string): Certs {
+    let c = this.certs.get(url);
+    if (!c) { c = { keys: new Map(), until: 0, fetched: -Infinity }; this.certs.set(url, c); }
+    return c;
+  }
+
+  private async loadCerts(url: string): Promise<void> {
+    const running = this.certsInFlight.get(url);
+    if (running) return running;
+    const p = (async () => {
+      const c = this.cache(url);
+      c.fetched = this.nowMs();
       try {
-        const r = await this.doFetch(CHAT_CERTS_URL, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
+        const r = await this.doFetch(url, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
         if (r.status !== 200) return;
         const v = (await r.json()) as unknown;
         if (!isObj(v) || !Array.isArray(v["keys"])) return;
@@ -227,34 +288,48 @@ export class ChatGoogle {
         }
         const age = /max-age=(\d+)/.exec(r.headers.get("cache-control") ?? "");
         const maxAge = Math.min(age ? Number(age[1]) : 3600, CERTS_MAX_S);
-        this.certs = { keys, until: this.nowMs() + maxAge * 1000, fetched: this.certs.fetched };
+        this.certs.set(url, { keys, until: this.nowMs() + maxAge * 1000, fetched: c.fetched });
       } catch { /* keep what we have; the next request tries again after the minute */ }
-    })().finally(() => { this.certsInFlight = undefined; });
-    return this.certsInFlight;
+    })().finally(() => { this.certsInFlight.delete(url); });
+    this.certsInFlight.set(url, p);
+    return p;
   }
 
-  private async key(kid: string): Promise<KeyObject | undefined> {
+  private async key(url: string, kid: string): Promise<KeyObject | undefined> {
     const now = this.nowMs();
-    if (this.certsInFlight) await this.certsInFlight;
-    else if ((now >= this.certs.until || !this.certs.keys.has(kid)) && now - this.certs.fetched >= 60_000) await this.loadCerts();
-    return this.nowMs() < this.certs.until ? this.certs.keys.get(kid) : undefined;
+    const running = this.certsInFlight.get(url);
+    if (running) await running;
+    else {
+      const c = this.cache(url);
+      if ((now >= c.until || !c.keys.has(kid)) && now - c.fetched >= 60_000) await this.loadCerts(url);
+    }
+    const c = this.cache(url);
+    return this.nowMs() < c.until ? c.keys.get(kid) : undefined;
   }
 
-  /** Google's bearer token: RS256 only, our issuer and project, ±30 s. */
-  private async googleSigned(auth: unknown): Promise<boolean> {
-    if (typeof auth !== "string") return false;
+  /**
+   * Google's bearer token: RS256 only, ±30 s, and one of
+   * - classic: `iss` chat@system.gserviceaccount.com, `aud` our project number, keys from that issuer's certificates;
+   * - add-on (Q182): `iss` Google's accounts issuer, `email` our project's add-ons service agent with `email_verified`, `aud`
+   *   this endpoint's URL, keys from Google's ID-token certificates (verify-requests-from-chat doc, "add-on" tab).
+   */
+  private async googleSigned(auth: unknown): Promise<Format | undefined> {
+    if (typeof auth !== "string") return undefined;
     const m = /^Bearer ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(auth);
-    if (!m) return false;
+    if (!m) return undefined;
     let h: unknown, c: unknown;
-    try { h = JSON.parse(Buffer.from(m[1]!, "base64url").toString("utf8")); c = JSON.parse(Buffer.from(m[2]!, "base64url").toString("utf8")); } catch { return false; }
-    if (!isObj(h) || h["alg"] !== "RS256" || typeof h["kid"] !== "string" || !isObj(c)) return false;
+    try { h = JSON.parse(Buffer.from(m[1]!, "base64url").toString("utf8")); c = JSON.parse(Buffer.from(m[2]!, "base64url").toString("utf8")); } catch { return undefined; }
+    if (!isObj(h) || h["alg"] !== "RS256" || typeof h["kid"] !== "string" || !isObj(c)) return undefined;
     const now = this.nowS();
     const exp = c["exp"], iat = c["iat"];
-    if (c["iss"] !== CHAT_ISSUER || c["aud"] !== this.o.project) return false;
-    if (typeof exp !== "number" || typeof iat !== "number" || now > exp + SKEW_S || iat > now + SKEW_S) return false;
-    const key = await this.key(h["kid"]);
-    if (!key) return false;
-    try { return verify("RSA-SHA256", Buffer.from(`${m[1]}.${m[2]}`), key, Buffer.from(m[3]!, "base64url")); } catch { return false; }
+    let format: Format, url: string;
+    if (c["iss"] === CHAT_ISSUER && c["aud"] === this.o.project) { format = "classic"; url = CHAT_CERTS_URL; }
+    else if (typeof c["iss"] === "string" && ADDON_ISSUERS.includes(c["iss"]) && c["email"] === addonEmail(this.o.project) && c["email_verified"] === true && c["aud"] === this.endpoint) { format = "addon"; url = GOOGLE_ID_CERTS_URL; }
+    else return undefined;
+    if (typeof exp !== "number" || typeof iat !== "number" || now > exp + SKEW_S || iat > now + SKEW_S) return undefined;
+    const key = await this.key(url, h["kid"]);
+    if (!key) return undefined;
+    try { return verify("RSA-SHA256", Buffer.from(`${m[1]}.${m[2]}`), key, Buffer.from(m[3]!, "base64url")) ? format : undefined; } catch { return undefined; }
   }
 
   // ---- the push ----
@@ -282,11 +357,21 @@ export class ChatGoogle {
 
   /** The event, after the server's per-address limit and 1 MB cap. An empty body is sent as no body at all. */
   async hook(raw: Buffer, auth: unknown): Promise<ChatReply> {
-    if (!(await this.googleSigned(auth))) return reply(401);
+    const format = await this.googleSigned(auth);
+    if (!format) return reply(401);
     if (!this.hit("hook", this.lim.hookPerMinute)) return reply(429);
     let ev: unknown;
     try { ev = JSON.parse(raw.toString("utf8")); } catch { return reply(400); }
-    if (!isObj(ev) || !isObj(ev["space"]) || typeof ev["space"]["name"] !== "string" || !SPACE.test(ev["space"]["name"])) return reply(400);
+    if (!isObj(ev)) return reply(400);
+    // Q182: the body must be in the token's format; an add-on event is turned into the classic shape and pushed as that.
+    if (format === "classic") return this.route(ev["chat"] === undefined ? ev : undefined, raw);
+    const classic = fromAddon(ev);
+    return asAddon(await this.route(classic, classic ? Buffer.from(JSON.stringify(classic)) : raw));
+  }
+
+  /** A classic-shape event (undefined: a body in the other format) and the bytes that are pushed for it. */
+  private async route(ev: Record<string, unknown> | undefined, raw: Buffer): Promise<ChatReply> {
+    if (!ev || !isObj(ev["space"]) || typeof ev["space"]["name"] !== "string" || !SPACE.test(ev["space"]["name"])) return reply(400);
     const space = ev["space"]["name"];
     const type = typeof ev["type"] === "string" ? ev["type"] : "";
     const kind = /^[A-Z_]{1,32}$/.test(type) ? type.toLowerCase() : "unknown";

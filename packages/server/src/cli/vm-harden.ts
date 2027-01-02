@@ -3,8 +3,9 @@
 // engine Orcie didn't create nothing is changed, and doctor says what to run. Every command here is fixed: no setting, agent or
 // network input reaches it.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { BROWSER_PROFILE_TEXT } from "./browser-profile.js";
 import { COLIMA_PROFILE, DOCKER_CONTEXT, findCommand, type EngineIo } from "./engine.js";
 
 /**
@@ -14,6 +15,15 @@ import { COLIMA_PROFILE, DOCKER_CONTEXT, findCommand, type EngineIo } from "./en
  */
 export const BROWSER_PROFILE_SHA256 = "7f2e9f0112136a8d6f6496a3e466829bba5cc7d54c88b2160f104ebef9f05dee";
 export const BROWSER_PROFILE_FILE = "packages/browser/apparmor/orcie-browser";
+/**
+ * [automapal-orcie-be-3] Q189: the profile this build carries (browser-profile.ts), as bytes, when its hash is the shipped one;
+ * undefined otherwise, and then it is never loaded. Not read from the install folder: a single-binary install has no
+ * packages/ folder. `text` is for tests.
+ */
+export function shippedProfile(text: string = BROWSER_PROFILE_TEXT): Buffer | undefined {
+  const bytes = Buffer.from(text, "utf8");
+  return createHash("sha256").update(bytes).digest("hex") === BROWSER_PROFILE_SHA256 ? bytes : undefined;
+}
 /** The fixed comment on Orcie's gateway rule: how a rerun finds its own rule (and only that one) to replace. */
 export const GATEWAY_COMMENT = "orcie-host-gateway";
 /** Where the last result is kept, for `orcie status` and doctor. */
@@ -97,12 +107,10 @@ export const consentQuestion = (profile: string) =>
 export const sshIn = (io: EngineIo, colima: string, profile: string, script: string) =>
   io.run(colima, ["ssh", "-p", profile, "--", "sudo", "sh", "-c", script], { timeoutMs: 60_000 }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
 
-/** The verified profile bytes, or why not: never loads a file that differs from the one shipped. */
-function verifiedProfile(io: EngineIo, root: string): { b64: string } | "missing" | "refused" {
-  const file = join(root, BROWSER_PROFILE_FILE);
-  if (!existsSync(file)) return "missing";
-  const bytes = readFileSync(file);
-  if (createHash("sha256").update(bytes).digest("hex") !== BROWSER_PROFILE_SHA256) {
+/** The verified profile bytes, or why not: never loads a profile that differs from the one shipped (Q189: the one carried in code). */
+function verifiedProfile(io: EngineIo, text?: string): { b64: string } | "refused" {
+  const bytes = shippedProfile(text);
+  if (bytes === undefined) {
     io.log(`The browser's security profile in this install differs from the one Orcie shipped, so it was not loaded and the browser stays off. Reinstall Orcie (brew reinstall --cask automapal/tap/orcie) to restore it.`);
     return "refused";
   }
@@ -124,11 +132,11 @@ export async function unloadShared(io: EngineIo, dataDir: string): Promise<"unlo
  * Orcie's own VM: load the profile and set the gateway rule. A shared Colima VM: load the profile only, and only with the owner's
  * yes for that VM (asked when `ask` and a person or --yes can answer; no answer is saved without one). Never throws, never stops `up`.
  */
-export async function hardenVm(io: EngineIo, root: string, dataDir: string, o: { ask?: boolean } = {}): Promise<VmHardening> {
+export async function hardenVm(io: EngineIo, root: string, dataDir: string, o: { ask?: boolean; profileText?: string } = {}): Promise<VmHardening> {
   const vm = await currentVm(io);
   if (vm.kind === "other") { save(dataDir, { own: false }); return { own: false }; }
   const load = async (): Promise<VmHardening["profile"]> => {
-    const v = verifiedProfile(io, root);
+    const v = verifiedProfile(io, o.profileText);
     if (typeof v === "string") return v;
     const ok = (await sshIn(io, vm.colima, vm.profile, profileScript(v.b64))).code === 0;
     if (!ok) io.log("Orcie couldn't load the browser's security profile in its VM, so agents answer with their browser off. `orcie doctor` shows the command.");

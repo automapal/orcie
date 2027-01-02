@@ -19,7 +19,7 @@ const B1 = "1".repeat(32);
 const B2 = "2".repeat(32);
 const NOW = Date.parse("2026-12-13T12:00:00.000Z");
 const binding = (over: Partial<ChannelBinding> = {}): ChannelBinding => ({
-  bindingId: B1, channelId: "team", groupLabel: "G1 sales", conversationId: "c_1", agentId: "ag_1", grant: "discuss", senders: "all",
+  bindingId: B1, channelId: "team", groupLabel: "G1 sales", conversationId: "c_1", agentId: "ag_1", mode: "agent", grant: "discuss", senders: "all",
   state: "on", deliveredToday: 3, refusedToday: 1, rules: [], createdAt: "2026-12-01T00:00:00.000Z", ...over,
 });
 const view = (over: Partial<PluginChannelsView> = {}): PluginChannelsView =>
@@ -123,23 +123,17 @@ describe("#1662 the Channels page", () => {
     setup({ api: { pluginChannels: vi.fn(async () => { throw new Error("no"); }) } });
     expect(await screen.findByTestId("plugins-channels-error")).toHaveAttribute("role", "alert");
   });
-  it("Add a binding focuses the room, says the first problem, then shows the code once; Done puts focus back", async () => {
+  it("Add a binding focuses the first agent tick, says the first problem, then shows the code once; Done puts focus back", async () => {
     const { api } = setup();
     fireEvent.click(await screen.findByTestId("plugins-channel-add"));
-    const roomSel = screen.getByTestId("plugins-channel-room");
-    expect(roomSel).toHaveFocus();
-    // Both plain rooms are offered, after the placeholder.
-    expect(within(roomSel).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose a room", "Support", "Sales"]);
+    // #2035 §15.1 [automapal-orcie-frontend]: no room picker; the agents are ticked, and none ticked is allowed.
+    expect(screen.queryByTestId("plugins-channel-room")).toBeNull();
+    const tick = within(screen.getByTestId("binding-agents")).getByRole("checkbox", { name: /Helper/ });
+    await waitFor(() => expect(tick).toHaveFocus());
     fireEvent.click(screen.getByTestId("plugins-channel-add-submit"));
-    expect(screen.getByTestId("plugins-channel-add-problem")).toHaveTextContent("Choose a room.");
-    expect(roomSel).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByTestId("plugins-channel-add-problem")).toHaveTextContent("The group name must be 1 to 40 characters.");
     expect(api.addChannelBinding).not.toHaveBeenCalled();
-    // Sales has no agent in it, so its agent list is empty.
-    fireEvent.change(roomSel, { target: { value: "c_2" } });
-    expect(within(screen.getByTestId("plugins-channel-agent")).getAllByRole("option")).toHaveLength(1);
-    fireEvent.change(roomSel, { target: { value: "c_1" } });
-    await waitFor(() => expect(within(screen.getByTestId("plugins-channel-agent")).getAllByRole("option")).toHaveLength(2));
-    fireEvent.change(screen.getByTestId("plugins-channel-agent"), { target: { value: "ag_1" } });
+    fireEvent.click(tick);
     fireEvent.change(screen.getByTestId("plugins-channel-label"), { target: { value: "  G2 " } });
     const secret = screen.getByTestId("plugins-channel-secret") as HTMLInputElement;
     expect(secret).toHaveAttribute("type", "password");
@@ -149,7 +143,7 @@ describe("#1662 the Channels page", () => {
     expect(await screen.findByTestId("plugins-channel-code")).toHaveTextContent("orcie-ABCDEFGH");
     expect(api.addChannelBinding).toHaveBeenCalledTimes(1);
     expect(api.addChannelBinding).toHaveBeenCalledWith("bridge", {
-      channelId: "team", conversationId: "c_1", agentId: "ag_1", grant: "discuss", senders: "all", groupLabel: "G2", secrets: { BOT: "s3cret" },
+      channelId: "team", agentIds: ["ag_1"], grant: "discuss", senders: "all", groupLabel: "G2", secrets: { BOT: "s3cret" },
     });
     expect(screen.getByTestId("plugins-channel-code-box")).toHaveAttribute("role", "status");
     expect(screen.getByTestId("plugins-channel-code-box")).toHaveTextContent("Send this code to the bot in the group. It works once.");
