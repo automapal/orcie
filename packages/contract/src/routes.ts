@@ -452,7 +452,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/plugins/:id/channels/bindings/:bid/secrets/:slot", access: "owner" },
   /** #1794 §4.3 [automapal-orcie-fe-3]: {files: ChannelHeldFile[]}, oldest first. Let in: 200 {attachment} (now `ready`), audited
    *  with who; delete: 204, the attachment becomes `blocked` with code `deleted`. `fileId` is the attachment id. Two-step for both.
-   *  A file that isn't `held`: 409 {error: "not_held"}. An unknown fileId, or one of another binding: 404. */
+   *  A file that isn't `held`: 409 {error: "not_held"}. An unknown fileId, or one of another binding: 404. Let in when the file
+   *  doesn't fit the store now: 507 {error: "disk_quota"}, and it stays held (Q170 [automapal-orcie-be-2]). */
   { method: "GET", pattern: "/api/plugins/:id/channels/bindings/:bid/held-files", access: "owner" },
   { method: "POST", pattern: "/api/plugins/:id/channels/bindings/:bid/held-files/:fileId/let-in", access: "owner" },
   { method: "DELETE", pattern: "/api/plugins/:id/channels/bindings/:bid/held-files/:fileId", access: "owner" },
