@@ -3,26 +3,20 @@
 //    creator badge and Remove sat in one squeezed line and the picker's label and select ran together. Now the popover is pinned
 //    full width on a phone like Room controls (.room-admins .pop), each row is a wrapping list row (.pop-list) and each picker is
 //    a label over a select + button (.pop-label). The creator badge no longer reads with a leading space.
-// 2. Sharing panel: a row's see / talk / execute boxes wrapped one by one under a long name. Now each row is a grid of name,
-//    cells and Remove (the name on its own line on a phone), and the peer rows' cells are grouped the same way (.sharing-cells).
-// 3. Shared with me: the rooms of a room-only agent were buttons inside the sentence's <p>, run together. Now they are their own
-//    list (testid shared-rooms) under the sentence, one room per line.
+// 2-3. Sharing panel and Shared with me: Q200 (D3667) deleted both screens and their checks [automapal-orcie-fe-3].
 // 4. Devices: a long device name and the "This device" badge had no wrap or gap from the lines below (.device-head).
 // 5. (lead #630) The owner's own row ("Created this room") offered Remove; every owner is an admin anyway, so it has none now.
 //    (lead #633) The same holds for another owner who made the room, known from /api/people.
 // 6. (lead #630) On a phone the popover was pinned at top: 64px over the sign-in banner; it now opens under the header itself.
-// en + zh-CN. Fails on main: the classes, the shared-rooms list and the CSS rules don't exist there.
+// en + zh-CN. Fails on main: the classes and the CSS rules don't exist there.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Api, type MySession } from "../../src/api";
-import type { AgentSharing, ConversationView, SharedWithMe as SharedWithMeBody } from "../../src/contract";
 import { DevicesSection } from "../../src/DevicesSection";
 import { setLocale, t } from "../../src/i18n";
 import { RoomAdminsPanel } from "../../src/RoomAdmins";
-import { SharedWithMe } from "../../src/SharedWithMe";
-import { SharingPanel } from "../../src/SharingPanel";
 
 const css = readFileSync(join(__dirname, "../../src/styles.css"), "utf8");
 afterEach(() => { cleanup(); act(() => setLocale("en")); localStorage.clear(); });
@@ -50,12 +44,6 @@ async function openAdmins(creator = "zed", extraPeople: readonly unknown[] = [])
   await within(panel).findByTestId("room-admins-list");
   return { container, panel };
 }
-
-const G = (see: boolean, talk: boolean, execute: boolean) => ({ see, talk, execute });
-const SHARING: AgentSharing = {
-  people: [{ id: "p-ann", name: "Annabelle Fitzgerald-Montgomery (Sales, Shanghai)", ...G(true, true, true) }],
-  rooms: [], workspace: null, peers: [{ peerId: "peer-1", name: "Orcie at Contoso Research Labs (Beijing)" }], canEdit: true,
-};
 
 describe.each(["en", "zh-CN"] as const)("#624 web UI pass (%s)", (locale) => {
   it("Admins and members: the popover is pinned on a phone, rows are list rows, pickers are a label over a select + button", async () => {
@@ -109,46 +97,6 @@ describe.each(["en", "zh-CN"] as const)("#624 web UI pass (%s)", (locale) => {
     expect(css).not.toMatch(/\.room-admins \.pop \{ position: fixed/);
     expect(css).toMatch(/\.chat-header:has\(> \.room-controls, > \.room-admins\) \{ position: relative; \}/);
     expect(css).toMatch(/\.chat-header \.room-controls \.hdr-pop, \.chat-header > \.room-admins \{ position: static; \}/);
-  });
-
-  it("Sharing panel: person and peer rows group their cells, and the rows are a grid", async () => {
-    act(() => setLocale(locale));
-    const api = { agentSharing: vi.fn().mockResolvedValue(SHARING), putAgentSharing: vi.fn() } as unknown as Api;
-    render(<SharingPanel api={api} agentId="a1" name="Echo" external people={[]} rooms={[]} />);
-    const row = await screen.findByTestId("sharing-person-row");
-    expect(within(row).getByTestId("sharing-person-p-ann-execute").closest(".sharing-cells")).not.toBeNull();
-    const peer = screen.getByTestId("sharing-peer-row");
-    const cells = peer.querySelector(".sharing-cells");
-    expect(cells).not.toBeNull();
-    expect(cells).toContainElement(within(peer).getByTestId("sharing-peer-peer-1-talk"));
-    expect(cells).toContainElement(within(peer).getByTestId("sharing-peer-peer-1-execute"));
-    expect([...peer.children].map((c) => c.className)).toEqual(["sharing-name", "sharing-cells"]);
-    expect(css).toMatch(/\.sharing-rows li, \.sharing-peers li \{ display: grid;/);
-    expect(css).toMatch(/\.sharing-name \{[^}]*overflow-wrap: anywhere/);
-  });
-
-  it("Shared with me: a room-only agent's rooms are their own list under the sentence", async () => {
-    act(() => setLocale(locale));
-    const conv = (id: string, title: string): ConversationView => ({ id, kind: "room", title, unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: ["a-3"], lastPreview: "" });
-    const body: SharedWithMeBody = { agents: [{ id: "a-3", name: "Cy", role: "", grants: G(true, true, false), via: "room", rooms: ["r-ops", "r-design"] }] };
-    const convs = [conv("r-ops", "Ops"), conv("r-design", "Design")];
-    const onSelect = vi.fn();
-    render(<SharedWithMe api={{ sharedWithMe: vi.fn().mockResolvedValue(body) } as unknown as Api} conversations={convs} onSelect={onSelect} />);
-    const sentence = await screen.findByTestId("shared-rooms-only");
-    expect(sentence).toHaveTextContent(t("sharing.roomsOnly", { agent: "Cy" }));
-    expect(within(sentence).queryByTestId("shared-room")).toBeNull();
-    const list = screen.getByTestId("shared-rooms");
-    expect(list.tagName).toBe("UL");
-    expect(sentence.nextElementSibling).toBe(list);
-    const links = within(list).getAllByRole("button");
-    expect(links.map((b) => [b.dataset.id, b.textContent])).toEqual([["r-ops", "#Ops"], ["r-design", "#Design"]]);
-    expect(links.map((b) => b.parentElement?.tagName)).toEqual(["LI", "LI"]);
-    expect(links).toEqual(within(list).getAllByTestId("shared-room"));
-    // The # is decoration: the button is named by the room's title alone.
-    expect(links[0]).toHaveAccessibleName("Ops");
-    fireEvent.click(links[1]!);
-    expect(onSelect).toHaveBeenCalledWith(convs[1]);
-    expect(css).toMatch(/\.sidebar \.shared-rooms \{[^}]*list-style: none/);
   });
 
   it("Devices: the name and the This device badge are one head line that wraps", async () => {

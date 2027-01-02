@@ -1,10 +1,11 @@
-// C3 (D82) web slice 1: the owner's share screen for a peer and the agent's total peer budget, against a mocked API.
+// C3 (D82) web slice 1: the flag, the peer's Their agents button and the agent's total peer budget, against a mocked API. Q200
+// (D3667) removed the owner's per-peer share screen and its tests [automapal-orcie-fe-3].
 // Author: automapal-orcie-fe-2.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Api } from "../../src/api";
 import { PairingSection } from "../../src/Pairing";
-import { PeerBudgetField, PeerSharesPanel } from "../../src/PeerShares";
+import { PeerBudgetField } from "../../src/PeerShares";
 import { EditProfileForm } from "../../src/EditProfileForm";
 import type { PeerView } from "../../src/contract";
 import { setLocale } from "../../src/i18n";
@@ -66,88 +67,15 @@ describe("C3 share screen: shown only with features.sharedAgents", () => {
     for (const v of [undefined, "true", 1, {}]) expect(Api.features({ features: { sharedAgents: v } } as never).sharedAgents).toBe(false);
   });
 
-  it("flag on: only an active pairing gets the button; it lists my agents with their share state and budget", async () => {
+  it("flag on: no per-peer Share button (Q200), only the active pairing's Their agents; nothing C3 is read until it is opened", async () => {
     const { api, c3, flag } = await apiWith(server(), { features: { sharedAgents: true } });
     expect(flag).toBe(true);
     render(<PairingSection api={api} onSignedOut={vi.fn()} pollMs={0} sharedAgents={flag} />);
     await screen.findAllByTestId("pair-row");
-    expect(screen.getAllByTestId("pair-row-share")).toHaveLength(1); // the pending pairing has none
-    expect(c3()).toEqual([]); // nothing is read until the owner opens it
-    fireEvent.click(screen.getByTestId("pair-row-share"));
-    const rows = await screen.findAllByTestId("share-row");
-    expect(rows.map((r) => r.getAttribute("data-id"))).toEqual(["agent_ada", "agent_ben"]); // the malformed row is dropped
-    expect(screen.getByTestId("share-panel")).toHaveAccessibleName("Agents shared with Studio Mac");
-    const [ada, ben] = screen.getAllByTestId("share-toggle") as HTMLInputElement[];
-    expect([ada!.checked, ben!.checked]).toEqual([false, true]);
-    expect((screen.getAllByTestId("share-budget") as HTMLInputElement[]).map((i) => i.value)).toEqual(["25", "40"]);
-    expect(c3()).toEqual([["GET", "/api/peers/peer_1/shared-agents"]]);
-  });
-});
-
-describe("C3 share screen: sharing, unsharing and the share's budget", () => {
-  const open = async (h = server()) => {
-    const a = await apiWith(h, { features: { sharedAgents: true } });
-    render(<PeerSharesPanel api={a.api} peer={{ id: "peer_1", name: "Studio Mac" }} onClose={vi.fn()} onSignedOut={vi.fn()} />);
-    await screen.findAllByTestId("share-row");
-    return a;
-  };
-  it("Share sends PUT with the budget shown; unshare sends DELETE; a changed budget is saved with PUT", async () => {
-    const { calls } = await open();
-    const toggles = () => screen.getAllByTestId("share-toggle") as HTMLInputElement[];
-    fireEvent.change(screen.getAllByTestId("share-budget")[0]!, { target: { value: "30" } });
-    fireEvent.click(toggles()[0]!);
-    await waitFor(() => expect(toggles()[0]!.checked).toBe(true));
-    const put = calls.find(([m, u]) => m === "PUT" && u.endsWith("/agent_ada"));
-    expect(put).toBeDefined();
-    fireEvent.click(toggles()[1]!);
-    await waitFor(() => expect(toggles()[1]!.checked).toBe(false));
-    expect(calls).toContainEqual(["DELETE", "/api/peers/peer_1/shared-agents/agent_ben"]);
-    // Ada is shared now: changing her budget shows Save, which sends the new percent.
-    fireEvent.change(screen.getAllByTestId("share-budget")[0]!, { target: { value: "55" } });
-    fireEvent.click(await screen.findByTestId("share-budget-save"));
-    await waitFor(() => expect(screen.queryByTestId("share-budget-save")).toBeNull());
-    expect((screen.getAllByTestId("share-budget")[0] as HTMLInputElement).value).toBe("55");
-  });
-  it("the share's budget is sent as budgetPct and must be 1..100", async () => {
-    const bodies: unknown[] = [];
-    await open(server({ put: (b) => { bodies.push(b); return json({ ...ADA, shared: true, budgetPct: b["budgetPct"] }); } }));
-    const box = screen.getAllByTestId("share-budget")[0]!;
-    fireEvent.change(box, { target: { value: "0" } });
-    expect(screen.getByTestId("share-budget-bad")).toHaveTextContent("Enter a whole number from 1 to 100.");
-    expect((screen.getAllByTestId("share-toggle")[0] as HTMLInputElement).disabled).toBe(true);
-    fireEvent.change(box, { target: { value: "100" } });
-    fireEvent.click(screen.getAllByTestId("share-toggle")[0]!);
-    await waitFor(() => expect(bodies).toEqual([{ budgetPct: 100 }]));
-  });
-  // [automapal-orcie-be-2] The box follows the budget the server saved (no effect does it after mount, so a number typed at once stays).
-  it("after a share the budget box shows the percent the server saved", async () => {
-    await open(server({ put: () => json({ ...ADA, shared: true, budgetPct: 30 }) }));
-    const box = screen.getAllByTestId("share-budget")[0] as HTMLInputElement;
-    fireEvent.change(box, { target: { value: "20" } });
-    expect(box.value).toBe("20");
-    fireEvent.click(screen.getAllByTestId("share-toggle")[0]!);
-    await waitFor(() => expect((screen.getAllByTestId("share-budget")[0] as HTMLInputElement).value).toBe("30"));
-  });
-  it("409 peer_not_active says the pairing isn't active, and the row stays unshared", async () => {
-    await open(server({ put: () => json({ error: "x", code: "peer_not_active" }, 409) }));
-    fireEvent.click(screen.getAllByTestId("share-toggle")[0]!);
-    expect(await screen.findByTestId("share-error")).toHaveTextContent("This pairing isn't active, so nothing can be shared with it.");
-    expect((screen.getAllByTestId("share-toggle")[0] as HTMLInputElement).checked).toBe(false);
-  });
-  it("2fa_required asks for the two-step code, never the server's words", async () => {
-    await open(server({ put: () => json({ error: "Server words here", code: "2fa_required" }, 403) }));
-    fireEvent.click(screen.getAllByTestId("share-toggle")[0]!);
-    const e = await screen.findByTestId("share-error");
-    expect(e).toHaveTextContent("Enter your two-step code first, then try again.");
-    expect(e).not.toHaveTextContent("Server words");
-  });
-  it("zh-CN: the panel and its refusals are in Chinese", async () => {
-    act(() => setLocale("zh-CN"));
-    await open(server({ put: () => json({ error: "x", code: "peer_not_active" }, 409) }));
-    expect(screen.getByTestId("share-panel")).toHaveTextContent("与 Studio Mac 共享的你的智能体");
-    expect(screen.getAllByTestId("share-row")[0]).toHaveTextContent("与 Studio Mac 共享");
-    fireEvent.click(screen.getAllByTestId("share-toggle")[0]!);
-    expect(await screen.findByTestId("share-error")).toHaveTextContent("这个配对未处于活动状态，所以无法与它共享。");
+    expect(screen.queryByTestId("pair-row-share")).toBeNull();
+    expect(screen.getAllByTestId("pair-row-theirs")).toHaveLength(1); // the pending pairing has none
+    expect(c3()).toEqual([]);
+    expect(screen.queryByTestId("share-panel")).toBeNull();
   });
 });
 
@@ -203,43 +131,11 @@ describe("C3 peer budget on the agent's profile", () => {
   });
 });
 
-describe("#858: the share box keeps focus while it saves [automapal-orcie-fe-2]", () => {
-  it("aria-disabled, not disabled, while the PUT is out; a second press is ignored; focus stays on the box", async () => {
-    let release: () => void = () => undefined;
-    const base = server();
-    let puts = 0;
-    const { api } = await apiWith(async (u, i) => {
-      if (i?.method === "PUT") { puts++; await new Promise<void>((r) => { release = r; }); }
-      return base(u, i);
-    });
-    render(<PeerSharesPanel api={api} peer={{ id: "peer_1", name: "Studio Mac" }} onClose={vi.fn()} onSignedOut={vi.fn()} />);
-    await screen.findAllByTestId("share-row");
-    const row = () => screen.getAllByTestId("share-row").find((r) => r.dataset["id"] === ADA.agentId)!;
-    const box = () => row().querySelector<HTMLInputElement>('[data-testid="share-toggle"]')!;
-    box().focus();
-    fireEvent.click(box());
-    await waitFor(() => expect(box()).toHaveAttribute("aria-disabled", "true"));
-    expect(box()).not.toBeDisabled();
-    expect(box()).toHaveFocus();
-    fireEvent.click(box());
-    expect(puts).toBe(1);
-    await act(async () => { release(); });
-    await waitFor(() => expect(box()).toBeChecked());
-    expect(box()).toHaveFocus();
-    expect(box()).not.toHaveAttribute("aria-disabled", "true");
-  });
-});
-
 describe("#190 C3 walk: Close on a peer's panel hands focus back to the row button that opened it [automapal-orcie-frontend]", () => {
-  it("Shared agents → Close focuses Shared agents; Their agents → Close focuses Their agents", async () => {
+  it("Their agents → Close focuses Their agents", async () => {
     const { api, flag } = await apiWith(server(), { features: { sharedAgents: true } });
     render(<PairingSection api={api} onSignedOut={vi.fn()} pollMs={0} sharedAgents={flag} />);
     await screen.findAllByTestId("pair-row");
-    fireEvent.click(screen.getByTestId("pair-row-share"));
-    fireEvent.click(await screen.findByTestId("share-close"));
-    await waitFor(() => expect(screen.queryByTestId("share-panel")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("pair-row-share")));
-    act(() => (document.activeElement as HTMLElement).blur());
     fireEvent.click(screen.getByTestId("pair-row-theirs"));
     fireEvent.click(await screen.findByTestId("peer-agents-close"));
     await waitFor(() => expect(screen.queryByTestId("peer-agents")).toBeNull());

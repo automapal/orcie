@@ -1,11 +1,11 @@
-// #287 [automapal-orcie-fe-3]: Settings → Peers + Share. Focus stays on a real control when a panel opens or closes or a row is
+// #287 [automapal-orcie-fe-3]: Settings → Peers (Q200 removed Share [automapal-orcie-fe-3]). Focus stays on a real control when a panel opens or closes or a row is
 // cut, and each error message is linked to the field it is about.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Api } from "../../src/api";
 import { PairingSection } from "../../src/Pairing";
 import { SharedNameSection } from "../../src/SharedNameSection";
-import { PeerBudgetField, PeerSharesPanel } from "../../src/PeerShares";
+import { PeerBudgetField } from "../../src/PeerShares";
 import { InviteSection } from "../../src/PeerInvites";
 import type { InviteView } from "../../src/api";
 import type { PeerView } from "../../src/contract";
@@ -115,15 +115,8 @@ describe("#287 shared name", () => {
 });
 
 describe("#287 error text is linked to its field", () => {
-  it("a share's bad budget and the paired-Orcies budget are each field's description", async () => {
-    const ada = { agentId: "agent_ada", name: "Ada", role: "Designer", shared: false, budgetPct: 25 };
-    const api = await apiWith((u) => u === "/api/peers/peer_1/shared-agents" ? json({ agents: [ada] }) : u === "/api/agents/agent_ada/peer-budget" ? json({ totalPct: 50 }) : json({}, 404));
-    render(<PeerSharesPanel api={api} peer={{ id: "peer_1", name: "Studio" }} onClose={vi.fn()} onSignedOut={vi.fn()} />);
-    const share = (await screen.findAllByTestId("share-budget"))[0]!;
-    expect(share).not.toHaveAttribute("aria-describedby");
-    fireEvent.change(share, { target: { value: "0" } });
-    expect(share).toHaveAccessibleDescription("Enter a whole number from 1 to 100.");
-    cleanup();
+  it("the paired-Orcies budget's bad value is the field's description (Q200 removed the per-peer share rows)", async () => {
+    const api = await apiWith((u) => u === "/api/agents/agent_ada/peer-budget" ? json({ totalPct: 50 }) : json({}, 404));
     render(<PeerBudgetField api={api} agentId="agent_ada" />);
     const total = await screen.findByTestId("peer-budget-input");
     fireEvent.change(total, { target: { value: "100" } });
