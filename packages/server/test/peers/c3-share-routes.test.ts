@@ -13,9 +13,9 @@ import { ownerSession } from "../../test-support/browser-auth.js";
 
 let dirs: string[] = []; let servers: RunningServer[] = [];
 const j = (r: Response) => r.json() as Promise<any>;
-async function instance(name: string) {
+async function instance(name: string, extra: Partial<Parameters<typeof startServer>[0]> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "orcie-c3s-")); dirs.push(dir);
-  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, instanceName: name, peerTimers: false, peer: { host: "127.0.0.1", port: 0 } });
+  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, instanceName: name, peerTimers: false, peer: { host: "127.0.0.1", port: 0 }, ...extra });
   servers.push(srv);
   const { cookie, csrf } = await ownerSession(srv.url, dir, true);
   const call = (method: string, path: string, body?: unknown, h: Record<string, string> = {}) =>
@@ -186,6 +186,26 @@ describe("C3 part 2: what a pairing shares with us (agents.list / agents.listed 
     expect((await a.get(`/api/peers/${aToB}/agents`)).agents).toEqual([]);
     expect((await a.call("DELETE", `/api/peers/${aToB}/shared-agents/${ada}`)).status).toBe(204);
     await until(async () => (await seen()).agents.length === 0);
+  });
+
+  it("HR and a connected agent are never listed and can't be shared: PUT on either is 404 (#9242)", async () => {
+    // peerShareable's two exclusions, each on its own: dropping either turns this red [automapal-orcie-fe-3]
+    const a = await instance("Alpha", { hrProviderId: "fake", connectorResolve: async () => ["93.184.216.34"], connectorSend: async () => ({ status: 200, body: "{}" }) });
+    const b = await instance("Beta");
+    const p = await pair(a, b);
+    const ada = await agent(a, "Ada");
+    expect(((await a.get("/api/agents")).agents as any[]).some((x) => x.id === "hr")).toBe(true); // the fixture really has HR
+    const made = await a.call("POST", "/api/connectors", { name: "svc", service: "Example", url: "https://agent.example.com/v1/chat", consent: true });
+    expect(made.status).toBe(201);
+    const conn = (await j(made)).agent.id as string;
+    const ids = ((await a.get(`/api/peers/${p}/shared-agents`)).agents as any[]).map((x) => x.agentId);
+    expect(ids).toContain(ada);
+    expect(ids).not.toContain("hr");
+    expect(ids).not.toContain(conn);
+    for (const id of ["hr", conn]) {
+      expect((await a.call("PUT", `/api/peers/${p}/shared-agents/${id}`, {})).status, id).toBe(404);
+      expect(refOf(a, p, id), id).toBeUndefined();
+    }
   });
 
   it("a cut pairing is 404, an unknown one too", async () => {
