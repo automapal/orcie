@@ -360,7 +360,8 @@ export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "
  * the provider signs out and cleared when it signs in again, each with an `agent` event. It is sent whether or not the agent is
  * paused; when both apply, clients show the pause (from `paused` and the pause state), per the lead's ruling.
  */
-export type AgentStatus = "idle" | "working" | "queued" | "browsing" | "stopped" | "unhealthy" | "provider_signed_out";
+// #179 gap 3 (Q191): "starting" while the install builds its agent images after an update; idle again once they are ready.
+export type AgentStatus = "idle" | "working" | "queued" | "browsing" | "stopped" | "unhealthy" | "provider_signed_out" | "starting";
 
 export type StreamEventType = StreamEvent["type"];
 

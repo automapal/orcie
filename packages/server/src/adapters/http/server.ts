@@ -10082,7 +10082,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!router.hold(a.id)) return send(res, 409, { error: "this agent is already being laid off", code: "laying_off" });
           try {
             router.stop(a.id);
-            for (let i = 0; i < 100 && router.status(a.id) !== "idle"; i++) await new Promise((r) => setTimeout(r, 50));
+            for (let i = 0; i < 100 && router.status(a.id) === "working"; i++) await new Promise((r) => setTimeout(r, 50));
             // D114: laying off a host agent ends its tmux session and leaves its folder (the owner's own files) as it is.
             if (a.providerId === HOST_PROVIDER) await hostSessions?.stop(a.id).catch(() => undefined);
             if (a.providerId === HOST_PROVIDER && control.hostLink?.(a.id)) { audit.record({ kind: "host.unlinked", agentId: a.id, detail: control.hostLink(a.id)! }, clock.now()); control.setHostLink?.(a.id, undefined); } // lay-off lets the owner's session go and frees its name

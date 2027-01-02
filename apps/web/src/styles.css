@@ -147,6 +147,8 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .dot-queued { background: var(--warn); }
 .dot-stopped { background: var(--off); }
 .dot-unhealthy { background: var(--bad); }
+/* #179: starting while its image is built: the waiting colour, breathing, so it reads as on its way rather than broken. */
+.dot-starting { background: var(--warn); animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .hue-0 { background: #c0392b; } .hue-1 { background: #d35400; } .hue-2 { background: #b7950b; } .hue-3 { background: #27ae60; }
 .hue-4 { background: #16a085; } .hue-5 { background: #2980b9; } .hue-6 { background: #3b5bdb; } .hue-7 { background: #8e44ad; }

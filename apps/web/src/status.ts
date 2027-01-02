@@ -5,7 +5,8 @@ import type { AgentStatus, ConversationView } from "./contract";
 // One status per agent, the same everywhere (design §5). "browsing" is a kind of working with its own dot and words (D62:
 // every agent has a browser, so the owner should see when one is out on the web): everything that asks "is it working?"
 // uses `isBusy`, which counts both.
-export type UiStatus = "idle" | "working" | "browsing" | "queued" | "stopped" | "unhealthy";
+// "starting" (#179): the install is building its agent images after an update; the agent answers once they are ready.
+export type UiStatus = "idle" | "working" | "browsing" | "queued" | "stopped" | "unhealthy" | "starting";
 
 export function isBusy(s: UiStatus | undefined): boolean { return s === "working" || s === "browsing"; }
 
@@ -16,6 +17,7 @@ export function uiStatus(s: AgentStatus | string | undefined): UiStatus {
     case "browsing": return "browsing";
     case "queued": return "queued";
     case "stopped": return "stopped";
+    case "starting": return "starting";
     default: return "unhealthy";
   }
 }

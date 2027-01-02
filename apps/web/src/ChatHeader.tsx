@@ -106,6 +106,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
     line = signedOut ? (providerOff ? tr("header.providerOff", { name: providerOff }) : tr("header.providerSignedOut")) : tr("header.paused");
     dot = signedOut ? "unhealthy" : "stopped";
   } else if (dot === "stopped") line = tr("header.stopped");
+  else if (dot === "starting") line = tr("header.starting"); // #179: the agent images are being built after an update
   else if (dot === "unhealthy") line = tr("header.unavailable");
   else line = tr("header.idle");
   // As the earlier Orcie header: "Idle · Backend engineer · opus-5-5" on one line under the name (L2).
@@ -166,7 +167,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {!isRoom && (agent as { paused?: boolean } | undefined)?.paused ? <span className="tag paused-agent-tag" data-testid="agent-paused-tag" title={tr("header.tag.paused.title")}>{tr("header.paused")}</span> : null}
           {!isRoom && !(agent as { paused?: boolean } | undefined)?.paused && (agent as { overLimit?: string } | undefined)?.overLimit ? <span className="tag paused-agent-tag" data-testid="agent-limit-tag" title={tr("header.tag.limit.title")}>{tr("header.tag.limit")}</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
-          {line ? <>{(isPair && !working) || noDot ? null : <><StatusDot status={dot} decorative /> </>}<span className="subtitle-line" data-testid={signedOut ? "provider-signed-out" : isPair ? "pair-subtitle" : undefined}>{line}</span></> : null}
+          {line ? <>{(isPair && !working) || noDot ? null : <><StatusDot status={dot} decorative /> </>}<span className="subtitle-line" data-testid={signedOut ? "provider-signed-out" : isPair ? "pair-subtitle" : !isRoom && dot === "starting" ? "agent-starting" : undefined}>{line}</span></> : null}
           {signedOut && onOpenSettings ? <> <button type="button" className="link" data-testid="provider-signed-out-settings" onClick={onOpenSettings}>{providerOff ? tr("header.signInTo", { name: providerOff }) : tr("notice.action.settings")}</button></> : null}
         </p>
         {/* The owner's report: the status gets its own line, in full; role, model and size go on the line under it. */}

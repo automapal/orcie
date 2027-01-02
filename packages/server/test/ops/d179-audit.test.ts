@@ -94,11 +94,9 @@ describe("#179 audit: after an upgrade the server listens first and builds the a
     expect(existsSync(buildingMark(m.deps))).toBe(false); // and it knows when it is over
   });
 
-  // Gap: nothing tells the owner an agent is waiting for its image until a turn has already failed. AgentStatus has no
-  // starting/building state, the server never sends one while the mark is there, and the web (Sidebar, ChatHeader) has nothing
-  // to show; the only sign is the turn.images_building notice posted after a message fails. (`orcie status` also says just
-  // "running" during a listen-first rebuild: its "starting: building the agent images" line only shows while the server is down.)
-  it.fails("(3) agents show \"starting: building the agent image\" until the image is ready", () => {
+  // Met (Q191 [automapal-orcie-frontend]): while the mark is there the server reports an agent as "starting" (AgentStatus), and
+  // Sidebar/ChatHeader say "Starting: building the agent image"; it goes back to idle once the image is ready (router test below).
+  it("(3) agents show \"starting: building the agent image\" until the image is ready", () => {
     const status = /export type AgentStatus = ([^;]*);/.exec(src("../../../contract/src/events.ts"))?.[1] ?? "";
     expect(status).toMatch(/"(starting|building)[a-z_]*"/);
     expect(src("../../../../apps/web/src/i18n/en.json")).toMatch(/"starting: building the agent image"|Starting: building the agent image/);
@@ -135,6 +133,23 @@ describe("#179 audit: after an upgrade the server listens first and builds the a
       expect(fake.turns).toHaveLength(2);
       expect(fake.turns[1]!.prompt).toContain("hello after the upgrade");
       expect(texts()).toContain("here it is");
+    });
+
+    it("(3) while the image builds an agent is \"starting\", and idle (published) once it is ready", async () => {
+      const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+      const ext = store.createAgent({ name: "Ext", providerId: "external", model: "m" });
+      expect(router.status(a.id)).toBe("starting");
+      expect(router.status(ext.id)).toBe("idle"); // no container: nothing to build for it
+      const events: Array<{ type: string; agentId?: string; status?: string }> = [];
+      const off = store.onEvent((_id, json) => events.push(JSON.parse(json)));
+      router.tick();
+      expect(events.filter((e) => e.type === "agent")).toEqual([]); // nothing changed: nothing published
+      building = false;
+      router.tick(); await router.idle();
+      off();
+      expect(router.status(a.id)).toBe("idle");
+      expect(events.some((e) => e.type === "agent" && e.agentId === a.id && e.status === "idle")).toBe(true); // the page clears it
+      expect(events.some((e) => e.type === "agent" && e.agentId === ext.id)).toBe(false);
     });
   });
 });
