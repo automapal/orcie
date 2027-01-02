@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { PLUGIN_CLOUD_CALL_LIMITS as L, type PluginCloudCallRequest } from "@orcie/contract";
+import { PLUGIN_CLOUD_CALL_LIMITS as L, type PluginCloudCallRequest, type PluginCloudCallWire } from "@orcie/contract";
 import { createCloudSignIn, SIGN_CHAT_CALL } from "../../src/adapters/cloud-client.js";
 import { openSqliteCloud } from "../../src/adapters/sqlite-cloud.js";
 import { base64Bytes, createCloudCall, type CloudCallSend, type SharedBinding } from "../../src/domain/cloud-call.js";
@@ -19,7 +19,7 @@ const DOWNLOAD = { method: "GET", path: "media/xyz", media: true };
 
 function world() {
   let now = 1_800_000_000_000;
-  const sent: PluginCloudCallRequest[] = [];
+  const sent: PluginCloudCallWire[] = [];
   const c = createCloudCall({
     sharedBinding: () => SHARED,
     send: async (_b, req): Promise<CloudCallSend> => { sent.push(req); return { kind: "ok", status: 200, headers: {}, body: req.media ? b64(L.mediaBytes) : "{}" }; },
@@ -107,7 +107,7 @@ function client(reply: () => Response) {
   const store = openSqliteCloud(d);
   store.setRegistration({ instanceId: "inst_abc", registeredAt: "2026-12-06T00:00:00Z" });
   const c = createCloudSignIn({ store, root: root.publicKey, instanceKey: inst.privateKey, instancePublic: inst.publicKey.export({ type: "spki", format: "der" }).subarray(12), nowS: () => 1_800_000_000, nowMs: () => 1_800_000_000_000, fetch: fetchFn, base: "https://cloud.test" });
-  return { chatCall: (req: PluginCloudCallRequest) => c.chatCall!(SHARED, req), calls, inst };
+  return { chatCall: (req: PluginCloudCallWire) => c.chatCall!(SHARED, req), calls, inst };
 }
 const sentJson = (w: { calls: Array<{ body: string }> }) => JSON.parse(w.calls[0]!.body) as Record<string, unknown>;
 
@@ -141,7 +141,7 @@ describe("Q163 chatCall upload on the wire (cloud client)", () => {
   });
   it("a cloud refusal of an upload (413 too_large, 400 malformed) is cloud_refused, 429 is rate_limited", async () => {
     const err = (status: number, error: string) => () => new Response(JSON.stringify({ error }), { status });
-    const up: PluginCloudCallRequest = { method: "POST", path: "spaces/AAA/attachments:upload", upload: { content_type: "image/png", data: b64(3) } };
+    const up: PluginCloudCallWire = { method: "POST", path: "spaces/AAA/attachments:upload", upload: { content_type: "image/png", data: b64(3) } };
     expect(await client(err(413, "too_large")).chatCall(up)).toEqual({ kind: "error", code: "cloud_refused" });
     expect(await client(err(400, "malformed")).chatCall(up)).toEqual({ kind: "error", code: "cloud_refused" });
     expect(await client(err(429, "rate_limited")).chatCall(up)).toEqual({ kind: "error", code: "rate_limited" });

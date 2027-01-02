@@ -420,11 +420,17 @@ export const PLUGIN_CLOUD_CALL_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE
 export const PLUGIN_CLOUD_CALL_CODES = ["bad_params", "not_shared", "rate_limited", "path_not_allowed", "cloud_refused", "cloud_unreachable", "bad_response", "save_used", "too_large", "revoked"] as const;
 export type PluginCloudCallCode = (typeof PLUGIN_CLOUD_CALL_CODES)[number];
 /** Q163 [automapal-orcie-be-2]: a file to upload: `data` is base64 (as a download gives it) or base64url, at most `mediaBytes` decoded. */
-export interface PluginCloudCallUpload { content_type: string; data: string }
+/** Q164 [automapal-orcie-be-4]: or `fileRef`, a `channel.reply` file of the running reply (as `fetch`'s `bodyFile`); core reads it.
+ * Exactly one of the two; a fileRef's `content_type` must be the file's own, and the file at most `mediaBytes`. */
+export type PluginCloudCallUpload = { content_type: string; data: string; fileRef?: undefined } | { content_type: string; fileRef: string; data?: undefined };
+/** Q164: what core hands the cloud: a fileRef already read into `data`. */
+export type PluginCloudCallWire = Omit<PluginCloudCallRequest, "upload" | "saveTo"> & { upload?: { content_type: string; data: string } };
 /**
  * `path` is relative to the provider's API root (`spaces/…`, `media/…`); `body` is the text of a JSON object; `media` asks for the
  * answer's body as base64 (a download). Q163: `upload` sends a file with a `POST` (the cloud allows it on the upload path only),
  * `body` then being its metadata. An upload counts its size toward `mediaBytesPerDay`.
+ * Q164 [automapal-orcie-be-4]: a fileRef upload's own refusals: `bad_params` (not this reply's ref, or the wrong content type),
+ * `too_large` (over `mediaBytes` or the binding's file cap) and `revoked`.
  * Q165 [automapal-orcie-be-3]: `saveTo` (a `channel.file_get` saveRef, with GET and `media: true` only) writes the file into that
  * slot instead, and the answer has `size` and no `body`. The scope is then the saveRef's own binding.
  */
