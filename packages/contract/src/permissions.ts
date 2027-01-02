@@ -35,8 +35,8 @@ export const OWNER_ONLY_PERMISSIONS: readonly PermissionKey[] = [
 ];
 
 /** Roles the owner may edit. `owner` is fixed. */
-export type EditableRole = "member" | "viewer";
-export const EDITABLE_ROLES: readonly EditableRole[] = ["member", "viewer"];
+export type EditableRole = "member";
+export const EDITABLE_ROLES: readonly EditableRole[] = ["member"];
 
 export function isPermissionKey(v: unknown): v is PermissionKey {
   return typeof v === "string" && (PERMISSION_KEYS as readonly string[]).includes(v);
@@ -231,7 +231,7 @@ export type PrincipalKind = "person" | "role" | "group" | "room" | "workspace";
 export type Principal = `person:${string}` | `role:${string}` | `group:${string}` | `room:${string}` | "workspace:*";
 
 /** Built-in role names. `owner` is fixed: a policy naming it is 400 `fixed_role`. */
-export const BUILTIN_ROLES = ["owner", "member", "viewer"] as const;
+export const BUILTIN_ROLES = ["owner", "member"] as const;
 export type BuiltinRole = (typeof BUILTIN_ROLES)[number];
 
 /** §8: a custom role name; a built-in name is 409 at the API, not a grammar error. */

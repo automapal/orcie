@@ -76,10 +76,10 @@ describe("#1633 acceptance audit [automapal-orcie-be-2]", () => {
   it("1. a permission table per role, with defaults that keep today's owner/member behaviour", async () => {
     const w = await world("member");
     const roles = (await json(await call(w.owner, "GET", "/api/roles"))).roles as any[];
-    expect(roles.map((r) => r.role)).toEqual(["owner", "member", "viewer"]);
+    // D3667 slice 1 (Q192) [automapal-orcie-fe]: viewer left the wire; it stays server-side until Q193.
+    expect(roles.map((r) => r.role)).toEqual(["owner", "member"]);
     expect(roles[0]).toMatchObject({ role: "owner", perms: [...PERMISSION_KEYS], fixed: true });
     expect(roles[1]).toMatchObject({ role: "member", perms: [...ROLE_DEFAULTS.member], fixed: false });
-    expect(roles[2]).toMatchObject({ role: "viewer", perms: [...ROLE_DEFAULTS.viewer], fixed: false });
     for (const k of OWNER_ONLY) expect(ROLE_DEFAULTS.member).not.toContain(k);
     // today's behaviour: the owner holds every key, a member posts in their room and lists it
     expect((await sessionOf(w.owner.cookie)).perms).toEqual([...PERMISSION_KEYS]);

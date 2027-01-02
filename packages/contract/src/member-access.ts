@@ -31,14 +31,14 @@ export interface AccessRequest {
   readonly requestedAt: string;
   readonly expiresAt: string; // pending rows are deleted after 14 days
   /** #1632 slice 4: the role the sign-in source's group map suggests; approving without a role uses it. Absent when none is mapped. */
-  readonly suggestedRole?: "member" | "viewer";
+  readonly suggestedRole?: "member";
 }
 export interface AccessRequestsBody { readonly requests: readonly AccessRequest[]; readonly full: boolean }
 
 /** POST /api/people/:id/approve (owner, two-step, CSRF). Defaults are the safest: read-only, no rooms, no agents. */
 export interface ApproveBody {
   /** D115: "owner" (first owner only, on an invite or a single-use link) makes a co-owner: no rooms, agents or canSend with it. */
-  readonly role?: "member" | "viewer" | "owner";
+  readonly role?: "member" | "owner";
   readonly canSend?: boolean;
   readonly rooms?: readonly string[];
   readonly agents?: readonly string[];
@@ -58,7 +58,7 @@ export interface Invite {
   readonly createdAt: string;
   readonly expiresAt: string; // 14 days after creation; single use
   /** GET /api/invites only, and only on an open invite (owner route); never on create/PUT replies. */
-  readonly grants?: { readonly role: "member" | "viewer"; readonly canSend: boolean; readonly rooms: readonly string[]; readonly agents: readonly string[] };
+  readonly grants?: { readonly role: "member" | "owner"; readonly canSend: boolean; readonly rooms: readonly string[]; readonly agents: readonly string[] };
 }
 export interface InvitesBody { readonly invites: readonly Invite[] }
 export interface InviteCreate extends ApproveBody { readonly email: string }
@@ -80,7 +80,7 @@ export interface InviteLink {
   readonly expiresAt: string;
   readonly state: InviteLinkState;
   readonly letInWithoutAsking: boolean;
-  readonly role: "member" | "viewer";
+  readonly role: "member" | "owner";
   readonly canSend: boolean;
   readonly rooms: readonly string[];
   readonly agents: readonly string[];

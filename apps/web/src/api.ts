@@ -1887,7 +1887,7 @@ export class Api {
       const ceiling = (parsePerms(row?.ceiling) ?? []).filter((k) => !OWNER_ONLY_PERMISSIONS.includes(k));
       return { ceiling, perms: (parsePerms(row?.perms) ?? []).filter((k) => ceiling.includes(k)) };
     };
-    return { member: grant("member"), viewer: grant("viewer") };
+    return { member: grant("member") };
   }
   /** #1633: sets a role's keys (PUT /api/roles/:role). Never sends a key past the role's ceiling; answers the saved list. */
   async saveRolePerms(role: EditableRole, keys: readonly PermissionKey[], ceiling: readonly PermissionKey[]): Promise<readonly PermissionKey[]> {
@@ -2422,6 +2422,10 @@ export class Api {
   /** #1660 §5 [automapal-orcie-fe-2]: end every session of this person now (204); their live views close and they sign in again. */
   async signOutPerson(personId: string): Promise<void> {
     await this.call<unknown>("POST", `/api/people/${Api.id(personId)}/signout`, {});
+  }
+  /** Q187 [automapal-orcie-fe-2]: removes a person for good (owner only; never yourself or the first owner); 204. */
+  async removePerson(personId: string): Promise<void> {
+    await this.call<unknown>("DELETE", `/api/people/${Api.id(personId)}`);
   }
   /** D109: a password member changes their own password; their other sign-ins end. */
   async changePassword(current: string, next: string): Promise<void> {

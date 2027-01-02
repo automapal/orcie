@@ -9,7 +9,7 @@ import "orcie/v1/options.proto";
 message SessionBody {
   string person_id = 1 [(rules) = {pattern: "^[A-Za-z0-9_-]{1,64}$", required: true}];
   string display_name = 2 [(rules).required = true];
-  string role = 3 [(rules) = {allowed: ["owner", "member", "viewer"], required: true}];
+  string role = 3 [(rules) = {allowed: ["owner", "member"], required: true}];
   // False until the owner passes the second factor.
   bool second_factor_passed = 4 [(rules).required = true];
   // Per-session anti-forgery token, sent as X-CSRF-Token on every write; never in a URL.

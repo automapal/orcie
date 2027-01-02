@@ -43,6 +43,8 @@ import { LEGACY_KEY, type Permission } from "@orcie/contract"; // #1672 slice 2 
 import { SHARER_WRITABLE_VERBS, SHARING_ERRORS, addsExecute, parseAgentSharingUpdate, type AgentSharing, type AgentSharingUpdate, type CheckContext, type Grants, type SharedWithMe, type SharedWithMeAgent } from "@orcie/contract";
 import { IMPLICIT_ONLY_VERBS, OWNER_ONLY_VERBS, PERMISSION_VERBS, PERMISSIONS, isPermission, parsePrincipal, parseResource, resourceFits } from "@orcie/contract"; // #1672 slice 3 [automapal-orcie-be-3]
 import { BUILTIN_ROLES, isCustomRoleName, type CustomRole } from "@orcie/contract"; // #1672 slice 4 [automapal-orcie-be-3]
+// D3667 slice 1 (Q192) [automapal-orcie-fe]: viewer left the contract but people still hold it until Q193, so its name stays reserved.
+const RESERVED_ROLES: readonly string[] = [...BUILTIN_ROLES, "viewer"];
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { derive, openServerKey } from "../server-key.js";
@@ -1729,7 +1731,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** C4: the owner's view of a room gains its shares (host) or its mirror (guest); members never get either. */
   const withC4 = (c: ConversationView): ConversationView => {
-    if (c.kind === "member-dm") { const md = store.memberDmOf(c.id), p = md && people.get(md.personId); return { ...c, member: { name: p ? memberLabel(p) : "Member" } }; } // D116: the owners see whose chat it is
+    if (c.kind === "member-dm") { const md = store.memberDmOf(c.id), p = md && people.get(md.personId); return { ...c, member: { name: p ? memberLabel(p) : "Removed person" } }; } // D116: the owners see whose chat it is
     if (c.kind === "room" || c.kind === "owner-dm" || c.kind === "agent-pair") c = { ...c, relaxed: { mode: store.relaxedMode(c.id) ?? "default", effective: relaxedFor(c.id), ...(store.relaxedMode(c.id) === "on" && control.relaxedSince() === undefined ? { inactive: true as const } : {}) } };
     if (c.kind !== "room") return c;
     const note = store.roomNote?.(c.id) ?? ""; // D91 point 4 [automapal-orcie-be-3]: the owners' view only; local to this Orcie
@@ -4646,7 +4648,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     ...people.list().filter((p) => p.role !== "owner" && seer(p, pass)(cid)).map((p) => ({ id: p.id, name: memberLabel(p), role: (p.role === "viewer" ? "viewer" : "member") as "member" | "viewer" })),
   ];
   /** D115: neither owner sees the other's direct messages (the first owner's is `dm-<agent>`, a co-owner's `dm-<agent>-<id>`). */
-  const dmHiddenFrom = (p: { id: string }, cid: string) => { const o = store.dmOwnerOf(cid); return o !== undefined && o !== p.id; };
+  // Q187 / D3667 §3: a removed co-owner's DM is no longer anyone's own, so every owner reads it (read-only: it is archived).
+  const dmHiddenFrom = (p: { id: string }, cid: string) => { const o = store.dmOwnerOf(cid); return o !== undefined && o !== p.id && (o === OWNER_ID || people.get(o) !== undefined); };
   /** #1639 [automapal-orcie-be-4]: a conversation the person may pin is one GET /api/conversations lists for them. */
   const pinVisible = (p: Person, cid: string): boolean => {
     if (p.role !== "owner") return canSee(p, cid);
@@ -4656,10 +4659,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** A co-owner's own DM with every agent, made when they need it (the list is read, or a message is posted). */
   const ensureCoOwnerDms = (p: Person) => { if (isCoOwner(p)) for (const a of store.agents()) store.ensureCoOwnerDm(a.id, p.id); };
   /** D115: old posts of the first owner are stored as "Owner"; every owner line shows its owner's current name. */
+  /** Q187: the id people.create gives a person (`p_` and 12 base64url characters); "owner", "remote" and plugin ids are not. */
+  const PERSON_ID = /^p_[A-Za-z0-9_-]{12}$/;
   const ownerNamed = (m: { senderId: string; senderRole: string; senderName: string }) => {
+    if (m.senderRole !== "owner" && m.senderRole !== "member") return m.senderName;
+    const o = PERSON_ID.test(m.senderId) ? people.get(m.senderId) : undefined;
+    if (!o && PERSON_ID.test(m.senderId)) return "Removed person"; // Q187 [automapal-orcie-fe-2]: DELETE /api/people/:id keeps their lines, not their name
     if (m.senderRole !== "owner") return m.senderName;
-    const o = people.get(m.senderId);
-    return o && o.role === "owner" ? ownerName(o) : m.senderName;
+    const f = o ?? people.get(m.senderId);
+    return f && f.role === "owner" ? ownerName(f) : m.senderName;
   };
   /** #358: the name a shared-room line from an owner goes out with (room.msg sender.displayName): the owner's own Orcie name,
    *  not the stored "Owner" placeholder, and never an email address or its local part. */
@@ -6653,7 +6661,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return send(res, 200, { perDay: people.dmCap(person.id) });
         }
         // #1633 [automapal-orcie-be-4] (d1632 §5): Settings → People → Roles. Owner routes, so two-step and scoped owners are the gate's.
-        case "GET /api/roles": return send(res, 200, { roles: roles.list(), custom: policiesStore.customRoles(), defaultRole: policiesStore.defaultRole() });
+        // D3667 slice 1 (Q192) [automapal-orcie-fe]: the contract has no viewer; a legacy viewer-based role is sent as member-based.
+        case "GET /api/roles": return send(res, 200, { roles: roles.list(), custom: policiesStore.customRoles().map((r) => ({ ...r, base: "member" as const })), defaultRole: policiesStore.defaultRole() });
         // #1672 slice 4 [automapal-orcie-be-3] (d1672 §12 item 4): custom roles, each on a base level (member or viewer), and the
         // role a newly approved person gets. Owner routes behind the second step, as PUT /api/roles/:role. Built-in roles stay.
         case "POST /api/roles":
@@ -6671,7 +6680,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (method === "DELETE") {
             req.resume();
             const name = hit.params["role"] ?? "";
-            if ((BUILTIN_ROLES as readonly string[]).includes(name)) return err(409, "builtin_role");
+            if (RESERVED_ROLES.includes(name)) return err(409, "builtin_role");
             if (!policiesStore.customRoles().some((r) => r.name === name)) return notFound(res);
             const holders = people.list().filter((p) => p.customRole === name).map((p) => p.id);
             const groups = signinSources.list().flatMap((src) => signinSourceStore.groupRoles(src.id).filter((g) => g.role === name).map((g) => ({ source: src.id, group: g.group })));
@@ -6697,10 +6706,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "base,label,name") return err(400, "bad_request", { detail: "exactly {name, label, base}" });
           const name = b["name"], label = b["label"], base = b["base"];
-          if (typeof name === "string" && (BUILTIN_ROLES as readonly string[]).includes(name)) return err(409, "builtin_role");
+          if (typeof name === "string" && RESERVED_ROLES.includes(name)) return err(409, "builtin_role");
           if (!isCustomRoleName(name)) return err(400, "bad_request", { detail: "name is /^[a-z][a-z0-9-]{1,30}$/" });
           if (typeof label !== "string" || label.trim().length === 0 || label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) return err(400, "bad_request", { detail: "label is 1-60 characters" });
-          if (base !== "member" && base !== "viewer") return err(400, "bad_request", { detail: "base is member or viewer" });
+          if (base !== "member") return err(400, "bad_request", { detail: "base is member" }); // D3667 (Q192): no viewer base
           const made: CustomRole = { name, label: label.trim(), base };
           if (!policiesStore.addCustomRole(made, clock.now())) return err(409, "exists");
           audit.record({ kind: "role.create", detail: `${name} base=${base}` }, clock.now());
@@ -6763,7 +6772,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           };
           if (method === "GET") {
             const wantP = url.searchParams.get("principal"), wantR = url.searchParams.get("resource");
-            const builtin = (["member", "viewer"] as const).flatMap((role) => BUILTIN_DEFAULTS[role].map((d) => ({ principal: `role:${role}`, effect: "allow", perm: d.perm, resource: d.resource as string, builtin: true as const })));
+            const builtin = (["member"] as const).flatMap((role) => BUILTIN_DEFAULTS[role].map((d) => ({ principal: `role:${role}`, effect: "allow", perm: d.perm, resource: d.resource as string, builtin: true as const })));
             const rows = [...builtin, ...policiesStore.rows().map(shown)];
             return send(res, 200, { policies: rows.filter((r) => (wantP === null || r.principal === wantP) && (wantR === null || r.resource === wantR)), version: policiesStore.version() });
           }
@@ -6980,6 +6989,43 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           cutStreams(ended);
           audit.record({ kind: "person.signed_out", detail: `${person.id} by ${session!.person.id}` }, clock.now());
           if (ended.includes(session!.key)) res.setHeader("Set-Cookie", `${sidOf(req)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureReq(req) ? "; Secure" : ""}`);
+          return send(res, 204);
+        }
+        case "DELETE /api/people/:id": {
+          // Q187 [automapal-orcie-fe-2]: remove a person for good. Owner only; never yourself, never the first owner (so never the last
+          // owner), and only the first owner removes a co-owner. Every sign-in ends; their grants, person:<id> policy rows, DM cap and
+          // sign-in links go; their past messages stay and show as "Removed person" (ownerNamed).
+          req.resume();
+          const person = people.get(id!);
+          if (!person) return send(res, 404, { error: "not_found" });
+          if (person.id === session!.person.id) return send(res, 409, { error: "self", code: "self" });
+          if (person.id === OWNER_ID) return send(res, 409, { error: "owner_record", code: "owner_record" });
+          if (isCoOwner(person) && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+          if (person.role === "owner" && people.list().filter((p) => p.role === "owner" && p.state !== "disabled").length <= 1) return send(res, 409, { error: "last_owner", code: "last_owner" });
+          const rows = policiesStore.rows().filter((r) => r.principalKind === "person" && r.principalId === person.id);
+          const after = revokeSnapshotOf([...agentsReachedBy(person.id, []), ...rows.flatMap((r) => policyAgents(r.resource))]);
+          cutStreams(sessions.deletePerson(person.id));
+          endAgentGrants({ personId: person.id });
+          twoOf(person)?.reset();
+          passwords.remove(person.id);
+          notifyPrefs.forget(person.id); void pluginHost.forgetPerson(person.id); pushSubs.forget(person.id);
+          signinSourceStore.dropPersonGroups(person.id);
+          for (const r of rows) {
+            if (r.id) policiesStore.remove(r.id);
+            audit.record({ kind: "policy.set", detail: `-${r.effect} ${r.perm} ${r.resource} person:${r.principalId} (by ${session!.person.id})` }, clock.now());
+          }
+          // D3667 §3: rooms they own pass to the owner removing them; their own DMs with agents stay for owners, read-only (archived).
+          const rooms = store.roomsCreatedBy?.(person.id) ?? [];
+          for (const rid of rooms) store.setRoomCreator?.(rid, session!.person.id);
+          const dms = store.closePersonDms?.(person.id) ?? [];
+          people.remove(person.id);
+          for (const rid of rooms) for (const [sign, who] of [["-", person.id], ["+", session!.person.id]] as const) audit.record({ kind: "room.admin", detail: `${sign}${who} ${rid} (by ${session!.person.id})` }, clock.now());
+          if (dms.length) store.publishEvent({ type: "resync" }); // owners' clients refetch: the DMs show as archived (no composer)
+          audit.record({ kind: "person.removed", detail: `${person.id} (${person.role}) by ${session!.person.id}` }, clock.now());
+          if (rows.length) store.publishEvent({ type: "policy.changed", version: policiesStore.version(), personId: person.id });
+          after();
+          recheckTodos(person.id);
+          publishAccess();
           return send(res, 204);
         }
         case "GET /api/sessions":
@@ -7332,7 +7378,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const deniedUntil = !isOwner && me.state === "pending" ? people.denial(me.id, clock.now()) : undefined;
           const status: MemberStatus | undefined = isOwner ? undefined : deniedUntil ? "denied" : me.state !== "approved" ? "pending" : "approved";
           const body: SessionBody = {
-            personId: me.id, displayName: me.displayName, role: me.role, csrfToken: session!.csrf,
+            // D3667 slice 1 (Q192) [automapal-orcie-fe]: a legacy viewer is sent as a member; canSend below stays false for them.
+            personId: me.id, displayName: me.displayName, role: me.role === "viewer" ? "member" : me.role, csrfToken: session!.csrf,
             secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: mine ? mine.enrolled() : false,
             personState: me.state,
             ...(me.locale ? { locale: me.locale } : {}),
@@ -7351,7 +7398,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             via: viaOf(req),
             // D94: who is signed in, for everyone; who owns this Orcie and how it is connected, for the owner only. A member's or
             // viewer's body carries no address but their own (the keys are left out, never sent empty).
-            ...(me.email ? { me: { email: me.email, role: me.role } } : {}),
+            ...(me.email ? { me: { email: me.email, role: me.role === "viewer" ? "member" : me.role } } : {}),
             ...(isOwner ? accountOf() : {}),
           };
           return send(res, 200, body);

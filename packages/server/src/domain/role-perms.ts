@@ -3,24 +3,30 @@
 // existed, and that default is also the ceiling: the owner may remove keys and add back only keys from it. A key only narrows.
 import { PERMISSION_KEYS, isPermissionKey, type EditableRole, type PermissionKey, type RolePerms } from "@orcie/contract";
 
-export const ROLE_DEFAULTS: Readonly<Record<EditableRole, readonly PermissionKey[]>> = {
+/**
+ * D3667 slice 1 (Q192) [automapal-orcie-fe]: the contract has no viewer any more; a viewer is a server-side legacy role until
+ * slice 2 (Q193) moves viewers to member (d3667 §5). It keeps its old keys here and is never sent: list() shows member only.
+ */
+export type LegacyRole = EditableRole | "viewer";
+
+export const ROLE_DEFAULTS: Readonly<Record<LegacyRole, readonly PermissionKey[]>> = {
   member: ["rooms.read", "rooms.post", "agents.view", "agents.manage"],
   viewer: ["rooms.read", "agents.view"],
 };
 
-export const isEditableRole = (r: unknown): r is EditableRole => r === "member" || r === "viewer";
+export const isEditableRole = (r: unknown): r is LegacyRole => r === "member" || r === "viewer";
 
 /**
  * What the store keeps: only the keys the owner turned off for a role (D1632 §5a). Nothing stored means the defaults, and a key
  * added to a role's defaults in a later release is on without a migration. Unknown stored keys are ignored.
  */
 export interface RolePermsStore {
-  off(role: EditableRole): readonly string[];
-  setOff(role: EditableRole, off: readonly PermissionKey[], at: Date): void;
+  off(role: LegacyRole): readonly string[];
+  setOff(role: LegacyRole, off: readonly PermissionKey[], at: Date): void;
 }
 
 export function rolePerms(store: RolePermsStore) {
-  const current = (role: EditableRole): PermissionKey[] => { const off = store.off(role); return ROLE_DEFAULTS[role].filter((k) => !off.includes(k)); };
+  const current = (role: LegacyRole): PermissionKey[] => { const off = store.off(role); return ROLE_DEFAULTS[role].filter((k) => !off.includes(k)); };
   return {
     current,
     /** The keys a person of `role` holds now: every key for owner, none for an unknown role. */
@@ -32,7 +38,7 @@ export function rolePerms(store: RolePermsStore) {
     removed: (role: string, perm: PermissionKey): boolean => isEditableRole(role) && ROLE_DEFAULTS[role].includes(perm) && !current(role).includes(perm),
     list: (): RolePerms[] => [
       { role: "owner", perms: [...PERMISSION_KEYS], ceiling: [...PERMISSION_KEYS], fixed: true },
-      ...(["member", "viewer"] as const).map((r) => ({ role: r, perms: current(r), ceiling: [...ROLE_DEFAULTS[r]], fixed: false })),
+      ...(["member"] as const).map((r) => ({ role: r, perms: current(r), ceiling: [...ROLE_DEFAULTS[r]], fixed: false })),
     ],
     /** Validates and stores a full new key set. */
     update: (role: string, perms: unknown, at: Date): { ok: true; before: PermissionKey[]; after: PermissionKey[] } | { ok: false; code: "fixed_role" | "bad_request" | "outside_ceiling"; perm?: string } => {

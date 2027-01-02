@@ -136,7 +136,7 @@ describe("#1633 gap 7: PUT /api/people/access [automapal-orcie-be-2]", () => {
     const byId = (id: string) => people.find((p) => p.id === id);
     expect(byId(ann.id)).toMatchObject({ role: "viewer", canSend: false, roleByHand: true, grants: { rooms: [w.room], agents: ["echo"] } });
     expect(byId(cat.id)).toMatchObject({ role: "member", canSend: true });
-    expect((await sessionOf(ann.cookie)).role).toBe("viewer");
+    expect(await sessionOf(ann.cookie)).toMatchObject({ role: "member", canSend: false }); // D3667 slice 1 (Q192) [automapal-orcie-fe]: a legacy viewer is sent as a member who cannot send
     const audit = JSON.stringify(await json(await call(w.owner, "GET", "/api/audit?limit=200")));
     expect(audit).toContain(`${bob.id}: role viewer, canSend false, 1 room(s), 1 agent(s) (bulk)`);
   });

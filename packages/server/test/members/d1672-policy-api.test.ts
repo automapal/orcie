@@ -165,7 +165,7 @@ describe("#1672 slice 3 Policy API (§8)", () => {
     const w = await world();
     const first = await json(await call(w.owner, "GET", "/api/policies"));
     expect(first.policies).toContainEqual({ principal: "role:member", effect: "allow", perm: "room.read", resource: "room:granted", builtin: true });
-    expect(first.policies).toContainEqual({ principal: "role:viewer", effect: "allow", perm: "agent.view", resource: "agent:managed", builtin: true });
+    expect(first.policies.some((p: any) => p.principal === "role:viewer")).toBe(false); // D3667 slice 1 (Q192) [automapal-orcie-fe]: no built-in viewer rows on the wire
     expect(first.policies.every((p: any) => p.builtin)).toBe(true);
     const r = await w.add(`person:${w.mia.id}`, "allow", "agent.configure", `agent:${w.B}`);
     expect(r.status).toBe(201);

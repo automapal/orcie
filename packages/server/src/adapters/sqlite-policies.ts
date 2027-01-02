@@ -11,6 +11,9 @@ import { beginSetup } from "./sqlite-setup.js";
 import type { PolicyRow } from "../domain/policies.js";
 import type { RolePermsStore } from "../domain/role-perms.js";
 
+/** A custom role as stored: the base may still be the legacy `viewer` (d3667 §5, moved to member by Q193). */
+export type StoredCustomRole = Omit<CustomRole, "base"> & { readonly base: "member" | "viewer" };
+
 const SHARE_VERBS: readonly string[] = SHARER_WRITABLE_VERBS;
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -34,7 +37,8 @@ export interface PoliciesStore extends RolePermsStore {
    */
   replaceAgentShares(agentId: string, next: readonly Omit<PolicyInput, "createdBy" | "effect">[], by: string, at: Date): { added: PolicyRow[]; removed: PolicyRow[] };
   /** #1672 slice 4 (d1672 §2, §7): the custom roles, oldest first. */
-  customRoles(): CustomRole[];
+  /** D3667 slice 1 (Q192) [automapal-orcie-fe]: a stored base may still be the legacy viewer; GET /api/roles sends it as member. */
+  customRoles(): StoredCustomRole[];
   /** Adds a custom role and bumps the version; false when the name is taken. The caller checks the name. */
   addCustomRole(r: CustomRole, at: Date): boolean;
   /** Deletes a custom role and every policy naming it, in one transaction; the removed policies (for the audit), or null when no such role. */
@@ -166,7 +170,7 @@ export function openSqlitePolicies(dataDir: string, workspaceId: string): Polici
       return { added, removed };
     }),
     customRoles: () => (roleList.all(workspaceId) as Array<{ name: string; label: string; base: string }>)
-      .map((r) => ({ name: r.name, label: r.label, base: r.base === "member" ? "member" : "viewer" })),
+      .map((r): StoredCustomRole => ({ name: r.name, label: r.label, base: r.base === "member" ? "member" : "viewer" })),
     addCustomRole: (r, at) => tx(() => {
       const n = Number(roleIns.run(workspaceId, r.name, r.label, r.base, at.getTime()).changes);
       if (n) bump.run(workspaceId);

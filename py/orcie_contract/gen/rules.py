@@ -12,7 +12,7 @@ MemberStreamEventStatus = Literal["idle", "working", "browsing", "stopped", "unh
 OwnerStreamEventType = Literal["message", "conversation", "agent", "typing", "session-revoked", "resync"]
 OwnerStreamEventStatus = Literal["idle", "working", "browsing", "stopped", "unhealthy"]
 PersonViewState = Literal["pending", "approved", "disabled"]
-PersonViewRole = Literal["owner", "member", "viewer"]
+PersonViewRole = Literal["owner", "member"]
 PersonPatchState = Literal["approved", "disabled"]
 SigninSourceViewKind = Literal["google", "password", "plugin"]
 SigninSourceViewState = Literal["ok", "unavailable"]
@@ -20,7 +20,7 @@ SigninSourceSettingKind = Literal["google", "password", "plugin"]
 SigninSourceSettingState = Literal["ok", "unavailable"]
 SigninOutcomeSignin = Literal["failed", "rate_limited", "disabled"]
 PeopleRefusalError = Literal["pending", "not_found", "owner_record", "bad_request"]
-SessionBodyRole = Literal["owner", "member", "viewer"]
+SessionBodyRole = Literal["owner", "member"]
 SessionBodyPersonState = Literal["pending", "approved", "disabled"]
 SessionBodyVia = Literal["local", "public", "lan", "tailscale"]
 SessionBodyLocale = Literal["en", "zh-CN"]
@@ -401,8 +401,7 @@ RULES = {
       "kind": "string",
       "allowed": [
         "owner",
-        "member",
-        "viewer"
+        "member"
       ],
       "required": True
     },
@@ -647,8 +646,7 @@ RULES = {
       "kind": "string",
       "allowed": [
         "owner",
-        "member",
-        "viewer"
+        "member"
       ],
       "required": True
     },

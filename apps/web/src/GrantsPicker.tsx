@@ -43,8 +43,9 @@ export function useGrants(initial: GrantChoice = "viewer", from?: { choice: Gran
     if (!sc || sc.kind === "full") return opts.clearScope ? { role: "owner", rooms: [], ownerScope: null } : { role: "owner", rooms: [] };
     return { role: "owner", rooms: [], ownerScope: { agents: sc.kind === "agents" ? [...sc.agents] : [...(sc.keep ?? [])], orgNodes: sc.kind === "group" ? [...sc.nodes] : [], vault: [...sc.vault] } };
   };
+  // D3667 §5 (Q192): the wire has no viewer role; "read only" is a member without canSend until Q195 reworks this picker.
   const body = (): GrantsBody => (state.choice === "owner" ? scoped()
-    : { role: state.choice, ...(state.choice === "member" ? { canSend: true } : {}), rooms: [...state.rooms], ...(opts.agents ? { agents: [...state.agents] } : {}) });
+    : { role: "member", ...(state.choice === "member" ? { canSend: true } : {}), rooms: [...state.rooms], ...(opts.agents ? { agents: [...state.agents] } : {}) });
   return { state, set, body };
 }
 
