@@ -317,7 +317,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         } else {
           const name = d.ownAgent(f.agentId)?.name;
           d.audit("room.agent_add_refused", `mirror ${m.conversationId}: agent add refused: refused_by_host`);
-          d.notice(m.conversationId, `${m.hostOrg} did not accept ${name ?? "the agent"} in the room.`, ["room.external_refused_by_host", { host: m.hostOrg, agent: name ?? "" }]);
+          d.notice(m.conversationId, `${m.hostOrg} did not accept ${name ?? "the agent"} in the room.`, ["room.external_refused_by_host", { host: m.hostOrg, ...(name ? { agent: name } : {}) }]); // Q172: no empty agent, so the web says "an agent" [automapal-orcie-be-3]
         }
         d.changed?.(m.conversationId);
       },
