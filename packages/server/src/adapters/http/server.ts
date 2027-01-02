@@ -201,7 +201,7 @@ import { checkMcpAddress, pinnedMcpFetch, type EgressTls } from "../mcp-egress.j
 import type { TestMcpEgress } from "../test-mcp-egress.js";
 import type { TestPluginStore } from "../test-plugin-store.js";
 import { CONNECTOR_SERVER, CONNECTOR_TOOL, RESERVED_CONNECTORS } from "../../domain/activity.js";
-import { CONNECTOR_TIMEOUT_MS } from "../../domain/tool-gate.js";
+import { CONNECTOR_TIMEOUT_MS, createToolGate } from "../../domain/tool-gate.js";
 import { buildSnapshot, claudeConfigDir, diffFiles, discoverSkills, pickFiles, pruneSnapshots, skillsRoot, SkillsRefused, snapshotDir, snapshotFiles, type FoundSkill, type SkillRefusal } from "../../domain/skills.js";
 import { createDownloadPump, humanSize } from "../../domain/browser-downloads.js";
 import { REQUEST_LIMITS } from "@orcie/contract";
@@ -1753,6 +1753,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * The listener is open only while at least one external agent exists (QA on 06a21da): opened when the first is added, closed when
    * the last is laid off. A busy port leaves the platform running without it; a refused address stops start-up (07.5).
    */
+  const externalToolGate = createToolGate({ clock, audit, agentTainted: (agentId) => router.agentTainted(agentId) });
   const syncExternal = (): Promise<void> => (externalSync = externalSync.then(async () => {
     if (!opts.external) return;
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
@@ -1762,7 +1763,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           open: (aid) => store.peerDmsOfAgent(aid).some((x) => peerDms?.busy(x.conversationId) === true),
           charged: (aid, cid, day, t, n) => { const pd = store.peerDmOf(cid); if (pd) sharedAgents.addPeerUsage(aid, pd.peerId, day, t, n); },
           ended: (aid, cid) => { if (peerDms?.busy(cid)) queueMicrotask(() => peerDms?.turnEnded(cid, aid)); },
-        }, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, vault: externalVault, taskOf: externalTaskOf, startedBy: externalStartedBy, cardFlags: (aid, cid) => externalCardFlags(aid, cid), assignerCap: externalAssignerCap, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
+        }, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, vault: externalVault, taskOf: externalTaskOf, startedBy: externalStartedBy, cardFlags: (aid, cid) => externalCardFlags(aid, cid), assignerCap: externalAssignerCap, todos: () => todoService,
+          // #2036 row 1 [automapal-orcie-fe]: a platform tool for an external agent, through the container agents' handlers and the same
+          // tool gate (taint, argument size, timeout), one gate turn per call. toolsFor is made further down; it is read at call time.
+          tool: async (ctx, name, args) => { const g = externalToolGate.begin(ctx); try { return await g.wrap(toolsFor(ctx))(name, args); } finally { g.end(); } },
+          ...(opts.external.client ? { client: opts.external.client } : {}) });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
