@@ -68,7 +68,7 @@ afterEach(async () => {
 const tmp = (tag: string) => { const d = mkdtempSync(join(tmpdir(), `orcie-q166-${tag}-`)); dirs.push(d); return d; };
 
 // ---- the host on its own, with the hooks as fakes ----
-async function host(over: Partial<PluginHooks> = {}) {
+async function host(over: Partial<PluginHooks> = {}, grants?: unknown) {
   const dir = tmp("host");
   const log: AuditEvent[] = [];
   const store = openPluginStore(dir, "w1", () => Buffer.alloc(32, 7));
@@ -93,7 +93,7 @@ async function host(over: Partial<PluginHooks> = {}) {
   });
   const v = await h.upload(pkg());
   if (!v.ok) throw new Error(v.code);
-  expect((await h.approve(PID, { pendingId: v.value.pendingId, acceptUnsigned: true }, "owner")).status).toBe(200);
+  expect((await h.approve(PID, { pendingId: v.value.pendingId, acceptUnsigned: true, ...(grants !== undefined ? { grants } : {}) }, "owner")).status).toBe(200);
   const lines = (kind: string) => log.filter((e) => e.kind === kind).map((e) => e.detail);
   return { h, store, saved, bindings, revoked, lines, register: (v: boolean) => { registered = v; } };
 }
@@ -203,6 +203,16 @@ describe("#2038 §6.2: PluginHost.saveSettings", () => {
     ];
     for (const [body, want] of cases) expect(await h.saveSettings(PID, body, "owner")).toMatchObject({ ok: false, ...want });
     expect(saved.size).toBe(0);
+  });
+
+  it("#9412 [automapal-orcie-be]: an ungranted secret slot may be left out, but a value for it is refused", async () => {
+    const { h, saved, store } = await host({}, { secrets: [] });
+    expect(await h.saveSettings(PID, { values: { mode: "own", audience: "1", token: "t" } }, "owner")).toEqual({ ok: false, status: 400, code: "bad_body", field: "token" });
+    expect(saved.size).toBe(0);
+    for (const values of [{ mode: "own", audience: "1" }, { mode: "own", audience: "2", token: "" }]) {
+      expect(await h.saveSettings(PID, { values }, "owner")).toEqual({ ok: true, status: 200, value: { choices: { mode: "own" }, audiences: { audience: values.audience }, reach: "own", secrets: [] } });
+    }
+    expect(store.secretNames(PID)).not.toContain("ACME_TOKEN");
   });
 
   it("answers 503 without the store hooks", async () => {
