@@ -29,7 +29,7 @@ import { OrgChart, type OrgChartAgent, type OrgPerson } from "./OrgChart";
 import { SharingPanel } from "./SharingPanel";
 import { SharedWithMe } from "./SharedWithMe";
 import { t, useLocale, useT } from "./i18n";
-import { memberLabelOf } from "./senderLabel";
+import { memberLabelOf, senderLabel } from "./senderLabel";
 import { bothNodes } from "./commands";
 import { GetStarted, getStartedProgress } from "./GetStarted";
 import { AgentMenu } from "./AgentMenu";
@@ -851,7 +851,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         const conv = conversations.find((c) => c.id === h.conversationId);
         const where = conv ? (conv.kind === "room" ? `#${conv.title}` : conv.title) : "";
         return {
-          key: `m-${h.conversationId}-${h.seq}`, kind: "message" as const, label: h.senderName, sub: where, snippet: h.snippet, marks: h.marks,
+          key: `m-${h.conversationId}-${h.seq}`, kind: "message" as const, label: senderLabel(h), sub: where, snippet: h.snippet, marks: h.marks,
           run: () => {
             const at = h.parentSeq ?? h.seq;
             window.history.pushState({}, "", formatLocation({ kind: "conversation", id: h.conversationId, seq: at }));

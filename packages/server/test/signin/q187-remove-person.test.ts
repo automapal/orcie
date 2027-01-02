@@ -81,6 +81,12 @@ describe("Q187 DELETE /api/people/:id", { timeout: 60_000 }, () => {
     const line = msgs.find((m) => m.text === "hello from mia");
     expect(line).toMatchObject({ senderId: mia.id, senderName: "Removed person", senderCode: "removed_person" }); // Q202: the web translates the code
     expect(msgs.filter((m) => m.senderId !== mia.id).some((m) => "senderCode" in m)).toBe(false);
+    // Q202 [automapal-orcie-fe-2] (lead #9625): search names the hit the same way, and the real name never comes back
+    const found = await call(w.owner, "GET", `/api/search?q=${encodeURIComponent("hello from mia")}`);
+    expect(found.status).toBe(200);
+    const hits = (await json(found)).results as Array<{ senderId: string; senderName: string }>;
+    expect(hits.find((h) => h.senderId === mia.id)).toMatchObject({ senderName: "Removed person", senderCode: "removed_person" });
+    expect(hits.filter((h) => h.senderId === mia.id).map((h) => h.senderName)).not.toContain("mia"); // test sign-in names her "mia"
     const kinds = await w.audit();
     expect(kinds.filter((e) => e.kind === "person.removed").map((e) => e.detail)).toEqual([`${mia.id} (member) by owner`]);
     expect(kinds.some((e) => e.kind === "policy.set" && e.detail?.includes(`person:${mia.id}`) && e.detail.startsWith("-allow"))).toBe(true);

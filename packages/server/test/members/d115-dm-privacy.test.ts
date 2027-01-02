@@ -123,4 +123,14 @@ describe("D115 an agent in two owners' DMs", () => {
     expect(eventForViewer(co, { type: "typing", conversationId: ada.dmId, agentId: ada.id })).toBeUndefined();
     expect(eventForViewer(co, { type: "agent", agentId: ada.id, status: "working", workingIn: [ada.dmId] })).toBeUndefined();
   });
+
+  // Q202 [automapal-orcie-fe-2] (lead nit #9572): a co-owner's DM closed on removal or demotion (closePersonDms) is no
+  // longer one of the agent's owner DMs, so notices stop going to it; the first owner's DM stays.
+  it("ownerDmsOf skips a co-owner DM once it is closed", () => {
+    const { ada, coDm } = setup();
+    expect(store.ownerDmsOf(ada.id).map((d) => d.conversationId)).toEqual([ada.dmId, coDm]);
+    const co = store.ownerDmsOf(ada.id)[1]!.personId;
+    expect(store.closePersonDms!(co)).toEqual([coDm]);
+    expect(store.ownerDmsOf(ada.id)).toEqual([{ conversationId: ada.dmId, personId: "owner" }]);
+  });
 });

@@ -161,6 +161,11 @@ export interface WorkLogEntry {
   readonly text: string;
 }
 
+/** Q202 [automapal-orcie-fe-2]: a sender label the client translates (MessageView.senderCode, ConversationView.member.code). */
+export type SenderCode = "removed_person";
+/** Q202: the English words sent beside `removed_person`, for a client that does not know the code. */
+export const REMOVED_PERSON_NAME = "Removed person";
+
 /**
  * Fixed platform notice codes (spec 01 section 2). A notice is a stored system message that
  * carries one of these codes, so it survives a restart and appears in history, and it follows
@@ -180,11 +185,6 @@ export interface WorkLogEntry {
  *   429 (a usage or rate limit) and the turn failed. `guest-tools-refused`: in another Orcie's shared room (a mirror), the
  *   agent was asked for tool work it may only do at home. All owner views only; members get `agent-unavailable`.
  */
-/** Q202 [automapal-orcie-fe-2]: a sender label the client translates (MessageView.senderCode, ConversationView.member.code). */
-export type SenderCode = "removed_person";
-/** Q202: the English words sent beside `removed_person`, for a client that does not know the code. */
-export const REMOVED_PERSON_NAME = "Removed person";
-
 export type NoticeCode =
   | "paused-fan-out"
   | "agent-failed"
