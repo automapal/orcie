@@ -111,4 +111,36 @@ describe("Q187 DELETE /api/people/:id", { timeout: 60_000 }, () => {
     expect((await call(bo2, "DELETE", `/api/people/${mia.id}`)).status).toBe(204);
     expect((await w.people()).map((x) => x.id).sort()).toEqual(["owner", bo.id].sort());
   });
+
+  it("D3667 §3: rooms they created pass to the owner removing them; their DMs stay for owners, archived (posting 409), and leave ownerDmsOf", async () => {
+    const w = await world();
+    const mia = await w.member("mia@example.com");
+    const bo = await w.member("bo@example.com");
+    const p = openSqlitePeople(dir, "default", new Date());
+    try { expect(p.makeOwner(bo.id)).toBe(true); } finally { (p as { close?: () => void }).close?.(); }
+    const bo2 = await twoStep(bo);
+    const made = await call(bo2, "POST", "/api/rooms", { title: "Bo's room", agentIds: ["echo"] });
+    expect(made.status).toBe(201);
+    const boRoom = (await json(made)).id as string;
+    const convs = async (s: S) => (await json(await call(s, "GET", "/api/conversations"))).conversations as Array<{ id: string; kind: string; archived?: boolean; member?: { name: string } }>;
+    const boDm = (await convs(bo2)).find((c) => c.kind === "owner-dm" && c.id.endsWith(bo.id))?.id;
+    expect(boDm).toBeDefined();
+    expect((await convs(w.owner)).map((c) => c.id)).not.toContain(boDm); // D115: a co-owner's DM is their own while they are here
+    const miaDm = (await convs(w.owner)).find((c) => c.kind === "member-dm" && c.member?.name !== undefined && c.id.startsWith("dm-echo-m-"))?.id;
+    expect(miaDm).toBeDefined();
+    expect((await json(await call(w.owner, "GET", `/api/rooms/${boRoom}/admins`))).admins.map((a: { personId: string }) => a.personId)).toEqual([bo.id]);
+
+    expect((await call(w.owner, "DELETE", `/api/people/${bo.id}`)).status).toBe(204);
+    expect((await call(w.owner, "DELETE", `/api/people/${mia.id}`)).status).toBe(204);
+    const admins = (await json(await call(w.owner, "GET", `/api/rooms/${boRoom}/admins`))).admins as Array<{ personId: string; creator: boolean }>;
+    expect(admins).toEqual([expect.objectContaining({ personId: "owner", creator: true })]);
+    const after = await convs(w.owner);
+    expect(after.find((c) => c.id === boDm)).toMatchObject({ archived: true }); // now readable by the owners, read-only
+    expect(after.find((c) => c.id === miaDm)).toMatchObject({ archived: true, member: { name: "Removed person" } });
+    expect((await call(w.owner, "GET", `/api/conversations/${boDm}/messages`)).status).toBe(200);
+    for (const cid of [boDm, miaDm]) expect((await call(w.owner, "POST", `/api/conversations/${cid}/messages`, { text: "still there?", clientMessageId: `q187-${cid}` })).status).toBe(409);
+    expect(after.find((c) => c.id === w.room)?.archived).not.toBe(true); // rooms are not archived
+    const kinds = await w.audit();
+    expect(kinds.filter((e) => e.kind === "room.admin").map((e) => e.detail)).toEqual(expect.arrayContaining([`-${bo.id} ${boRoom} (by owner)`, `+owner ${boRoom} (by owner)`]));
+  });
 });

@@ -1729,7 +1729,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** C4: the owner's view of a room gains its shares (host) or its mirror (guest); members never get either. */
   const withC4 = (c: ConversationView): ConversationView => {
-    if (c.kind === "member-dm") { const md = store.memberDmOf(c.id), p = md && people.get(md.personId); return { ...c, member: { name: p ? memberLabel(p) : "Member" } }; } // D116: the owners see whose chat it is
+    if (c.kind === "member-dm") { const md = store.memberDmOf(c.id), p = md && people.get(md.personId); return { ...c, member: { name: p ? memberLabel(p) : "Removed person" } }; } // D116: the owners see whose chat it is
     if (c.kind === "room" || c.kind === "owner-dm" || c.kind === "agent-pair") c = { ...c, relaxed: { mode: store.relaxedMode(c.id) ?? "default", effective: relaxedFor(c.id), ...(store.relaxedMode(c.id) === "on" && control.relaxedSince() === undefined ? { inactive: true as const } : {}) } };
     if (c.kind !== "room") return c;
     const note = store.roomNote?.(c.id) ?? ""; // D91 point 4 [automapal-orcie-be-3]: the owners' view only; local to this Orcie
@@ -4646,7 +4646,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     ...people.list().filter((p) => p.role !== "owner" && seer(p, pass)(cid)).map((p) => ({ id: p.id, name: memberLabel(p), role: (p.role === "viewer" ? "viewer" : "member") as "member" | "viewer" })),
   ];
   /** D115: neither owner sees the other's direct messages (the first owner's is `dm-<agent>`, a co-owner's `dm-<agent>-<id>`). */
-  const dmHiddenFrom = (p: { id: string }, cid: string) => { const o = store.dmOwnerOf(cid); return o !== undefined && o !== p.id; };
+  // Q187 / D3667 §3: a removed co-owner's DM is no longer anyone's own, so every owner reads it (read-only: it is archived).
+  const dmHiddenFrom = (p: { id: string }, cid: string) => { const o = store.dmOwnerOf(cid); return o !== undefined && o !== p.id && (o === OWNER_ID || people.get(o) !== undefined); };
   /** #1639 [automapal-orcie-be-4]: a conversation the person may pin is one GET /api/conversations lists for them. */
   const pinVisible = (p: Person, cid: string): boolean => {
     if (p.role !== "owner") return canSee(p, cid);
@@ -7010,7 +7011,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (r.id) policiesStore.remove(r.id);
             audit.record({ kind: "policy.set", detail: `-${r.effect} ${r.perm} ${r.resource} person:${r.principalId} (by ${session!.person.id})` }, clock.now());
           }
+          // D3667 §3: rooms they own pass to the owner removing them; their own DMs with agents stay for owners, read-only (archived).
+          const rooms = store.roomsCreatedBy?.(person.id) ?? [];
+          for (const rid of rooms) store.setRoomCreator?.(rid, session!.person.id);
+          const dms = store.closePersonDms?.(person.id) ?? [];
           people.remove(person.id);
+          for (const rid of rooms) for (const [sign, who] of [["-", person.id], ["+", session!.person.id]] as const) audit.record({ kind: "room.admin", detail: `${sign}${who} ${rid} (by ${session!.person.id})` }, clock.now());
+          if (dms.length) store.publishEvent({ type: "resync" }); // owners' clients refetch: the DMs show as archived (no composer)
           audit.record({ kind: "person.removed", detail: `${person.id} (${person.role}) by ${session!.person.id}` }, clock.now());
           if (rows.length) store.publishEvent({ type: "policy.changed", version: policiesStore.version(), personId: person.id });
           after();
