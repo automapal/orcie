@@ -27,6 +27,9 @@ export interface CloudCallDeps {
 }
 
 const PATH = /^[A-Za-z0-9._~:-]+(\/[A-Za-z0-9._~:-]+)*$/;
+// Q165 [automapal-orcie-be-3]: a media download's path is `media/` and the attachment's resource name as the vendor gave it, which
+// may hold "+" and "=" (the cloud's allow list takes them); only with `media: true`.
+const MEDIA_PATH = /^media(\/[A-Za-z0-9._=+-]+)+$/;
 const QUERY_KEY = /^[A-Za-z0-9._-]{1,64}$/;
 const DAY_MS = 86_400_000;
 const SAVE_REF = /^[A-Za-z0-9._~-]{1,128}$/;
@@ -47,7 +50,7 @@ function checkParams(p: unknown): PluginCloudCallRequest | undefined {
   const { method, path, query, body, media, saveTo } = o;
   if (saveTo !== undefined && (typeof saveTo !== "string" || !SAVE_REF.test(saveTo) || method !== "GET" || media !== true || body !== undefined)) return undefined;
   if (typeof method !== "string" || !(PLUGIN_CLOUD_CALL_METHODS as readonly string[]).includes(method)) return undefined;
-  if (typeof path !== "string" || path.length > L.pathChars || !PATH.test(path) || path.split("/").some((s) => s === "." || s === "..")) return undefined;
+  if (typeof path !== "string" || path.length > L.pathChars || !(PATH.test(path) || (media === true && MEDIA_PATH.test(path))) || path.split("/").some((s) => s === "." || s === "..")) return undefined;
   if (query !== undefined) {
     if (typeof query !== "object" || query === null || Array.isArray(query)) return undefined;
     const e = Object.entries(query);

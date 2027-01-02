@@ -185,6 +185,18 @@ describe("Q165 cloud.call saveTo, unit", () => {
     expect(a.s.done).toEqual([5]);
     expect(a.s.failed).toEqual([]);
   });
+  it("a media path takes a resource name with + = and slashes; only with media: true, and never a dot segment", async () => {
+    const a = slot();
+    const w = cc({ slot: a.v });
+    expect(await w.c.call(PID, { ...SAVE, path: "media/ab/c+d=e" }, undefined)).toEqual({ status: 200, headers: {}, size: 5 });
+    expect(w.sent.map((r) => (r as { path: string }).path)).toEqual(["media/ab/c+d=e"]);
+    for (const p of [{ ...SAVE, path: "media/../x+y" }, { ...SAVE, path: "media/a+b/" }, { ...SAVE, path: "media/a%2Bb" }, { ...SAVE, path: "medi/a+b" }]) {
+      expect(await cc({ slot: slot().v }).c.call(PID, p, undefined), p.path).toEqual({ error: { code: "bad_params" } });
+    }
+    const scope = { bindingId: "b-S", channelId: "chat" };
+    expect(await cc().c.call(PID, { method: "GET", path: "media/a+b" }, scope)).toEqual({ error: { code: "bad_params" } });
+    expect(await cc().c.call(PID, { method: "GET", path: "media/a+b", media: true }, scope)).toEqual({ status: 200, headers: {}, body: Buffer.from("hello").toString("base64") });
+  });
   it("without the saveSlot dep: not_shared; the slot's answer codes are passed on", async () => {
     expect(await cc({ noSlot: true }).c.call(PID, SAVE, undefined)).toEqual({ error: { code: "not_shared" } });
     expect(await cc({ slot: "revoked" }).c.call(PID, SAVE, undefined)).toEqual({ error: { code: "revoked" } });
