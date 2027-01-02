@@ -87,6 +87,8 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree
   const busyWord = busyState === "browsing" ? tr("side.busy.browsing") : tr("side.busy.working");
   // report_status: the agent's own one-line status, under its name (plain text; the whole of it and when, in the title).
   const report = c.kind === "owner-dm" ? agentReport(agent) : undefined;
+  // #179: while the agent images are built after an update, the row says so under the name (a report_status line goes first).
+  const starting = !report && c.kind !== "room" && !busy && agentState === "starting";
   return (
     <li className={[tree ? "tree-li" : "", drag?.over ? "drop-over" : ""].filter(Boolean).join(" ") || undefined} data-depth={tree ? tree.depth : undefined}
       style={tree ? treeIndent(tree.depth) : undefined} draggable={drag ? true : undefined} data-drop-over={drag?.over ? "true" : undefined}
@@ -116,6 +118,11 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree
           <span className="row-main">
             <span className="title" title={c.title}>{c.title}</span>
             <span className="row-report" data-testid="row-report">{report.text}</span>
+          </span>
+        ) : starting ? (
+          <span className="row-main">
+            <span className="title" title={c.title}>{c.title}</span>
+            <span className="row-report" data-testid="row-starting">{tr("header.starting")}</span>
           </span>
         ) : <span className="title" title={c.title}>{c.title}</span>}
         {archivedTag ? <span className="tag archived-tag" data-testid="row-archived-tag">{tr("side.archivedTag")}</span> : null}

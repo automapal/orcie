@@ -247,9 +247,10 @@ export interface Router {
   stopIn(agentId: string, conversationId: string): boolean;
   /**
    * "working" while any turn of the agent runs (web-ui design §8.2); else `provider_signed_out` while its provider isn't signed
-   * in, paused or not (lead's ruling: the page shows the pause first, from the pause state); else "idle".
+   * in, paused or not (lead's ruling: the page shows the pause first, from the pause state); else "starting" while the agent
+   * images are built after an update (#179, not for external and host agents: they have no image); else "idle".
    */
-  status(agentId: string): "idle" | "working" | "provider_signed_out";
+  status(agentId: string): "idle" | "working" | "provider_signed_out" | "starting";
   /** Publishes the agent's current status, for a change the router doesn't see (provider sign-in, pause, resume). */
   publishStatus(agentId: string): void;
   /** The conversations where the agent has a turn running now, sorted; [] when idle. */
@@ -399,8 +400,10 @@ export function createRouter(d: RouterDeps): Router {
   const taintedInFlight = new Map<string, number>();
   const running = new Map<string, Map<string, number>>(); // agent -> conversation -> turns running there now
   const workingIn = (agentId: string) => [...(running.get(agentId)?.keys() ?? [])].sort();
-  const statusOf = (agentId: string): "idle" | "working" | "provider_signed_out" =>
-    running.has(agentId) ? "working" : d.providerSignedOut?.(agentId) ? "provider_signed_out" : "idle";
+  const hasImage = (agentId: string) => { const p = d.store.agent(agentId)?.providerId; return p !== undefined && p !== EXTERNAL_PROVIDER && p !== HOST_AGENT_PROVIDER; };
+  const statusOf = (agentId: string): "idle" | "working" | "provider_signed_out" | "starting" =>
+    running.has(agentId) ? "working" : d.providerSignedOut?.(agentId) ? "provider_signed_out" : d.imagesBuilding?.() && hasImage(agentId) ? "starting" : "idle";
+  let wasBuilding: boolean | undefined; // #179: tick() publishes every agent's status when the build starts or ends (a page reads it at load)
   const publishStatus = (agentId: string) => {
     d.store.publishEvent({ type: "agent", agentId, status: statusOf(agentId), workingIn: workingIn(agentId) });
   };
@@ -1611,7 +1614,13 @@ export function createRouter(d: RouterDeps): Router {
         limitWaiting.delete(k);
         if (d.wakesFromPeerOnly?.(w.conversationId) !== true && d.delivery.members(w.conversationId).some((m) => m.id === w.agentId) && d.delivery.unseen(w.agentId, w.conversationId, 1).length > 0) scheduler.wake(w.agentId, w.conversationId, w.asked);
       }
-      if (buildWaiting.size > 0 && !d.imagesBuilding?.()) {
+      const building = d.imagesBuilding?.() === true;
+      if (building !== wasBuilding) {
+        const changed = wasBuilding !== undefined;
+        wasBuilding = building;
+        if (changed) for (const a of d.store.agents()) if (hasImage(a.id)) publishStatus(a.id);
+      }
+      if (buildWaiting.size > 0 && !building) {
         const waiting = [...buildWaiting.values()];
         buildWaiting.clear();
         // Only where something is still unseen: a later message may already have woken a turn that answered it. A mirror is
