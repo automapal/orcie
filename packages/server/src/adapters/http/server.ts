@@ -615,6 +615,9 @@ const REPLAY_WINDOW = 1000;
 // `browser` shows what the agent really has: false while the browser is held (browser-flag.ts), whatever is stored.
 /** An agent with no container of its own: an external agent (its own process) or a connected one (a commercial service). */
 const noBox = (a: { readonly providerId: string }): boolean => a.providerId === EXTERNAL_PROVIDER || a.providerId === CONNECTED_PROVIDER;
+// #2036 gap 5 (Q148) [automapal-orcie-fe-3]: who can be shared with a peer. External agents can (their client answers from the inbox);
+// connected agents have no tools and HR's hiring powers stay the owner's.
+const peerShareable = (a: { readonly providerId: string; readonly role?: string }): boolean => a.providerId !== CONNECTED_PROVIDER && a.role !== "hr";
 const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === CONNECTED_PROVIDER ? "connected" : a.providerId === EXTERNAL_PROVIDER ? "external" : a.providerId === HOST_PROVIDER ? "host" : "container", providerId: a.providerId, ...(a.providerAccountId && !noBox(a) && a.providerId !== HOST_PROVIDER ? { providerAccountId: a.providerAccountId } : {}), model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, ...(a.sudo ? { sudo: true } : {}), ...(a.noSharedRooms ? { sharedRooms: false as const } : {}), org: a.org, ...(a.profileBy ? { profileBy: a.profileBy } : {}) });
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
@@ -1753,7 +1756,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, vault: externalVault, taskOf: externalTaskOf, startedBy: externalStartedBy, cardFlags: (aid, cid) => externalCardFlags(aid, cid), assignerCap: externalAssignerCap, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, peerDm: { // #2036 gap 5 (Q148) [automapal-orcie-fe-3]: a peer's DM to an external agent, as the router's turnCharged and turnEnded hooks do for a container's
+          open: (aid) => store.peerDmsOfAgent(aid).some((x) => peerDms?.busy(x.conversationId) === true),
+          charged: (aid, cid, day, t, n) => { const pd = store.peerDmOf(cid); if (pd) sharedAgents.addPeerUsage(aid, pd.peerId, day, t, n); },
+          ended: (aid, cid) => { if (peerDms?.busy(cid)) queueMicrotask(() => peerDms?.turnEnded(cid, aid)); },
+        }, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, vault: externalVault, taskOf: externalTaskOf, startedBy: externalStartedBy, cardFlags: (aid, cid) => externalCardFlags(aid, cid), assignerCap: externalAssignerCap, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -9102,8 +9109,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "DELETE /api/peers/:id/shared-agents/:agentId": {
           const peer = peerStore.peer(id!);
           if (!peer || peer.state === "cut") { req.resume(); return send(res, 404, { error: "no such pairing", code: "not_found" }); }
-          // An external agent has no turn here to run, and HR's hiring powers stay the owner's alone: neither can be shared.
-          const shareable = (a: AgentRow) => !noBox(a) && a.role !== "hr";
+          // HR's hiring powers stay the owner's alone, and a connected agent has no tools: neither can be shared. An external agent can
+          // (#2036 gap 5, Q148 [automapal-orcie-fe-3]): its client answers the peer DM from its inbox.
+          const shareable = peerShareable;
           const ownView = (a: AgentRow) => { const sh = sharedAgents.share(peer.id, a.id); return { agentId: a.id, name: a.name, role: a.profile.role ?? "", shared: sh !== undefined, budgetPct: sh?.budgetPct ?? SHARED_AGENT_LIMITS.peerBudgetPctDefault }; };
           if (key === "GET /api/peers/:id/shared-agents") return send(res, 200, { agents: store.agents().filter(shareable).map(ownView) });
           const agentId = hit.params["agentId"];
@@ -9174,7 +9182,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/agents/:id/peer-budget":
         case "PUT /api/agents/:id/peer-budget": {
           const agent = store.agent(id!);
-          if (!agent || agent.providerId === EXTERNAL_PROVIDER) { req.resume(); return notFound(res); }
+          if (!agent) { req.resume(); return notFound(res); } // #2036 Q148 [automapal-orcie-fe-3]: external agents have a peer budget too
           if (key.startsWith("GET")) return send(res, 200, { totalPct: sharedAgents.totalPct(agent.id) });
           const body = await readJson(req);
           const b = body.ok ? body.value as Record<string, unknown> | null : null;
@@ -11438,7 +11446,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     ...(opts.sharedAgentAnswerWaitMs !== undefined ? { answerWaitMs: opts.sharedAgentAnswerWaitMs } : {}),
     sharedWith: (peerId) => sharedAgents.shares(peerId).flatMap((sh) => {
       const a = store.agent(sh.agentId);
-      if (!a || noBox(a) || a.role === "hr") return [];
+      if (!a || !peerShareable(a)) return [];
       const role = (a.profile.role ?? "").trim();
       return [{ ref: sh.ref, name: a.name, role: role.length <= PROFILE_LIMITS.role && isRoomLabel(role) ? role : "" }];
     }),
@@ -11447,7 +11455,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const cancelPeerTurn = (agentId: string, cid: string, why: string) => { router.stopIn(agentId, cid); audit.record({ kind: "peer.dm_cancelled", agentId, detail: `${why}: a running peer turn was cancelled` }, clock.now()); };
   peerDms = createPeerDmDesk({
     register: (t, h) => peers!.register(t, h), send: (peerId, t, body) => peers!.sendFrame(peerId, t, body), peerState: (id) => peerStore.peer(id)?.state,
-    agentOf: (peerId, ref) => { const sh = sharedAgents.byRef(peerId, ref); const a = sh ? store.agent(sh.agentId) : undefined; return a && !noBox(a) && a.role !== "hr" ? a.id : undefined; },
+    agentOf: (peerId, ref) => { const sh = sharedAgents.byRef(peerId, ref); const a = sh ? store.agent(sh.agentId) : undefined; return a && peerShareable(a) ? a.id : undefined; },
     available: (agentId, peerId) => {
       if (control.paused() || control.agentPausedSince(agentId) !== undefined) return false;
       const day = utcDay(clock.now()), lim = effectiveLimits(control.agentLimits(agentId));
