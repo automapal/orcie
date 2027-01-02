@@ -395,6 +395,8 @@ export interface PluginChatChannelEntry {
   readonly secrets?: readonly (PluginHostSecretSlot | PluginKeySecretSlot | PluginAudienceSlot)[];
   /** #1794 §2: without it, the entry carries text only. */
   readonly files?: PluginChatChannelFiles;
+  /** #2038 §6.2: the cloud provider that may feed this entry (an opaque label to core). Needs `hook`. */
+  readonly cloud?: string;
 }
 /** #1795 §14.1: true for an audience slot. */
 export const isPluginAudienceSlot = (s: object): s is PluginAudienceSlot => (s as { readonly audience?: unknown }).audience === true;
@@ -445,7 +447,27 @@ export interface PluginManifest {
   readonly tools?: readonly PluginToolDecl[];
   /** #1795 §14.1: the token endpoint `oauth.token` mints at, one per plugin. */
   readonly oauth?: PluginOAuthDecl;
+  /** #2038 §6.2: the install form's fields. */
+  readonly settings?: readonly PluginSetting[];
 }
+
+// ---- Install settings (#2038 §6.2) [automapal-orcie-fe-3] ----
+
+export const PLUGIN_SETTINGS_LIMITS = { entries: 8, optionsMin: 2, optionsMax: 4, noticeChars: 200 } as const;
+export const PLUGIN_SETTING_TYPES = ["choice", "audience", "secret"] as const;
+export type PluginSettingType = (typeof PLUGIN_SETTING_TYPES)[number];
+/** `needs: "cloud"`: the option is usable only while this Orcie is registered with the cloud (C0). */
+export const PLUGIN_SETTING_NEEDS = ["cloud"] as const;
+export type PluginSettingNeed = (typeof PLUGIN_SETTING_NEEDS)[number];
+/** `ports.channels[].cloud`: a provider label the cloud understands. */
+export const PLUGIN_CLOUD_PROVIDER = /^[a-z][a-z0-9-]{0,31}$/;
+export interface PluginSettingOption { readonly value: string; readonly label: string; readonly needs?: PluginSettingNeed; readonly notice?: string }
+/** `when` maps an earlier choice's id to one of its values: the field is drawn and required only for that choice. */
+export type PluginSettingWhen = Readonly<Record<string, string>>;
+export type PluginSetting =
+  | { readonly id: string; readonly type: "choice"; readonly label: string; readonly options: readonly PluginSettingOption[] }
+  | { readonly id: string; readonly type: "audience"; readonly label: string; readonly when?: PluginSettingWhen }
+  | { readonly id: string; readonly type: "secret"; readonly label: string; readonly slot: string; readonly when?: PluginSettingWhen };
 
 // ---- Signatures (§8) ----
 

@@ -3,6 +3,8 @@
 //   - a failed pair (the group is already bound) drops the room it made;
 //   - "@<connected agent>" wakes nobody: a connected agent is not wakeable in a chat room;
 //   - the default agent leaving the room hands the default to the earliest-added one left.
+//   - a roster line ("@<unknown name>") wakes no agent: no provider turn starts, and the roster reply is sent (lead #9278 nit);
+//     a plain line wakes the default (the control that proves the turn would have been seen).
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -95,7 +97,8 @@ describe("#2035 §15 a chat-room binding in the running server", () => {
     const dataDir = tmp("orcie-2035srv-"), keyDir = tmp("orcie-2035srv-key-"), home = tmp("orcie-2035srv-home-");
     const claudeJson = join(home, ".claude.json");
     writeFileSync(claudeJson, JSON.stringify({ mcpServers: {} }));
-    const providers = createProviderRegistry(); providers.register(new FakeProvider("claude"));
+    const fake = new FakeProvider("claude");
+    const providers = createProviderRegistry(); providers.register(fake);
     const procs: FakePlugin[] = [];
     srv = await startServer({
       port: 0, dataDir, testLogin: true, providers, hrProviderId: "claude", serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), mcpClaudeJson: claudeJson,
@@ -147,17 +150,40 @@ describe("#2035 §15 a chat-room binding in the running server", () => {
     expect(await rooms()).toEqual([...before, room]);
     expect((await binding(b2.bindingId))?.conversationId).toBeUndefined();
 
+    // A signed hook request, verified, then delivered as one guest line.
+    let n = 0;
+    const deliver = async (text: string) => {
+      n++;
+      const body = JSON.stringify({ text });
+      const sig = createHmac("sha256", SECRET).update(body).digest("hex");
+      expect((await fetch(`${srv!.url}${b.hookAddress}`, { method: "POST", headers: { "content-type": "application/json", "x-sig": sig }, body })).status).toBe(200);
+      await until(() => plugin.hooks.length >= n);
+      const requestId = plugin.hooks[n - 1]!["requestId"] as string;
+      expect((await plugin.call("hook.verify", { requestId, slot: "BOT_SECRET", scheme: { type: "hmac-sha256", header: "X-Sig", encoding: "hex", signed: "body" } })).result).toEqual({ ok: true });
+      const got = await plugin.call("channel.deliver", { requestId, channel: "groups", tenant: "T1", group: "G1", event: `e${n}`, message: `m${n}`,
+        sender: { id: "U1", name: "Sam" }, text, mention: false });
+      expect(got.result).toMatchObject({ seq: expect.any(Number) });
+      return got.result!.seq as number;
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 300));
+
     // "@Cara hi": Cara is a connected agent, so nobody is woken.
-    const body = '{"text":"@Cara hi"}';
-    const sig = createHmac("sha256", SECRET).update(body).digest("hex");
-    expect((await fetch(`${srv.url}${b.hookAddress}`, { method: "POST", headers: { "content-type": "application/json", "x-sig": sig }, body })).status).toBe(200);
-    await until(() => plugin.hooks.length > 0);
-    const requestId = plugin.hooks[0]!["requestId"] as string;
-    expect((await plugin.call("hook.verify", { requestId, slot: "BOT_SECRET", scheme: { type: "hmac-sha256", header: "X-Sig", encoding: "hex", signed: "body" } })).result).toEqual({ ok: true });
-    const got = await plugin.call("channel.deliver", { requestId, channel: "groups", tenant: "T1", group: "G1", event: "e1", message: "m1",
-      sender: { id: "U1", name: "Sam" }, text: "@Cara hi", mention: false });
-    expect(got.result).toMatchObject({ seq: expect.any(Number) });
-    expect(await audits("channel.delivered")).toEqual([`acme-chat ${b.bindingId} ${room} ${got.result!.seq} none`]);
+    const s1 = await deliver("@Cara hi");
+    expect(await audits("channel.delivered")).toEqual([`acme-chat ${b.bindingId} ${room} ${s1} none`]);
+
+    // "@Zed hi": no such agent, the roster case: the roster reply goes out and no agent turn starts.
+    const s2 = await deliver("@Zed hi");
+    expect((await audits("channel.delivered"))[0]).toBe(`acme-chat ${b.bindingId} ${room} ${s2} none`);
+    //   (audits are newest first; "@Cara hi" above was a roster case too)
+    await until(async () => (await audits("channel.reply")).some((d) => d.endsWith(` ${s2} roster`)));
+    expect((await audits("channel.reply")).filter((d) => d.endsWith(" roster"))).toEqual([`acme-chat ${b.bindingId} ${room} ${s2} roster`, `acme-chat ${b.bindingId} ${room} ${s1} roster`]);
+    await settle();
+    expect(fake.turns).toEqual([]);
+
+    // Control: a plain line wakes the default (Ada), so a woken turn would have been seen above.
+    await deliver("hello there");
+    await until(() => fake.turns.length > 0);
+    expect(fake.turns.map((t) => t.agentId)).toEqual([ada]);
 
     // Ada leaves: the default goes to the earliest-added one left (Cara), by core.
     expect((await call(o, "DELETE", `/api/rooms/${room}/members/${ada}`)).status).toBeLessThan(300);

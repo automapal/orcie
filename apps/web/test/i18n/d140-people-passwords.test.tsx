@@ -72,7 +72,7 @@ describe("D140 People page in Chinese", () => {
 describe("D140 Passwords page in Chinese", () => {
   const entry = (service: string, over: Partial<VaultEntryView> = {}): VaultEntryView =>
     ({ id: `v_${service}00000000`, service, account: `${service}@example.com`, grantedTo: [], short: false, createdAt: AT, updatedAt: AT, kind: "login", grantPrefixes: [], excludePrefixes: [], ...over }) as VaultEntryView;
-  const AGENTS: VaultAgent[] = [{ id: "a_ada", name: "Ada", external: false }, { id: "a_ext", name: "Remote", external: true }];
+  const AGENTS: VaultAgent[] = [{ id: "a_ada", name: "Ada", external: false }, { id: "a_ext", name: "Remote", external: true }, { id: "a_con", name: "Link", external: false, connected: true }];
 
   it("the empty page, then the Add form", async () => {
     act(() => setLocale("zh-CN"));
@@ -99,7 +99,8 @@ describe("D140 Passwords page in Chinese", () => {
     expect(screen.getByTestId("vault-panel-github")).toHaveTextContent("登录网站：https://github.com/login");
     expect(screen.getByTestId("vault-git-hint-github")).toHaveTextContent("这个密码用于在网页上登录");
     expect(screen.getByTestId("vault-grants-github")).toHaveTextContent("可以使用的智能体");
-    expect(screen.getByTestId("vault-grants-github")).toHaveTextContent("在其他电脑上运行的智能体不能获得密码。");
+    expect(screen.getByTestId("vault-grants-github")).toHaveTextContent("已连接的智能体不能获得密码。");
+    expect(screen.getByTestId("vault-external-github-Remote")).toHaveTextContent("仅限宽松模式");
     expect(screen.getByTestId("vault-edit-github").textContent).toBe("编辑");
     fireEvent.click(screen.getByTestId("vault-remove-github"));
     expect(screen.getByTestId("vault-remove-ask-github").getAttribute("aria-label")).toBe("删除 github？");

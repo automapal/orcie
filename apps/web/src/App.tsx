@@ -61,7 +61,7 @@ import type { PermissionKey } from "./contract";
 import { parsePerms, samePerms, shellGates } from "./permGates";
 import { SettingsPage } from "./SettingsPage";
 import { connectorOf } from "./ConnectedAgents";
-import { PasswordsPage, type PasswordAsk } from "./PasswordsPage";
+import { PasswordsPage, vaultAgentOf, type PasswordAsk } from "./PasswordsPage";
 import { EnrollScreen } from "./TwoFactor";
 import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode, SetupTwoStepFirstScreen } from "./SignedOut";
 import { RoomSharing, sharingOf, withRemoteActivity, type PendingInvite, type RemoteMember, type SharedOrg } from "./RoomSharing";
@@ -1812,9 +1812,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           onClearReport={isOwner ? async () => { await api.clearAgentReport(profileAgent.id); setAllAgents((list) => list.map((a) => { if (a.id !== profileAgent.id) return a; const { report: _gone, ...rest } = a as typeof a & { report?: unknown }; return rest as typeof a; })); } : undefined}
           rooms={isOwner ? unarchived(conversations).filter((c) => c.kind === "room" && (c.memberIds ?? []).includes(profileAgent.id)).map((c) => ({ id: c.id, title: c.title, purpose: c.purpose })) : undefined}
           onOpenRoom={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }}
-          peerBudget={isOwner && sharedAgentsOk && profileAgent.kind !== "external" ? <PeerBudgetField api={api} agentId={profileAgent.id} onSignedOut={goSignedOut} /> : undefined}
+          peerBudget={isOwner && sharedAgentsOk ? <PeerBudgetField api={api} agentId={profileAgent.id} onSignedOut={goSignedOut} /> : undefined}
           access={isOwner ? <AccessTable api={api} kind="agent" id={profileAgent.id} isOwner policyVersion={policyVersion} onSignedOut={goSignedOut} /> : undefined}
-          peerConversations={isOwner && sharedAgentsOk && profileAgent.kind !== "external" ? <PeerConversations api={api} agentId={profileAgent.id} name={profileAgent.name} onSignedOut={goSignedOut}
+          peerConversations={isOwner && sharedAgentsOk ? <PeerConversations api={api} agentId={profileAgent.id} name={profileAgent.name} onSignedOut={goSignedOut}
             onOpen={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }} /> : undefined}
           sharing={isOwner ? <SharingPanel key={profileAgent.id} api={api} agentId={profileAgent.id} name={profileAgent.name} external={profileAgent.kind === "external"} people={orgPeople}
             rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, name: c.title }))} onSignedOut={goSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} /> : undefined}
@@ -1904,7 +1904,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           section={location.kind === "settings" ? location.section : undefined} onSection={(sec) => openPage("settings", sec)} /> : null}
         {panel === "none" && orgOpen && !isOwner && gates.agents ? <OrgChart agents={memberOrgAgents(managed, conversations)} onOpen={openDm} onBack={goHome} member /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome} ask={passwordAsk} onAskDone={() => setPasswordAsk(undefined)}
-          agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) }))} /> : null}
+          agents={allAgents.map(vaultAgentOf)} /> : null}
         {panel === "none" && memberOwnerPage ? (
           <section className="admin unknown-page" aria-label={tr("app.ownerOnly.label")}>
             <div className="admin-note unknown-card">

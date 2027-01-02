@@ -203,7 +203,7 @@ import { checkMcpAddress, pinnedMcpFetch, type EgressTls } from "../mcp-egress.j
 import type { TestMcpEgress } from "../test-mcp-egress.js";
 import type { TestPluginStore } from "../test-plugin-store.js";
 import { CONNECTOR_SERVER, CONNECTOR_TOOL, RESERVED_CONNECTORS } from "../../domain/activity.js";
-import { CONNECTOR_TIMEOUT_MS } from "../../domain/tool-gate.js";
+import { CONNECTOR_TIMEOUT_MS, createToolGate } from "../../domain/tool-gate.js";
 import { buildSnapshot, claudeConfigDir, diffFiles, discoverSkills, pickFiles, pruneSnapshots, skillsRoot, SkillsRefused, snapshotDir, snapshotFiles, type FoundSkill, type SkillRefusal } from "../../domain/skills.js";
 import { createDownloadPump, humanSize } from "../../domain/browser-downloads.js";
 import { REQUEST_LIMITS } from "@orcie/contract";
@@ -1755,6 +1755,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * The listener is open only while at least one external agent exists (QA on 06a21da): opened when the first is added, closed when
    * the last is laid off. A busy port leaves the platform running without it; a refused address stops start-up (07.5).
    */
+  const externalToolGate = createToolGate({ clock, audit, agentTainted: (agentId) => router.agentTainted(agentId) });
   const syncExternal = (): Promise<void> => (externalSync = externalSync.then(async () => {
     if (!opts.external) return;
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
@@ -1764,7 +1765,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           open: (aid) => store.peerDmsOfAgent(aid).some((x) => peerDms?.busy(x.conversationId) === true),
           charged: (aid, cid, day, t, n) => { const pd = store.peerDmOf(cid); if (pd) sharedAgents.addPeerUsage(aid, pd.peerId, day, t, n); },
           ended: (aid, cid) => { if (peerDms?.busy(cid)) queueMicrotask(() => peerDms?.turnEnded(cid, aid)); },
-        }, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, taskOf: externalTaskOf, startedBy: externalStartedBy, cardFlags: (aid, cid) => externalCardFlags(aid, cid), assignerCap: externalAssignerCap, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
+        }, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, vault: externalVault, taskOf: externalTaskOf, startedBy: externalStartedBy, cardFlags: (aid, cid) => externalCardFlags(aid, cid), assignerCap: externalAssignerCap, todos: () => todoService,
+          // #2036 row 1 [automapal-orcie-fe]: a platform tool for an external agent, through the container agents' handlers and the same
+          // tool gate (taint, argument size, timeout), one gate turn per call. toolsFor is made further down; it is read at call time.
+          tool: async (ctx, name, args) => { const g = externalToolGate.begin(ctx); try { return await g.wrap(toolsFor(ctx))(name, args); } finally { g.end(); } },
+          ...(opts.external.client ? { client: opts.external.client } : {}) });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -2781,9 +2786,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return next;
   };
   // D102 #102: in relaxed mode every container agent gets the vault (owner's answer, RELAXED_VAULT_ALL_PROVIDERS). D122: vault_request too.
+  // #2036 gap 2 [automapal-orcie-be-4]: external agents included (owner #3514: every feature a Docker agent has), over /x/v1/vault.
   // D151 Part A: outside relaxed mode a provider whose browser sidecar runs there (BROWSER_PROVIDERS, i.e. Codex) gets only the tools that never
   // put a secret into the model's context: vault_fill, vault_list, vault_request. vault_get stays Claude-only.
-  const vaultProviderOk = (agentId: string, tool = "vault_get") => { const p = store.agent(agentId)?.providerId; return vaultToolOkOutsideRelaxed(p, tool) || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER); };
+  const vaultProviderOk = (agentId: string, tool = "vault_get") => { const p = store.agent(agentId)?.providerId; return vaultToolOkOutsideRelaxed(p, tool) || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined); };
   const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, fillEnabled: opts.vaultFill ?? VAULT_FILL_ENABLED, vault: () => vault, audit, clock,
     serverDecides: vaultProviderOk,
     sudo: (agentId) => store.agent(agentId)?.sudo === true, tampered: (agentId) => opts.containers?.tampered?.(agentId) === true,
@@ -4292,6 +4298,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const externalTaskOf = (agentId: string): string | undefined => {
     const t = tasks.list({ agentId, state: "running" })[0];
     return t?.createdBy ? t.id : undefined;
+  };
+  // #2036 gap 2 [automapal-orcie-be-4]: an external agent's vault_list / vault_get run the agent tools (grants, vaultProviderOk,
+  // the taint rule, audit), in its DM's context. Relaxed mode is read now, as a turn reads it at its start. The call is in no one
+  // conversation, so it is tainted while any of the agent's holds an unhandled member message, and relaxed only if every such one
+  // runs relaxed (D108: a chat set "off" or a member DM stays guarded even with the switch on).
+  const externalVault = async (agentId: string, tool: "vault_list" | "vault_get", args: Record<string, unknown>, tainted: readonly string[]): Promise<{ status: number; body: unknown }> => {
+    const a = store.agent(agentId);
+    if (!a) return { status: 404, body: { error: "not found", code: "not_found" } };
+    const relaxed = control.relaxedSince() !== undefined && tainted.every((c) => relaxedFor(c, agentId));
+    const ctx: Parameters<typeof vaultTools.call>[0] = { agentId, conversationId: tainted[0] ?? a.dmId, tainted: tainted.length > 0, relaxed };
+    try { return { status: 200, body: JSON.parse(await vaultTools.call(ctx, tool, args)) as unknown }; }
+    catch (e) { return { status: 403, body: { error: e instanceof Error ? e.message : "refused", code: "vault_refused" } }; }
   };
   const externalAsk = (agentId: string, conversationId: string, body: Record<string, unknown>): { status: number; body: unknown } => {
     refreshRequests();
@@ -10469,8 +10487,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 // Grants are by the id of an agent working here now: never a name, never a laid-off agent.
                 const active = new Map(store.agents().map((a) => [a.id, a]));
                 if (ids.some((a) => !active.has(a))) return bad();
-                // An external agent runs off this machine, outside every egress rule (D37): it never gets a vault entry.
-                if (ids.some((a) => noBox(active.get(a)!))) return send(res, 400, { error: "bad_request", code: "grant_not_container" });
+                // An external agent runs off this machine, outside every egress rule (D37): it never gets a code-host token (D66), and a
+                // connected agent never gets an entry. #2036 gap 2 [automapal-orcie-be-4]: an external agent may hold a login entry, which
+                // it can read only in relaxed mode (vaultProviderOk), as any non-Claude agent.
+                if (ids.some((a) => noBox(active.get(a)!) && (active.get(a)!.providerId !== EXTERNAL_PROVIDER || v.get(vid)?.kind === "code_host"))) return send(res, 400, { error: "bad_request", code: "grant_not_container" });
                 const had = new Set(v.get(vid)?.grantedTo ?? []); // D152: sudo no longer blocks a grant (was grant_sudo)
                 // D66: a code-host token never goes to the HR agent or an agent outside an agent container (checked again at every use).
                 if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && !codeHost.eligible(active.get(a)!).ok)) return send(res, 400, { error: "bad_request", code: "grant_not_eligible" });

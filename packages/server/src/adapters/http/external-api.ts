@@ -8,7 +8,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { keepAlive } from "./keep-alive.js";
 import { isIP } from "node:net";
 import { EXTERNAL_BASE, EXTERNAL_CLIENT, EXTERNAL_DEVICE_LIMITS, EXTERNAL_LIMITS, compareExternalVersions, isValidId, type ExternalCapability, type ExternalClaimView, type ExternalHello, type ExternalInboxItem, type ExternalMessage, type MessageStep } from "@orcie/contract";
-import type { AuditLog, Clock, ControlStore, DeliveredMessage, DeliveryStore, Store } from "../../ports.js";
+import type { AuditLog, Clock, ControlStore, DeliveredMessage, DeliveryStore, Store, ToolContext } from "../../ports.js";
+import { EXTERNAL_TOOLS, EXTERNAL_TOOLS_KEPT_OUT } from "../external-tools.js";
 import type { Router, TypingCard } from "../../domain/conversation-router.js";
 import { EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
 import type { Claim, DeviceHello, ExternalStore } from "../sqlite-external.js";
@@ -53,9 +54,20 @@ export interface ExternalApiDeps {
    */
   startedBy?(agentId: string, conversationId: string, messages: readonly DeliveredMessage[]): string | undefined;
   /** #1631 gap 5 [automapal-orcie-fe-2]: the card's waiting-for-owner and offline marks, added to every card this API sends. */
-  cardFlags?(agentId: string, conversationId: string): Pick<TypingCard, "waiting" | "offline">;
+  cardFlags?(agentId: string, conversationId: string): Pick<TypingCard, "owner" | "offline">;
   /** §9.5: after a reply posts, the line saying replies stopped waking their assigner, when that cap was just reached. */
   assignerCap?(agentId: string, conversationId: string, posted: { seq: number; text: string }): void;
+  /**
+   * #2036 row 1 [automapal-orcie-fe]: run one platform tool (EXTERNAL_TOOLS) for the agent, through the same handlers and tool gate
+   * as a container agent's turn. Absent, /tools answers 404.
+   */
+  tool?(ctx: ToolContext, name: string, args: unknown): Promise<string>;
+  /**
+   * #2036 gap 2 [automapal-orcie-be-4]: vault_list and vault_get for an external agent, through the agent tools' own checks (grants,
+   * provider, taint, audit). `tainted`: one of its conversations holds a member message not yet handled (as read_room). Absent: 404.
+   */
+  /** `tainted` is the agent's conversations that hold an unhandled member message (the taint rule reads each one's relaxed mode). */
+  vault?(agentId: string, tool: "vault_list" | "vault_get", args: Record<string, unknown>, tainted: readonly string[]): Promise<{ status: number; body: unknown }>;
   /**
    * #2036 gap 5 (Q148) [automapal-orcie-fe-3]: a peer's DM to this agent when it is shared with another Orcie. `open`: a DM waits
    * for its answer (read_room and send_message are refused meanwhile, as a container agent's peer turn has neither). `charged`: a
@@ -160,6 +172,9 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
   const blocked = (agentId: string): "pause_all" | "paused" | "tokens" | "actions" | undefined => (d.control.paused() ? "pause_all" : d.router.blocked(agentId));
   // #2036 Q148: a peerdm's member line is the peer's; the owner can't answer there (read_only), so it taints only while its DM is open.
   const anyTainted = (agentId: string) => d.peerDm?.open(agentId) === true || mine(agentId).some((c) => c.kind !== "peerdm" && d.delivery.unhandledMember(agentId, c.id));
+  // #2036 gap 2 [automapal-orcie-be-4]: the same filter for the vault, as the conversations it reads: the non-peerdm ones with an
+  // unhandled member message (ruling #9287). An open peer DM is refused before this, with 403 tainted, like send_message and /ask.
+  const taintedIn = (agentId: string) => mine(agentId).filter((c) => c.kind !== "peerdm" && d.delivery.unhandledMember(agentId, c.id)).map((c) => c.id);
   /** byo-agents §9.2: the open claim that has not lapsed. A lapsed one stays open until it is claimed again or answered. */
   const live = (cl: Claim | undefined) => (cl && Date.parse(cl.expiresAt) > now().getTime() ? cl : undefined);
   /** d1659 §9 [automapal-orcie-be]: unseen messages less the ones withdrawn when a share was revoked. A leading run of withdrawn
@@ -405,9 +420,23 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       }
       const b = blocked(agentId);
       if (b) { refuse(agentId, `ask while ${b}`); return out(423, { error: `this agent is stopped (${b}); nothing was asked`, code: "blocked" }); }
+      // Q154 [automapal-orcie-be-3]: an ask is a side channel like send_message, so it waits while a peer's DM awaits its answer.
+      if (d.peerDm?.open(agentId)) { refuse(agentId, "ask while a peer's message waits for its answer"); return out(403, { error: "refused: a peer's message waits for your answer; answer it with reply first", code: "tainted" }); }
       const texts = [body["title"], body["body"], ...(Array.isArray(body["options"]) ? body["options"] : [])].filter((x): x is string => typeof x === "string");
       if (texts.some((x) => d.external.containsLiveToken(x))) { refuse(agentId, "an ask holding a live agent token; nothing was asked"); return out(400, { error: "the request holds a live agent token; nothing was asked", code: "contains_token" }); }
       const r = d.ask(agentId, c, Object.fromEntries(Object.entries(body).filter(([k]) => k !== "claimId" && k !== "conversationId")));
+      return out(r.status, r.body);
+    }
+    // #2036 gap 2 [automapal-orcie-be-4]: the vault (vault_list, vault_get), open to an external agent only where the server's
+    // provider rule lets it (relaxed mode, D102). The secret is in the answer, which is never cached (out's no-store).
+    if (d.vault && ((req.method === "GET" && route === "/vault") || (req.method === "POST" && route === "/vault/get"))) {
+      const get = route === "/vault/get";
+      if (get && (!closed(["service"], ["service"]) || typeof body["service"] !== "string")) return out(400, { error: "send {service}", code: "bad_body" });
+      const b = blocked(agentId);
+      if (b) { refuse(agentId, `${get ? "vault_get" : "vault_list"} while ${b}`); return out(423, { error: `this agent is stopped (${b})`, code: "blocked" }); }
+      // ruling #9287: no secret while a peer's message waits, so it can't leak into the peer chat.
+      if (d.peerDm?.open(agentId)) { refuse(agentId, `${get ? "vault_get" : "vault_list"} while a peer's message waits for its answer`); return out(403, { error: "refused: a peer's message waits for your answer; answer it with reply first", code: "tainted" }); }
+      const r = await d.vault(agentId, get ? "vault_get" : "vault_list", get ? { service: body["service"] } : {}, taintedIn(agentId));
       return out(r.status, r.body);
     }
     // byo-agents §9.7 [automapal-orcie-be-4]: what became of a claim, for a runner that restarted mid-turn. Its own claims only.
@@ -509,9 +538,38 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
         return out(200, { posted: lastOwn(agentId, c, before) });
       }
     }
+    // #2036 row 1 [automapal-orcie-fe]: the platform tool set (EXTERNAL_TOOLS). Each call runs the container agent's own handler behind
+    // the tool gate, as a turn in conversationId that is tainted whenever any of the agent's conversations is (04.7): the gate then
+    // refuses the GATED tools. Never relaxed: the owner's relaxed mode is for turns the platform runs and can see.
+    if (d.tool && req.method === "GET" && route === "/tools") return out(200, { tools: EXTERNAL_TOOLS, keptOut: EXTERNAL_TOOLS_KEPT_OUT });
+    if (d.tool && (m = route.match(/^\/tools\/([a-z_]{1,64})$/)) && req.method === "POST") {
+      const name = m[1]!;
+      const kept = EXTERNAL_TOOLS_KEPT_OUT[name];
+      if (kept !== undefined) { refuse(agentId, `tool ${name}: kept out`); return out(400, { error: `${name} is not offered here: ${kept}`, code: "kept_out" }); }
+      if (!EXTERNAL_TOOLS.some((t) => t.name === name)) return out(404, { error: "no such tool", code: "not_found" });
+      if (!closed(["conversationId", "args"], ["conversationId"]) || typeof body["conversationId"] !== "string") return out(400, { error: "send {conversationId, args}", code: "bad_body" });
+      const c = body["conversationId"];
+      if (!visible(agentId, c)) return out(404, { error: "not found", code: "not_found" });
+      const b = blocked(agentId);
+      if (b) { refuse(agentId, `tool ${name} while ${b}`); return out(423, { error: `this agent is stopped (${b})`, code: "blocked" }); }
+      // d1669 §1 "on behalf of": the latest person in the open claim, with none the person who registered the agent (as /todos).
+      const cl = d.external.openClaim(agentId, c);
+      const human = cl ? d.delivery.unseen(agentId, c, 10_000).filter((x) => x.seq <= cl.upto && (x.senderRole === "member" || x.senderRole === "owner")).at(-1) : undefined;
+      const ctx: ToolContext = { agentId, conversationId: c, tainted: anyTainted(agentId), ownerOnly: false, onBehalfOf: human ? human.senderId : agent.hiredBy ?? "owner" };
+      d.control.addUsage(agentId, day, 0, 1);
+      try {
+        const result = await d.tool(ctx, name, body["args"] ?? {});
+        d.audit.record({ kind: "external.tool", agentId, conversationId: c, detail: name }, now());
+        return out(200, { result });
+      } catch (e) {
+        return out(403, { error: scrubTokens(e instanceof Error ? e.message : "refused"), code: "refused" });
+      }
+    }
     // #1669 [automapal-orcie-be]: personal to-dos (d1669 §4–§6).
     const svc = route === "/todos" || route.startsWith("/todos/") ? d.todos?.() : undefined;
     if (svc) {
+      // Q154 [automapal-orcie-be-3]: assigning or withdrawing a to-do waits, like send_message, while a peer's DM awaits its answer.
+      if (req.method === "POST" && d.peerDm?.open(agentId)) { refuse(agentId, "todo while a peer's message waits for its answer"); return out(403, { error: "refused: a peer's message waits for your answer; answer it with reply first", code: "tainted" }); }
       const claimRoom = () => {
         const given = typeof body["conversationId"] === "string" ? body["conversationId"] : u.searchParams.get("conversationId") ?? undefined;
         if (given !== undefined && visible(agentId, given) && d.external.openClaim(agentId, given)) return given;

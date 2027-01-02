@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { EXTERNAL_TOOLS } from "../../src/adapters/external-tools.js";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const TOOL = createRequire(import.meta.url).resolve("@orcie/tools/orcie-external"); // the runner users copy stays at tools/orcie-external.mjs
@@ -40,13 +41,20 @@ function mcp(token: string, extra: Record<string, string> = {}) {
 }
 
 describe("orcie-external mcp", () => {
-  it("speaks MCP and lists exactly six tools", async () => {
+  it("speaks MCP and lists its six tools plus the shared container tools (Q147)", async () => {
     const s = await login(); const a = await hire(s); const c = mcp(a.token);
     const init = await c.hello();
     expect(init.result.capabilities.tools).toBeDefined(); expect(init.result.serverInfo.name).toBe("orcie");
     const list = (await c.call("tools/list")).result.tools as any[];
-    expect(list.map((t) => t.name).sort()).toEqual(["orcie_ask_owner", "orcie_inbox", "orcie_progress", "orcie_read_room", "orcie_send_message", "orcie_working"]);
+    const six = ["orcie_ask_owner", "orcie_inbox", "orcie_progress", "orcie_read_room", "orcie_send_message", "orcie_working"];
+    expect(list.map((t) => t.name).sort()).toEqual([...six, ...EXTERNAL_TOOLS.map((t) => `orcie_${t.name}`)].sort());
     for (const t of list) expect(t.inputSchema.type).toBe("object");
+    // [automapal-orcie-fe] a shared tool names its conversation, and runs on the server behind the gate
+    expect(list.find((t) => t.name === "orcie_remember").inputSchema.required).toContain("conversationId");
+    const room = await j(await send(s, "POST", "/api/rooms", { title: "Notes", agentIds: [a.id] }));
+    const saved = await c.tool("orcie_remember", { conversationId: room.id, text: "the MR is in review" });
+    expect(saved.isError).toBeFalsy();
+    expect((await c.tool("orcie_recall", { conversationId: room.id, query: "review" })).content[0]!.text).toContain("the MR is in review");
     expect((await c.call("nope")).error.code).toBe(-32601);
     expect((await c.tool("orcie_other", {})).isError).toBe(true);
   });
