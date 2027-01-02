@@ -69,7 +69,7 @@ export interface CloudConfig {
    */
   readonly idp?: { readonly project: string; readonly apiKey: string };
   /** D2038: the shared Google Chat app (ORCIE_CLOUD_CHAT_PROJECT, the Chat project number). Unset: the Chat routes are 404. */
-  readonly chat?: { readonly project: string; readonly saKeyPath: string; readonly pushUrl: string; readonly pushKeyPath: string };
+  readonly chat?: { readonly project: string; readonly saKeyPath: string; readonly pushUrl: string; readonly pushKeyPath: string; readonly googlePerMinute?: number; readonly googleBurst?: number };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
@@ -128,7 +128,15 @@ export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
     let pu: URL;
     try { pu = new URL(pushUrl); } catch { throw new ConfigError("config_invalid", "ORCIE_CLOUD_CHAT_PUSH_URL"); }
     if (pu.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(pu.hostname)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_CHAT_PUSH_URL");
-    chat = { project: chatProject, saKeyPath, pushUrl, pushKeyPath };
+    // d2038 §7: the shared bucket for cloud → Google, sized under the project's Chat quota (defaults in chat-google.ts LIMITS).
+    const count = (k: string): number | undefined => {
+      const v = env[k];
+      if (v === undefined) return undefined;
+      if (!/^[1-9]\d{0,5}$/.test(v)) throw new ConfigError("config_invalid", k);
+      return Number(v);
+    };
+    const googlePerMinute = count("ORCIE_CLOUD_CHAT_GOOGLE_PER_MINUTE"), googleBurst = count("ORCIE_CLOUD_CHAT_GOOGLE_BURST");
+    chat = { project: chatProject, saKeyPath, pushUrl, pushKeyPath, ...(googlePerMinute ? { googlePerMinute } : {}), ...(googleBurst ? { googleBurst } : {}) };
   }
   return { ...(chat ? { chat } : {}), ...(idp ? { idp } : {}), ...(certs ? { certs } : {}), ...(siteDir ? { siteDir } : {}), ...(releasesDir ? { releasesDir } : {}), publicOrigin, nameDomain, ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
 }

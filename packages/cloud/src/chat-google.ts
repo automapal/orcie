@@ -43,6 +43,10 @@ export const TEXT = {
 export const LIMITS = {
   hookPerMinute: 600, spacePerMinute: 30, instancePushPerMinute: 120, callPerMinute: 60, mediaBytesPerDay: 50 * 1024 * 1024,
   triesPerSpacePerHour: 5, triesPerSenderPerDay: 20, spacesPerInstance: 50, spacesTotal: 20_000, liveCodesPerInstance: 5,
+  /** §7 cloud → Google: one token bucket for every Chat API call the shared service account makes (all instances), refilled at this rate… */
+  googlePerMinute: 2400,
+  /** …and holding at most this many, so a quiet minute can't save up a burst past Google's per-project quota. */
+  googleBurst: 100,
 };
 export type ChatLimits = Readonly<Record<keyof typeof LIMITS, number>>;
 Object.freeze(LIMITS);
@@ -106,6 +110,20 @@ export function relayPusher(o: { url: string; key: KeyObject; doFetch?: typeof f
   };
 }
 
+/** A token bucket on the clock: `take()` spends one token if there is one; tokens come back at `perMinute`, up to `burst`. */
+export function tokenBucket(nowMs: () => number, perMinute: number, burst: number): { take(): boolean } {
+  let tokens = burst, at = nowMs();
+  return {
+    take() {
+      const now = nowMs();
+      if (now > at) { tokens = Math.min(burst, tokens + ((now - at) * perMinute) / 60_000); at = now; }
+      if (tokens < 1) return false;
+      tokens -= 1;
+      return true;
+    },
+  };
+}
+
 /** Fixed one-minute windows per key, dropped when they end. */
 function windows(nowMs: () => number): (key: string, perMinute: number) => boolean {
   const hits = new Map<string, { start: number; n: number }>();
@@ -147,6 +165,8 @@ export class ChatGoogle {
   private readonly doFetch: typeof fetch;
   private readonly lim: ChatLimits;
   private readonly hit: (key: string, perMinute: number) => boolean;
+  /** §7: shared by every call to the Chat API through the service account, whichever instance asked. */
+  private readonly bucket: { take(): boolean };
   private certs: { keys: Map<string, KeyObject>; until: number; fetched: number } = { keys: new Map(), until: 0, fetched: -Infinity };
   private certsInFlight: Promise<void> | undefined;
 
@@ -155,6 +175,7 @@ export class ChatGoogle {
     this.doFetch = o.doFetch ?? fetch;
     this.lim = { ...LIMITS, ...o.limits };
     this.hit = windows(this.nowMs);
+    this.bucket = tokenBucket(this.nowMs, this.lim.googlePerMinute, this.lim.googleBurst);
     this.db = new DatabaseSync(o.dbPath);
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000");
     this.db.exec(`
@@ -413,7 +434,8 @@ export class ChatGoogle {
     return reply(200, { deleted: true });
   }
 
-  private async google(method: string, path: string, body: Buffer | string | undefined, type: string | undefined, max = CALL_BODY_MAX): Promise<{ status: number; content_type: string; body: Buffer } | "no_token" | "upstream" | "too_large"> {
+  private async google(method: string, path: string, body: Buffer | string | undefined, type: string | undefined, max = CALL_BODY_MAX): Promise<{ status: number; content_type: string; body: Buffer } | "rate_limited" | "no_token" | "upstream" | "too_large"> {
+    if (!this.bucket.take()) return "rate_limited";
     const tok = await this.o.token();
     if (!tok) return "no_token";
     let r: Response;
@@ -474,6 +496,7 @@ export class ChatGoogle {
     const q = qs.toString();
     const r = await this.google(method, `${url}${q ? `?${q}` : ""}`, payload, type, route.kind === "media" ? MEDIA_MAX : CALL_BODY_MAX);
     const sent = payload === undefined ? 0 : Buffer.byteLength(payload);
+    if (r === "rate_limited") { this.audit(space, s.instanceId, isMedia ? "media" : "call", "rate_limited", 0); return reply(429, { error: "rate_limited" }); }
     if (r === "no_token") { this.audit(space, s.instanceId, isMedia ? "media" : "call", "call:unavailable", 0); return reply(503, { error: "unavailable" }); }
     if (r === "upstream" || r === "too_large") { this.audit(space, s.instanceId, isMedia ? "media" : "call", `call:${r}`, sent); return reply(502, { error: r }); }
     this.audit(space, s.instanceId, isMedia ? "media" : "call", `call:${r.status}`, sent + r.body.length);

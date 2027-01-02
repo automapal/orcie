@@ -219,7 +219,7 @@ import { BUILTIN_DEFAULTS, evaluate, denied, explicitlyAllowed, matching, type P
 import { isEditableRole, rolePerms } from "../../domain/role-perms.js";
 import { MEMBER_AGENT_ROUTES, MEMBER_BROWSER_ROUTES, memberOpenRoute } from "../../domain/member-reach.js";
 import { openSqlitePlugins } from "../sqlite-plugins.js";
-import { CHANNEL_SWEEP_MS, ChannelOpError, createPluginChatChannels, heldWake } from "../../domain/plugin-chat-channels.js";
+import { CHANNEL_SWEEP_MS, ChannelOpError, createPluginChatChannels, heldWake, installCloudReach } from "../../domain/plugin-chat-channels.js";
 import { createPluginHost as createPluginRuntime, type InstalledPlugin, type PluginSigninCheck } from "../../domain/plugin-host.js";
 import { createPluginRoutes, type SignedIn } from "../plugin-routes.js";
 import { createJwksFetch } from "../plugin-jwks-fetch.js";
@@ -1855,6 +1855,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const channelStore = openSqliteChannels(opts.dataDir, workspaceId);
   const channels = createPluginChatChannels({
     store: channelStore,
+    // #2038 §6.2 [automapal-orcie-be]: a binding copies the install's saved reach at pairing.
+    installReach: (pid) => pluginRuntimeStore.installSettings?.(pid)?.reach,
     serverKey: () => serverKey.load(true)!,
     audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); }, now: () => clock.now().getTime(),
     pluginSecret: () => undefined,
@@ -1883,8 +1885,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       return Promise.resolve({});
     },
     markChannelRemoved: (bid) => { store.markChannelRemoved?.(bid); },
-    // Q159 [automapal-orcie-fe-2]: no entry takes the shared app yet (Q166 adds the manifest's reach); the cloud is bound late.
-    cloudReach: () => undefined,
+    // Q159 [automapal-orcie-fe-2]: an entry the cloud may feed, under an install saved in cloud mode, takes the shared app at create.
+    cloudReach: (pid, chId) => installCloudReach(pluginRuntimeStore.installSettings?.(pid)?.reach, pluginStore.get(pid)?.current?.grants?.ports.channels, chId),
     cloud: {
       chatCode: (p, h, e) => cloud.chatCode?.(p, h, e) ?? Promise.resolve({ kind: "cloud_unreachable" as const }),
       chatBind: (p, s, r) => cloud.chatBind?.(p, s, r) ?? Promise.resolve({ kind: "cloud_unreachable" as const }),
@@ -1936,6 +1938,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     manifestMaxBytes: (pid, cid) => channels.manifestFiles(pid, cid)?.maxBytes,
     bindingRef: (b) => channels.refOf(b) ?? "",
     fileGet: (pid, params) => pluginHost.callPlugin(pid, "channel.file_get", params),
+    shared: (pid, b) => pluginCloudCall.isShared(pid, { bindingId: b.bindingId, channelId: b.channelId }),
     store: (f) => {
       const id = `f_${randomBytes(16).toString("base64url")}`;
       fileDisk.write(id, f.bytes);
@@ -2071,6 +2074,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // #1672 criterion 5 [automapal-orcie-be-4]: its sign-in sources go, and with them the groups people signed in with there.
         try { signinSourceStore.dropPluginGroups(p.id); } catch (e) { console.error("plugin remove: sign-in groups", e instanceof Error ? e.message : "error"); }
         await pluginHooks?.remove?.(p);
+      },
+      // #2038 §6.2 [automapal-orcie-be]: the install form's answers, the cloud check for a `needs: "cloud"` option, and a confirmed
+      // mode change revoking the bindings of the old reach the way the owner's revoke does.
+      installSettings: (pid) => pluginRuntimeStore.installSettings?.(pid),
+      setInstallSettings: (pid, v) => { pluginRuntimeStore.setInstallSettings?.(pid, v, clock.now().getTime()); },
+      registered: () => !!cloud?.instanceId(),
+      reachBindings: (pid, reach) => channelStore.list(pid).filter((b) => b.state !== "revoked" && (b.reach ?? "own") === reach).map((b) => b.bindingId),
+      revokeBindings: async (pid, ids, by) => {
+        for (const bid of ids) {
+          try { await channels.revoke(pid, bid, by); channelReplies.revoke(pid, bid, by); } catch (e) { console.error("plugin settings: revoke", e instanceof Error ? e.message : "error"); }
+        }
       },
       targetOk: (cid, ps) => pluginTargetOk(cid) && (ps === undefined || pluginIsThread(cid, ps)),
       setTarget: (pid, e, t) => pluginRuntimeStore.setTarget(pid, e, t),
@@ -3988,7 +4002,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const pluginFail = (res: ServerResponse, r: PluginFailure) =>
     r.code === "not_found" ? notFound(res)
-      : send(res, r.status, { error: r.code, code: r.code, ...(r.field ? { field: r.field } : {}), ...(r.range ? { range: r.range } : {}), ...(r.reason ? { reason: r.reason } : {}) });
+      : send(res, r.status, { error: r.code, code: r.code, ...(r.field ? { field: r.field } : {}), ...(r.range ? { range: r.range } : {}), ...(r.reason ? { reason: r.reason } : {}), ...(r.count !== undefined ? { count: r.count } : {}) });
   /** #1662 slice 2: an owner channel op's answer; ChannelOpError is its code and status. */
   const channelOp = async (res: ServerResponse, status: number, f: () => unknown) => {
     try {
@@ -10268,6 +10282,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!r) return notFound(res);
           if (r === "not-archived") return send(res, 409, { error: "archive the room first", code: "not_archived" });
           for (const fid of r.fileIds) if (store.fileRowExists?.(fid) !== true) fileDisk.remove(fid);
+          // Q171 / #85 [automapal-orcie-be-3]: a channel binding's files still scanning or held for this room go with it: the
+          // quarantine folder is removed, and a held file can no longer be let in to write bytes and a row for a room that is gone.
+          for (const b of channelStore.inConversation(id!)) channelFilesIn.revoke(b.bindingId);
           pluginRuntimeStore.dropTargetsIn(id!); // #1601 §3.1 [automapal-orcie-be-2]: a deleted room is no plugin's target
           audit.record({ kind: "room.deleted", detail: `${id}: ${r.messages} messages, ${r.fileIds.length} files` }, clock.now());
           recheckTodos();
@@ -10709,6 +10726,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const body = await readJson(req, 16 * 1024);
           if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
           return pluginSend(res, await plugins.setSecret(id!, hit.params["name"] ?? "", body.value));
+        }
+        // #2038 §6.2 [automapal-orcie-be]: the install form. Saving is an owner action with the second step, like a secret.
+        case "GET /api/plugins/:id/settings": return pluginSend(res, plugins.getSettings(id!));
+        case "PUT /api/plugins/:id/settings": {
+          if (!secondStepPassed(session!)) { req.resume(); return pluginNeeds2fa(res, id); }
+          const body = await readJson(req, 64 * 1024);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          return pluginSend(res, await plugins.saveSettings(id!, body.value, pluginBy(session!)));
         }
         // #1601 §3.1 [automapal-orcie-be-2]: where a `messages` entry posts. An owner action with the second step, like approve.
         case "PUT /api/plugins/:id/messages/:entry/target": {
@@ -11309,6 +11334,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     send: (b, req) => cloud.chatCall?.(b, req) ?? Promise.resolve({ kind: "error" as const, code: "cloud_unreachable" as const }),
     nowMs: () => clock.now().getTime(),
     audit: (kind, detail) => { audit.record({ kind, detail }, clock.now()); },
+    saveSlot: (pid, ref) => channelFilesIn.saveSlot(pid, ref), // Q165 [automapal-orcie-be-3]: a shared-mode file_get saves through cloud.call
   });
   const cloudPushes = createCloudPushIntake({
     verify: (token, body) => cloud?.verifyPush?.(token, body) ?? { ok: false, reason: "unknown_kid" },

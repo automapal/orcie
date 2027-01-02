@@ -26,7 +26,7 @@ const BINDINGS = (name: string) => `${name} (workspace_id TEXT NOT NULL, binding
       channel_id TEXT NOT NULL, tenant TEXT, group_id TEXT, group_label TEXT NOT NULL, conversation_id TEXT, agent_id TEXT,
       grant_kind TEXT NOT NULL, senders TEXT NOT NULL, state TEXT NOT NULL, broken_reason TEXT, created_by TEXT NOT NULL,
       created_at INTEGER NOT NULL, revoked_at INTEGER, revoked_by TEXT, pair_hash TEXT, pair_expires_at INTEGER, hook_hash TEXT,
-      last_delivery_at INTEGER, files TEXT, mode TEXT NOT NULL DEFAULT 'agent' CHECK (mode IN ('agent','room')), agent_ids TEXT,
+      last_delivery_at INTEGER, files TEXT, mode TEXT NOT NULL DEFAULT 'agent' CHECK (mode IN ('agent','room')), agent_ids TEXT, reach TEXT,
       PRIMARY KEY (workspace_id, binding_id))`;
 
 type BRow = {
@@ -114,7 +114,7 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
     cloudCodes: db.prepare("SELECT COUNT(*) AS n FROM channel_bindings WHERE workspace_id=? AND reach='cloud' AND state='pairing' AND pair_hash IS NOT NULL AND pair_expires_at>?"),
     cloudOn: db.prepare("SELECT COUNT(*) AS n FROM channel_bindings WHERE workspace_id=? AND reach='cloud' AND state='on'"),
     pair: db.prepare("UPDATE channel_bindings SET tenant=?, group_id=?, group_label=COALESCE(?, group_label), state='on', pair_hash=NULL, "
-      + "pair_expires_at=NULL, conversation_id=COALESCE(?, conversation_id), agent_id=COALESCE(?, agent_id) WHERE workspace_id=? AND binding_id=? AND state='pairing'"),
+      + "pair_expires_at=NULL, conversation_id=COALESCE(?, conversation_id), agent_id=COALESCE(?, agent_id), reach=? WHERE workspace_id=? AND binding_id=? AND state='pairing'"),
     find: db.prepare(`SELECT ${cols} FROM channel_bindings WHERE workspace_id=? AND plugin_id=? AND channel_id=? AND tenant=? AND group_id=? `
       + "ORDER BY CASE WHEN state='revoked' THEN 1 ELSE 0 END, created_at DESC, rowid DESC LIMIT 1"),
     hook: db.prepare("UPDATE channel_bindings SET hook_hash=? WHERE workspace_id=? AND binding_id=?"),
@@ -170,7 +170,7 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
     ...(r.pair_expires_at !== null ? { pairExpiresAt: Number(r.pair_expires_at) } : {}),
     hasHookKey: r.hook_hash !== null, ...(r.last_delivery_at !== null ? { lastDeliveryAt: Number(r.last_delivery_at) } : {}),
     ...(r.files !== null ? { files: JSON.parse(r.files) as ChannelBindingFiles } : {}),
-    ...(r.reach === "cloud" ? { reach: "cloud" as const } : {}), ...(r.cloud_provider !== null ? { cloudProvider: r.cloud_provider } : {}),
+    ...(r.reach === "cloud" || r.reach === "own" ? { reach: r.reach } : {}), ...(r.cloud_provider !== null ? { cloudProvider: r.cloud_provider } : {}),
     ...(r.cloud_space !== null ? { cloudSpace: r.cloud_space } : {}), ...(r.binding_ref !== null ? { bindingRef: r.binding_ref } : {}),
   });
   const one = (r: unknown) => (r ? row(r as BRow) : undefined);
@@ -189,7 +189,7 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
           b.grant, b.senders, b.state, b.brokenReason ?? null, b.createdBy, b.createdAt, b.revokedAt ?? null, b.revokedBy ?? null,
           b.pairExpiresAt ?? null, null, b.lastDeliveryAt ?? null, b.files ? JSON.stringify(b.files) : null,
           b.mode ?? "agent", b.agentIds ? JSON.stringify(b.agentIds) : null,
-          b.reach === "cloud" ? "cloud" : null, b.cloudProvider ?? null, b.cloudSpace ?? null, b.bindingRef ?? null);
+          b.reach ?? null, b.cloudProvider ?? null, b.cloudSpace ?? null, b.bindingRef ?? null);
         return "ok";
       } catch (e) { if (unique(e)) return "group_bound"; throw e; }
     },
@@ -206,8 +206,8 @@ export function openSqliteChannels(dataDir: string, workspaceId: string): Channe
       codes: Number((q.cloudCodes.get(workspaceId, at) as { n: number }).n),
       on: Number((q.cloudOn.get(workspaceId) as { n: number }).n),
     }),
-    pair: (bid, tenant, group, label, room) => {
-      try { return Number(q.pair.run(tenant, group, label ?? null, room?.conversationId ?? null, room?.agentId ?? null, workspaceId, bid).changes) === 1 ? "ok" : "group_bound"; }
+    pair: (bid, tenant, group, label, room, reach) => {
+      try { return Number(q.pair.run(tenant, group, label ?? null, room?.conversationId ?? null, room?.agentId ?? null, reach ?? null, workspaceId, bid).changes) === 1 ? "ok" : "group_bound"; }
       catch (e) { if (unique(e)) return "group_bound"; throw e; }
     },
     find: (pid, cid, tenant, group) => one(q.find.get(workspaceId, pid, cid, tenant, group)),

@@ -6,7 +6,7 @@ import {
   PLUGIN_CHAT_CHANNEL_LIMITS as L, PLUGIN_CHANNEL_FILE_LIMITS as FL, PLUGIN_CHANNEL_PAIR_CODE, PLUGIN_HOOK_KEY, PLUGIN_UNSAFE_TEXT, PLUGIN_CHANNEL_FILE_TYPES, channelFileMediaType, isChannelVendorId, isPluginAudienceSlot,
   type ChannelBindingFilesView, type PluginChannelDeliverFile, type PluginChatChannelEntry, type PluginGrants, type PluginHookVerifyCode, type PluginHookVerifyScheme,
 } from "@orcie/contract";
-import type { ChannelBindingFiles, ChannelBindingRow, ChannelGrant, ChannelMode, ChannelKeys, ChannelSenders, ChannelStore } from "../ports.js";
+import type { ChannelBindingFiles, ChannelBindingRow, ChannelGrant, ChannelMode, ChannelKeys, ChannelReach, ChannelSenders, ChannelStore } from "../ports.js";
 import { PluginRpcError } from "./plugin-rpc.js";
 import { openChannelSecret, sealChannelSecret } from "../adapters/sqlite-channels.js";
 import { createJwksCache, type JwksFetch } from "./plugin-jwks.js";
@@ -131,6 +131,8 @@ export interface PluginChannelsDeps {
   readonly unbindWaitsMs?: readonly number[];
   /** Q159 §4.3: a timer for the unbind retry; setTimeout without it. */
   later?(fn: () => void, ms: number): void;
+  /** #2038 §6.2 [automapal-orcie-be]: the install's saved reach (plugins.ts `saveSettings`); a binding copies it when it pairs. */
+  installReach?(pluginId: string): ChannelReach | undefined;
 }
 
 /** #2035 §15.3 [automapal-orcie-be]: a room agent as the picker sees it. */
@@ -168,6 +170,12 @@ export function chatRosterText(agents: readonly ChatRoomAgent[], defaultId: stri
 }
 
 /** #1794 §3.1 [automapal-orcie-be-4]: one `files[]` entry is `{key, name, size?, contentType?}` with a 1–512 character key. */
+/**
+ * Q159 (#2038 §6.2) [automapal-orcie-fe-2]: the provider a new binding takes for `cloudReach`: the entry's `cloud` label when the
+ * install is saved in cloud mode, undefined otherwise (own mode, or an entry the cloud doesn't feed).
+ */
+export const installCloudReach = (reach: ChannelReach | undefined, entries: readonly PluginChatChannelEntry[] | undefined, channelId: string): string | undefined =>
+  reach === "cloud" ? entries?.find((c) => c.id === channelId)?.cloud : undefined;
 export const isDeliverFile = (f: unknown): f is PluginChannelDeliverFile => isObj(f)
   && typeof f.key === "string" && f.key.length >= 1 && f.key.length <= FL.keyChars && typeof f.name === "string"
   && (f.size === undefined || (Number.isSafeInteger(f.size) && (f.size as number) >= 0))
@@ -320,6 +328,9 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
     // Q159 §4.3 [automapal-orcie-fe-2]: a cloud binding pairs only the space the shared app pushed its code from.
     const space = pb.reach === "cloud" ? pendingSpace(bid, t) : undefined;
     if (pb.reach === "cloud" && space !== p.group) { store.addPairFail(pid, t); refusePair(pid, bid, "bad_code", tg); }
+    // #2038 §6.2 [automapal-orcie-be]: only an entry the cloud may feed takes the install's `cloud` reach; any other pairs as `own`.
+    // Q159 [automapal-orcie-fe-2]: a row that took its reach at create keeps it, so a cloud pairing always has its provider.
+    const reach: ChannelReach = pb.reach ?? (entryOf(ctx.grants, p.channel)?.cloud !== undefined && deps.installReach?.(pid) === "cloud" ? "cloud" : "own");
     if (pb.mode === "room") {
       // #2035 §15.1 [automapal-orcie-be]: the room is made first and dropped again when the pair fails, so a refused pair keeps
       // no room and doesn't spend the code (the stores are separate connections, so this is the one transaction's compensation).
@@ -328,20 +339,21 @@ export function createPluginChatChannels(deps: PluginChannelsDeps) {
       const cid = deps.createChatRoom?.({ title, agentIds: ids, createdBy: pb.createdBy, channel: { pluginId: pid, bindingId: bid } });
       if (cid === undefined) throw new PluginRpcError("internal");
       let ok: "ok" | "group_bound" = "group_bound";
-      try { ok = store.pair(bid, p.tenant as string, p.group as string, gl, { conversationId: cid, ...(ids[0] !== undefined ? { agentId: ids[0] } : {}) }); }
+      try { ok = store.pair(bid, p.tenant as string, p.group as string, gl, { conversationId: cid, ...(ids[0] !== undefined ? { agentId: ids[0] } : {}) }, reach); }
       finally { if (ok !== "ok") try { deps.dropChatRoom?.(cid); } catch { /* the room stays empty; the pair is refused either way */ } }
       if (ok !== "ok") refusePair(pid, bid, "group_bound", tg);
-      audit("channel.paired", `${pid} ${bid} ${cid} room ${pb.grant}${tg}${via(pb)}`);
+      audit("channel.paired", `${pid} ${bid} ${cid} room ${pb.grant}${mark(reach)}${tg}`);
       return paired(pb, bindingRef(pid, ctx.installId, bid), space, tg);
     }
-    if (store.pair(bid, p.tenant as string, p.group as string, gl) !== "ok") refusePair(pid, bid, "group_bound", tg);
-    audit("channel.paired", `${pid} ${bid} ${pb.conversationId} ${pb.agentId} ${pb.grant}${tg}${via(pb)}`);
+    if (store.pair(bid, p.tenant as string, p.group as string, gl, undefined, reach) !== "ok") refusePair(pid, bid, "group_bound", tg);
+    audit("channel.paired", `${pid} ${bid} ${pb.conversationId} ${pb.agentId} ${pb.grant}${mark(reach)}${tg}`);
     return paired(pb, bindingRef(pid, ctx.installId, bid), space, tg);
   };
 
   // ---- Q159 (#2038 §4, §5) [automapal-orcie-fe-2]: cloud pairing ----
 
   const via = (b: Pick<ChannelBindingRow, "reach">) => (b.reach === "cloud" ? " via:cloud" : "");
+  const mark = (reach: ChannelReach) => (reach === "cloud" ? " cloud" : "");
   /** The space a pair push named, per binding, until its plugin's `channel.pair` or `requestIdTtlMs` later. */
   const pending = new Map<string, { space: string; at: number }>();
   const pendingSpace = (bid: string, t: number) => {

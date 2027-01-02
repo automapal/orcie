@@ -117,7 +117,7 @@ describe("Q159 cloud pairing (#2038 §4.1, §4.3, §5)", () => {
     expect(t.hooks.at(-1)).toMatchObject({ path: "events", bindingRef: r.bindingRef });
     expect(t.kind("channel.cloud_code")).toEqual([`acme ${bid} ok`]);
     expect(t.kind("channel.cloud_bind")[0]).toMatch(new RegExp(`^acme ${bid} ok t:[0-9a-f]{8} g:[0-9a-f]{8}$`));
-    expect(t.kind("channel.paired")[0]).toMatch(/ via:cloud$/);
+    expect(t.kind("channel.paired")[0]).toMatch(/ cloud t:[0-9a-f]{8} g:[0-9a-f]{8}$/);
     expect(t.kind("channel.binding")[0]).toBe(`acme ${bid} created by owner via:cloud`);
     expect(JSON.stringify(t.audit)).not.toContain(SPACE);
   });

@@ -35,7 +35,9 @@ export interface ChannelFilesInDeps {
   /** The plugin's opaque handle for the binding, as on `channel.deliver`. */
   readonly bindingRef: (b: ChannelBindingRow) => string;
   /** Calls the plugin's `channel.file_get`; resolves with its answer. */
-  readonly fileGet: (pluginId: string, params: { bindingRef: string; key: string; saveRef: string }) => Promise<unknown>;
+  readonly fileGet: (pluginId: string, params: { bindingRef: string; key: string; saveRef: string; mode?: "cloud" }) => Promise<unknown>;
+  /** Q165 [automapal-orcie-be-3]: true for a shared-mode binding; its `channel.file_get` then says `mode: "cloud"` (the file comes by `cloud.call`). */
+  readonly shared?: (pluginId: string, b: ChannelBindingRow) => boolean;
   /** Stores a let-in file on the posted line (always tainted: a guest sent it); returns the file id. */
   readonly store: (f: { binding: ChannelBindingRow; seq: number; name: string; contentType: string; bytes: Buffer }) => string;
   /** Read again at every save: revoke wins. */
@@ -233,7 +235,10 @@ export function createChannelFilesIn(d: ChannelFilesInDeps): ChannelFilesIn {
     refs.set(ref, { rowId: r.id, pluginId: r.pluginId, bindingId: r.bindingId, at: d.now(), used: false });
     r.timer = setTimeout(() => attemptFailed(r, ref, "stalled"), FL.stalledMs);
     let call: Promise<unknown>;
-    try { call = d.fileGet(r.pluginId, { bindingRef: d.bindingRef(r.binding), key: r.key!, saveRef: ref }); } catch { call = Promise.reject(new Error("throw")); }
+    try {
+      const cloud = d.shared?.(r.pluginId, r.binding) === true;
+      call = d.fileGet(r.pluginId, { bindingRef: d.bindingRef(r.binding), key: r.key!, saveRef: ref, ...(cloud ? { mode: "cloud" as const } : {}) });
+    } catch { call = Promise.reject(new Error("throw")); }
     call.then(
       (ans) => { if (isObj(ans) && "error" in ans) attemptFailed(r, ref, "fetch_failed"); },
       () => attemptFailed(r, ref, "fetch_failed"),
