@@ -31,7 +31,8 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
   /** The id of the card's refusal (`plugins-install-error`) when one shows, so Approve is described by it. */
   error: boolean;
   errorId: string;
-  onApprove: (approval: PluginApproval) => void;
+  /** Q169: with `settings`, the answers to save once it is approved (every choice, every shown audience; secrets go in the slots). */
+  onApprove: (approval: PluginApproval, values?: Readonly<Record<string, string>>) => void;
   onCancel: () => void;
   /** #1601: rooms a `messages` entry can post into (`targetRooms`), and the agents the tools can go to. */
   rooms?: readonly ConversationView[];
@@ -138,7 +139,12 @@ export function PluginApproveForm({ pending, busy, error, errorId, onApprove, on
         },
       } : {}),
     };
-    onApprove({ pendingId: pending.pendingId, grants: toGrants(m, grants), secrets, ...ports, ...(unsigned ? { acceptUnsigned: true as const } : {}) });
+    const values = Object.fromEntries(settings.flatMap((x): [string, string][] => {
+      if (x.type === "choice") { const v = choiceValues.get(x.id); return v ? [[x.id, v]] : []; }
+      return x.type === "audience" && shown(x) ? [[x.id, (audiences.get(x.id) ?? "").trim()]] : [];
+    }));
+    onApprove({ pendingId: pending.pendingId, grants: toGrants(m, grants), secrets, ...ports, ...(unsigned ? { acceptUnsigned: true as const } : {}) },
+      ...(settings.length ? [values] : []));
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); if (!busy) onCancel(); }
