@@ -4,10 +4,10 @@
 // `pendingId`, and only approve with that id installs or swaps it. The supervisor (slice 2) plugs in through `PluginHooks`: this
 // file never runs a container itself, it only decides what may run, with which grants, and keeps the notifier and the store in step.
 import { randomBytes } from "node:crypto";
-import type { PluginBadge, PluginChatChannelEntry, PluginGrants, PluginManifest, PluginPeopleGrant, PluginPorts, PluginToolDecl } from "@orcie/contract";
+import type { PluginBadge, PluginChatChannelEntry, PluginSetting, PluginGrants, PluginManifest, PluginPeopleGrant, PluginPorts, PluginToolDecl } from "@orcie/contract";
 import { PLUGIN_API_VERSION, PLUGIN_SECRET_NAME } from "@orcie/contract";
 import { checkPackage, type CheckOptions, type RefusedPackage } from "@orcie/plugin-sdk";
-import type { AuditLog, NotificationPrefs, PluginTarget } from "../ports.js";
+import type { AuditLog, ChannelReach, NotificationPrefs, PluginInstallSettings, PluginTarget } from "../ports.js";
 import type { Notifier } from "./notifications.js";
 import { pluginChannelId } from "./plugin-channel.js";
 import type { PendingVersion, PluginRecord, PluginStore, PluginVersion } from "../adapters/plugin-store.js";
@@ -56,6 +56,15 @@ export interface PluginHooks {
   targets?(id: string): ReadonlyMap<string, PluginTarget>;
   /** #1601 §5 [automapal-orcie-be-4]: the agents that have at least one of this plugin's tools ticked, in id order. */
   tickedAgents?(id: string): string[];
+  /** #2038 §6.2 [automapal-orcie-be]: the install form's saved answers (the runtime store). Without both, saving answers 503. */
+  installSettings?(id: string): PluginInstallSettings | undefined;
+  setInstallSettings?(id: string, s: PluginInstallSettings): void;
+  /** Whether this Orcie is registered with the cloud now; absent means it is not, so a `needs: "cloud"` option is refused. */
+  registered?(): boolean;
+  /** The plugin's pairing/on/broken bindings that carry this reach (NULL reads as `own`), by id. */
+  reachBindings?(id: string, reach: ChannelReach): string[];
+  /** Revokes these bindings (a confirmed mode change), as the owner's revoke does. */
+  revokeBindings?(id: string, bindingIds: readonly string[], by: string): Promise<void> | void;
   /** Remove: drops every agent's ticks for this plugin's tools; the agents that had any. */
   dropTicks?(id: string): string[];
   /** A room's title, for the Remove confirm (§7); undefined when it is gone. */
@@ -69,7 +78,7 @@ export interface PluginHooks {
   toolsChanged?(id: string, keep: readonly string[], held: readonly string[]): void;
 }
 
-export type PluginFailure = { ok: false; status: number; code: string; field?: string; range?: string; reason?: UrlSlotReason };
+export type PluginFailure = { ok: false; status: number; code: string; field?: string; range?: string; reason?: UrlSlotReason; count?: number };
 export type PluginResult<T> = { ok: true; status: number; value: T } | PluginFailure;
 
 export type PluginState = "off" | "starting" | "running" | "restarting" | "failing" | "needsDocker" | "unapproved";
@@ -121,8 +130,21 @@ export interface PluginHost {
   /** A URL slot's value is checked first (400 `url_refused`); a host other than the approved one is held (202 `{held: true}`), nothing saved. */
   setSecret(id: string, name: string, body: unknown): Promise<PluginResult<{ name: string; set: true; setAt: string } | { held: true }>>;
   clearSecret(id: string, name: string): PluginResult<{ name: string; set: false }>;
+  /** #2038 §6.2: the saved install answers; each choice's first option that needs nothing (and `own`) until the owner saves. */
+  getSettings(id: string): PluginResult<PluginSettingsView>;
+  /**
+   * #2038 §6.2 [automapal-orcie-be]: saves the install form `{values: {<setting id>: string}, confirm?: true}`. Each choice must name
+   * one of its options; a `needs: "cloud"` one is refused while unregistered (409 `not_registered`). A `when` field is required
+   * (400 `missing`, `field`) only while its condition holds, and ignored otherwise; a secret field is written to its slot (it may
+   * be left out when the slot is set already). A mode change that would strand bindings of the old reach answers 409
+   * `confirm_needed` with their `count`; with `confirm: true` they are revoked. Nothing is saved on any refusal.
+   */
+  saveSettings(id: string, body: unknown, by: string): Promise<PluginResult<PluginSettingsView | { held: true }>>;
   audit(id: string): { lines: { at: string; kind: string; detail: string }[] };
 }
+
+/** What GET/PUT /api/plugins/:id/settings answer. `secrets`: the secret settings whose slot holds a value. */
+export interface PluginSettingsView extends PluginInstallSettings { readonly secrets: readonly string[]; readonly revoked?: number }
 
 /** An upload that isn't approved within this long is dropped (§8), unless it is a held update (§3: "Not now" keeps it). */
 export const PLUGIN_PENDING_MS = 30 * 60_000;
@@ -355,13 +377,21 @@ export function createPluginHost(o: {
   const hooks = o.hooks ?? {};
   const busy = new Set<string>();
   const audit = (kind: string, detail: string) => { o.audit.record({ kind, detail }, o.now()); };
-  const fail = (status: number, code: string, extra?: { field?: string; range?: string; reason?: UrlSlotReason }): PluginFailure => ({ ok: false, status, code, ...extra });
+  const fail = (status: number, code: string, extra?: { field?: string; range?: string; reason?: UrlSlotReason; count?: number }): PluginFailure => ({ ok: false, status, code, ...extra });
   const urlDeps: UrlSlotDeps = o.urlSlot ?? { resolve: async () => [] };
   const refuse = (id: string | undefined, status: number, code: string, extra?: { field?: string; range?: string }) => {
     audit("plugin.refused", `${id ?? "-"} ${code}`);
     return fail(status, code, extra);
   };
   const docker = () => hooks.docker?.() !== false;
+  const settingsView = (id: string, decls: readonly PluginSetting[]): PluginSettingsView => {
+    const s = hooks.installSettings?.(id);
+    const choices: Record<string, string> = { ...s?.choices };
+    for (const d of decls) if (d.type === "choice" && !Object.hasOwn(choices, d.id)) choices[d.id] = (d.options.find((x) => x.needs === undefined) ?? d.options[0]!).value;
+    const have = new Set(store.secretNames(id));
+    return { choices, audiences: { ...s?.audiences }, reach: s?.reach ?? "own",
+      secrets: decls.flatMap((d) => d.type === "secret" && have.has(d.slot) ? [d.id] : []) };
+  };
 
   /** A pending update that asks for more than the running version holds: it waits for the owner and doesn't expire (§3 "Not now"). */
   // #1601 §4.4 [automapal-orcie-be-3]: a new or changed tool holds it, too.
@@ -745,6 +775,74 @@ export function createPluginHost(o: {
       if (store.secretNames(id).includes(name)) { store.dropSecret(id, name); hooks.secretChanged?.(id); audit("plugin.secret.cleared", `${id} ${name}`); }
       return { ok: true, status: 200, value: { name, set: false } };
     },
+
+    getSettings: (id) => {
+      const r = store.get(id);
+      const decls = r?.current?.manifest.settings;
+      if (!r?.current || !decls?.length) return fail(404, "not_found");
+      return { ok: true, status: 200, value: settingsView(id, decls) };
+    },
+
+    saveSettings: (id, body, by) => exclusive<PluginSettingsView | { held: true }>(id, async () => {
+      const r = store.get(id);
+      const decls = r?.current?.manifest.settings;
+      if (!r?.current || !decls?.length) return fail(404, "not_found");
+      if (!hooks.installSettings || !hooks.setInstallSettings) return fail(503, "unavailable");
+      if (!isObj(body) || Object.keys(body).some((k) => k !== "values" && k !== "confirm") || !isObj(body.values)
+        || (body.confirm !== undefined && body.confirm !== true)) return fail(400, "bad_body");
+      const values = body.values;
+      for (const [k, v] of Object.entries(values)) {
+        if (!decls.some((d) => d.id === k) || typeof v !== "string" || v.length > SECRET_VALUE_MAX) return fail(400, "bad_body", { field: k });
+      }
+      const choices: Record<string, string> = {}, audiences: Record<string, string> = {}, secrets: Record<string, string> = {};
+      let reach: ChannelReach = "own";
+      const have = new Set(store.secretNames(id));
+      for (const d of decls) {
+        const v = values[d.id] as string | undefined;
+        if (d.type === "choice") {
+          const opt = d.options.find((x) => x.value === v);
+          if (v === undefined) return fail(400, "missing", { field: d.id });
+          if (!opt) return fail(400, "bad_body", { field: d.id });
+          if (opt.needs === "cloud" && hooks.registered?.() !== true) return fail(409, "not_registered", { field: d.id });
+          if (opt.needs === "cloud") reach = "cloud";
+          choices[d.id] = v;
+          continue;
+        }
+        // The SDK checks that `when` names earlier choices only, so `choices` already holds them.
+        if (d.when && !Object.entries(d.when).every(([c, x]) => choices[c] === x)) continue;
+        if (d.type === "audience") {
+          if (v === undefined || v === "") return fail(400, "missing", { field: d.id });
+          if (v.length > 255 || !/^[\x20-\x7e]+$/.test(v)) return fail(400, "bad_body", { field: d.id });
+          audiences[d.id] = v;
+          continue;
+        }
+        // #9412 [automapal-orcie-be]: an ungranted slot may be left out; only a value for it is refused.
+        if (!r.current.grants?.secrets.includes(d.slot)) { if (v === undefined || v === "") continue; return fail(400, "bad_body", { field: d.id }); }
+        if (v === undefined || v === "") { if (have.has(d.slot)) continue; return fail(400, "missing", { field: d.id }); }
+        if (r.current.manifest.secrets?.find((x) => x.name === d.slot)?.key === "rs256" && !parseKey(v)) return fail(400, "bad_key", { field: d.id });
+        secrets[d.slot] = v;
+      }
+      const prev = hooks.installSettings(id)?.reach ?? "own";
+      const strand = prev !== reach ? hooks.reachBindings?.(id, prev) ?? [] : [];
+      if (strand.length && body.confirm !== true) return fail(409, "confirm_needed", { count: strand.length });
+      if (Object.keys(secrets).length) {
+        const plan = await planSecretsPut({ slots: r.current.manifest.secrets ?? [], approved: r.current.urlHosts ?? {}, values: secrets }, urlDeps);
+        if (plan.kind === "refused") return fail(400, "url_refused", { field: plan.name, reason: plan.reason });
+        if (plan.kind === "held") {
+          for (const h of plan.hosts) audit("plugin.secret.held", `${id} ${h.name} ${h.host}`);
+          return { ok: true, status: plan.status, value: { held: true } };
+        }
+      }
+      const at = o.now();
+      for (const [slot, v] of Object.entries(secrets)) { store.setSecret(id, slot, v, at); audit("plugin.secret.set", `${id} ${slot}`); }
+      if (Object.keys(secrets).length) hooks.secretChanged?.(id);
+      hooks.setInstallSettings(id, { choices, audiences, reach });
+      if (strand.length) await hooks.revokeBindings?.(id, strand, by);
+      // Choice values are the manifest's own words; audience values and secrets stay out of the line.
+      const picked = Object.entries(choices).map(([k, v]) => `${k}=${v}`).join(" ");
+      audit("plugin.settings", `${id} ${picked}${picked ? " " : ""}reach ${reach}${strand.length ? ` revoked ${strand.length}` : ""} by ${by}`);
+      return { ok: true, status: 200, value: { ...settingsView(id, decls), ...(strand.length ? { revoked: strand.length } : {}) } };
+    }),
 
     audit: (id) => {
       // §7: a plugin.* line's detail is "<id>" or "<id> …"; a notice line (notify.*) names the namespaced channel "<id>--<port> …".

@@ -425,6 +425,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/plugins/:id/enable", access: "owner" },
   { method: "POST", pattern: "/api/plugins/:id/disable", access: "owner" },
   { method: "DELETE", pattern: "/api/plugins/:id", access: "owner" },
+  { method: "GET", pattern: "/api/plugins/:id/settings", access: "owner" },
+  { method: "PUT", pattern: "/api/plugins/:id/settings", access: "owner" },
   { method: "PUT", pattern: "/api/plugins/:id/secrets/:name", access: "owner" },
   { method: "DELETE", pattern: "/api/plugins/:id/secrets/:name", access: "owner" },
   /** #1601 §3.1 [automapal-orcie-be-2]: body {target: {conversationId, parentSeq?} | null, asMember?}; answers the PluginRow. Two-step required. */
