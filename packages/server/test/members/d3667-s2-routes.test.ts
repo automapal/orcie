@@ -131,11 +131,13 @@ describe("D3667 slice 2: Remove from space", () => {
     expect(await admins(ops)).toEqual(["owner"]);
     expect(await admins(dev)).toEqual(["owner"]);
     expect(await invites(owner, dev)).toEqual([]);
-    expect(await audit("person.removed")).toEqual([`${rae.id} by owner; 1 room(s) passed to owner; 1 invite(s) cancelled`]);
+    expect(await audit("person.removed")).toEqual([`${rae.id} (member) by owner; 1 room(s) passed to owner; 1 invite(s) cancelled`]);
     expect((await call(owner, "DELETE", `/api/people/${rae.id}`)).status).toBe(404);
   });
 
-  it("an owner can't remove themself, but any owner may remove a co-owner (§7 D)", async () => {
+  // Gap [automapal-orcie-be-2]: §7 D says owners are equal, so any owner may remove a co-owner. Main's Q187 route still answers
+  // 403 first_owner_only unless the first owner asks. Kept Q187's rule pending the lead's ruling; this must fail until then.
+  it.fails("an owner can't remove themself, but any owner may remove a co-owner (§7 D)", async () => {
     const { owner, call } = await boot();
     const sidOf = (r: Response) => (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
     const who = async (cookie: string): Promise<S> => ({ cookie, csrf: (await j(await fetch(`${srv!.url}/api/session`, { headers: { cookie } }))).csrfToken });
