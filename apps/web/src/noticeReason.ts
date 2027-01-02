@@ -54,6 +54,11 @@ function sentence(reason: NoticeReason, p: NoticeParams): { key: TKey; vars: Rec
     case "room.agent_removed_by_host":
       if (p["agent"] === undefined) key = "notice.reason.room.agent_removed_by_host.anon";
       break;
+    // Q172 [automapal-orcie-be-3]: an agent the server no longer knows is sent without a name; say "an agent", not the English.
+    case "room.external_refused_by_host":
+    case "member.dm_limit_owner":
+      if (p["agent"] === undefined) key = `notice.reason.${reason}.anon`;
+      break;
     case "turn.provider_signed_out": {
       // #474 slice 2: when the account is known (by the notice or the agent's account label), name it.
       const account = typeof p["account"] === "string" && p["account"] !== "" ? p["account"] : undefined;

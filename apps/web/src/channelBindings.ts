@@ -8,6 +8,7 @@ export type ChannelGrant = "discuss" | "execute";
 export type ChannelSenders = "all" | "listed";
 export type ChannelBindingState = "pairing" | "on" | "revoked" | "broken";
 export type ChannelBroken = "no_agent" | "no_room";
+export type ChannelMode = "agent" | "room";
 
 export interface ChannelSenderRule {
   readonly ruleId: string;
@@ -20,8 +21,14 @@ export interface ChannelBinding {
   readonly bindingId: string;
   readonly channelId: string;
   readonly groupLabel: string;
-  readonly conversationId: string;
-  readonly agentId: string;
+  /** #2035 §15.1: a `room` binding has no room until it pairs. */
+  readonly conversationId?: string;
+  /** The bound agent (`agent` mode), or the room's default agent (`room` mode), absent when it has none. */
+  readonly agentId?: string;
+  /** #2035 §15.1: `room` bindings make their own room on pairing; `agent` is the one-agent form before it. */
+  readonly mode: ChannelMode;
+  /** `room` mode: the agents ticked on the form, in tick order (the first is the default). */
+  readonly agentIds?: readonly string[];
   readonly grant: ChannelGrant;
   readonly senders: ChannelSenders;
   readonly state: ChannelBindingState;
@@ -53,17 +60,14 @@ export interface PluginChannelsView {
 /** A new binding's answer: the row, and its pairing code unless the tenant and group were entered by hand. */
 export interface ChannelBindingCreated { readonly binding: ChannelBinding; readonly code?: string; readonly expiresAt?: string }
 
+/** #2035 §15.1: no room is picked; pairing makes one with the ticked agents (none is allowed), the first the default. */
 export interface NewChannelBinding {
   readonly channelId: string;
-  readonly conversationId: string;
-  readonly agentId: string;
+  readonly agentIds: readonly string[];
   readonly grant: ChannelGrant;
   readonly senders: ChannelSenders;
   readonly groupLabel: string;
   readonly secrets: Readonly<Record<string, string>>;
-  /** §3.2 fallback: both or neither. */
-  readonly tenant?: string;
-  readonly group?: string;
 }
 
 /** The room badge's line for one binding (GET /api/conversations/:id/channels). */
@@ -73,6 +77,9 @@ export interface RoomChannel {
   readonly pluginName: string;
   readonly groupLabel: string;
   readonly state: ChannelBindingState;
+  readonly mode: ChannelMode;
+  /** #2035 §15.2: a `room` binding's default agent, absent when it has none. */
+  readonly agentId?: string;
 }
 
 const BINDING_ID = /^[0-9a-f]{32}$/;
@@ -81,9 +88,18 @@ const count = (v: unknown): number => (typeof v === "number" && Number.isInteger
 const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined);
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
+/** #2035 §15.1: the agents a binding writes to — a `room` binding's ticked agents, else its one agent. */
+export function bindingAgents(b: ChannelBinding): readonly string[] {
+  if (b.mode === "room") return b.agentIds ?? [];
+  return b.agentId !== undefined ? [b.agentId] : [];
+}
+
 export function channelBindingOf(v: unknown): ChannelBinding | undefined {
   const b = obj(v);
-  if (!b || !str(b.bindingId) || !BINDING_ID.test(b.bindingId) || !str(b.channelId) || !str(b.conversationId) || !str(b.agentId)) return undefined;
+  if (!b || !str(b.bindingId) || !BINDING_ID.test(b.bindingId) || !str(b.channelId)) return undefined;
+  const mode: ChannelMode = b.mode === "room" ? "room" : "agent";
+  // An `agent` binding always names its room and agent; a `room` binding may have neither yet.
+  if (mode === "agent" && (!str(b.conversationId) || !str(b.agentId))) return undefined;
   if (!str(b.groupLabel) || !str(b.createdAt)) return undefined;
   const grant = b.grant === "execute" ? "execute" : b.grant === "discuss" ? "discuss" : undefined;
   const senders = b.senders === "listed" ? "listed" : b.senders === "all" ? "all" : undefined;
@@ -96,7 +112,8 @@ export function channelBindingOf(v: unknown): ChannelBinding | undefined {
   });
   const files = bindingFilesOf(b.files);
   return {
-    bindingId: b.bindingId, channelId: b.channelId, groupLabel: b.groupLabel, conversationId: b.conversationId, agentId: b.agentId,
+    bindingId: b.bindingId, channelId: b.channelId, groupLabel: b.groupLabel, ...(str(b.conversationId) ? { conversationId: b.conversationId } : {}), ...(str(b.agentId) ? { agentId: b.agentId } : {}),
+    mode, ...(mode === "room" ? { agentIds: [...new Set(list(b.agentIds).filter((a): a is string => str(a) && a !== ""))] } : {}),
     grant, senders, state, ...(state === "broken" && broken ? { broken } : {}),
     ...(state === "pairing" && str(b.pairExpiresAt) ? { pairExpiresAt: b.pairExpiresAt } : {}),
     ...(str(b.hookAddress) ? { hookAddress: b.hookAddress } : {}),
@@ -133,7 +150,8 @@ export function roomChannelsOf(v: unknown): RoomChannel[] {
     const o = obj(c);
     const state = (["pairing", "on", "revoked", "broken"] as const).find((s) => s === o?.state);
     return o && str(o.bindingId) && BINDING_ID.test(o.bindingId) && str(o.pluginId) && str(o.pluginName) && str(o.groupLabel) && state
-      ? [{ bindingId: o.bindingId, pluginId: o.pluginId, pluginName: o.pluginName, groupLabel: o.groupLabel, state }] : [];
+      ? [{ bindingId: o.bindingId, pluginId: o.pluginId, pluginName: o.pluginName, groupLabel: o.groupLabel, state,
+        mode: o.mode === "room" ? "room" as const : "agent" as const, ...(o.mode === "room" && str(o.agentId) && o.agentId !== "" ? { agentId: o.agentId } : {}) }] : [];
   });
 }
 

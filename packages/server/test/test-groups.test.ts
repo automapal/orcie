@@ -47,6 +47,7 @@ describe("server test groups", () => {
     expect(groups.plugins).toContain("test/plugins/d1440-audit.test.ts"); // #1440 acceptance audit [automapal-orcie-fe-2]
     expect(groups.plugins).toContain("test/plugins/d1538-audit.test.ts"); // #1538 acceptance audit [automapal-orcie-frontend]
     expect(groups.plugins).toContain("test/plugins/d1592-audit.test.ts"); // #1592 acceptance audit [automapal-orcie-fe-3]
+    expect(groups.plugins).toContain("test/plugins/q170-inbound-quota-reserve.test.ts"); // Q170 #84 upload reserve audit [automapal-orcie-be-2]
     expect(groups.codehost).toContain("test/codehost/d1017-audit.test.ts"); // #1017 acceptance audit [automapal-orcie-frontend]
     expect(groups.external).toContain("test/external/d1661-audit.test.ts");
     expect(groups.external).toContain("test/external/d1631-audit.test.ts");
@@ -123,7 +124,7 @@ describe("server test groups", () => {
     expect(groups.tools).toEqual(expect.arrayContaining(["test/tools/memory.test.ts", "test/tools/self-edit-flow.test.ts", "test/tools/sqlite-activity.test.ts"]));
     expect(groups.units.some((f) => /^test\/(activity-|d124-|gpt-dm-ids|memory|profile|requests|search|self-edit|sqlite-activity|tasks)/.test(f))).toBe(false);
     // Slice 16 [automapal-orcie-be]: the 12 conversation router files (routing, wake cap, D87, D140, notices, reply last block, recall) are in test/router/.
-    expect(groups.router).toHaveLength(15); // + 1662-guest-wake (#1662 s2) [automapal-orcie-be-2], + d407-audit (#407 acceptance audit) [automapal-orcie-fe-4]; + d373-audit (#373) [automapal-orcie-fe-2]
+    expect(groups.router).toHaveLength(16); // + d183-audit (#183 acceptance audit) [automapal-orcie-be-3], + 1662-guest-wake (#1662 s2) [automapal-orcie-be-2], + d407-audit (#407 acceptance audit) [automapal-orcie-fe-4]; + d373-audit (#373) [automapal-orcie-fe-2]
     expect(groups.router).toEqual(expect.arrayContaining(["test/router/routing.test.ts", "test/router/wake-cap.test.ts", "test/router/d87-claim.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d140-locale|d140d-language|d87-claim|d87-history|fake-echo-no-mention|notice-codes|notice-gate|notice-reasons|recall-full-history|reply-last-block|routing|wake-cap)\.test\.ts$/.test(f))).toBe(false);
     // Slice 20 [automapal-orcie-be-4]: the 20 install files (install.sh, launcher, server install, update, #643 SEA CLI, #643's release binaries, #213 launcher PATH [automapal-orcie-be-2]) are in test/install/.
@@ -144,7 +145,10 @@ describe("server test groups", () => {
     // #386 [automapal-orcie-be] adds the reset name-release audit (14);
     // #453 audit [automapal-orcie-be] adds the Q58 audit (15).
     // Q65 [automapal-orcie-be-4]: + d641-audit (#641 acceptance audit), so 16.
-    expect(groups.ops).toHaveLength(18); // plus d385-audit (#385 acceptance audit) [automapal-orcie-be], + d179-audit (#179 audit, Q176) [automapal-orcie-be-4]
+    // Q174 [automapal-orcie-be]: + q174-doctor-lan-https-audit (#181), so 18.
+    // [automapal-commander] rebuild: + d213-audit (Q178 #213 audit) [automapal-orcie-be], so 19.
+    // [automapal-commander] rebuild: + d179-audit (#179 audit, Q176) [automapal-orcie-be-4], so 20.
+    expect(groups.ops).toHaveLength(20); // plus d385-audit (#385 acceptance audit) [automapal-orcie-be], + d213-audit (Q178 #213 audit) [automapal-orcie-be], + d179-audit (#179 audit, Q176) [automapal-orcie-be-4]
     expect(groups.ops).toEqual(expect.arrayContaining(["test/ops/ops.test.ts", "test/ops/fleet-cli.test.ts", "test/ops/d131-export.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d131-|data-dir-lock|doctor-route|drain-|fleet-|ops\.|stack\.)/.test(f))).toBe(false);
     // Slice 22 [automapal-orcie-be-4]: the 7 http files (route table, static files, keep-alive, test switches) are in test/http/.
@@ -188,7 +192,7 @@ describe("server test groups", () => {
     // Slice 18 [automapal-orcie-be]: 10 browser-sidecar, vault-request and fill-guard files joined browser/; 5 2FA and IdP files joined signin/; 3 D143/D92 files joined cloud/.
     expect(groups.browser).toHaveLength(39); // 22, plus 10 in slice 18, plus profile-seed (#635) [automapal-orcie-be-3], plus d633-audit (#633 audit) [automapal-orcie-be], plus d596-audit (#596 audit) [automapal-orcie-fe-3], plus d568-audit (#568 audit) [automapal-orcie-be], plus d636-audit (#636 audit) [automapal-orcie-fe-2], plus d634-audit (#634) [automapal-orcie-be-2], plus d635-audit (#635 audit) [automapal-orcie-be]
     expect(groups.signin).toHaveLength(25); // 8, plus 5 in slice 18, plus password-hash (flaky-load-waits r4) [automapal-orcie-be-2], plus 1632-identity-links (#1632) [automapal-orcie-be]; plus 1632-signin-sources (#1632 slice 2) [automapal-orcie-be-4]; plus 1632-group-roles (#1632 slice 4) [automapal-orcie-be-4]; plus 1660-session-policy (#1660 slice 2) [automapal-orcie-be-4]; plus 1660-signout (#1660 slice 4) [automapal-orcie-be-4]; plus 1660-devices (#1660 slice 3) [automapal-orcie-be-4]; plus 1632-google-join (#1632 slice 3) [automapal-orcie-be-4]; plus 1672-signin-groups (#1672 criterion 5) [automapal-orcie-be-4]; plus 1672-group-loss (#1672 criterion 9) [automapal-orcie-be-2]; plus 1660-acceptance (#1660 audit) [automapal-orcie-be-3]; plus d1632-audit (#1632 audit) [automapal-orcie-be-3]
-    expect(groups.cloud).toHaveLength(21); // 7, plus 3 in slice 18, plus d84-link-notice (GAPS 163), plus d388-audit (#388 audit) [automapal-orcie-be], plus d201-audit (#201 audit) [automapal-orcie-fe-3], plus 3242-cloud-members [automapal-orcie-be-4], plus q150c-cloud-call, q150c-push-envelope, q150c-push-intake, q150c-chat-call-wire and q150c-hook-verify-cloud (Q150c) [automapal-orcie-fe-3], plus q163-cloud-upload (Q163) [automapal-orcie-be-2], plus q165-cloud-fileget (Q165) [automapal-orcie-be-3]
+    expect(groups.cloud).toHaveLength(22); // 7, plus 3 in slice 18, plus d84-link-notice (GAPS 163), plus d388-audit (#388 audit) [automapal-orcie-be], plus d201-audit (#201 audit) [automapal-orcie-fe-3], plus 3242-cloud-members [automapal-orcie-be-4], plus q150c-cloud-call, q150c-push-envelope, q150c-push-intake, q150c-chat-call-wire and q150c-hook-verify-cloud (Q150c) [automapal-orcie-fe-3], plus q163-cloud-upload (Q163) [automapal-orcie-be-2], plus q165-cloud-fileget (Q165) [automapal-orcie-be-3], plus q164-upload-fileref (Q164) [automapal-orcie-be-4]
     expect(groups.browser).toEqual(expect.arrayContaining(["test/browser/apparmor-profile.test.ts", "test/browser/d67-fill-guard.test.ts", "test/browser/release-live-host.test.ts"]));
     expect(groups.signin).toEqual(expect.arrayContaining(["test/signin/twofa.test.ts", "test/signin/d94.test.ts", "test/signin/idp-checker-fixtures.test.ts"]));
     expect(groups.cloud).toEqual(expect.arrayContaining(["test/cloud/d143-connect.test.ts", "test/cloud/d92-cloud-profile.test.ts"]));
