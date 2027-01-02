@@ -1097,6 +1097,7 @@ export interface PluginTarget { readonly conversationId: string; readonly parent
 
 /** #1662 slice 2 [automapal-orcie-be-2]: a chat-channel binding (docs/design/d1662-chat-channels.md §3.1). */
 export type ChannelGrant = "discuss" | "execute";
+export type ChannelMode = "agent" | "room";
 export type ChannelSenders = "all" | "listed";
 export type ChannelState = "pairing" | "on" | "revoked" | "broken";
 export interface ChannelBindingRow {
@@ -1107,8 +1108,14 @@ export interface ChannelBindingRow {
   readonly tenant?: string;
   readonly group?: string;
   readonly groupLabel: string;
-  readonly conversationId: string;
-  readonly agentId: string;
+  /** #2035 §15.1 [automapal-orcie-be]: unset on a `room` binding until it pairs (the room is made then). */
+  readonly conversationId?: string;
+  /** #2035 §15.2: a `room` binding's default agent, unset when the room has none. Always set on an `agent` binding. */
+  readonly agentId?: string;
+  /** #2035 §15.1: `agent` (made before #2035, §3.1 rules) or `room` (the group is its own room). Absent reads as `agent`. */
+  readonly mode?: ChannelMode;
+  /** #2035 §15.1: a `room` binding's ticked agents, in tick order, while it is `pairing` (the room's members once it pairs). */
+  readonly agentIds?: readonly string[];
   readonly grant: ChannelGrant;
   readonly senders: ChannelSenders;
   readonly state: ChannelState;
@@ -1136,7 +1143,8 @@ export type ChannelReserve =
   | { readonly kind: "full" };
 export interface ChannelBindingPatch {
   readonly groupLabel?: string;
-  readonly agentId?: string;
+  /** #2035 §15.2: null clears a `room` binding's default agent. */
+  readonly agentId?: string | null;
   readonly grant?: ChannelGrant;
   readonly senders?: ChannelSenders;
   readonly state?: "on" | "broken";
@@ -1163,7 +1171,9 @@ export interface ChannelStore {
   /** §3.2: the `pairing` row whose open code has this hash (expired codes included, the caller checks). */
   byPairCode(pluginId: string, codeHash: string): ChannelBindingRow | undefined;
   /** Spends the code and turns the row on; `group_bound` when the group is already bound under the channel. */
-  pair(bindingId: string, tenant: string, group: string, groupLabel?: string): "ok" | "group_bound";
+  pair(bindingId: string, tenant: string, group: string, groupLabel?: string,
+    /** #2035 §15.1: a `room` binding's new room, and its default agent (the first ticked one). */
+    room?: { readonly conversationId: string; readonly agentId?: string }): "ok" | "group_bound";
   /** §4.3: the binding for (channel, tenant, group): a pairing/on/broken one first, else the newest revoked one. */
   find(pluginId: string, channelId: string, tenant: string, group: string): ChannelBindingRow | undefined;
   update(bindingId: string, patch: ChannelBindingPatch): void;

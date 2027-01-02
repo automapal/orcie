@@ -55,6 +55,8 @@ export interface ChannelRepliesDeps {
   readonly files?: ChannelFilesOut;
   /** #1794 §6.3: marks one file of the agent's line "not sent to group". */
   readonly markFile?: (conversationId: string, seq: number, fileId: string, m: ChannelFileMark) => void;
+  /** #2035 §15.5 [automapal-orcie-be]: a room agent's name, or undefined when it is not an agent of that room. */
+  readonly agentName?: (conversationId: string, agentId: string) => string | undefined;
   /** For tests. */
   readonly setTimer?: (fn: () => void, ms: number) => { cancel(): void };
 }
@@ -68,6 +70,11 @@ export interface ChannelReplies {
   revoke(pluginId: string, bindingId: string, by: string): boolean;
   /** §9 plugin removed: every binding revoked first (the install's rows go after, with the install). */
   pluginRemoved(pluginId: string): void;
+  /**
+   * #2035 §15.3 [automapal-orcie-be]: the roster line back to the group, in the guest's thread. At most one a minute per thread;
+   * it counts toward the §7.3 limits. Audited `channel.reply <pid> <bid> <cid> <threadSeq> roster`.
+   */
+  roster(pluginId: string, bindingId: string, conversationId: string, threadSeq: number, text: string): void;
   /** Waiting replies (for tests and the status page). */
   pending(bindingId?: string): number;
 }
@@ -99,6 +106,7 @@ export function createChannelReplies(d: ChannelRepliesDeps): ChannelReplies {
   const jobs = new Map<string, Set<Job>>(); // bindingId → waiting or running replies
   const perThread = new Map<string, number[]>(); // `${bindingId}\0${threadSeq}` → send times
   const perBinding = new Map<string, number[]>();
+  const rosterAt = new Map<string, number>(); // `${bindingId}\0${threadSeq}` → last roster time
   const tag = (j: Job) => `${j.pluginId} ${j.req.bindingId} ${j.req.conversationId} ${j.seq}`;
   const on = (pluginId: string, bindingId: string): boolean => d.channels.get(pluginId, bindingId)?.state === "on";
 
@@ -197,6 +205,7 @@ export function createChannelReplies(d: ChannelRepliesDeps): ChannelReplies {
     if (by === "plugin remove") try { d.markRemoved?.(bindingId); } catch { /* the lines stay as they were */ }
     perBinding.delete(bindingId);
     for (const k of [...perThread.keys()]) if (k.startsWith(`${bindingId}\u0000`)) perThread.delete(k);
+    for (const k of [...rosterAt.keys()]) if (k.startsWith(`${bindingId}\u0000`)) rosterAt.delete(k);
     return true;
   };
 
@@ -204,10 +213,13 @@ export function createChannelReplies(d: ChannelRepliesDeps): ChannelReplies {
     agentPosted({ conversationId, seq, threadSeq, agentId, text, files, tainted }) {
       if (!d.channels.route) return;
       let b: ChannelBindingRow | undefined, route: { group: string; lastMessage: string } | undefined;
+      let name: string | undefined;
       for (const c of d.channels.inConversation(conversationId)) {
-        if (c.agentId !== agentId) continue;
+        // #2035 §15.5: in a chat room any of its agents answers; a mode 'agent' binding takes only its own agent.
+        const n = c.mode === "room" ? d.agentName?.(conversationId, agentId) : undefined;
+        if (c.mode === "room" ? n === undefined : c.agentId !== agentId) continue;
         const r = d.channels.route(c.bindingId, threadSeq);
-        if (r) { b = c; route = r; break; }
+        if (r) { b = c; route = r; name = n; break; }
       }
       if (!b || !route) return; // not a routed thread of this agent's binding: nothing leaves Orcie
       const base = `${b.pluginId} ${b.bindingId} ${conversationId} ${seq}`;
@@ -224,10 +236,31 @@ export function createChannelReplies(d: ChannelRepliesDeps): ChannelReplies {
       perBinding.set(b.bindingId, [...day, t]);
       const job: Job = { pluginId: b.pluginId, seq, groupLabel: b.groupLabel, tries: 0, dead: false,
         agentId, fileIds: [...new Set((files ?? []).filter((x) => typeof x === "string" && x !== ""))], tainted: tainted === true,
-        req: { bindingId: b.bindingId, channelId: b.channelId, conversationId, threadSeq, group: route.group, replyTo: route.lastMessage, text: cutChannelReply(d.redact(text)), key: String(seq) } };
+        req: { bindingId: b.bindingId, channelId: b.channelId, conversationId, threadSeq, group: route.group, replyTo: route.lastMessage, text: cutChannelReply(name !== undefined ? `${[...name].slice(0, 40).join("")}: ${d.redact(text)}` : d.redact(text)), key: String(seq) } };
       const s = jobs.get(b.bindingId) ?? new Set<Job>();
       s.add(job); jobs.set(b.bindingId, s);
       attempt(job);
+    },
+    roster(pluginId, bindingId, conversationId, threadSeq, text) {
+      const b = d.channels.get(pluginId, bindingId);
+      const route = d.channels.route?.(bindingId, threadSeq);
+      if (!b || b.state !== "on" || !route) return;
+      const t = d.now();
+      const tk = `${bindingId}\u0000${threadSeq}`;
+      const last = rosterAt.get(tk);
+      if (last !== undefined && t - last < 60_000) return;
+      const th = used(perThread, tk, t - L.replyWindowMs), day = used(perBinding, bindingId, t - DAY);
+      if (th.length >= L.repliesPerThread || day.length >= L.repliesPerBindingDay) { audit(`${pluginId} ${bindingId} ${conversationId} ${threadSeq} roster limited`); return; }
+      rosterAt.set(tk, t);
+      perThread.set(tk, [...th, t]);
+      perBinding.set(bindingId, [...day, t]);
+      const tag = `${pluginId} ${bindingId} ${conversationId} ${threadSeq} roster`;
+      const req: ChannelReplyRequest = { bindingId, channelId: b.channelId, conversationId, threadSeq, group: route.group, replyTo: route.lastMessage,
+        text: cutChannelReply(text), key: `roster-${threadSeq}-${t}` };
+      // One try: a lost roster is not retried (the next unnamed line asks again after a minute).
+      void d.host.channelReply(pluginId, req, () => on(pluginId, bindingId)).then((r) => {
+        audit(r === "ok" || (typeof r === "object" && "ok" in r) ? tag : r === "dropped" ? `${tag} dropped revoked` : `${tag} failed`);
+      }, () => audit(`${tag} failed`));
     },
     revoke,
     pluginRemoved(pluginId) {
