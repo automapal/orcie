@@ -677,19 +677,22 @@ describe("#187 setup --server ends with the service answering and one home-netwo
 
 describe("the browser's AppArmor profile on a Linux server", () => {
   const real = readFileSync(new URL("../../../browser/apparmor/orcie-browser", import.meta.url), "utf8");
-  const src = "/opt/orcie/packages/browser/apparmor/orcie-browser";
+  // Q189 [automapal-orcie-be-3]: every world here is shaped like a release since 0.1.262, the binary and RELEASE only, with no
+  // packages/ folder: the profile comes from the code, never from a file under the install folder.
+  const release = { "/opt/orcie/orcie": "", "/opt/orcie/RELEASE": "0.1.262\n" };
   // A host with the apparmor package: its parser in /usr/sbin, on the unit's PATH (#190: without it setup skips the profile).
   const PARSER = "/usr/sbin/apparmor_parser"; const SBIN = { path: "/usr/local/bin:/usr/bin:/bin:/usr/sbin" };
   it("with AppArmor: the shipped profile is written to /etc/apparmor.d and loaded with apparmor_parser -r, before the service starts", async () => {
-    const w = world({ ...SBIN, files: { "/sys/kernel/security/apparmor": "", [PARSER]: "", [src]: real } });
+    const w = world({ ...SBIN, files: { "/sys/kernel/security/apparmor": "", [PARSER]: "", ...release } });
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect([...w.files.keys()].some((f) => f.startsWith("/opt/orcie/packages"))).toBe(false);
     expect(w.files.get(APPARMOR_FILE)).toBe(real);
     const load = w.ran.indexOf(`${PARSER} -r ${APPARMOR_FILE}`);
     expect(load).toBeGreaterThan(-1); expect(load).toBeLessThan(w.ran.indexOf("systemctl enable --now orcie.service"));
     expect(w.out.join("\n")).not.toContain("The browser profile was not loaded");
   });
   it("a profile that differs from the shipped hash is never written or loaded", async () => {
-    const w = world({ ...SBIN, files: { "/sys/kernel/security/apparmor": "", [PARSER]: "", [src]: real + "\n# extra" } });
+    const w = world({ ...SBIN, profileText: real + "\n# extra", files: { "/sys/kernel/security/apparmor": "", [PARSER]: "", ...release } });
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
     expect(w.files.has(APPARMOR_FILE)).toBe(false);
     expect(w.ran.some((c) => c.includes("apparmor_parser"))).toBe(false);
@@ -697,14 +700,14 @@ describe("the browser's AppArmor profile on a Linux server", () => {
     expect(w.out.join("\n")).toContain("The browser profile was not loaded"); // QA-2 [automapal-orcie-be]: the closing note was never said
   });
   it("no AppArmor on the host: nothing is written or run", async () => {
-    const w = world({ files: { [src]: real } });
+    const w = world({ files: release });
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
     expect(w.files.has(APPARMOR_FILE)).toBe(false);
     expect(w.ran.some((c) => c.includes("apparmor_parser"))).toBe(false);
   });
   // #190 [automapal-orcie-be]
   it("a host with AppArmor in the kernel but no apparmor package: setup says so and finishes, nothing written to a missing folder", async () => {
-    const w = world({ files: { "/sys/kernel/security/apparmor": "", [src]: real } });
+    const w = world({ files: { "/sys/kernel/security/apparmor": "", ...release } });
     const write = w.io.write; // the real write: no folder made for it
     w.io = { ...w.io, write: (p, c, m) => { if (p === APPARMOR_FILE && !w.files.has(dirname(p))) throw new Error(`ENOENT: no such file or directory, open '${p}'`); write(p, c, m); } };
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
@@ -714,7 +717,7 @@ describe("the browser's AppArmor profile on a Linux server", () => {
     expect(w.ran).toContain("systemctl enable --now orcie.service");
   });
   it("apparmor_parser there but no /etc/apparmor.d yet: the folder is made, then the profile written and loaded", async () => {
-    const w = world({ ...SBIN, files: { "/sys/kernel/security/apparmor": "", [PARSER]: "", [src]: real } });
+    const w = world({ ...SBIN, files: { "/sys/kernel/security/apparmor": "", [PARSER]: "", ...release } });
     const write = w.io.write;
     w.io = { ...w.io, write: (p, c, m) => { if (p === APPARMOR_FILE && !w.files.has(dirname(p))) throw new Error(`ENOENT: ${p}`); write(p, c, m); } };
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
