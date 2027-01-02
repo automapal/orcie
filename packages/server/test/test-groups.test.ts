@@ -149,7 +149,8 @@ describe("server test groups", () => {
     // [automapal-commander] rebuild: + d213-audit (Q178 #213 audit) [automapal-orcie-be], so 19.
     // [automapal-commander] rebuild: + d179-audit (#179 audit, Q176) [automapal-orcie-be-4], so 20.
     // Q177 #193 audit [automapal-orcie-be-2]: + d193-audit, so 21.
-    expect(groups.ops).toHaveLength(21); // plus d385-audit (#385 acceptance audit) [automapal-orcie-be], + d213-audit (Q178 #213 audit) [automapal-orcie-be], + d179-audit (#179 audit, Q176) [automapal-orcie-be-4]
+    // Q180 [automapal-orcie-be-4]: + d176-audit (#176 audit), so 22 ([automapal-commander] rebuild on main).
+    expect(groups.ops).toHaveLength(22); // plus d385-audit (#385 acceptance audit) [automapal-orcie-be], + d213-audit (Q178 #213 audit) [automapal-orcie-be], + d179-audit (#179 audit, Q176) [automapal-orcie-be-4]
     expect(groups.ops).toEqual(expect.arrayContaining(["test/ops/ops.test.ts", "test/ops/fleet-cli.test.ts", "test/ops/d131-export.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d131-|data-dir-lock|doctor-route|drain-|fleet-|ops\.|stack\.)/.test(f))).toBe(false);
     // Slice 22 [automapal-orcie-be-4]: the 7 http files (route table, static files, keep-alive, test switches) are in test/http/.
