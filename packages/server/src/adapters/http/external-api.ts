@@ -52,8 +52,21 @@ export interface ExternalApiDeps {
    * an agent whose post asks this one), kept on the claim so the reply can wake that agent.
    */
   startedBy?(agentId: string, conversationId: string, messages: readonly DeliveredMessage[]): string | undefined;
+  /** #1631 gap 5 [automapal-orcie-fe-2]: the card's waiting-for-owner and offline marks, added to every card this API sends. */
+  cardFlags?(agentId: string, conversationId: string): Pick<TypingCard, "waiting" | "offline">;
   /** §9.5: after a reply posts, the line saying replies stopped waking their assigner, when that cap was just reached. */
   assignerCap?(agentId: string, conversationId: string, posted: { seq: number; text: string }): void;
+  /**
+   * #2036 gap 5 (Q148) [automapal-orcie-fe-3]: a peer's DM to this agent when it is shared with another Orcie. `open`: a DM waits
+   * for its answer (read_room and send_message are refused meanwhile, as a container agent's peer turn has neither). `charged`: a
+   * reply's usage, counted to the pairing's peer budget when the conversation is a peerdm. `ended`: the batch was answered or
+   * acknowledged, so the DM desk sends `unavailable` if nothing was posted and starts the next DM.
+   */
+  peerDm?: {
+    open(agentId: string): boolean;
+    charged(agentId: string, conversationId: string, day: string, tokens: number, actions: number): void;
+    ended(agentId: string, conversationId: string): void;
+  };
   /** #1661: the client versions hello checks; EXTERNAL_CLIENT unless a test raises them. */
   client?: { readonly minVersion: string; readonly recommendedVersion: string };
 }
@@ -124,6 +137,7 @@ const REVOKED = { error: "this agent is no longer shared with the person who ask
 export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi> {
   if (!allowedExternalHost(d.host)) throw new Error(`external agents' listener: refusing to bind ${d.host}; use loopback or a private-network address (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7)`);
   if (d.port !== 0 && d.port === d.uiPort) throw new Error("external agents' listener: its port must differ from the UI's");
+  const cardWith = (cl: Claim): TypingCard => ({ ...cardOf(cl), ...d.cardFlags?.(cl.agentId, cl.conversationId) });
   const failures = new Map<string, { n: number; until: number }>();
   const calls = new Map<string, number[]>();
   /** byo-agents §9.3: progress calls per agent in the last minute, a tighter limit inside `calls`. */
@@ -144,7 +158,8 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
   };
   const mine = (agentId: string) => d.store.conversations().filter((c) => visible(agentId, c.id));
   const blocked = (agentId: string): "pause_all" | "paused" | "tokens" | "actions" | undefined => (d.control.paused() ? "pause_all" : d.router.blocked(agentId));
-  const anyTainted = (agentId: string) => mine(agentId).some((c) => d.delivery.unhandledMember(agentId, c.id));
+  // #2036 Q148: a peerdm's member line is the peer's; the owner can't answer there (read_only), so it taints only while its DM is open.
+  const anyTainted = (agentId: string) => d.peerDm?.open(agentId) === true || mine(agentId).some((c) => c.kind !== "peerdm" && d.delivery.unhandledMember(agentId, c.id));
   /** byo-agents §9.2: the open claim that has not lapsed. A lapsed one stays open until it is claimed again or answered. */
   const live = (cl: Claim | undefined) => (cl && Date.parse(cl.expiresAt) > now().getTime() ? cl : undefined);
   /** d1659 §9 [automapal-orcie-be]: unseen messages less the ones withdrawn when a share was revoked. A leading run of withdrawn
@@ -332,7 +347,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
         if (cl.revoked) { d.router.externalWorking(agentId, c, false); return out(409, REVOKED); }
         wasWaiting = cl.waiting; upto = cl.upto;
         // The card is read after the renewal: one that changed waiting_session is progress and clears a stall (§9.5).
-        if (body["on"]) { d.external.renewClaim(cl.claimId, new Date(now().getTime() + EXTERNAL_LIMITS.claimTtlMs).toISOString(), waiting, now()); card = cardOf(d.external.getClaim(cl.claimId) ?? cl); }
+        if (body["on"]) { d.external.renewClaim(cl.claimId, new Date(now().getTime() + EXTERNAL_LIMITS.claimTtlMs).toISOString(), waiting, now()); card = cardWith(d.external.getClaim(cl.claimId) ?? cl); }
         // The turn ended without an answer (the CLI failed): nothing was posted under this id, so it is dropped and the messages
         // stay unseen; the next claim is a new one that can take newer messages too.
         else d.external.releaseClaim(cl.claimId);
@@ -371,7 +386,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       const r = d.external.addStep(cl.claimId, row, now());
       if (r === "closed") return out(404, { error: "no open claim with that id here", code: "not_found" });
       if (r === "full") return out(429, { error: `at most ${EXTERNAL_LIMITS.stepsPerClaim} steps under one claim`, code: "too_many_steps" });
-      if (!blocked(agentId)) { const after = d.external.getClaim(cl.claimId); d.router.externalStep(agentId, c, step, after && cardOf(after)); }
+      if (!blocked(agentId)) { const after = d.external.getClaim(cl.claimId); d.router.externalStep(agentId, c, step, after && cardWith(after)); }
       return out(200, { ok: true });
     }
     if (req.method === "POST" && route === "/ask" && d.ask) {
@@ -448,11 +463,13 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       const before = d.delivery.position(agentId, c);
       if (handled.length) d.delivery.advance(agentId, c, handled[handled.length - 1]!.seq);
       d.router.externalWorking(agentId, c, false);
-      if (!isReply || tx === "NO_REPLY") { if (claim) d.external.finishClaim(claim.claimId, null, now()); return out(200, isReply ? { posted: null } : { ok: true }); }
+      if (!isReply || tx === "NO_REPLY") { if (claim) d.external.finishClaim(claim.claimId, null, now()); d.peerDm?.ended(agentId, c); return out(200, isReply ? { posted: null } : { ok: true }); }
       const steps = claim ? d.external.steps(claim.claimId) : [];
       const ok = d.router.post(agentId, c, tx!, true, undefined, steps); // D43: the platform cannot see what a remote client read; its posts are always tainted
       const estimatedTokens = estimateTokens(tx!.length + handled.reduce((n, x) => n + x.text.length, 0));
       d.control.addUsage(agentId, day, estimatedTokens, 1);
+      d.peerDm?.charged(agentId, c, day, estimatedTokens, 1);
+      d.peerDm?.ended(agentId, c); // after the post, whose agentPosted runs first
       // D120: an external agent's reply is one turn, counted to whoever the batch it answered counts to; its tokens are estimates.
       // #374: the estimated fallback goes to inputTokens, matching the priced tokens charged to the budget.
       if (d.usage) { const payer = d.usage.payer(c, handled); d.usage.started(agentId, c, payer); const ag = d.store.agent(agentId); d.usage.count({ agentId, providerId: ag?.providerId ?? "", model: ag?.model ?? "", providerAccountId: ag?.providerAccountId, payer, inputTokens: estimatedTokens, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0, estimated: true, turn: true }); d.usage.ended(agentId, c); }
@@ -480,6 +497,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       }
       if (req.method === "POST") {
         if (!closed(["text"], ["text"])) return out(400, { error: "send {text}", code: "bad_body" });
+        if (d.peerDm?.open(agentId)) { refuse(agentId, "send_message while a peer's message waits for its answer"); return out(403, { error: "refused: a peer's message waits for your answer; answer it with reply first", code: "tainted" }); }
         const tx = text(body["text"]);
         if (tx === undefined) return out(400, { error: "text is required", code: "bad_body" });
         if (tx === "long") return out(413, { error: `text is at most ${EXTERNAL_LIMITS.textMax} characters`, code: "too_long" });

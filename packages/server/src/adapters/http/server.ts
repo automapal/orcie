@@ -109,7 +109,7 @@ import { checkLocalAddress } from "../local-address.js";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { Readable } from "node:stream";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
-import { openSqliteExternal, type ExternalStore } from "../sqlite-external.js";
+import { openSqliteExternal, type Claim, type ExternalStore } from "../sqlite-external.js";
 import { openSqliteConnectors } from "../sqlite-connectors.js";
 import { CONNECTED_PROVIDER, CONNECTOR_RATE, createConnectedProvider, createRateWindow } from "../connected-provider.js";
 import { connectorMemoryBlock } from "../../domain/connector-memory.js";
@@ -175,7 +175,7 @@ import { agentShareable } from "../../domain/shareable.js";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { agentPairResolver, createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, MANAGER_HIRE_CAP, type HireCaps } from "../../domain/hiring.js";
-import { BROWSER_CALLS_MS, createRouter, EXTERNAL_PROVIDER, type PluginToolTurn } from "../../domain/conversation-router.js";
+import { BROWSER_CALLS_MS, createRouter, EXTERNAL_PROVIDER, type PluginToolTurn, type TypingCard } from "../../domain/conversation-router.js";
 import { auditActor, openSqliteAudit } from "../sqlite-audit.js";
 import { openSecret, openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { openSqliteChannels } from "../sqlite-channels.js";
@@ -615,6 +615,9 @@ const REPLAY_WINDOW = 1000;
 // `browser` shows what the agent really has: false while the browser is held (browser-flag.ts), whatever is stored.
 /** An agent with no container of its own: an external agent (its own process) or a connected one (a commercial service). */
 const noBox = (a: { readonly providerId: string }): boolean => a.providerId === EXTERNAL_PROVIDER || a.providerId === CONNECTED_PROVIDER;
+// #2036 gap 5 (Q148) [automapal-orcie-fe-3]: who can be shared with a peer. External agents can (their client answers from the inbox);
+// connected agents have no tools and HR's hiring powers stay the owner's.
+const peerShareable = (a: { readonly providerId: string; readonly role?: string }): boolean => a.providerId !== CONNECTED_PROVIDER && a.role !== "hr";
 const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === CONNECTED_PROVIDER ? "connected" : a.providerId === EXTERNAL_PROVIDER ? "external" : a.providerId === HOST_PROVIDER ? "host" : "container", providerId: a.providerId, ...(a.providerAccountId && !noBox(a) && a.providerId !== HOST_PROVIDER ? { providerAccountId: a.providerAccountId } : {}), model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, ...(a.sudo ? { sudo: true } : {}), ...(a.noSharedRooms ? { sharedRooms: false as const } : {}), org: a.org, ...(a.profileBy ? { profileBy: a.profileBy } : {}) });
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
@@ -1755,7 +1758,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, taskOf: externalTaskOf, startedBy: externalStartedBy, assignerCap: externalAssignerCap, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery: routerDelivery, router, control, external, audit, clock, usage, peerDm: { // #2036 gap 5 (Q148) [automapal-orcie-fe-3]: a peer's DM to an external agent, as the router's turnCharged and turnEnded hooks do for a container's
+          open: (aid) => store.peerDmsOfAgent(aid).some((x) => peerDms?.busy(x.conversationId) === true),
+          charged: (aid, cid, day, t, n) => { const pd = store.peerDmOf(cid); if (pd) sharedAgents.addPeerUsage(aid, pd.peerId, day, t, n); },
+          ended: (aid, cid) => { if (peerDms?.busy(cid)) queueMicrotask(() => peerDms?.turnEnded(cid, aid)); },
+        }, grant: externalGrantOf, inboxFlags: externalInboxFlags, ask: externalAsk, taskOf: externalTaskOf, startedBy: externalStartedBy, cardFlags: (aid, cid) => externalCardFlags(aid, cid), assignerCap: externalAssignerCap, todos: () => todoService, ...(opts.external.client ? { client: opts.external.client } : {}) });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -2797,7 +2804,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // Requests for input and approvals (spec 05, G1). Every change is an owner-only `request` event with the open count; audit rows
   // carry ids, kind and agent, never title or body (05.6). Expiry and snooze wake-up run on the 5 s tick and before every read
   // or change, so a late timer never lets an expired approval be answered (05.7).
-  const publishRequest = (r: RequestView) => store.publishEvent({ type: "request", request: r, openCount: requests.openCount() });
+  /** #1631 gap 5 [automapal-orcie-fe-2]: set once the router exists (below); republishes an external agent's card when its ask changes. */
+  let externalAskChanged: ((agentId: string, conversationId: string) => void) | undefined;
+  const publishRequest = (r: RequestView) => { store.publishEvent({ type: "request", request: r, openCount: requests.openCount() }); externalAskChanged?.(r.agentId, r.conversationId); };
   /**
    * #1444: who is told about a new request: the approved people who see it in Needs you (GET /api/requests): every full
    * owner, a scoped owner for an in-scope agent (D153), a member for an agent they manage (#1317). A server notice ("platform")
@@ -3249,6 +3258,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     hrFollowTried = state;
     if (runProviderSwitch(hr, to, model)) audit.record({ kind: "hr.followed_provider", agentId: hr.id, detail: `${hr.providerId} is not signed in -> ${to} ${model}` }, clock.now());
   };
+  /** Q145 (#2036 gap 6a) [automapal-orcie-fe-3]: the provider and model a manager's hire gets: HR's, or for an external HR the first signed-in container provider's. */
+  const hireDefault = async (hr: { readonly providerId: string; readonly model: string }): Promise<{ providerId: string; model: string } | undefined> => {
+    if (hr.providerId !== EXTERNAL_PROVIDER) return { providerId: hr.providerId, model: hr.model };
+    const ids = hireableProviderIds();
+    for (const pid of new Set([...PROVIDER_ORDER, ...ids])) {
+      if (pid === EXTERNAL_PROVIDER || !ids.includes(pid) || !(await providerSignedIn(pid))) continue;
+      const offered = await providers.models(pid).catch(() => [] as string[]);
+      return { providerId: pid, model: offered.find((m) => modelSupported(pid, m)) ?? offered[0] ?? defaultModel(pid) ?? pid }; // the owner's hire order (D123); the route still checks it
+    }
+    return undefined;
+  };
   const providerPoll = setInterval(() => { void checkProviders(); }, 3000);
   providerPoll.unref();
   // D63: an image's bytes for a turn, read whole only when it is within `max`.
@@ -3360,9 +3380,41 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * (or the conversation itself) and the card republished with `stalled`. The claim is not ended; a step or the reply clears it.
    * A blocked agent (paused, out of budget) is not stalled: it was stopped. DMs use the default minutes.
    */
+  /**
+   * #1631 gap 5 [automapal-orcie-fe-2]: the card's other two states, worked out from what the server already stores. "waiting for the
+   * owner" while the agent has an open (or snoozed) decision or input ask in the conversation; "offline, reconnecting" while it has
+   * devices and none is online (heartbeat past onlineMs, or a goodbye). An agent with no registered device (a bare /x/v1 client) is
+   * never offline: it has no heartbeat to lose.
+   */
+  const externalCardFlags = (agentId: string, conversationId: string, now = clock.now()): Pick<TypingCard, "owner" | "offline"> => {
+    const asks = [...requests.list("open", agentId), ...requests.list("snoozed", agentId)];
+    // A guard only: fyi asks are stored with state 'fyi' (sqlite-requests.ts), so the open/snoozed lists never hold one today.
+    const owner = asks.some((r) => r.conversationId === conversationId && r.kind !== "fyi");
+    const devices = external.registry(agentId, now).devices;
+    const offline = devices.length > 0 && devices.every((x) => x.state === "offline");
+    return { ...(owner ? { owner: true as const } : {}), ...(offline ? { offline: true as const } : {}) };
+  };
+  /** §9.7: a republished card keeps the claim's stored "waiting for the session" and the queue behind it (as /working sends it). */
+  const sessionWait = (cl: Claim): Pick<TypingCard, "waiting" | "queued"> => cl.waiting
+    ? { waiting: "session", queued: routerDelivery.unseen(cl.agentId, cl.conversationId, 10_000).filter((x) => x.seq > cl.upto).length } : {};
+  /** What each open claim's card last said about owner/offline, so the sweep republishes only on a change. */
+  const cardFlagsSent = new Map<string, string>();
+  const republishCard = (cl: Claim, now: Date) => {
+    const flags = externalCardFlags(cl.agentId, cl.conversationId, now), key = `${flags.owner ? 1 : 0}|${flags.offline ? 1 : 0}`;
+    if ((cardFlagsSent.get(cl.claimId) ?? "0|0") === key) return;
+    cardFlagsSent.set(cl.claimId, key);
+    if (router.blocked(cl.agentId) === undefined) router.externalWorking(cl.agentId, cl.conversationId, true, { ...claimCard(cl), ...sessionWait(cl), ...flags });
+  };
+  externalAskChanged = (agentId, conversationId) => {
+    const now = clock.now();
+    for (const cl of external.liveOpenClaims(now)) if (cl.agentId === agentId && cl.conversationId === conversationId) republishCard(cl, now);
+  };
   const externalStallSweep = () => {
     const now = clock.now();
-    for (const cl of external.liveOpenClaims(now)) {
+    const open = external.liveOpenClaims(now);
+    for (const id of cardFlagsSent.keys()) if (!open.some((cl) => cl.claimId === id)) cardFlagsSent.delete(id);
+    for (const cl of open) republishCard(cl, now);
+    for (const cl of open) {
       if (router.blocked(cl.agentId) !== undefined) continue;
       const room = store.conversation(cl.conversationId);
       if (!room) continue;
@@ -3375,7 +3427,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       store.append({ conversationId: target, senderId: "system", senderName: "System", senderRole: "system", text: `${who} has made no progress for ${minutes} min in ${room.title}`,
         ...reasonFields(["claim.stalled", { name: who, minutes, room: room.title }]) });
       const after = external.getClaim(cl.claimId);
-      if (after) router.externalWorking(cl.agentId, cl.conversationId, true, claimCard(after));
+      if (after) router.externalWorking(cl.agentId, cl.conversationId, true, { ...claimCard(after), ...sessionWait(after), ...externalCardFlags(cl.agentId, cl.conversationId, now) });
     }
   };
   const fireDue = () => { if (control.paused()) return; try { externalStallSweep(); } catch (e) { console.error("stall sweep failed:", e instanceof Error ? e.message : "unknown error"); } try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } try { todoService?.sweep(); } catch (e) { console.error("to-do sweep failed:", e instanceof Error ? e.message : "unknown error"); } }; // #1669 [automapal-orcie-be]: the expiry sweep rides the reminder tick
@@ -6343,8 +6395,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // Lead (QA on a40637dc): a read-only member hires nobody, as they add nobody to a room.
           if (!canPost(me)) return send(res, 403, { error: "you can read but not post, so you can't hire agents", code: "cannot_send" });
           const { name, reportsTo: _r, team, ...prof } = b;
-          const hr = store.agents().find((a) => a.role === "hr");
-          if (!hr || hr.providerId === HOST_PROVIDER || hr.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "the owner has no default provider for new agents", code: "no_default_provider" });
+          const hrAgent = store.agents().find((a) => a.role === "hr");
+          // Q145 (#2036 gap 6a) [automapal-orcie-fe-3]: an external HR hires as a container HR does. Its own provider runs nothing here,
+          // so the hire takes the first signed-in container provider (the D148 order) and that provider's first usable model.
+          const hr = hrAgent && hrAgent.providerId !== HOST_PROVIDER ? await hireDefault(hrAgent) : undefined;
+          if (!hr) return send(res, 409, { error: "the owner has no default provider for new agents", code: "no_default_provider" });
           const parsed = parseCreateAgent({ name, providerId: hr.providerId, ...(Object.keys(prof).length ? { profile: prof } : {}) }, hireableProviderIds(), hostSize);
           if (!parsed.ok) return send(res, 400, refusal(parsed));
           const teamParsed = team === undefined ? undefined : parseUpdateAgent({ org: { team } });
@@ -9073,8 +9128,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "DELETE /api/peers/:id/shared-agents/:agentId": {
           const peer = peerStore.peer(id!);
           if (!peer || peer.state === "cut") { req.resume(); return send(res, 404, { error: "no such pairing", code: "not_found" }); }
-          // An external agent has no turn here to run, and HR's hiring powers stay the owner's alone: neither can be shared.
-          const shareable = (a: AgentRow) => !noBox(a) && a.role !== "hr";
+          // HR's hiring powers stay the owner's alone, and a connected agent has no tools: neither can be shared. An external agent can
+          // (#2036 gap 5, Q148 [automapal-orcie-fe-3]): its client answers the peer DM from its inbox.
+          const shareable = peerShareable;
           const ownView = (a: AgentRow) => { const sh = sharedAgents.share(peer.id, a.id); return { agentId: a.id, name: a.name, role: a.profile.role ?? "", shared: sh !== undefined, budgetPct: sh?.budgetPct ?? SHARED_AGENT_LIMITS.peerBudgetPctDefault }; };
           if (key === "GET /api/peers/:id/shared-agents") return send(res, 200, { agents: store.agents().filter(shareable).map(ownView) });
           const agentId = hit.params["agentId"];
@@ -9145,7 +9201,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/agents/:id/peer-budget":
         case "PUT /api/agents/:id/peer-budget": {
           const agent = store.agent(id!);
-          if (!agent || agent.providerId === EXTERNAL_PROVIDER) { req.resume(); return notFound(res); }
+          if (!agent) { req.resume(); return notFound(res); } // #2036 Q148 [automapal-orcie-fe-3]: external agents have a peer budget too
           if (key.startsWith("GET")) return send(res, 200, { totalPct: sharedAgents.totalPct(agent.id) });
           const body = await readJson(req);
           const b = body.ok ? body.value as Record<string, unknown> | null : null;
@@ -11407,7 +11463,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     ...(opts.sharedAgentAnswerWaitMs !== undefined ? { answerWaitMs: opts.sharedAgentAnswerWaitMs } : {}),
     sharedWith: (peerId) => sharedAgents.shares(peerId).flatMap((sh) => {
       const a = store.agent(sh.agentId);
-      if (!a || noBox(a) || a.role === "hr") return [];
+      if (!a || !peerShareable(a)) return [];
       const role = (a.profile.role ?? "").trim();
       return [{ ref: sh.ref, name: a.name, role: role.length <= PROFILE_LIMITS.role && isRoomLabel(role) ? role : "" }];
     }),
@@ -11416,7 +11472,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const cancelPeerTurn = (agentId: string, cid: string, why: string) => { router.stopIn(agentId, cid); audit.record({ kind: "peer.dm_cancelled", agentId, detail: `${why}: a running peer turn was cancelled` }, clock.now()); };
   peerDms = createPeerDmDesk({
     register: (t, h) => peers!.register(t, h), send: (peerId, t, body) => peers!.sendFrame(peerId, t, body), peerState: (id) => peerStore.peer(id)?.state,
-    agentOf: (peerId, ref) => { const sh = sharedAgents.byRef(peerId, ref); const a = sh ? store.agent(sh.agentId) : undefined; return a && !noBox(a) && a.role !== "hr" ? a.id : undefined; },
+    agentOf: (peerId, ref) => { const sh = sharedAgents.byRef(peerId, ref); const a = sh ? store.agent(sh.agentId) : undefined; return a && peerShareable(a) ? a.id : undefined; },
     available: (agentId, peerId) => {
       if (control.paused() || control.agentPausedSince(agentId) !== undefined) return false;
       const day = utcDay(clock.now()), lim = effectiveLimits(control.agentLimits(agentId));
