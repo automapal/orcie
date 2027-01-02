@@ -2,8 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { signInAsOwner } from "./helpers";
 
 // #1633 (D1632 §5 slice 6) [automapal-orcie-fe-3]: the shell's permission gates, in a browser. A session whose `perms` lack
-// an area hides its menus and settings; the owner's (every key) shows them all. People's Roles section is now Roles & policies
-// (#1672 slice 5). axe runs when ORCIE_AXE points at axe.min.js.
+// an area hides its menus and settings; the owner's (every key) shows them all. Q200 (D3667) took People's Roles & policies
+// section out [automapal-orcie-fe-3]. axe runs when ORCIE_AXE points at axe.min.js.
 
 async function axe(page: Page, include: string): Promise<string[]> {
   const path = process.env.ORCIE_AXE ?? process.env.ORCIE_AXE_JS;
