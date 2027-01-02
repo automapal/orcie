@@ -31,7 +31,7 @@ function googleToken(now: number, o: { claims?: Record<string, unknown>; header?
 
 const message = (text: string, extra: Record<string, unknown> = {}) => ({ type: "MESSAGE", space: { name: SPACE, displayName: "Team room" }, user: { name: "users/42" }, message: { name: `${SPACE}/messages/m1`, sender: { name: "users/42" }, text: `@Orcie ${text}`, argumentText: ` ${text}`, ...extra } });
 
-async function world(o: { chat?: boolean; limits?: Partial<ChatLimits>; push?: (p: { name: string; envelope: string; body: Buffer }) => PushResult } = {}) {
+async function world(o: { chat?: boolean; limits?: Partial<ChatLimits>; push?: (p: { name: string; envelope: string; body: Buffer }) => PushResult; chatHookPerMinute?: number } = {}) {
   const c = makeCloud();
   let now = TEST_NOW;
   const k = macKey(c.wrappingPub, "k1", now + 6 * 24 * 3600);
@@ -59,7 +59,7 @@ async function world(o: { chat?: boolean; limits?: Partial<ChatLimits>; push?: (
   });
   registry.onRevoke = (id) => chat?.instanceGone(id);
   registry.onRemove = (id) => chat?.instanceGone(id);
-  const { server } = createCloudServer({ store: c.store, registry, names, nowMs, ...(chat ? { chat } : {}) });
+  const { server } = createCloudServer({ store: c.store, registry, names, nowMs, ...(chat ? { chat } : {}), ...(o.chatHookPerMinute ? { chatHookPerMinute: o.chatHookPerMinute } : {}) });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   closers.push(() => { server.close(); server.closeAllConnections(); chat?.close(); names.close(); registry.close(); c.store.close(); rmSync(c.dir, { recursive: true, force: true }); });
@@ -81,10 +81,10 @@ async function world(o: { chat?: boolean; limits?: Partial<ChatLimits>; push?: (
     const register = async (c: string, exp = now + 600) => post("/api/v1/chat/codes", SIGN_CHAT_CODE, { code_hash: createHash("sha256").update(c).digest("hex"), exp });
     return { id: a.instanceId, name, post, code, register };
   };
-  const hook = async (ev: unknown, auth: string | null = googleToken(now)) => {
-    const r = await fetch(`${base}/hooks/google-chat`, { method: "POST", headers: auth ? { authorization: auth } : {}, body: JSON.stringify(ev) });
+  const hook = async (ev: unknown, auth: string | null = googleToken(now), ip?: string) => {
+    const r = await fetch(`${base}/hooks/google-chat`, { method: "POST", headers: { ...(auth ? { authorization: auth } : {}), ...(ip ? { "orcie-client-ip": ip } : {}) }, body: JSON.stringify(ev) });
     const t = await r.text();
-    return { status: r.status, text: t, body: t ? (JSON.parse(t) as Record<string, unknown>) : undefined };
+    return { status: r.status, text: t, body: t ? (JSON.parse(t) as Record<string, unknown>) : undefined, retryAfter: r.headers.get("retry-after") };
   };
   /** Pair `SPACE` (or another) with the instance, the way core does it: code, event, bind. */
   const pair = async (inst: ReturnType<typeof enroll>, space = SPACE, ref = "ref-1") => {
@@ -402,5 +402,143 @@ describe("D2038: the allow list on its own", () => {
     expect(allowed("GET", `${SPACE}/messages/m1`, SPACE)).toBeUndefined();
     expect(allowed("POST", `${SPACE}X/messages`, SPACE)).toBeUndefined();
     expect(allowed("PATCH", `${SPACE}/messages/m1/extra`, SPACE)).toBeUndefined();
+  });
+});
+
+// Q157 [automapal-orcie-fe-2]: the 2056 checks whose mutations survived the tests above.
+describe("D2038: checks that only the owning, live instance passes", () => {
+  it("refuses instance B unbinding A's space (404), and A keeps the space", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one"), b = w.enroll("bravo-two");
+    await w.pair(a);
+    expect(await b.post("/api/v1/chat/spaces/delete", SIGN_CHAT_UNBIND, { space: SPACE })).toEqual({ status: 404, body: { error: "not_found" } });
+    expect(w.chat.spacesOf(a.id)).toEqual([{ space: SPACE, binding_ref: "ref-1" }]);
+    const n = w.pushes.length;
+    expect((await w.hook(message("still here?"))).body).toEqual({});
+    expect(w.pushes).toHaveLength(n + 1);
+    expect(claims(w.pushes.at(-1)!.envelope)).toMatchObject({ aud: a.id, binding_ref: "ref-1" });
+  });
+  it("refuses every signed call from a revoked or removed instance, even with its spaces still in the table", async () => {
+    const w = await world();
+    const a = w.enroll("alpha-one"), b = w.enroll("bravo-two");
+    await w.pair(a, SPACE);
+    await w.pair(b, "spaces/BBBB");
+    // Without the hooks, the rows stay, so only signed()'s own check stands between the instance and Google.
+    w.registry.onRevoke = undefined;
+    w.registry.onRemove = undefined;
+    expect(w.registry.revoke(a.id)).toBe(true);
+    expect(w.registry.remove(b.id)).toBe(true);
+    const n = w.calls.length;
+    for (const [inst, space] of [[a, SPACE], [b, "spaces/BBBB"]] as const) {
+      expect(await inst.post("/api/v1/chat/call", SIGN_CHAT_CALL, { space, binding_ref: "ref-1", method: "POST", path: `${space}/messages`, body: { text: "x" } })).toEqual({ status: 404, body: { error: "not_found" } });
+      expect(await inst.register(inst.code())).toEqual({ status: 404, body: { error: "not_found" } });
+      expect(await inst.post("/api/v1/chat/spaces/delete", SIGN_CHAT_UNBIND, { space })).toEqual({ status: 404, body: { error: "not_found" } });
+    }
+    expect(w.calls.length).toBe(n);
+    expect(w.chat.spacesOf(a.id)).toEqual([{ space: SPACE, binding_ref: "ref-1" }]);
+  });
+});
+
+describe("D2038: the daily media cap", () => {
+  const upload = (inst: { post: (p: string, d: string, b: Record<string, unknown>) => Promise<{ status: number; body: Record<string, unknown> }> }) =>
+    inst.post("/api/v1/chat/call", SIGN_CHAT_CALL, { space: SPACE, binding_ref: "ref-1", method: "POST", path: `${SPACE}/attachments:upload`, body: { filename: "a.txt" }, media: { content_type: "text/plain", data: Buffer.from("file body").toString("base64url") } });
+  const mediaGet = (inst: Parameters<typeof upload>[0]) => inst.post("/api/v1/chat/call", SIGN_CHAT_CALL, { space: SPACE, binding_ref: "ref-1", method: "GET", path: "media/res-abc" });
+  const message_ = (inst: Parameters<typeof upload>[0]) => inst.post("/api/v1/chat/call", SIGN_CHAT_CALL, { space: SPACE, binding_ref: "ref-1", method: "POST", path: `${SPACE}/messages`, body: { text: "x" } });
+  /** The bytes one upload counts against the cap: the multipart body sent plus Google's answer. */
+  const oneUpload = async (): Promise<number> => {
+    const w = await world();
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    expect((await upload(a)).status).toBe(200);
+    const db = new DatabaseSync(join(w.dir, "cloud.db"));
+    const n = (db.prepare("SELECT SUM(bytes) AS n FROM chat_audit WHERE instance_id = ? AND kind = 'media'").get(a.id) as { n: number }).n;
+    db.close();
+    expect(n).toBeGreaterThan(Buffer.from("file body").length);
+    return n;
+  };
+
+  it("stops uploads and downloads once the day's bytes reach the cap, but not messages, and opens again after 24 hours", async () => {
+    const cap = await oneUpload();
+    const w = await world({ limits: { mediaBytesPerDay: cap } });
+    const a = w.enroll("alpha-one");
+    await w.pair(a);
+    expect((await upload(a)).status).toBe(200);
+    await w.hook(message("see file", { attachment: [{ attachmentDataRef: { resourceName: "res-abc" } }] }));
+    const n = w.calls.length;
+    expect(await upload(a)).toEqual({ status: 429, body: { error: "rate_limited" } });
+    expect(await mediaGet(a)).toEqual({ status: 429, body: { error: "rate_limited" } });
+    expect(w.calls.length).toBe(n);
+    expect((await message_(a)).status).toBe(200);
+    w.tick(24 * 3600 + 1);
+    expect((await upload(a)).status).toBe(200);
+  });
+  it("lets the next upload through while the day's bytes are one under the cap, and counts per instance", async () => {
+    const cap = await oneUpload();
+    const w = await world({ limits: { mediaBytesPerDay: cap + 1 } });
+    const a = w.enroll("alpha-one"), b = w.enroll("bravo-two");
+    await w.pair(a);
+    expect((await upload(a)).status).toBe(200);
+    expect((await upload(a)).status).toBe(200);
+    expect((await upload(a)).status).toBe(429);
+    await w.pair(b, "spaces/BBBB");
+    expect((await b.post("/api/v1/chat/call", SIGN_CHAT_CALL, { space: "spaces/BBBB", binding_ref: "ref-1", method: "POST", path: "spaces/BBBB/attachments:upload", body: {}, media: { content_type: "text/plain", data: Buffer.from("file body").toString("base64url") } })).status).toBe(200);
+  });
+});
+
+describe("D2038: wrong codes per sender per day", () => {
+  const from = (sender: string, text: string, space: string) => {
+    const m = message(text);
+    return { ...m, space: { name: space }, user: { name: sender }, message: { ...m.message, sender: { name: sender } } };
+  };
+  it("stops a sender after the day's wrong codes in any space, leaves other senders alone, and forgets after 24 hours", async () => {
+    const w = await world({ limits: { triesPerSenderPerDay: 3 } });
+    const a = w.enroll("alpha-one");
+    for (const s of ["spaces/S1", "spaces/S2", "spaces/S3"]) expect((await w.hook(from("users/42", "orcie-WRONG000", s))).body).toEqual({ text: TEXT.badCode });
+    w.tick(2 * 3600); // past the per-space hour: only the sender's day is left to stop them
+    const good = a.code();
+    await a.register(good);
+    expect((await w.hook(from("users/42", good, "spaces/S4"))).body).toEqual({ text: TEXT.tooManyTries });
+    expect(w.pushes).toHaveLength(0);
+    expect((await w.hook(from("users/43", good, "spaces/S4"))).body).toEqual({});
+    expect(w.pushes).toHaveLength(1);
+    w.tick(24 * 3600 + 1);
+    const later = a.code();
+    await a.register(later);
+    expect((await w.hook(from("users/42", later, "spaces/S5"))).body).toEqual({});
+  });
+  it("counts the message's sender, falling back to the event's user", async () => {
+    const w = await world({ limits: { triesPerSenderPerDay: 1 } });
+    const a = w.enroll("alpha-one");
+    const m = message("orcie-WRONG000");
+    // No sender on the message: the event's user is the one counted.
+    expect((await w.hook({ ...m, space: { name: "spaces/S1" }, user: { name: "users/77" }, message: { ...m.message, sender: undefined } })).body).toEqual({ text: TEXT.badCode });
+    const good = a.code();
+    await a.register(good);
+    expect((await w.hook(from("users/77", good, "spaces/S2"))).body).toEqual({ text: TEXT.tooManyTries });
+    expect((await w.hook({ ...from("users/78", good, "spaces/S2"), user: { name: "users/77" } })).body).toEqual({});
+  });
+});
+
+describe("D2038: hook limits", () => {
+  it("limits /hooks/google-chat per client address before Google's token is checked, with retry-after", async () => {
+    const w = await world({ chatHookPerMinute: 2 });
+    expect((await w.hook(message("1"), undefined, "203.0.113.5")).status).toBe(200);
+    expect((await w.hook(message("2"), null, "203.0.113.5")).status).toBe(401);
+    const over = await w.hook(message("3"), undefined, "203.0.113.5");
+    expect([over.status, over.body]).toEqual([429, { error: "rate_limited" }]);
+    expect(Number(over.retryAfter)).toBeGreaterThan(0);
+    expect((await w.hook(message("4"), null, "203.0.113.5")).status).toBe(429);
+    expect((await w.hook(message("5"), undefined, "203.0.113.6")).body).toEqual({ text: TEXT.unpaired });
+    w.tick(60);
+    expect((await w.hook(message("6"), undefined, "203.0.113.5")).status).toBe(200);
+  });
+  it("caps signed events app-wide with an empty 429, and still answers 401 to an unsigned one", async () => {
+    const w = await world({ limits: { hookPerMinute: 1 } });
+    expect((await w.hook(message("1"), undefined, "203.0.113.5")).status).toBe(200);
+    const over = await w.hook(message("2"), undefined, "203.0.113.6");
+    expect([over.status, over.text]).toEqual([429, ""]);
+    expect([(await w.hook(message("3"), null, "203.0.113.7")).status]).toEqual([401]);
+    w.tick(60);
+    expect((await w.hook(message("4"))).status).toBe(200);
   });
 });
