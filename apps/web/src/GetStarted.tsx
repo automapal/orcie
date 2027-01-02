@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { t, useT, type TKey, type TVars } from "./i18n";
 import { rich } from "./i18n/rich";
+import type { Api } from "./api";
+import type { VmSize } from "./contract";
 // First-run path on the home screen (web-ui-parity U12), after `orcie setup`. Each step is checked off from live
 // state (agents, rooms, two-factor), never from browser storage, so it is right on any device and after a reload.
 // Wording adapted from the earlier Orcie onboarding (D38); plain JSX and CSS classes only.
@@ -84,8 +86,31 @@ export function getStartedProgress(s: GetStartedState): { done: number; total: n
   return { done: steps.filter((x) => x.done).length, total: steps.length };
 }
 
+/** #193 gap 2 (Q190) [automapal-orcie-fe-3]: the Docker VM that setup started, with its CPUs, memory and disk, read from GET
+ * /api/system/vm. The server gives the size only to a session past two-step sign-in and only while the VM is up ("ok"); otherwise
+ * nothing shows. A failed read shows nothing too: the doctor line above and Settings → System say what is wrong. */
+export function GsVmSize({ api, onOpenSettings }: { api: Pick<Api, "vmStatus">; onOpenSettings?: (() => void) | undefined }) {
+  const tr = useT();
+  const [vm, setVm] = useState<VmSize | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    Promise.resolve().then(() => api.vmStatus()).then((s) => { if (alive) setVm(s.state === "ok" ? s.detail?.vm : undefined); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [api]);
+  if (!vm) return null;
+  const gb = (n: number) => tr("settings.vm.gb", { n: Math.round(n * 10) / 10 });
+  return (
+    <p className="gs-lead gs-vm" data-testid="gs-vm-size">
+      {tr("gs.vm.size", { cpus: vm.cpus, mem: gb(vm.memGiB), disk: gb(vm.diskGiB) })}
+      {onOpenSettings ? <>{" "}<button type="button" className="gs-link" data-testid="gs-vm-open" onClick={onOpenSettings}>{tr("gs.vm.change")}</button></> : null}
+    </p>
+  );
+}
+
 // #484 [automapal-orcie-fe-4]: `tips` says which sidebar items this person has, so a scoped owner isn't told about Needs you or Pause all.
-export function GetStarted({ state, actions, onBack, health, tips = { needs: true, pause: true } }: { state: GetStartedState; actions: GetStartedActions; onBack?: (() => void) | undefined; health?: ReactNode; tips?: { needs: boolean; pause: boolean } }) {
+export function GetStarted({ state, actions, onBack, health, vm, tips = { needs: true, pause: true } }: { state: GetStartedState; actions: GetStartedActions; onBack?: (() => void) | undefined; health?: ReactNode;
+  /** Q190: set when this Orcie runs agents in a Docker VM (GET /api/session features.vm); the VM's size shows under the progress line. */
+  vm?: { api: Pick<Api, "vmStatus">; onOpenSettings?: (() => void) | undefined } | undefined; tips?: { needs: boolean; pause: boolean } }) {
   const tr = useT();
   const steps = stepsFor(state, actions, tr);
   const done = steps.filter((s) => s.done).length;
@@ -128,6 +153,7 @@ export function GetStarted({ state, actions, onBack, health, tips = { needs: tru
       </p>
       {/* Item 4: the doctor's problems, if any, before the steps (they usually block them). */}
       {health}
+      {vm ? <GsVmSize api={vm.api} onOpenSettings={vm.onOpenSettings} /> : null}
       <p className="sr-only" role="status" data-testid="gs-said">{said}</p>
       <ol className="gs-steps" ref={listRef}>
         {steps.map((s) => (

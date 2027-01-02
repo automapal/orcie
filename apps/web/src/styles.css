@@ -620,6 +620,7 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .gs-head { display: flex; align-items: center; gap: 2px; margin: 0 0 6px; }
 .get-started .gs-head > h1 { margin: 0; }
 .gs-lead { color: var(--muted); margin: 0 0 20px; }
+.gs-lead:has(+ .gs-vm) { margin-bottom: 8px; }
 .gs-steps { list-style: none; margin: 0 0 24px; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
 .gs-step { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
 .gs-step + .gs-step { border-top: 1px solid var(--line); }

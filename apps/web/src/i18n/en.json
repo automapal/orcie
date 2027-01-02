@@ -167,6 +167,8 @@
  "gs.title.done": "You're all set",
  "gs.progress": "{done} of {total} steps done. Your agents run on this computer and keep their own memory.",
  "gs.progress.done": "Everything's in place. Here are a few more things to try.",
+ "gs.vm.size": "Docker VM: {cpus} CPUs, {mem} memory, {disk} disk. Every agent runs in it.",
+ "gs.vm.change": "Change the size",
  "gs.stepDone": "Done",
  "gs.doneSaid": "Done: {title}. {done} of {total} steps done.",
  "gs.allDoneSaid": "Done: {title}. You're all set.",

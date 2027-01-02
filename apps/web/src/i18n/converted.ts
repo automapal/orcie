@@ -14,7 +14,7 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/UsageSection.tsx": ["UsageSection", "UsageTable"],
   "src/Providers.tsx": ["ProvidersSection", "ChatGPTSignIn", "CopyCommand", "ClaudeTokenSignIn", "GeminiSignIn"],
   "src/ProviderSetup.tsx": ["ProviderSetup"],
-  "src/GetStarted.tsx": ["GetStarted"],
+  "src/GetStarted.tsx": ["GetStarted", "GsVmSize"],
   "src/MessageBox.tsx": ["MessageBox"],
   "src/TypingIndicator.tsx": ["TypingIndicator"],
   "src/MessagePane.tsx": ["MessagePane", "PendingItem"],
