@@ -18,7 +18,7 @@
 
 | 部分 | 含义 | 示例 |
 | --- | --- | --- |
-| 主体 | 关于谁 | `person:<id>`、`role:member`、`role:ops` |
+| 主体 | 关于谁 | `person:<id>`、`role:member`、`role:ops`、`group:acme--main:eng` |
 | 效果 | `allow` 或 `deny` | `deny` |
 | 权限 | 能做什么 | `agent.configure` |
 | 资源 | 在哪里 | `agent:<id>`、`room:<id>`、`*` |
@@ -115,6 +115,21 @@ Orcie 按以下顺序判断每个请求：
 `{ "groups": [{ "group": "Ops", "role": "ops" }] }` 把每个组映射到一个角色，包括自定义角色（未知角色为
 `400 unknown_role`）。一个人在多个已映射的组里时，得到基础最高的角色。映射到已不存在的角色会被跳过。
 
+## 登录组的策略
+
+策略也可以直接指向一个登录组 `group:<sourceId>:<group>`，不必把组映射到角色。`<sourceId>` 是
+`GET /api/settings/signin` 里该来源的 id（插件来源为 `<pluginId>--<signinId>`，例如 `acme--main`），`<group>` 是来源
+发送的组名，必须完全一致。所以 `group:acme--main:eng` 指上一次通过 `acme--main` 登录时组列表里有 `eng` 的每个人。
+
+- **并集。** 一个人的权限是所有指向他们的策略的并集：个人策略、角色策略，以及他们所在每个组的策略。任何一条匹配的
+  deny 仍然优先。
+- **谁能做什么。** 组策略给某人访问权限时，`GET /api/access` 显示 `via: "group"`、`policyId` 和 `group`（它指向的 `<sourceId>:<group>`，如 `acme--main:eng`），智能体和房间设置里的
+  "谁能做什么"视图标为**组**。
+- **失去一个组。** Orcie 为每个人保存他们每个来源最后一次登录时的组。他们再次登录时不再有该组，或你移除了这个人或这个
+  来源，该组的策略立即不再适用：下一次请求不再计入它们，打开的页面收到带其 `personId` 的 `policy.changed`，他们已无权
+  提交的排队智能体工作会被丢弃，与删除策略时一样。
+- 已关闭或已移除的来源的组不再计入。不在某来源任何组里的人，从该来源的组策略里得不到任何权限。
+
 ## 为整个角色关闭键
 
 **设置 → 人员 → 角色** 仍为**成员**和**查看者**显示旧的权限键（`rooms.read`、`rooms.post`、`agents.view`、
@@ -144,7 +159,7 @@ Orcie 按以下顺序判断每个请求：
 ## 谁在这里能做什么
 
 `GET /api/access?resource=agent:<id>`（或 `room:<id>`）为每项权限列出谁被允许或拒绝以及原因：`via` 为 `owner`、
-`role`、`person` 或 `scope`（这个人被分配的房间或智能体），由策略决定时附带 `policyId`。所有者能读取，能配置该智能体
+`role`、`person`、`group`（登录组的策略）或 `scope`（这个人被分配的房间或智能体），由策略决定时附带 `policyId`。所有者能读取，能配置该智能体
 （或管理该房间）的人也能读取。
 
 `GET /api/access/me?resource=…` 返回 `{ "perms": [...] }`，即登录者在那里能做什么；看不到时返回 `404`。客户端可以
@@ -158,7 +173,7 @@ Orcie 按以下顺序判断每个请求：
 { "type": "policy.changed", "version": 42, "role": "member" }
 ```
 
-它带 `role` 或 `personId`。客户端应重新读取 `GET /api/access/me` 来决定显示什么。在**设置 → 人员 → 角色**保存时还会
+它带 `role` 或 `personId`。在登录时获得或失去一个组的人会收到带其 `personId` 的事件。客户端应重新读取 `GET /api/access/me` 来决定显示什么。在**设置 → 人员 → 角色**保存时还会
 发送旧的 `perms.changed` 事件（带该角色完整的键列表），保留一个版本。事件只是实时的：离线过的客户端重新连接后应重新读取。
 
 ## 插件不能修改角色或策略
@@ -192,7 +207,19 @@ Orcie 按以下顺序判断每个请求：
 | `GET /api/access?resource=` | `{ "rows": [...] }` | `400 bad_request`、`404` |
 | `GET /api/access/me?resource=` | `{ "perms": [...] }` | `400 bad_request`、`404` |
 
+例如，让 `acme--main` 来源中 `eng` 组的每个人都能配置智能体 `a1`：
+
+```http
+POST /api/policies
+Content-Type: application/json
+
+{ "principal": "group:acme--main:eng", "effect": "allow", "perm": "agent.configure", "resource": "agent:a1" }
+```
+
+Orcie 返回 `201` 和带 `id` 的策略。`GET /api/policies?principal=group:acme--main:eng` 列出该组的策略，
+`DELETE /api/policies/:id` 删除其中一条。
+
 审计日志记录 `policy.set`（`+allow agent.configure agent:a1 role:ops`，删除时为 `-…`）、`role.create`
 （`ops base=member`）、`role.delete`（`ops`）、`role.default`（`viewer→ops`）和 `roles.set`。
 
-署名：[automapal-orcie-be-3]
+署名：[automapal-orcie-be-3]。组策略：[automapal-orcie-be-4]
